@@ -1,0 +1,26 @@
+/// sound.z51 — the beeper.
+import "screen"
+
+/// a tone: the speaker in and out `cycles` times, each half `period` loops long (a longer
+/// period, a lower note). The border keeps its colour; interrupts are off while it plays
+fn beep(period: word, cycles: word) {
+    var level: byte = border_colour
+    asm {
+            di
+            ld de,(cycles)
+    cycle:  ld a,(level)
+            xor 16
+            ld (level),a
+            out (254),a
+            ld hl,(period)
+    wait:   dec hl
+            ld a,h
+            or l
+            jr nz,wait
+            dec de
+            ld a,d
+            or e
+            jr nz,cycle
+            ei
+    }
+}

@@ -1,0 +1,161 @@
+/*
+ * ide/debug/IDESymbols.h - The symbols of a program, for the debugger
+ * (08 §4): names and addresses, read from what the toolchain wrote.
+ *
+ * Symbol files are read by readers chosen by the toolchain profile's
+ * format (IDEToolchain::symbolFormat):
+ *   "watcom-map"    Open Watcom's linker map (-fm): names;
+ *   "z51-debug"     z51 --debug's JSON: functions and globals as names,
+ *                   the line table (the Spectrum's addresses as they are),
+ *                   the types and variables (IDEVariables);
+ *   "nasm-map"      NASM's map of a whole program (-f bin, [map all]): names,
+ *                   its sections' starts and its source (IDENasm.h);
+ *   "nasm-listing"  NASM's listing (-l): source lines, through the map's
+ *                   sections, its %include files and its macros (read after
+ *                   the map);
+ *   "watcom-dwarf"  the DWARF 2 that Open Watcom appends to the program
+ *                   (-d2 -hd, IDEDwarf.h): source lines, with its own
+ *                   opcode for segments; the types, globals, functions,
+ *                   blocks and their variables, and how each function's
+ *                   frame is unwound (IDEVariables). (Not CodeView: Open
+ *                   Watcom for Linux has no cvpack, which wcl runs for it.)
+ *   "coff-symbols"  a COFF program's symbol table (DJGPP's, IDECoff.h):
+ *                   names;
+ *   "sjasmplus-sld" SjASMPlus's SLD file (--sld, IDESld.h): source lines
+ *                   and labels;
+ *   "djgpp-dwarf"   the DWARF 2 of DJGPP's GCC in the same program (-g,
+ *                   IDEDwarf.h): source lines, types, variables, and how
+ *                   each frame is unwound (.debug_frame).
+ *   "z88dk-map"     z88dk's map (zcc -m -debug, IDEZ88dk.h): names, the C
+ *                   lines, the places of z80asm's labelled lines;
+ *   "z80asm-listing" a listing of z80asm (-l, IDEZ88dk.h), read after the
+ *                   map: every assembler line.
+ * A program's symbols may come from several of them: load() adds.
+ * Addresses count from the start of the program's image; once the
+ * emulator says where the program was loaded (a MODULE event),
+ * relocate() makes them the addresses the program runs at.
+ *
+ * Source lines: each entry is a line of a file and the code from its
+ * address to the next entry's (a line may have several: loops). Files are
+ * named as the compiler wrote them (Open Watcom: the source's full path);
+ * a relative name is taken from the directory setRelativeTo() gives (where
+ * the tool ran), when one is given.
+ *
+ * Addresses are the debug protocol's (space, segment, offset); a symbol is
+ * found by an address in the same space and segment.
+ *
+ * Limits: one program (module).
+ * Ownership: owns its symbols. Thread-safety: UI thread only.
+ */
+#ifndef IDE_DEBUG_SYMBOLS_H
+#define IDE_DEBUG_SYMBOLS_H
+
+#include "core/array.h"
+#include "ide/debug/IDEVariables.h"
+#include "rdp/rdp.h"
+#include "ui/UIString.h"
+#include "ui/UIStringList.h"
+
+struct IDESymbol {
+    UIString   name;
+    RdpAddress at;
+};
+
+struct IDESourceLine {
+    int        file;   /* IDESymbols::file */
+    int        line;   /* from 1 */
+    RdpAddress at;
+    uint64_t   end;    /* the code is [at.offset, end) */
+};
+
+class IDESymbols {
+public:
+    IDESymbols();
+    ~IDESymbols();
+
+    void clear();
+    /* Adds what `path` holds, read with the reader of `format`; false
+     * (with why) if it cannot. Addresses are relative to the image until
+     * relocate(). */
+    bool load(const char *path, const char *format, UIString *why);
+    /* The same from bytes in memory. */
+    bool loadBytes(const void *data, size_t length, const char *format, UIString *why);
+    /* Where the files named relatively in what is loaded next are ("": as they are). */
+    void setRelativeTo(const char *dir) { _relativeTo.set(dir != NULL ? dir : ""); }
+    /* The image starts at `base`: every address moves by it. */
+    void relocate(const RdpAddress &base);
+    /* The addresses move as `rows` say (an extender's objects); those no row holds stay. */
+    void relocate(const IDERelocation *rows, unsigned count);
+
+    int              count() const { return (int)_symbols.count; }
+    const IDESymbol &at(int index) const;
+    /* By name, or NULL. */
+    const IDESymbol *find(const char *name) const;
+    /* "main_" or "main_+12h" (as describe() writes it) as an address; false if no symbol is
+     * named so. */
+    bool             resolve(const char *text, RdpAddress *out) const;
+    /* The last symbol at or before `a` in its space and segment, or NULL;
+     * *distance gets how far `a` is past it. */
+    const IDESymbol *nearest(const RdpAddress &a, uint64_t *distance) const;
+    /* "main_" or "main_+12h" for `a`; empty when no symbol is `within`
+     * bytes before it. */
+    void             describe(const RdpAddress &a, UIString *out,
+                              uint64_t within = 0xFFFF) const;
+
+    /* ---- Source lines ---- */
+    int             fileCount() const { return _files.count(); }
+    /* The file of the lines that is the source `path` (by its name when the compiler wrote
+     * another path for it), or -1. */
+    int             fileOf(const char *path) const;
+    const UIString &file(int index) const { return _files.at(index); }
+    int             lineCount() const { return (int)_lines.count; }
+    const IDESourceLine &lineEntry(int index) const;
+    /* The line whose code holds `a`, or NULL. */
+    const IDESourceLine *lineAt(const RdpAddress &a) const;
+    /* The ranges of code of line `line` of `file` (up to `max`); how many. */
+    unsigned rangesOf(int file, int line, RdpRange *out, unsigned max) const;
+    /* Where line `line` of `file` starts, or the first line after it with
+     * code (*actual gets it); false when none follows. */
+    bool     addressOf(int file, int line, RdpAddress *out, int *actual) const;
+
+    /* ---- Sections (a map's): where each starts, and the program's source; other named
+     * places a later reader puts its lines at (z80asm's labelled lines) ---- */
+    void        addSection(const char *name, const RdpAddress &start);
+    /* Where section `name` starts; false if the map has none of that name. */
+    bool        sectionStart(const char *name, RdpAddress *out) const;
+    void        setMainSource(const char *path) { _mainSource.set(path); }
+    const char *mainSource() const { return _mainSource.cStr(); }
+    /* Files of the lines named as objects ("w.obj": the linker names an assembler's lines by
+     * its object) become the sources they were built from. */
+    void        nameSources(const UIStringList &objects, const UIStringList &sources);
+    /* Files under `prefixes[k]` ("/ride51-tools/allegro": where a tool RIDE51 builds was
+     * built, as its debugging information names it) are under `roots[k]` (where it is
+     * installed). */
+    void        mapSources(const UIStringList &prefixes, const UIStringList &roots);
+
+    /* ---- Types and variables ---- */
+    const IDEVariables &variables() const { return _variables; }
+
+    /* For readers. */
+    IDEVariables &variables() { return _variables; }
+    void add(const char *name, size_t length, const RdpAddress &at);
+    int  addFile(const char *name, size_t length);
+    void addLine(int file, int line, const RdpAddress &at, uint64_t end);
+
+private:
+    CoreArray    _symbols;   /* IDESymbol *, in the order of their addresses */
+    CoreArray    _lines;     /* IDESourceLine, in the order of their addresses */
+    UIStringList _files;
+    UIStringList _sectionNames;
+    CoreArray    _sectionStarts;   /* RdpAddress */
+    UIString     _mainSource;
+    UIString     _relativeTo;
+    IDEVariables _variables;
+
+    void sort();
+
+    IDESymbols(const IDESymbols &);
+    IDESymbols &operator=(const IDESymbols &);
+};
+
+#endif /* IDE_DEBUG_SYMBOLS_H */

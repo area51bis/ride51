@@ -1,0 +1,124 @@
+/*
+ * ide/config/IDESettingsSchema.h - The settings schema (05 §2, D-053,
+ * D-055): every setting a project, a platform's globals, a build
+ * configuration or a run configuration may give, with its one definition.
+ *
+ * A setting has a key ("build.optimize"), a type, a default (JSON text),
+ * a label and a description for the Project settings dialog, the
+ * category that is its page there, the platform it belongs to (NULL: all)
+ * and, for a choice, its values: fixed, or from the toolchain profiles
+ * (`toolchain`, `assembler`: the default is then the platform's first). Keys are
+ * namespaced: common ones that every toolchain translates (`build.*`),
+ * the platform's (`cpu`, `dos.*`), the extra flags of one tool
+ * (`tool.<id>.*`) and the run's (`run.*` and the emulator's machine, the
+ * Run category: the only ones a run configuration takes). The editor's
+ * (`editor.*`) are of the Editor category (how the editor shows and
+ * edits: the IDE's only) or of Code Style (the files' own style: the
+ * IDE's, a language's, a project's); a build never takes them, the
+ * editor never takes the others (isEditorCategory()).
+ *
+ * check() tells whether a JSON value is valid for a setting (its type, a
+ * choice among its values for the platform, a whole number within its
+ * range) and why not.
+ *
+ * Limits: built-in settings only; the Spectrum's: `zx.output`, `zx.org`
+ * (Z51's; SjASMPlus's and z88dk's with M1 steps 4b, 4c); the
+ * run takes its arguments only (`run.arguments`): its machine and
+ * environment come when dos51 and zx51 take them from the IDE.
+ * Thread-safety: the table is constant.
+ */
+#ifndef IDE_CONFIG_SETTINGS_SCHEMA_H
+#define IDE_CONFIG_SETTINGS_SCHEMA_H
+
+#include "core/json.h"
+#include "ui/UIStringList.h"
+
+enum IDESettingType {
+    IDE_SETTING_STRING,
+    IDE_SETTING_PATH_LIST,     /* a JSON array of paths, relative to the project's directory */
+    IDE_SETTING_CHOICE,        /* one of the setting's values */
+    IDE_SETTING_BOOL,
+    IDE_SETTING_STRING_LIST,   /* a JSON array of strings */
+    IDE_SETTING_INT,           /* a whole number within [minimum, maximum] */
+    IDE_SETTING_TYPE_COUNT
+};
+
+/* Where a choice's values come from. */
+enum IDESettingChoices {
+    IDE_CHOICES_NONE,          /* not a choice */
+    IDE_CHOICES_FIXED,         /* the setting's own list */
+    IDE_CHOICES_TOOLCHAINS,    /* the platform's toolchain profiles */
+    IDE_CHOICES_ASSEMBLERS     /* the assemblers the platform's profiles offer */
+};
+
+/* A value of a fixed choice and how the dialog shows it. */
+struct IDESettingValue {
+    const char *value;   /* "speed" */
+    const char *label;   /* "Speed" */
+};
+
+/* The pages settings are edited on: those of the Project and Platform
+ * settings dialogs, in their order (what a build and a run are made
+ * with), then the editor's. */
+enum IDESettingCategory {
+    IDE_CATEGORY_TOOLS,       /* toolchain, assembler */
+    IDE_CATEGORY_BUILD,       /* build.* */
+    IDE_CATEGORY_PLATFORM,    /* the platform's own: cpu, dos.* */
+    IDE_CATEGORY_FLAGS,       /* tool.<id>.*: what each tool is given besides */
+    IDE_CATEGORY_RUN,         /* run.* */
+    IDE_CATEGORY_EDITOR,      /* editor.*: how the editor shows and edits (Settings ▸ Editor) */
+    IDE_CATEGORY_CODE_STYLE,  /* editor.*: the files' own style (Code Style) */
+    IDE_CATEGORY_COUNT
+};
+
+/* The categories of a build's and a run's settings: those before the editor's. */
+enum { IDE_BUILD_CATEGORY_COUNT = IDE_CATEGORY_EDITOR };
+
+struct IDESettingInfo {
+    const char            *key;
+    IDESettingType         type;
+    const char            *defaultJson;   /* the built-in default, as JSON text;
+                                           * NULL: the first of its choices */
+    IDESettingCategory     category;
+    const char            *platform;      /* "msdos"; NULL: every platform */
+    const char            *label;
+    const char            *description;
+    IDESettingChoices      choices;
+    const IDESettingValue *values;        /* IDE_CHOICES_FIXED: ends with a NULL value */
+    int                    minimum;       /* IDE_SETTING_INT: its range */
+    int                    maximum;
+};
+
+class IDESettingsSchema {
+public:
+    static int                   count();
+    static const IDESettingInfo &at(int index);
+    /* The setting `key`, or NULL if the schema has none. */
+    static const IDESettingInfo *find(const char *key);
+    static const char           *categoryName(IDESettingCategory category);
+    static const char           *typeName(IDESettingType type);
+    /* Whether `info` applies to projects of `platform`. */
+    static bool                  appliesTo(const IDESettingInfo &info, const char *platform);
+    /* Whether `key` may be given by a run configuration: the Run category's (run.*, and the
+     * machine the emulator gives the program: dos.cpu, dos.ram, dos.mhz, dos.video,
+     * dos.sound). */
+    static bool                  isRunKey(const char *key);
+    /* Whether `category` is the editor's (Editor, Code Style), not a build's. */
+    static bool                  isEditorCategory(IDESettingCategory category);
+    /* Whether `type` is a list: a layer's list adds to the layers' below
+     * (as Visual Studio's %(PreprocessorDefinitions)), it does not replace it. */
+    static bool                  isList(IDESettingType type);
+    /* The values `info` may take on `platform` (a choice), appended. */
+    static void choiceValues(const IDESettingInfo &info, const char *platform,
+                             UIStringList *out);
+    /* Whether `value` is valid for `info` on `platform`; why not in `why`. */
+    static bool check(const IDESettingInfo &info, const char *platform,
+                      const CoreJsonValue &value, CoreError *why);
+    /* The built-in default of `info` on `platform`, made in `arena` (the
+     * tests check every one is valid); NULL when it has none there (a
+     * choice of the platform's toolchains when it has none). */
+    static const CoreJsonValue *defaultValue(const IDESettingInfo &info, const char *platform,
+                                             CoreArena *arena);
+};
+
+#endif /* IDE_CONFIG_SETTINGS_SCHEMA_H */

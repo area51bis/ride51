@@ -1,0 +1,139 @@
+/*
+ * ide/lang/IDEHeaders.h - The files a source includes, and what they
+ * declare (D-046): where "#include <stdio.h>" and "#include \"game.h\""
+ * are, and the symbols each one (and what it includes) gives the file
+ * that includes it.
+ *
+ * A quoted name is looked for beside the file that includes it, then in
+ * the include directories, then in the directories above the file (a
+ * tree that includes from its root, "emu/dos/dos.h" built with -Isrc,
+ * needs no project to be understood); a name in <> only in the include
+ * directories.
+ * The include directories come from the IDE (IDEBuildContext): those
+ * of the toolchain that would build the file (Open Watcom's "h").
+ *
+ * Each header is read and analysed once (IDECAnalysis) and kept, its
+ * symbols and the index of its declarations (IDEFileIndex, D-047); it is
+ * read again when its modification time changes (its index then changes
+ * in place: an index given out stays valid while this object lives). Includes are followed
+ * to any depth, each file once per collection.
+ *
+ * Limits: no preprocessing, so every header a file names is read, under
+ * any #if, and names made by macros (X-macro lists) are not seen; the
+ * search above the file may find a header of the same name that the
+ * compiler would not; the symbols of a header are those of its last analysis with
+ * the lexer of the first file that included it.
+ * Ownership: owns its cache; not the provider. Thread-safety: UI thread
+ * only.
+ */
+#ifndef IDE_LANG_HEADERS_H
+#define IDE_LANG_HEADERS_H
+
+#include "ide/lang/IDEFileIndex.h"
+#include "ide/lang/IDESpecLexer.h"
+#include "ide/lang/IDESymbolTable.h"
+#include "ui/UIStringList.h"
+
+/* What the build of a file tells the language services (the IDE's builder): where its includes
+ * are and the arguments its compiler gets, so the editor reads the file as the build does. */
+class IDEBuildContext {
+public:
+    virtual ~IDEBuildContext();
+    /* The directories where the includes of `file` are, appended to
+     * `out`. */
+    virtual void includeDirs(const char *file, UIStringList *out) = 0;
+    /* The arguments the build gives the compiler of `file` (the step that compiles it, or the
+     * program's step), the program first, appended to `out`; none when nothing builds it. */
+    virtual void compileArguments(const char *file, UIStringList *out) = 0;
+    /* The sources the build of `file` compiles with it (a project's, a loose file alone),
+     * appended to `out`: where the definitions of what a header declares are. Default:
+     * none. */
+    virtual void sources(const char *file, UIStringList *out);
+};
+
+class IDEHeaders {
+public:
+    IDEHeaders();
+    ~IDEHeaders();
+
+    void setProvider(IDEBuildContext *provider) { _provider = provider; }
+    /* The provider's directories for `file` (none without one), appended to `out`: where
+     * other languages look for what a file brings in (Z51's imports). */
+    void includeDirs(const char *file, UIStringList *out) const
+    {
+        if (_provider != NULL) {
+            _provider->includeDirs(file, out);
+        }
+    }
+    /* The provider's sources built with `file` (none without one), appended to `out`. */
+    void sources(const char *file, UIStringList *out) const
+    {
+        if (_provider != NULL) {
+            _provider->sources(file, out);
+        }
+    }
+    /* The provider's compiler arguments for `file` (none without one), appended to `out`: what
+     * a language analysed by its own compiler (Z51) is compiled with. */
+    void compileArguments(const char *file, UIStringList *out) const
+    {
+        if (_provider != NULL) {
+            _provider->compileArguments(file, out);
+        }
+    }
+
+    /* Where the file `include` names ("<x.h>" or "\"x.h\"", as written) is, seen from `file`
+     * with the provider's directories (as resolve does for collect); false: not found. */
+    bool find(const char *file, const char *include, UIString *path) const
+    {
+        UIStringList dirs;
+        includeDirs(file, &dirs);
+        return resolve(file, include, dirs, path);
+    }
+
+    /* Adds to `out` the symbols of the files `includes` names ("<x.h>",
+     * "\"x.h\"", as written) as seen from `file`, and of what they
+     * include; and their indexes to `indexes` (const IDEFileIndex *). */
+    void collect(const char *file, const UIStringList &includes, const IDESpecLexer &lexer,
+                 IDESymbolTable *out, CoreArray *indexes);
+
+    /* The definitions with a body (a function's, a type's) named `name` in the other sources
+     * the build of `file` compiles (IDEBuildContext::sources) in `file`'s language, read and
+     * kept as headers are, appended to `out` (IDESymbolRef): where Go to declaration finds a
+     * function's body that `file` sees only declared in a header. */
+    void definitions(const char *file, CoreStr name, const IDESpecLexer &lexer, CoreArray *out);
+
+    /* The indexes (const IDEFileIndex *) of the sources the build of `file` compiles in its
+     * language (`file`'s own only `withFile`), and of what they include, read and kept as
+     * headers are, and of every other file read so far: what Go to symbol searches besides
+     * the open documents. */
+    void indexes(const char *file, const IDESpecLexer &lexer, bool withFile, CoreArray *out);
+    /* The declarations without a body (prototypes) named `name` in the files read so far,
+     * appended to `out` (IDESymbolRef): from a function's body to its prototype in a header
+     * its file does not include. */
+    void declarations(CoreStr name, CoreArray *out) const;
+
+    /* Headers read and kept (tests). */
+    int cached() const { return (int)_entries.count; }
+    int reads() const { return _reads; }
+
+private:
+    struct Entry;
+
+    IDEBuildContext    *_provider;
+    CoreArray           _entries;   /* Entry* */
+    int                 _reads;
+
+    bool   resolve(const char *from, const char *include, const UIStringList &dirs,
+                   UIString *path) const;
+    Entry *load(const char *path, const IDESpecLexer &lexer);
+    void   sourceEntries(const char *file, const IDESpecLexer &lexer, bool withFile,
+                         CoreArray *out);
+    void   gather(const char *from, const UIStringList &includes, const UIStringList &dirs,
+                  const IDESpecLexer &lexer, UIStringList *seen, IDESymbolTable *out,
+                  CoreArray *indexes, int depth);
+
+    IDEHeaders(const IDEHeaders &);
+    IDEHeaders &operator=(const IDEHeaders &);
+};
+
+#endif /* IDE_LANG_HEADERS_H */

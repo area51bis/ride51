@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "z51-bounce",
+  "platform": "zxspectrum",
+  "settings": {
+    "toolchain": "z51"
+  }
+}

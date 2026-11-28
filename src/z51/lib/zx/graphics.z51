@@ -1,0 +1,415 @@
+/// graphics.z51 — graphics at any pixel of the screen: where a pixel's byte is, and graphics of
+/// any size drawn there, shifted as they are drawn, with XOR, OR or a mask; rectangles of pixels
+/// kept and put back. Sprites (sprites.z51) and text at any pixel (text.z51) are drawn with them.
+///
+/// A graphic is `w` bytes (8 pixels each) by `h` lines, its lines from the top, each of `w` bytes,
+/// the left one first; a masked one has two bytes for each one, its mask and then its graphic (the
+/// mask's 1s are what it covers, its 0s where the screen shows through). x 0-255 and y 0-191 from
+/// the top left; what goes past the right edge or the bottom is not drawn. A graphic takes `w` + 1
+/// bytes of each line (one more for the shift). Attributes are not touched. IX is used; IY is not.
+
+const _XOR_HL = 0xAE
+const _OR_HL = 0xB6
+
+var _w: byte
+var _h: byte
+var _skip: byte       // the bytes of each line past the right edge
+
+/// with XOR: drawn again at the same place, it is gone and the screen as it was
+inline fn draw_xor(x: byte, y: byte, gfx: *byte, w: byte, h: byte) {
+    _blit(_XOR_HL, x, y, gfx, w, h)
+}
+
+/// its 1s over the screen (OR): what was there stays
+inline fn draw_or(x: byte, y: byte, gfx: *byte, w: byte, h: byte) {
+    _blit(_OR_HL, x, y, gfx, w, h)
+}
+
+/// a masked graphic: under its mask's 1s the screen becomes its graphic
+inline fn draw_mask(x: byte, y: byte, gfx: *byte, w: byte, h: byte) {
+    _blit_mask(x, y, gfx, w, h)
+}
+
+/// `w` bytes by `h` lines of the screen from pixel (x, y) (the byte that holds it) into `buf`, to
+/// be put back with restore_rect: w * h bytes (fewer where the screen ends)
+fn save_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
+    if _fit(x, y, w, h) { _save_rect(x, y, buf) }
+}
+
+/// puts back what save_rect kept, at the same place
+fn restore_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
+    if _fit(x, y, w, h) { _restore_rect(x, y, buf) }
+}
+
+/// the rectangle's bytes and lines on the screen into _w and _h; false when none
+inline fn _fit(x: byte, y: byte, w: byte, h: byte): bool {
+    var col: byte = x >> 3
+    if w > 32 - col { w = 32 - col }
+    _w = w
+    _h = _lines(y, h)
+    return _h != 0
+}
+
+/// lines of h starting at y that are on the screen
+fn _lines(y: byte, h: byte): byte {
+    if y >= 192 { return 0 }
+    if h > 192 - y { return 192 - y }
+    return h
+}
+
+/// _w bytes by _h lines (not 0) of the screen from pixel (x, y) into buf
+asm fn _save_rect(x: byte in C, y: byte in B, buf: *byte in DE) {
+    call pixel_addr
+    ld a,(_h)
+    ld ixh,a
+line:
+    push hl
+    ld a,(_w)
+    ld c,a
+    ld b,0
+    ldir
+    pop hl
+    inc h               ; the next line (next_line)
+    ld a,h
+    and 7
+    jr nz,down
+    ld a,l
+    add a,32
+    ld l,a
+    jr c,down
+    ld a,h
+    sub 8
+    ld h,a
+down:
+    dec ixh
+    jr nz,line
+    ret
+}
+
+/// buf back to the screen: _w bytes by _h lines (not 0) from pixel (x, y)
+asm fn _restore_rect(x: byte in C, y: byte in B, buf: *byte in DE) {
+    call pixel_addr
+    ex de,hl            ; HL the buffer, DE the screen
+    ld a,(_h)
+    ld ixh,a
+line:
+    push de
+    ld a,(_w)
+    ld c,a
+    ld b,0
+    ldir
+    pop de
+    inc d               ; the next line
+    ld a,d
+    and 7
+    jr nz,down
+    ld a,e
+    add a,32
+    ld e,a
+    jr c,down
+    ld a,d
+    sub 8
+    ld d,a
+down:
+    dec ixh
+    jr nz,line
+    ret
+}
+
+/// draws w bytes by h lines from gfx at (x, y), each byte put with op (XOR (HL) or OR (HL)),
+/// shifted right by x & 7: the rotation by a jump into seven RRCA, two masks split it between
+/// this byte and the next
+asm fn _blit(op: byte in A, x: byte in C, y: byte in B, gfx: *byte in DE, w: byte in L, h: byte in H) {
+    ld (op1),a
+    ld (op2),a
+    ld a,192            ; the lines on the screen: min(h, 192 - y)
+    sub b
+    ret c
+    ret z
+    cp h
+    jr nc,keep
+    ld h,a
+keep:
+    ld a,h
+    ld ixh,a
+    call _visible
+    ld a,c              ; the shift: x & 7 RRCA, so a jump over 7 - x & 7 of them
+    and 7
+    ld l,a
+    ld a,7
+    sub l
+    ld (rot+1),a
+    ld a,0xFF           ; the mask of what stays in the byte: FFh >> shift
+    inc l
+    jr mtest
+mloop:
+    srl a
+mtest:
+    dec l
+    jr nz,mloop
+    ld (mk1+1),a
+    cpl
+    ld (mk2+1),a
+    call pixel_addr     ; (keeps DE)
+line:
+    push hl
+    ld a,(_w)
+    ld ixl,a
+    ld c,0              ; what the last byte left for this one
+next:
+    ld a,(de)
+    inc de
+rot:
+    jr rots
+rots:
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    ld b,a
+mk1:
+    and 0
+    or c
+op1:
+    xor (hl)
+    ld (hl),a
+    ld a,b
+mk2:
+    and 0
+    ld c,a
+    inc l
+    dec ixl
+    jr nz,next
+    ld a,l              ; the byte after, what the shift took out, if on the screen
+    and 0x1F
+    jr z,edge
+    ld a,c
+op2:
+    xor (hl)
+    ld (hl),a
+edge:
+    ld a,(_skip)        ; past the bytes beyond the right edge
+    or a
+    call nz,_skip_data
+    pop hl
+    inc h               ; the next line (next_line)
+    ld a,h
+    and 7
+    jr nz,down
+    ld a,l
+    add a,32
+    ld l,a
+    jr c,down
+    ld a,h
+    sub 8
+    ld h,a
+down:
+    dec ixh
+    jr nz,line
+    ret
+}
+
+/// the masked one: each byte's mask and graphic shifted as in _blit; screen = screen AND NOT mask
+/// OR graphic
+asm fn _blit_mask(x: byte in C, y: byte in B, gfx: *byte in DE, w: byte in L, h: byte in H) {
+    ld a,192
+    sub b
+    ret c
+    ret z
+    cp h
+    jr nc,keep
+    ld h,a
+keep:
+    ld a,h
+    ld (_h),a
+    call _visible
+    ld a,(_skip)
+    add a,a
+    ld (_skip),a
+    ld a,c
+    and 7
+    ld l,a
+    ld a,7
+    sub l
+    ld (rotm+1),a
+    ld (rotg+1),a
+    ld a,0xFF
+    inc l
+    jr mtest
+mloop:
+    srl a
+mtest:
+    dec l
+    jr nz,mloop
+    ld (mk1+1),a
+    ld (mk3+1),a
+    cpl
+    ld (mk2+1),a
+    ld (mk4+1),a
+    call pixel_addr     ; (keeps DE)
+line:
+    push hl
+    ld a,(_w)
+    ld ixl,a
+    ld c,0              ; the graphic the last byte left
+    ld ixh,0            ; its mask
+next:
+    ld a,(de)           ; the mask
+    inc de
+rotm:
+    jr rotsm
+rotsm:
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    ld b,a
+mk1:
+    and 0
+    or ixh
+    cpl
+    and (hl)
+    ld (hl),a
+    ld a,b
+mk2:
+    and 0
+    ld ixh,a
+    ld a,(de)           ; the graphic
+    inc de
+rotg:
+    jr rotsg
+rotsg:
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    ld b,a
+mk3:
+    and 0
+    or c
+    or (hl)
+    ld (hl),a
+    ld a,b
+mk4:
+    and 0
+    ld c,a
+    inc l
+    dec ixl
+    jr nz,next
+    ld a,l              ; the byte after, if on the screen
+    and 0x1F
+    jr z,edge
+    ld a,ixh
+    cpl
+    and (hl)
+    or c
+    ld (hl),a
+edge:
+    ld a,(_skip)        ; past the bytes beyond the right edge
+    or a
+    call nz,_skip_data
+    pop hl
+    inc h               ; the next line (next_line)
+    ld a,h
+    and 7
+    jr nz,down
+    ld a,l
+    add a,32
+    ld l,a
+    jr c,down
+    ld a,h
+    sub 8
+    ld h,a
+down:
+    ld a,(_h)
+    dec a
+    ld (_h),a
+    jr nz,line
+    ret
+}
+
+/// the bytes of each line on the screen, from x in C and the width in L: _w, and in _skip those
+/// past the right edge (keeps BC, DE, H)
+asm fn _visible(x: byte in C, w: byte in L) {
+    ld a,c
+    rrca
+    rrca
+    rrca
+    and 0x1F
+    neg
+    add a,32            ; 32 - x / 8
+    cp l
+    jr c,cut
+    ld a,l
+cut:
+    ld (_w),a
+    neg
+    add a,l
+    ld (_skip),a
+    ret
+}
+
+/// DE past the bytes of the line beyond the right edge (keeps BC, HL)
+asm fn _skip_data(gfx: *byte in DE): *byte in DE {
+    ld a,(_skip)
+    add a,e
+    ld e,a
+    adc a,d
+    sub e
+    ld d,a
+    ret
+}
+
+/// the address of the byte that holds pixel (x, y): x 0-255, y 0-191 from the top; the pixel is
+/// its bit 7 - (x & 7)
+asm fn pixel_addr(x: byte in C, y: byte in B): *byte in HL {
+    ld a,b
+    and 7
+    or 0x40
+    ld h,a
+    ld a,b
+    rra
+    rra
+    rra
+    and 0x18
+    or h
+    ld h,a
+    ld a,b
+    rla
+    rla
+    and 0xE0
+    ld l,a
+    ld a,c
+    rra
+    rra
+    rra
+    and 0x1F
+    or l
+    ld l,a
+    ret
+}
+
+/// the address of the byte under p, one line of pixels down (the line under 191 is not on the screen)
+asm fn next_line(p: *byte in HL): *byte in HL {
+    inc h
+    ld a,h
+    and 7
+    ret nz
+    ld a,l
+    add a,32
+    ld l,a
+    ret c
+    ld a,h
+    sub 8
+    ld h,a
+    ret
+}

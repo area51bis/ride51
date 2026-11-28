@@ -1,0 +1,109 @@
+/*
+ * ide/workspace/IDEProjectManager.h - Projects in the IDE (D-055): the
+ * Project menu's commands and the Project panel.
+ *
+ * Commands (one definition each, ui-map.md):
+ *   project.new        New project...        IDENewProjectDialog, then
+ *                                            IDEWorkspace::create; the
+ *                                            first source opens
+ *   project.open       Open project...       the file chooser on ride51.json
+ *   project.close      Close project
+ *   project.buildConfig.<name>               the active build configuration
+ *   project.runConfig.<name>                 the active run configuration
+ *                                            (checked: the active one; one
+ *                                            command per name, made when a
+ *                                            project has it)
+ *   project.settings   Project settings...   IDEProjectSettingsDialog; OK
+ *                                            writes ride51.json
+ * createMenu() makes the Project menu: New, Open, Close, Build
+ * configuration ▸, Run configuration ▸, Project settings. The two
+ * submenus hold the open project's configurations, filled again whenever
+ * the project changes ("No project open" without one).
+ *
+ * Opening, making or closing a project closes the documents open first
+ * (IntelliJ's: they are the project's), asking about their changes; Cancel
+ * leaves everything as it was. A project that cannot be read is told with its line and
+ * column. Questions and choices go through virtual methods so tests
+ * answer them.
+ *
+ * Ownership: the dock area owns the panel; the caller owns the menu it
+ * gets; the manager owns neither the workspace nor the documents.
+ * Thread-safety: UI thread only.
+ */
+#ifndef IDE_WORKSPACE_PROJECT_MANAGER_H
+#define IDE_WORKSPACE_PROJECT_MANAGER_H
+
+#include "ide/workspace/IDENewProjectDialog.h"
+#include "ide/workspace/IDEProjectPanel.h"
+#include "ide/workspace/IDEProjectSettingsDialog.h"
+#include "ui/dock/UIDockArea.h"
+
+class IDEProjectManager : public UICommandHandler, private IDEWorkspaceListener {
+public:
+    /* Adds its commands to `commands` and its panel to `dock`. */
+    IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *documents, UIDockArea *dock,
+                      UICommandTable &commands);
+    virtual ~IDEProjectManager();
+
+    IDEProjectPanel *panel() const { return _panel; }
+    /* The Project menu (owned by the caller; the manager fills its
+     * submenus while it lives). */
+    UIMenu          *createMenu(const char *label);
+
+    /* Opens the project of `file` (ride51.json), telling what is wrong. */
+    bool openProject(const char *file);
+    /* Project settings on tab `tab` (Run ▸ Edit configurations: TAB_RUN); a project must be
+     * open. */
+    void openSettings(IDEProjectSettingsDialog::Tab tab);
+
+    /* UICommandHandler */
+    virtual bool commandEnabled(UICommandId id);
+    virtual bool commandChecked(UICommandId id);
+    virtual void commandExecute(UICommandId id);
+
+protected:
+    /* The New project dialog, answered; false if cancelled. */
+    virtual bool askNewProject(IDENewProjectSpec *spec);
+    /* A project file chosen in the file chooser; false if cancelled. */
+    virtual bool chooseProject(UIString *file);
+    /* The Project settings dialog run on `dialog`: true for OK. */
+    virtual bool editSettings(IDEProjectSettingsDialog &dialog);
+    virtual void tell(const char *title, const char *text);
+
+private:
+    struct Command;
+    static const Command COMMANDS[];
+
+    IDEWorkspace    *_workspace;
+    IDEDocuments    *_documents;
+    UIDockArea      *_dock;
+    UICommandTable  &_commands;
+    IDEProjectPanel *_panel;
+    UIMenu          *_configMenu;   /* the menu's, while the menu lives */
+    UIMenu          *_runMenu;
+    UIString         _lastLocation;
+
+    static const Command *find(UICommandId id);
+    void fillMenus();
+    /* The configuration a "project.buildConfig."/"project.runConfig."
+     * command names, or -1. */
+    int  configOf(UICommandId id, bool *run) const;
+
+    virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what);
+
+    /* Command actions and conditions. */
+    void runNew();
+    void runOpen();
+    void runClose();
+    bool closeDocuments();
+    void runSettings() { openSettings(IDEProjectSettingsDialog::TAB_GENERAL); }
+    void runSelectIn();
+    bool canSelectIn() const;
+    bool always() const { return true; }
+    bool hasProject() const { return _workspace->project() != NULL; }
+
+    IDEProjectManager(const IDEProjectManager &);
+    IDEProjectManager &operator=(const IDEProjectManager &);
+};
+
+#endif /* IDE_WORKSPACE_PROJECT_MANAGER_H */

@@ -1,0 +1,193 @@
+/*
+ * emu/zx/zx_model.c - The Spectrum models (see zx_model.h).
+ *
+ * The numbers are the ones the Spectrum's timing studies give and FUSE
+ * (libspectrum's timings) uses, checked against the test programs real
+ * machines were filmed running (06 §3, D-060):
+ * - 48K: the first screen pixel shown at 14336, contended from 14335
+ *   (6,5,4,3,2,1,0,0 per 8 T-states for 128 T-states of each of the 192
+ *   screen lines), the first screen byte on the floating bus at 14338.
+ * - 128K: 228 T-states a line and 311 lines; the first pixel at 14362,
+ *   contended from 14361, the floating bus from 14364; /INT for 36
+ *   T-states; banks 1, 3, 5 and 7 contended; the AY at half the CPU's
+ *   clock (1773400 Hz).
+ * - Pentagon 128 (the Russian clone, as its 1991 boards are): 224
+ *   T-states a line and 320 lines (71680 a frame), the first pixel at
+ *   17988 (80 lines and 68 T-states after /INT), /INT for 36 T-states, as
+ *   libspectrum's timings give them; no contention (its own logic gives
+ *   the CPU every cycle), no floating bus (an unattached port reads FFh),
+ *   no snow, port 7FFDh without the 128K's read bug, no RS232/MIDI
+ *   socket. The CPU at 3.5 MHz and the AY at 1.75 MHz (its 14 MHz crystal
+ *   divided by 4 and 8: 48.83 frames a second; Fuse runs it at 3.584 MHz
+ *   for 50). It runs the 128K's ROMs (D-060: as the first Pentagons
+ *   were sold), and TR-DOS 5.03 for its built-in Beta 128 interface.
+ * - Inves Spectrum+ (Investronica, Spain, 1986; D-070), as ZEsarUX
+ *   emulates it (no Inves measured here): a 48K at 3.5 MHz with 228
+ *   T-states a line and 311 lines (70908 a frame), /INT as the top border
+ *   ends (the first pixel at once, the top border the previous frame's
+ *   last 48 lines), nothing contended, no floating bus, 64 KB of RAM
+ *   (16 KB under the ROM, written and never read), an OUT to the ULA
+ *   ANDed with the RAM at the port's address, the speaker EAR XOR MIC,
+ *   FFh written at I x 256 + R by each interrupt, its own ROM.
+ * ROMs (D-070): the 48K Sinclair's or the Spanish one; the 128K
+ * Sinclair's, the Spanish, or the +2's (English, Spanish, French: the +2
+ * is a 128K with Amstrad's ROMs); the Pentagon the 128K's or its own,
+ * with TR-DOS. Their 48K BASICs keep the tape routines where the 48K's
+ * are (the traps').
+ */
+#include "emu/zx/zx_model.h"
+
+#include <string.h>
+
+/* What loads a tape (ZxRomSet.tape_keys): LOAD "" (J in K mode), the menu's first item
+ * (Tape Loader, the +2's Loader, Cassette...), LOAD "" typed in 128 BASIC (its editor
+ * takes keywords letter by letter). */
+#define LOAD_IN_BASIC     "j\"\"\r"
+#define TAPE_LOADER       "\r"
+#define LOAD_IN_128_BASIC "load \"\"\r"
+
+const ZxModel zx_model_48k = {
+    "48k", "ZX Spectrum 48K",
+    3500000, 69888, 224,
+    14336, 14335, 14338, 32,
+    { 6, 5, 4, 3, 2, 1, 0, 0 },
+    1, 3, 0x01,              /* bank 0, at 4000h */
+    { 0, 1, 2 }, { 0, 0 },
+    ZX_DEVICE_SNOW | ZX_DEVICE_FLOATING_BUS, 0,
+    { { ZX_ROMS_SINCLAIR, { "48.rom" }, LOAD_IN_BASIC },
+      { ZX_ROMS_SPANISH, { "48es.rom" }, LOAD_IN_BASIC } }, 2,
+    0, 0x056C, 0x05E2,       /* in LD-BYTES, after the border and the return to SA/LD-RET are set */
+    150,                     /* the ROM clears and tests the memory first */
+    ZX_LATE_INT_AFTER_M1,
+    { ZX_ROM_BASIC48, ZX_ROM_BASIC48, ZX_ROM_BASIC48 },
+    0,                       /* no Beta */
+    NULL
+};
+
+const ZxModel zx_model_128k = {
+    "128k", "ZX Spectrum 128K",
+    3546900, 70908, 228,
+    14362, 14361, 14364, 36,
+    { 6, 5, 4, 3, 2, 1, 0, 0 },
+    2, 8, 0xAA,              /* banks 1, 3, 5, 7 */
+    { 5, 2, 0 }, { 5, 7 },
+    ZX_DEVICE_PAGING | ZX_DEVICE_AY | ZX_DEVICE_7FFD_READ_WRITES | ZX_DEVICE_SNOW |
+        ZX_DEVICE_SERIAL | ZX_DEVICE_FLOATING_BUS, 1773400,
+    { { ZX_ROMS_SINCLAIR, { "128-0.rom", "128-1.rom" }, TAPE_LOADER },
+      { ZX_ROMS_SPANISH, { "128s.rom" }, LOAD_IN_128_BASIC },   /* no menu: its BASIC */
+      { ZX_ROMS_PLUS2, { "p2.rom" }, TAPE_LOADER },
+      { ZX_ROMS_PLUS2_SPANISH, { "p2s.rom" }, TAPE_LOADER },
+      { ZX_ROMS_PLUS2_FRENCH, { "p2f.rom" }, TAPE_LOADER } }, 5,
+    1, 0x056C, 0x05E2,       /* ROM 1 is the 48K BASIC's, its loader where the 48K's is */
+    150,
+    ZX_LATE_ULA,
+    { ZX_ROM_EDITOR128, ZX_ROM_BASIC48, ZX_ROM_BASIC48 },
+    0,
+    NULL
+};
+
+const ZxModel zx_model_pentagon = {
+    "pentagon", "Pentagon 128",
+    3500000, 71680, 224,
+    17988, 17988, 17988, 36, /* nothing is contended and the bus never floats */
+    { 0, 0, 0, 0, 0, 0, 0, 0 },
+    3, 8, 0x00,
+    { 5, 2, 0 }, { 5, 7 },
+    ZX_DEVICE_PAGING | ZX_DEVICE_AY | ZX_DEVICE_BETA | ZX_DEVICE_TURBO_SOUND, 1750000,
+    { { ZX_ROMS_SINCLAIR, { "128-0.rom", "128-1.rom", "trdos.rom" }, TAPE_LOADER },
+      { ZX_ROMS_PENTAGON, { "pentagon.rom", "trdos.rom" }, TAPE_LOADER } }, 2,
+    1, 0x056C, 0x05E2,
+    150,
+    ZX_LATE_NONE,
+    { ZX_ROM_EDITOR128, ZX_ROM_BASIC48, ZX_ROM_TRDOS },
+    2,                       /* TR-DOS's ROM */
+    NULL
+};
+
+const ZxModel zx_model_inves = {
+    "inves", "Inves Spectrum+",
+    3500000, 70908, 228,
+    0, 0, 0, 32,             /* /INT as the top border ends: the first pixel at once */
+    { 0, 0, 0, 0, 0, 0, 0, 0 },
+    1, 3, 0x00,              /* nothing contended */
+    { 0, 1, 2 }, { 0, 0 },
+    ZX_DEVICE_RAM_UNDER_ROM | ZX_DEVICE_ULA_AND_RAM | ZX_DEVICE_INT_WRITE |
+        ZX_DEVICE_KEMPSTON_A5 | ZX_DEVICE_ISSUE3, 0,
+    { { ZX_ROMS_INVES, { "inves.rom" }, LOAD_IN_BASIC } }, 1,
+    0, 0x056C, 0x05E2,
+    150,
+    ZX_LATE_NONE,
+    { ZX_ROM_BASIC48, ZX_ROM_BASIC48, ZX_ROM_BASIC48 },
+    0,
+    &zx_model_48k            /* snapshots know it as a 48K */
+};
+
+static const ZxModel *const MODELS[] = { &zx_model_48k, &zx_model_128k, &zx_model_pentagon,
+                                         &zx_model_inves };
+
+static const struct {
+    const char *id;
+    const char *name;
+} ROMS[ZX_ROMS_COUNT] = {
+    { "sinclair", "Sinclair (English)" },
+    { "spanish", "Sinclair (Spanish)" },
+    { "plus2", "+2 (English)" },
+    { "plus2-spanish", "+2 (Spanish)" },
+    { "plus2-french", "+2 (French)" },
+    { "pentagon", "Pentagon's (TR-DOS in the menu)" },
+    { "inves", "Investronica's (the Inves)" },
+};
+
+const char *zx_roms_id(ZxRoms roms)
+{
+    return (unsigned)roms < ZX_ROMS_COUNT ? ROMS[roms].id : "";
+}
+
+const char *zx_roms_name(ZxRoms roms)
+{
+    return (unsigned)roms < ZX_ROMS_COUNT ? ROMS[roms].name : "";
+}
+
+bool zx_roms_of(const char *id, ZxRoms *roms)
+{
+    unsigned i;
+    for (i = 0; i < ZX_ROMS_COUNT; i++) {
+        if (strcmp(ROMS[i].id, id) == 0) {
+            *roms = (ZxRoms)i;
+            return true;
+        }
+    }
+    return false;
+}
+
+const ZxRomSet *zx_model_rom_set(const ZxModel *model, ZxRoms roms)
+{
+    unsigned i;
+    for (i = 0; i < model->rom_set_count; i++) {
+        if (model->rom_sets[i].roms == roms) {
+            return &model->rom_sets[i];
+        }
+    }
+    return NULL;
+}
+
+const ZxModel *zx_model_find(const char *id)
+{
+    size_t i;
+    for (i = 0; i < CORE_ARRAY_COUNT(MODELS); i++) {
+        if (strcmp(MODELS[i]->id, id) == 0) {
+            return MODELS[i];
+        }
+    }
+    return NULL;
+}
+
+unsigned zx_model_count(void)
+{
+    return (unsigned)CORE_ARRAY_COUNT(MODELS);
+}
+
+const ZxModel *zx_model_at(unsigned index)
+{
+    return index < CORE_ARRAY_COUNT(MODELS) ? MODELS[index] : NULL;
+}

@@ -1,0 +1,71 @@
+#include "plat/win/win_keymap.h"
+
+/* Set-1 scan code -> USB HID usage, for keys without the E0 prefix;
+ * unlisted codes are PLAT_SCANCODE_UNKNOWN (0). */
+static const uint8_t g_scan_to_hid[0x5A] = {
+    /* 0x00 */ 0, PLAT_SCANCODE_ESCAPE,
+    /* 0x02 */ PLAT_SCANCODE_1, PLAT_SCANCODE_2, PLAT_SCANCODE_3, PLAT_SCANCODE_4,
+    /* 0x06 */ PLAT_SCANCODE_5, PLAT_SCANCODE_6, PLAT_SCANCODE_7, PLAT_SCANCODE_8,
+    /* 0x0A */ PLAT_SCANCODE_9, PLAT_SCANCODE_0, PLAT_SCANCODE_MINUS, PLAT_SCANCODE_EQUALS,
+    /* 0x0E */ PLAT_SCANCODE_BACKSPACE, PLAT_SCANCODE_TAB,
+    /* 0x10 */ PLAT_SCANCODE_Q, PLAT_SCANCODE_W, PLAT_SCANCODE_E, PLAT_SCANCODE_R,
+    /* 0x14 */ PLAT_SCANCODE_T, PLAT_SCANCODE_Y, PLAT_SCANCODE_U, PLAT_SCANCODE_I,
+    /* 0x18 */ PLAT_SCANCODE_O, PLAT_SCANCODE_P,
+    /* 0x1A */ PLAT_SCANCODE_LEFTBRACKET, PLAT_SCANCODE_RIGHTBRACKET,
+    /* 0x1C */ PLAT_SCANCODE_RETURN, PLAT_SCANCODE_LCTRL,
+    /* 0x1E */ PLAT_SCANCODE_A, PLAT_SCANCODE_S, PLAT_SCANCODE_D, PLAT_SCANCODE_F,
+    /* 0x22 */ PLAT_SCANCODE_G, PLAT_SCANCODE_H, PLAT_SCANCODE_J, PLAT_SCANCODE_K,
+    /* 0x26 */ PLAT_SCANCODE_L, PLAT_SCANCODE_SEMICOLON,
+    /* 0x28 */ PLAT_SCANCODE_APOSTROPHE, PLAT_SCANCODE_GRAVE,
+    /* 0x2A */ PLAT_SCANCODE_LSHIFT, PLAT_SCANCODE_BACKSLASH,
+    /* 0x2C */ PLAT_SCANCODE_Z, PLAT_SCANCODE_X, PLAT_SCANCODE_C, PLAT_SCANCODE_V,
+    /* 0x30 */ PLAT_SCANCODE_B, PLAT_SCANCODE_N, PLAT_SCANCODE_M, PLAT_SCANCODE_COMMA,
+    /* 0x34 */ PLAT_SCANCODE_PERIOD, PLAT_SCANCODE_SLASH,
+    /* 0x36 */ PLAT_SCANCODE_RSHIFT, PLAT_SCANCODE_KP_MULTIPLY,
+    /* 0x38 */ PLAT_SCANCODE_LALT, PLAT_SCANCODE_SPACE, PLAT_SCANCODE_CAPSLOCK,
+    /* 0x3B */ PLAT_SCANCODE_F1, PLAT_SCANCODE_F2, PLAT_SCANCODE_F3, PLAT_SCANCODE_F4,
+    /* 0x3F */ PLAT_SCANCODE_F5, PLAT_SCANCODE_F6, PLAT_SCANCODE_F7, PLAT_SCANCODE_F8,
+    /* 0x43 */ PLAT_SCANCODE_F9, PLAT_SCANCODE_F10, PLAT_SCANCODE_PAUSE,
+    /* 0x46 */ PLAT_SCANCODE_SCROLLLOCK,
+    /* 0x47 */ PLAT_SCANCODE_KP_7, PLAT_SCANCODE_KP_8, PLAT_SCANCODE_KP_9, PLAT_SCANCODE_KP_MINUS,
+    /* 0x4B */ PLAT_SCANCODE_KP_4, PLAT_SCANCODE_KP_5, PLAT_SCANCODE_KP_6, PLAT_SCANCODE_KP_PLUS,
+    /* 0x4F */ PLAT_SCANCODE_KP_1, PLAT_SCANCODE_KP_2, PLAT_SCANCODE_KP_3, PLAT_SCANCODE_KP_0,
+    /* 0x53 */ PLAT_SCANCODE_KP_PERIOD, 0, 0,
+    /* 0x56 */ PLAT_SCANCODE_NONUSBACKSLASH, PLAT_SCANCODE_F11, PLAT_SCANCODE_F12, 0,
+};
+
+/* The same for keys with the E0 prefix. */
+static const uint8_t g_extended_to_hid[0x5E] = {
+    [0x1C] = PLAT_SCANCODE_KP_ENTER,  [0x1D] = PLAT_SCANCODE_RCTRL,
+    [0x35] = PLAT_SCANCODE_KP_DIVIDE, [0x37] = PLAT_SCANCODE_PRINTSCREEN,
+    [0x38] = PLAT_SCANCODE_RALT,      [0x45] = PLAT_SCANCODE_NUMLOCK,
+    [0x46] = PLAT_SCANCODE_PAUSE,     /* Ctrl+Break */
+    [0x47] = PLAT_SCANCODE_HOME,      [0x48] = PLAT_SCANCODE_UP,
+    [0x49] = PLAT_SCANCODE_PAGEUP,    [0x4B] = PLAT_SCANCODE_LEFT,
+    [0x4D] = PLAT_SCANCODE_RIGHT,     [0x4F] = PLAT_SCANCODE_END,
+    [0x50] = PLAT_SCANCODE_DOWN,      [0x51] = PLAT_SCANCODE_PAGEDOWN,
+    [0x52] = PLAT_SCANCODE_INSERT,    [0x53] = PLAT_SCANCODE_DELETE,
+    [0x5B] = PLAT_SCANCODE_LGUI,      [0x5C] = PLAT_SCANCODE_RGUI,
+    [0x5D] = PLAT_SCANCODE_APPLICATION,
+};
+
+PlatScancode win_scancode_from_scan(unsigned scan, bool extended)
+{
+    if (extended) {
+        return scan < CORE_ARRAY_COUNT(g_extended_to_hid) ? (PlatScancode)g_extended_to_hid[scan]
+                                                         : PLAT_SCANCODE_UNKNOWN;
+    }
+    return scan < CORE_ARRAY_COUNT(g_scan_to_hid) ? (PlatScancode)g_scan_to_hid[scan]
+                                                 : PLAT_SCANCODE_UNKNOWN;
+}
+
+PlatKey win_logical_key(uint32_t unshifted, PlatScancode sc)
+{
+    if (unshifted < 0x20 || unshifted == 0x7F) {
+        return PLAT_KEY_FROM_SCANCODE(sc);   /* no character: Escape, Tab, Return... */
+    }
+    if (unshifted >= 'A' && unshifted <= 'Z') {
+        unshifted += 'a' - 'A';   /* Windows gives letters in upper case */
+    }
+    return (PlatKey)unshifted;
+}

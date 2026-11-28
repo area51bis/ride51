@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "sjasmplus-hello",
+  "platform": "zxspectrum",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "sjasmplus"
+  }
+}

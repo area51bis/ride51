@@ -1,0 +1,470 @@
+/*
+ * rdp/rdp_goals.c - The debugger's goals (see rdp_goals.h).
+ */
+#include "rdp/rdp_goals.h"
+
+#include "core/alloc.h"
+
+#include <string.h>
+
+#define STEPS_PER_SLICE 20000u   /* instructions stepped before looking for requests */
+
+/* What to do when the temporary breakpoint (after a call) is reached. */
+typedef enum After {
+    AFTER_NOTHING,   /* plain running */
+    AFTER_STOP,      /* step over: done */
+    AFTER_STEP,      /* an interrupt ran whole: now make the step */
+    AFTER_OUT,       /* go on stepping out */
+    AFTER_RANGE      /* go on stepping the range */
+} After;
+
+typedef enum Mode {
+    MODE_STOPPED,
+    MODE_RUN,        /* at full speed, to a breakpoint (or the temporary one) */
+    MODE_STEP,       /* one instruction */
+    MODE_OUT,
+    MODE_RANGE
+} Mode;
+
+/* ---- Breakpoints -------------------------------------------------------------- */
+
+/* Gives the CPU the debugger's execution breakpoints and the temporary one. */
+static void apply(RdpGoals *g)
+{
+    uint64_t *all = (uint64_t *)core_alloc((g->break_count + 1u) * sizeof(uint64_t));
+    unsigned i, n = 0;
+    for (i = 0; i < g->break_count; i++) {
+        if (g->breaks[i].b.kind == RDP_BREAK_EXEC) {
+            all[n++] = g->breaks[i].code;
+        }
+    }
+    if (g->temp_on) {
+        all[n++] = g->temp;
+    }
+    g->ops->set_breakpoints(g->user, all, n);
+    core_free(all);
+}
+
+static void free_breaks(RdpGoalBreak *list, unsigned count)
+{
+    unsigned i;
+    for (i = 0; i < count; i++) {
+        core_free((void *)list[i].b.condition);
+    }
+    core_free(list);
+}
+
+bool rdp_goals_set_breakpoints(RdpGoals *g, const RdpBreak *list, unsigned count)
+{
+    RdpGoalBreak *made = (RdpGoalBreak *)core_alloc_zero((count ? count : 1u) *
+                                                         sizeof(RdpGoalBreak));
+    RdpBreak *watches = (RdpBreak *)core_alloc((count ? count : 1u) * sizeof(RdpBreak));
+    unsigned i, n = 0;
+    bool ok = true;
+    for (i = 0; i < count && ok; i++) {
+        made[i].b = list[i];
+        made[i].b.condition = NULL;
+        if (list[i].condition_size > 0) {
+            uint8_t *copy = (uint8_t *)core_alloc(list[i].condition_size);
+            memcpy(copy, list[i].condition, list[i].condition_size);
+            made[i].b.condition = copy;
+        }
+        if (list[i].kind == RDP_BREAK_EXEC) {
+            ok = g->ops->code_address(g->user, &list[i].at, &made[i].code);
+            made[i].watch = -1;
+        } else {
+            made[i].watch = (int)n;
+            watches[n++] = list[i];
+        }
+    }
+    if (ok && (n > 0 || g->watch_count > 0)) {
+        ok = g->ops->set_watches != NULL ? g->ops->set_watches(g->user, watches, n) : n == 0;
+    }
+    core_free(watches);
+    if (!ok) {
+        free_breaks(made, count);
+        return false;
+    }
+    free_breaks(g->breaks, g->break_count);
+    g->breaks = made;
+    g->break_count = count;
+    g->watch_count = n;
+    apply(g);
+    return true;
+}
+
+void rdp_goals_hits(const RdpGoals *g, uint32_t *out, unsigned count)
+{
+    unsigned i;
+    for (i = 0; i < count; i++) {
+        out[i] = i < g->break_count ? g->breaks[i].hits : 0;
+    }
+}
+
+static int user_break_at(const RdpGoals *g, uint64_t address)
+{
+    unsigned i;
+    for (i = 0; i < g->break_count; i++) {
+        if (g->breaks[i].b.kind == RDP_BREAK_EXEC && g->breaks[i].code == address) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int break_of_watch(const RdpGoals *g, int watch)
+{
+    unsigned i;
+    for (i = 0; i < g->break_count; i++) {
+        if (g->breaks[i].watch == watch && g->breaks[i].b.kind != RDP_BREAK_EXEC) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* Whether breakpoint `index`, met, stops: its condition (one that cannot be evaluated stops,
+ * and says so) and its hits. */
+static bool stops(RdpGoals *g, int index, RdpStopInfo *info)
+{
+    RdpGoalBreak *b = &g->breaks[index];
+    bool holds = true;
+    info->condition_error = false;
+    if (b->b.condition != NULL &&
+        !rdp_condition_eval(b->b.condition, b->b.condition_size, g->target, &holds)) {
+        info->condition_error = true;
+        info->hits = b->hits;
+        return true;
+    }
+    if (!holds) {
+        return false;
+    }
+    b->hits++;
+    info->hits = b->hits;
+    switch (b->b.hit_mode) {
+    case RDP_HITS_EQUAL:    return b->hits == b->b.hit_count;
+    case RDP_HITS_AT_LEAST: return b->hits >= b->b.hit_count;
+    case RDP_HITS_MULTIPLE: return b->b.hit_count != 0 && b->hits % b->b.hit_count == 0;
+    default:                return true;
+    }
+}
+
+static uint64_t here(const RdpGoals *g)
+{
+    return g->ops->here(g->user);
+}
+
+static RdpStackMark stack(const RdpGoals *g)
+{
+    RdpStackMark s;
+    g->ops->stack(g->user, &s);
+    return s;
+}
+
+/* Goes on from a breakpoint where the CPU stands. */
+static void leave_breakpoint(RdpGoals *g)
+{
+    uint64_t at = here(g);
+    if (user_break_at(g, at) >= 0 || (g->temp_on && g->temp == at) ||
+        (g->watch_stop && g->watch_at == at)) {   /* an interrupt's, before its INT */
+        g->ops->skip_breakpoint(g->user);
+    }
+    g->watch_stop = false;
+}
+
+/* Runs at full speed to `address` at the stack depth `s` or above. */
+static void run_to(RdpGoals *g, uint64_t address, RdpStackMark s, After after)
+{
+    g->temp_on = true;
+    g->temp = address;
+    g->temp_stack = s;
+    g->after = after;
+    g->mode = MODE_RUN;
+    apply(g);
+}
+
+static void drop_temp(RdpGoals *g)
+{
+    if (g->temp_on) {
+        g->temp_on = false;
+        apply(g);
+    }
+    g->after = AFTER_NOTHING;
+}
+
+/* ---- Running -------------------------------------------------------------------- */
+
+/* Steps over the call where the CPU stands (its length given): to the
+ * instruction after it. */
+static void over_call(RdpGoals *g, unsigned length, After after)
+{
+    uint64_t next = g->ops->after(g->user, length);
+    leave_breakpoint(g);
+    run_to(g, next, stack(g), after);
+}
+
+void rdp_goals_start(RdpGoals *g, const RdpGoal *goal)
+{
+    unsigned length, i, n = 0;
+    drop_temp(g);
+    g->range_count = 0;
+    switch (goal->kind) {
+    case RDP_GO_RUN:
+        g->mode = MODE_RUN;
+        leave_breakpoint(g);
+        break;
+    case RDP_GO_STEP_INTO:
+        g->mode = MODE_STEP;
+        break;
+    case RDP_GO_STEP_OVER:
+        if (g->ops->flow(g->user, &length) == RDP_FLOW_CALL) {
+            over_call(g, length, AFTER_STOP);
+        } else {
+            g->mode = MODE_STEP;
+        }
+        break;
+    case RDP_GO_STEP_OUT:
+        g->mode = MODE_OUT;
+        g->out_stack = stack(g);
+        break;
+    case RDP_GO_STEP_RANGE:
+    case RDP_GO_STEP_RANGE_OVER:
+        g->mode = MODE_RANGE;
+        g->over = goal->kind == RDP_GO_STEP_RANGE_OVER;
+        for (i = 0; i < goal->range_count && n < RDP_GOALS_MAX_RANGES; i++) {
+            uint64_t start;
+            if (g->ops->code_address(g->user, &goal->ranges[i].start, &start)) {
+                g->range_start[n] = start;
+                g->range_end[n] = start + goal->ranges[i].length;
+                n++;
+            }
+        }
+        g->range_count = n;
+        break;
+    }
+}
+
+void rdp_goals_pause(RdpGoals *g)
+{
+    drop_temp(g);
+    g->mode = MODE_STOPPED;
+}
+
+/* The machine stopped by itself: ended, or cannot go on. */
+static RdpStop machine_stop(RdpGoals *g, RdpStop stop)
+{
+    g->mode = MODE_STOPPED;
+    drop_temp(g);
+    return stop;
+}
+
+/* The target stopped at its watch info->breakpoint: true (info->breakpoint the debugger's
+ * index) if that breakpoint stops. */
+static bool met_watch(RdpGoals *g, RdpStopInfo *info)
+{
+    int index = info->breakpoint >= 0 ? break_of_watch(g, info->breakpoint) : -1;
+    if (index < 0 || !stops(g, index, info)) {
+        return false;
+    }
+    info->breakpoint = index;
+    g->watch_stop = true;
+    g->watch_at = here(g);
+    return true;
+}
+
+/* Executes one instruction of the program. An interrupt that comes in
+ * first runs whole, to its return here, and then `later` says what to do
+ * (make the step, or go on with the goal). Halted, the CPU waits at full
+ * speed for the interrupt that wakes it and stops when that returns
+ * (`woke`): the halt was the step. */
+typedef enum StepResult { STEP_DONE, STEP_LATER, STEP_STOPPED } StepResult;
+
+static StepResult step(RdpGoals *g, After later, After woke, RdpStop *stop, RdpStopInfo *info)
+{
+    uint64_t interrupts = g->ops->interrupts(g->user);
+    uint64_t from = here(g), resume;
+    RdpStackMark s = stack(g);
+    RdpStop ran;
+    if (g->ops->halted(g->user, &resume)) {
+        run_to(g, resume, s, woke);
+        return STEP_LATER;
+    }
+    leave_breakpoint(g);
+    info->breakpoint = -1;
+    ran = g->ops->execute(g->user, true, info);
+    if (ran != RDP_STOP_NONE && ran != RDP_STOP_BREAK) {
+        *stop = machine_stop(g, ran);
+        return STEP_STOPPED;
+    }
+    if (ran == RDP_STOP_BREAK && met_watch(g, info)) {   /* the instruction met a watch */
+        *stop = machine_stop(g, RDP_STOP_BREAK);
+        return STEP_STOPPED;
+    }
+    if (g->ops->interrupts(g->user) != interrupts) {
+        run_to(g, from, s, later);
+        return STEP_LATER;
+    }
+    return STEP_DONE;
+}
+
+static bool in_ranges(const RdpGoals *g)
+{
+    uint64_t at = here(g);
+    unsigned i;
+    for (i = 0; i < g->range_count; i++) {
+        if (at >= g->range_start[i] && at < g->range_end[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* At the temporary breakpoint's depth or above (not deeper: recursion). */
+static bool temp_depth(const RdpGoals *g)
+{
+    RdpStackMark s = stack(g);
+    return s.segment == g->temp_stack.segment && s.pointer >= g->temp_stack.pointer;
+}
+
+/* Runs at full speed for a slice. */
+static RdpStop run_free(RdpGoals *g, RdpStopInfo *info)
+{
+    RdpStop ran;
+    uint64_t at;
+    int index;
+    info->breakpoint = -1;
+    ran = g->ops->execute(g->user, false, info);
+    if (ran == RDP_STOP_NONE) {
+        return RDP_STOP_NONE;
+    }
+    if (ran != RDP_STOP_BREAK) {
+        return machine_stop(g, ran);
+    }
+    if (info->breakpoint >= 0) {   /* a watch of the target */
+        if (met_watch(g, info)) {
+            return machine_stop(g, RDP_STOP_BREAK);
+        }
+        g->ops->skip_breakpoint(g->user);   /* one before an instruction: past it */
+        return RDP_STOP_NONE;
+    }
+    at = here(g);
+    index = user_break_at(g, at);
+    if (index >= 0 && stops(g, index, info)) {
+        info->breakpoint = index;
+        g->mode = MODE_STOPPED;
+        drop_temp(g);
+        return RDP_STOP_BREAK;
+    }
+    if (!g->temp_on || at != g->temp || !temp_depth(g)) {
+        g->ops->skip_breakpoint(g->user);   /* deeper (recursion): not yet */
+        return RDP_STOP_NONE;
+    }
+    switch (g->after) {
+    case AFTER_STEP:
+        drop_temp(g);
+        g->mode = MODE_STEP;
+        return RDP_STOP_NONE;
+    case AFTER_OUT:
+        drop_temp(g);
+        g->mode = MODE_OUT;
+        return RDP_STOP_NONE;
+    case AFTER_RANGE:
+        drop_temp(g);
+        g->mode = MODE_RANGE;
+        return RDP_STOP_NONE;
+    default:
+        drop_temp(g);
+        g->mode = MODE_STOPPED;
+        return RDP_STOP_STEP;
+    }
+}
+
+/* Out of the routine: a return that left the stack shallower than where
+ * stepping out began. */
+static bool returned(const RdpGoals *g)
+{
+    RdpStackMark s = stack(g);
+    return s.segment != g->out_stack.segment || s.pointer > g->out_stack.pointer;
+}
+
+/* Steps toward the goal of the mode for a slice. */
+static RdpStop run_steps(RdpGoals *g, RdpStopInfo *info)
+{
+    unsigned n;
+    for (n = 0; n < STEPS_PER_SLICE && (g->mode == MODE_OUT || g->mode == MODE_RANGE); n++) {
+        RdpStop stop = RDP_STOP_NONE;
+        After go_on = g->mode == MODE_OUT ? AFTER_OUT : AFTER_RANGE;
+        unsigned length;
+        RdpFlow flow;
+        int index;
+        if (g->mode == MODE_RANGE && !in_ranges(g)) {
+            g->mode = MODE_STOPPED;
+            return RDP_STOP_STEP;
+        }
+        if (n > 0 && (index = user_break_at(g, here(g))) >= 0 && stops(g, index, info)) {
+            info->breakpoint = index;
+            g->mode = MODE_STOPPED;
+            return RDP_STOP_BREAK;
+        }
+        flow = g->ops->flow(g->user, &length);
+        if (flow == RDP_FLOW_CALL && (g->mode == MODE_OUT || g->over)) {
+            over_call(g, length, go_on);
+            return RDP_STOP_NONE;
+        }
+        switch (step(g, go_on, go_on, &stop, info)) {
+        case STEP_STOPPED: return stop;
+        case STEP_LATER: return RDP_STOP_NONE;
+        case STEP_DONE: break;
+        }
+        if (g->mode == MODE_OUT && flow == RDP_FLOW_RETURN && returned(g)) {
+            g->mode = MODE_STOPPED;
+            return RDP_STOP_STEP;
+        }
+    }
+    return RDP_STOP_NONE;
+}
+
+RdpStop rdp_goals_run(RdpGoals *g, RdpStopInfo *info)
+{
+    RdpStop stop = RDP_STOP_NONE;
+    switch (g->mode) {
+    case MODE_RUN:
+        return run_free(g, info);
+    case MODE_STEP:
+        switch (step(g, AFTER_STEP, AFTER_STOP, &stop, info)) {
+        case STEP_STOPPED: return stop;
+        case STEP_LATER: return RDP_STOP_NONE;
+        case STEP_DONE: break;
+        }
+        g->mode = MODE_STOPPED;
+        return RDP_STOP_STEP;
+    case MODE_OUT:
+    case MODE_RANGE:
+        return run_steps(g, info);
+    default:
+        return RDP_STOP_PAUSE;
+    }
+}
+
+/* ---- Object ------------------------------------------------------------------- */
+
+void rdp_goals_init(RdpGoals *g, const RdpGoalOps *ops, void *user, const RdpTarget *target)
+{
+    memset(g, 0, sizeof *g);
+    g->ops = ops;
+    g->user = user;
+    g->target = target;
+    g->mode = MODE_STOPPED;
+}
+
+void rdp_goals_fini(RdpGoals *g)
+{
+    g->ops->set_breakpoints(g->user, NULL, 0);
+    if (g->ops->set_watches != NULL && g->watch_count > 0) {
+        g->ops->set_watches(g->user, NULL, 0);
+    }
+    free_breaks(g->breaks, g->break_count);
+    g->breaks = NULL;
+    g->break_count = 0;
+    g->watch_count = 0;
+}

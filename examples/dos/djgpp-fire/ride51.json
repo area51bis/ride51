@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "fire",
+  "platform": "msdos",
+  "settings": {
+    "toolchain": "djgpp",
+    "cpu": "486"
+  }
+}

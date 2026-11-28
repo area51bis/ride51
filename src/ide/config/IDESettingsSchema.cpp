@@ -1,0 +1,539 @@
+#include "ide/config/IDESettingsSchema.h"
+
+#include "ide/build/IDEToolchains.h"
+
+#include <string.h>
+
+/* ---- The settings ----------------------------------------------------------- */
+
+static const IDESettingValue OPTIMIZE[] = {
+    { "none", "None (best for debugging)" },
+    { "size", "Size" },
+    { "speed", "Speed" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DEBUG_INFO[] = {
+    { "none", "None" },
+    { "lines", "Source lines" },
+    { "full", "Full (names and types)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue WARNINGS[] = {
+    { "none", "None" },
+    { "default", "The tool's usual ones" },
+    { "all", "All" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_CPU[] = {
+    { "8086", "8086/8088" },
+    { "186", "80186" },
+    { "286", "80286" },
+    { "386", "80386" },
+    { "486", "80486" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_MODE[] = {
+    { "real", "Real mode (16-bit)" },
+    { "protected", "Protected mode (32-bit, with an extender)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_EXTENDER[] = {
+    { "dos4gw", "DOS/4GW (DOS4GW.EXE goes with the program)" },
+    { "pmodew", "PMODE/W (bound into the program)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_FORMAT[] = {
+    { "exe", ".EXE" },
+    { "com", ".COM (code, data and stack in one 64 KB segment)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_MEMORY_MODEL[] = {
+    { "small", "Small (one code and one data segment)" },
+    { "medium", "Medium (far code, one data segment)" },
+    { "compact", "Compact (one code segment, far data)" },
+    { "large", "Large (far code and data)" },
+    { "huge", "Huge (as large, arrays over 64 KB)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_ALLEGRO[] = {
+    { "none", "None" },
+    { "release", "Allegro 4.2.2 (liballeg)" },
+    { "debug", "Allegro 4.2.2, its debugging build (liballd: asserts, allegro.log, its lines "
+               "in the debugger)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_JGMOD[] = {
+    { "none", "None" },
+    { "release", "JGMOD 0.99 (libjgmod)" },
+    { "debug", "JGMOD 0.99, its debugging build (libjgmodd: its lines in the debugger)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_MIKMOD[] = {
+    { "none", "None" },
+    { "release", "MikMod 3.3.13 (libmikmod)" },
+    { "debug", "MikMod 3.3.13, its debugging build (libmikmodd: its lines in the debugger)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_RAM[] = {
+    { "1", "1 MB" },   { "2", "2 MB" },   { "4", "4 MB" },   { "8", "8 MB" },
+    { "16", "16 MB" }, { "32", "32 MB" }, { "64", "64 MB" }, { NULL, NULL },
+};
+
+static const IDESettingValue DOS_PROCESSOR[] = {
+    { "program", "Default" }, { "386", "386" }, { "486", "486" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_MHZ[] = {
+    { "8", "8 MHz" },   { "12", "12 MHz" }, { "16", "16 MHz" }, { "25", "25 MHz" },
+    { "33", "33 MHz" }, { "40", "40 MHz" }, { "50", "50 MHz" }, { "66", "66 MHz" },
+    { "100", "100 MHz" }, { NULL, NULL },
+};
+
+static const IDESettingValue DOS_VIDEO[] = {
+    { "svga", "SVGA (S3, VESA)" }, { "vga", "VGA" }, { "ega", "EGA" }, { "cga", "CGA" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue DOS_SOUND[] = {
+    { "sb16", "Sound Blaster 16" }, { "sbpro2", "Sound Blaster Pro 2" },
+    { "sbpro", "Sound Blaster Pro" }, { "sb2", "Sound Blaster 2.0" }, { "adlib", "AdLib" },
+    { "none", "None" }, { NULL, NULL },
+};
+
+static const IDESettingValue RUN_SCREEN[] = {
+    { "panel", "In the IDE (the Screen panel)" },
+    { "window", "In the emulator's own window" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue ZX_MACHINE[] = {
+    { "48k", "ZX Spectrum 48K" },
+    { "128k", "ZX Spectrum 128K" },
+    { "pentagon", "Pentagon 128" },
+    { "inves", "Inves Spectrum+" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue ZX_ROMS[] = {
+    { "default", "Default" },
+    { "sinclair", "Sinclair (English)" },
+    { "spanish", "Sinclair (Spanish)" },
+    { "plus2", "+2 (English)" },
+    { "plus2-spanish", "+2 (Spanish)" },
+    { "plus2-french", "+2 (French)" },
+    { "pentagon", "Pentagon" },
+    { "inves", "Inves" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue ZX_OUTPUT[] = {
+    { "sna", ".SNA (a snapshot: the program in memory, started)" },
+    { "tap", ".TAP (a tape BASIC loads with LOAD \"\")" },
+    { "trd", ".TRD (a TR-DOS disk the Pentagon boots: the tape's files, its loader TR-DOS's)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue Z88DK_COMPILER[] = {
+    { "sccz80", "sccz80 (z88dk's own)" },
+    { "sdcc", "zsdcc (SDCC with z88dk's patch)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue Z88DK_LIBRARY[] = {
+    { "classic", "Classic" },
+    { "new", "New" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue EDITOR_STRIP[] = {
+    { "none", "None" },
+    { "modified", "Modified lines" },
+    { "all", "All" },
+    { NULL, NULL },
+};
+
+#define FIXED(values)    IDE_CHOICES_FIXED, values, 0, 0
+#define NO_CHOICES       IDE_CHOICES_NONE, NULL, 0, 0
+#define RANGE(min, max)  IDE_CHOICES_NONE, NULL, min, max
+
+static const IDESettingInfo SETTINGS[] = {
+    /* Tools */
+    { "toolchain", IDE_SETTING_CHOICE, NULL, IDE_CATEGORY_TOOLS, NULL, "Toolchain",
+      "The compiler and its linker, or the assembler that makes the whole program, "
+      "that builds the project",
+      IDE_CHOICES_TOOLCHAINS, NULL, 0, 0 },
+    { "assembler", IDE_SETTING_CHOICE, NULL, IDE_CATEGORY_TOOLS, NULL, "Assembler",
+      "The assembler of the project's assembler files, whose objects the toolchain's linker "
+      "takes", IDE_CHOICES_ASSEMBLERS, NULL, 0, 0 },
+    /* Build */
+    { "build.optimize", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_BUILD, NULL, "Optimization",
+      "What the compiler makes the code better at", FIXED(OPTIMIZE) },
+    { "build.debugInfo", IDE_SETTING_CHOICE, "\"full\"", IDE_CATEGORY_BUILD, NULL,
+      "Debugging information", "What the debugger is told about the program", FIXED(DEBUG_INFO) },
+    { "build.defines", IDE_SETTING_STRING_LIST, "[]", IDE_CATEGORY_BUILD, NULL, "Defines",
+      "Macros defined for every source: NAME or NAME=value", NO_CHOICES },
+    { "build.includeDirs", IDE_SETTING_PATH_LIST, "[]", IDE_CATEGORY_BUILD, NULL,
+      "Include directories", "Where headers and included files are looked for, after the "
+      "source's own directory", NO_CHOICES },
+    { "build.libraryDirs", IDE_SETTING_PATH_LIST, "[]", IDE_CATEGORY_BUILD, NULL,
+      "Library directories", "Where the linker looks for libraries", NO_CHOICES },
+    { "build.libraries", IDE_SETTING_STRING_LIST, "[]", IDE_CATEGORY_BUILD, NULL, "Libraries",
+      "Libraries linked into the program, besides the toolchain's own", NO_CHOICES },
+    { "build.warnings", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_BUILD, NULL, "Warnings",
+      "Which warnings the tools give", FIXED(WARNINGS) },
+    { "build.warningsAsErrors", IDE_SETTING_BOOL, "false", IDE_CATEGORY_BUILD, NULL,
+      "Warnings are errors", "A warning fails the build", NO_CHOICES },
+    /* MS-DOS */
+    { "cpu", IDE_SETTING_CHOICE, "\"8086\"", IDE_CATEGORY_PLATFORM, "msdos", "Processor",
+      "The oldest processor the program runs on: the code may use its instructions; dos51 "
+      "runs it on a 486 DX for the 486, on a 386 DX otherwise",
+      FIXED(DOS_CPU) },
+    { "dos.mode", IDE_SETTING_CHOICE, "\"real\"", IDE_CATEGORY_PLATFORM, "msdos", "Mode",
+      "How the program runs: in real mode, or in protected mode through a DOS extender",
+      FIXED(DOS_MODE) },
+    { "dos.extender", IDE_SETTING_CHOICE, "\"dos4gw\"", IDE_CATEGORY_PLATFORM, "msdos",
+      "DOS extender", "What runs a protected-mode program on DOS", FIXED(DOS_EXTENDER) },
+    { "dos.format", IDE_SETTING_CHOICE, "\"exe\"", IDE_CATEGORY_PLATFORM, "msdos",
+      "Program file", "The kind of DOS program built", FIXED(DOS_FORMAT) },
+    { "dos.memoryModel", IDE_SETTING_CHOICE, "\"small\"", IDE_CATEGORY_PLATFORM, "msdos",
+      "Memory model", "How code and data are addressed in real mode", FIXED(DOS_MEMORY_MODEL) },
+    { "dos.allegro", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_PLATFORM, "msdos",
+      "Allegro", "The Allegro game library, linked into a 32-bit program (DJGPP, or Open "
+      "Watcom in protected mode: then with arguments on the stack, -3s/-4s); its headers, "
+      "its library; installed from Platforms and tools", FIXED(DOS_ALLEGRO) },
+    { "dos.jgmod", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_PLATFORM, "msdos",
+      "JGMOD", "JGMOD, module music for Allegro's programs, linked into a 32-bit program "
+      "(DJGPP, or Open Watcom in protected mode; needs Allegro; installed from Platforms "
+      "and tools)", FIXED(DOS_JGMOD) },
+    { "dos.mikmod", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_PLATFORM, "msdos",
+      "MikMod", "MikMod, module music and sound effects, linked into a 32-bit program "
+      "(DJGPP, or Open Watcom in protected mode: then with arguments on the stack, -3s/-4s; "
+      "installed from Platforms and tools)", FIXED(DOS_MIKMOD) },
+    /* ZX Spectrum */
+    { "zx.machine", IDE_SETTING_CHOICE, "\"48k\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
+      "Model", "The Spectrum the program is built for (its memory and banks) and runs on: "
+      "the Pentagon 128 has the 128K's memory, TR-DOS disks and Turbo Sound; the Inves "
+      "Spectrum+ the 48K's memory", FIXED(ZX_MACHINE) },
+    { "zx.roms", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
+      "ROMs", "The ROMs the model runs in zx51 (D-070). Default: the model's own (Sinclair's "
+      "for the 48K and the 128K, the 128K's with TR-DOS for the Pentagon, Investronica's for "
+      "the Inves); Sinclair's English ROMs run on the 48K, the 128K and the Pentagon, the "
+      "Spanish ones on the 48K and the 128K, the +2's on the 128K, the Pentagon's (TR-DOS "
+      "in the 128K's menu) on the Pentagon; the emulator refuses ROMs the model does not "
+      "run", FIXED(ZX_ROMS) },
+    { "zx.output", IDE_SETTING_CHOICE, "\"sna\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
+      "Program file", "The kind of Spectrum program built", FIXED(ZX_OUTPUT) },
+    { "zx.org", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
+      "Start address", "Where the program's code starts (0x8000 when empty)", NO_CHOICES },
+    /* What each tool is given besides */
+    { "tool.openwatcom.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
+      "Open Watcom: compiler", "Options given to the C and C++ compilers besides the "
+      "settings' own (words between blanks; \"quotes\" keep blanks)", NO_CHOICES },
+    { "tool.openwatcom.asmflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
+      "Open Watcom: assembler", "Options given to wasm besides the settings' own",
+      NO_CHOICES },
+    { "tool.openwatcom.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
+      "Open Watcom: linker", "Directives given to wlink besides the settings' own",
+      NO_CHOICES },
+    { "tool.djgpp.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
+      "DJGPP: compiler", "Options given to gcc and g++ besides the settings' own (words "
+      "between blanks; \"quotes\" keep blanks)", NO_CHOICES },
+    { "tool.djgpp.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
+      "DJGPP: linker", "Options given to the link (g++) besides the settings' own",
+      NO_CHOICES },
+    { "tool.nasm.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos", "NASM",
+      "Options given to NASM besides the settings' own", NO_CHOICES },
+    { "tool.z51.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum", "Z51",
+      "Options given to z51 besides the settings' own",
+      NO_CHOICES },
+    { "tool.sjasmplus.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+      "SjASMPlus", "Options given to SjASMPlus besides the settings' own", NO_CHOICES },
+    { "tool.z88dk.compiler", IDE_SETTING_CHOICE, "\"sccz80\"", IDE_CATEGORY_FLAGS,
+      "zxspectrum", "z88dk: C compiler", "The compiler zcc runs for C sources",
+      FIXED(Z88DK_COMPILER) },
+    { "tool.z88dk.library", IDE_SETTING_CHOICE, "\"classic\"", IDE_CATEGORY_FLAGS,
+      "zxspectrum", "z88dk: C library", "The C library and start-up code the program is "
+      "built with", FIXED(Z88DK_LIBRARY) },
+    { "tool.z88dk.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+      "z88dk: compiler", "Options given to zcc for C sources besides the settings' own "
+      "(words between blanks; \"quotes\" keep blanks)", NO_CHOICES },
+    { "tool.z88dk.asmflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+      "z88dk: assembler", "Options given to zcc for assembler sources besides the settings' "
+      "own", NO_CHOICES },
+    { "tool.z88dk.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+      "z88dk: linker", "Options given to zcc's link besides the settings' own", NO_CHOICES },
+    /* Run */
+    { "run.arguments", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RUN, NULL, "Arguments",
+      "The program's command line (words between blanks; \"quotes\" keep blanks)",
+      NO_CHOICES },
+    { "dos.ram", IDE_SETTING_CHOICE, "\"16\"", IDE_CATEGORY_RUN, "msdos", "Memory",
+      "The PC's memory dos51 runs the program on (extended memory above the first MB; a "
+      "program that needs 8 MB needs 8 or more)", FIXED(DOS_RAM) },
+    { "dos.cpu", IDE_SETTING_CHOICE, "\"program\"", IDE_CATEGORY_RUN, "msdos", "Processor",
+      "The processor dos51 runs the program on (with its math coprocessor: a 386 DX and a "
+      "387, a 486 DX): by default the program's (a 486 for a 486's, a 386 otherwise), or "
+      "one chosen", FIXED(DOS_PROCESSOR) },
+    { "dos.mhz", IDE_SETTING_CHOICE, "\"25\"", IDE_CATEGORY_RUN, "msdos", "Clock",
+      "The processor's speed in dos51 (a game timed by the processor runs as fast as this)",
+      FIXED(DOS_MHZ) },
+    { "dos.video", IDE_SETTING_CHOICE, "\"svga\"", IDE_CATEGORY_RUN, "msdos", "Video card",
+      "The PC's video card in dos51", FIXED(DOS_VIDEO) },
+    { "dos.sound", IDE_SETTING_CHOICE, "\"sb16\"", IDE_CATEGORY_RUN, "msdos", "Sound card",
+      "The PC's sound card in dos51", FIXED(DOS_SOUND) },
+    { "run.screen", IDE_SETTING_CHOICE, "\"panel\"", IDE_CATEGORY_RUN, NULL, "Screen",
+      "Where the emulator shows the program: in the IDE's Screen panel (its keys and mouse "
+      "there), or in a window of its own", FIXED(RUN_SCREEN) },
+    /* Editor: IntelliJ's Editor ▸ General (Appearance, Smart Keys, Highlight on Caret
+     * Movement); the IDE's only */
+    { "editor.lineNumbers", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Show line numbers", "Each line's number in the editor's gutter", NO_CHOICES },
+    { "editor.tstates", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Show T-states", "Z51: each line's T-states in the gutter, right of its number (what "
+      "its code takes, as the compiler counts it)", NO_CHOICES },
+    { "editor.whitespaces", IDE_SETTING_BOOL, "false", IDE_CATEGORY_EDITOR, NULL,
+      "Show whitespaces", "Spaces shown as dots and tabs as arrows", NO_CHOICES },
+    { "editor.indentGuides", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Show indent guides", "A vertical line at each level of indentation, through the "
+      "blank lines of a block", NO_CHOICES },
+    { "editor.rightMarginGuide", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Show right margin", "A vertical line after the column of the code style's right "
+      "margin", NO_CHOICES },
+    { "editor.matchedBrace", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Highlight matched brace", "The bracket at the cursor ((), [] or {}, outside strings "
+      "and comments) and the one that matches it marked", NO_CHOICES },
+    { "editor.autoIndent", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Auto-indent", "Enter starts the new line with the indentation of the line before",
+      NO_CHOICES },
+    /* Code Style: IntelliJ's Editor ▸ Code Style (Tabs and Indents, Hard wrap at) and its On
+     * Save actions; the IDE's, a language's, a project's */
+    { "editor.useTabs", IDE_SETTING_BOOL, "false", IDE_CATEGORY_CODE_STYLE, NULL,
+      "Use tab character", "Indentation made of tabs (as many as fit, then spaces), or of "
+      "spaces only", NO_CHOICES },
+    { "editor.tabSize", IDE_SETTING_INT, "4", IDE_CATEGORY_CODE_STYLE, NULL, "Tab size",
+      "The columns between tab stops: how wide a tab shows (1 to 16)", RANGE(1, 16) },
+    { "editor.indent", IDE_SETTING_INT, "4", IDE_CATEGORY_CODE_STYLE, NULL, "Indent",
+      "The columns of one level of indentation: what Tab and Shift+Tab add and take away "
+      "(1 to 16)", RANGE(1, 16) },
+    { "editor.rightMargin", IDE_SETTING_INT, "80", IDE_CATEGORY_CODE_STYLE, NULL,
+      "Right margin (columns)", "The longest a line should be; the editor's guide shows "
+      "after it (1 to 500)", RANGE(1, 500) },
+    { "editor.stripTrailingSpaces", IDE_SETTING_CHOICE, "\"modified\"", IDE_CATEGORY_CODE_STYLE,
+      NULL, "Strip trailing spaces on Save", "Spaces and tabs at the ends of lines removed "
+      "when the file is saved: none, those of the lines changed since it was opened or "
+      "saved, or all; the lines with a cursor keep theirs", FIXED(EDITOR_STRIP) },
+    { "editor.ensureNewline", IDE_SETTING_BOOL, "false", IDE_CATEGORY_CODE_STYLE, NULL,
+      "Ensure line feed at file end on Save", "A line break added after the last line, if "
+      "it has none, when the file is saved", NO_CHOICES },
+};
+
+static const char *const CATEGORY_NAMES[IDE_CATEGORY_COUNT] = {
+    "Tools", "Build", "Platform", "Tool options", "Run", "Editor", "Code Style",
+};
+
+static const char *const TYPE_NAMES[IDE_SETTING_TYPE_COUNT] = {
+    "a string", "a list of paths", "a choice", "true or false", "a list of strings",
+    "a whole number",
+};
+
+static const char RUN_PREFIX[] = "run.";
+
+/* ---- Lookup ----------------------------------------------------------------- */
+
+int IDESettingsSchema::count()
+{
+    return (int)CORE_ARRAY_COUNT(SETTINGS);
+}
+
+const IDESettingInfo &IDESettingsSchema::at(int index)
+{
+    CORE_ASSERT(index >= 0 && index < count());
+    return SETTINGS[index];
+}
+
+const IDESettingInfo *IDESettingsSchema::find(const char *key)
+{
+    int i;
+    for (i = 0; i < count(); i++) {
+        if (strcmp(SETTINGS[i].key, key) == 0) {
+            return &SETTINGS[i];
+        }
+    }
+    return NULL;
+}
+
+const char *IDESettingsSchema::categoryName(IDESettingCategory category)
+{
+    return CATEGORY_NAMES[category];
+}
+
+const char *IDESettingsSchema::typeName(IDESettingType type)
+{
+    return TYPE_NAMES[type];
+}
+
+bool IDESettingsSchema::appliesTo(const IDESettingInfo &info, const char *platform)
+{
+    return !info.platform || strcmp(info.platform, platform) == 0;
+}
+
+bool IDESettingsSchema::isRunKey(const char *key)
+{
+    const IDESettingInfo *info = find(key);
+    return info ? info->category == IDE_CATEGORY_RUN   /* run.*, and the emulator's machine */
+                : strncmp(key, RUN_PREFIX, sizeof RUN_PREFIX - 1) == 0;
+}
+
+bool IDESettingsSchema::isEditorCategory(IDESettingCategory category)
+{
+    return (int)category >= (int)IDE_BUILD_CATEGORY_COUNT;
+}
+
+bool IDESettingsSchema::isList(IDESettingType type)
+{
+    return type == IDE_SETTING_PATH_LIST || type == IDE_SETTING_STRING_LIST;
+}
+
+void IDESettingsSchema::choiceValues(const IDESettingInfo &info, const char *platform,
+                                     UIStringList *out)
+{
+    const IDESettingValue *v;
+    const IDEToolchain    *toolchains[16];
+    const char            *assemblers[16];
+    int                    i, n;
+
+    switch (info.choices) {
+    case IDE_CHOICES_NONE:
+        break;
+    case IDE_CHOICES_FIXED:
+        for (v = info.values; v->value; v++) {
+            out->add(v->value);
+        }
+        break;
+    case IDE_CHOICES_TOOLCHAINS:
+        n = IDEToolchains::platformToolchains(platform, toolchains,
+                                              (int)CORE_ARRAY_COUNT(toolchains));
+        for (i = 0; i < n; i++) {
+            out->add(toolchains[i]->id);
+        }
+        break;
+    case IDE_CHOICES_ASSEMBLERS:
+        n = IDEToolchains::platformAssemblers(platform, assemblers,
+                                              (int)CORE_ARRAY_COUNT(assemblers));
+        for (i = 0; i < n; i++) {
+            out->add(assemblers[i]);
+        }
+        break;
+    }
+}
+
+/* ---- Checking --------------------------------------------------------------- */
+
+/* Whether `value` is an array of strings, none empty if `nonEmpty`. */
+static bool isStringArray(const CoreJsonValue &value, bool nonEmpty)
+{
+    size_t i;
+    if (value.type != CORE_JSON_ARRAY) {
+        return false;
+    }
+    for (i = 0; i < value.as.array.count; i++) {
+        const CoreJsonValue *item = value.as.array.items[i];
+        if (item->type != CORE_JSON_STRING || (nonEmpty && item->as.string.len == 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool hasType(IDESettingType type, const CoreJsonValue &value)
+{
+    switch (type) {
+    case IDE_SETTING_STRING:
+    case IDE_SETTING_CHOICE:
+        return value.type == CORE_JSON_STRING;
+    case IDE_SETTING_PATH_LIST:
+        return isStringArray(value, true);
+    case IDE_SETTING_BOOL:
+        return value.type == CORE_JSON_BOOL;
+    case IDE_SETTING_STRING_LIST:
+        return isStringArray(value, false);
+    case IDE_SETTING_INT:
+        return value.type == CORE_JSON_NUMBER && value.as.number.is_integer;
+    case IDE_SETTING_TYPE_COUNT:
+        break;
+    }
+    return false;
+}
+
+bool IDESettingsSchema::check(const IDESettingInfo &info, const char *platform,
+                              const CoreJsonValue &value, CoreError *why)
+{
+    UIStringList values;
+    CoreStrBuf   list;
+    int          i;
+    bool         ok;
+
+    if (!hasType(info.type, value)) {
+        core_error_set(why, CORE_STATUS_INVALID_ARGUMENT, "%s must be %s", info.key,
+                       typeName(info.type));
+        return false;
+    }
+    if (info.type == IDE_SETTING_INT &&
+        (value.as.number.integer < info.minimum || value.as.number.integer > info.maximum)) {
+        core_error_set(why, CORE_STATUS_INVALID_ARGUMENT, "%s must be from %d to %d", info.key,
+                       info.minimum, info.maximum);
+        return false;
+    }
+    if (info.type != IDE_SETTING_CHOICE) {
+        return true;
+    }
+    choiceValues(info, platform, &values);
+    ok = values.find(value.as.string.ptr) >= 0;
+    if (!ok) {
+        core_strbuf_init(&list);
+        for (i = 0; i < values.count(); i++) {
+            core_strbuf_append_fmt(&list, "%s\"%s\"", i > 0 ? ", " : "", values.at(i).cStr());
+        }
+        core_error_set(why, CORE_STATUS_INVALID_ARGUMENT, "%s cannot be \"%s\" (it may be %s)",
+                       info.key, value.as.string.ptr,
+                       list.len > 0 ? core_strbuf_cstr(&list) : "nothing on this platform");
+        core_strbuf_fini(&list);
+    }
+    return ok;
+}
+
+const CoreJsonValue *IDESettingsSchema::defaultValue(const IDESettingInfo &info,
+                                                     const char *platform, CoreArena *arena)
+{
+    UIStringList values;
+    CoreStrBuf   text;
+    const CoreJsonValue *value = NULL;
+
+    core_strbuf_init(&text);
+    if (info.defaultJson) {
+        core_strbuf_append_cstr(&text, info.defaultJson);
+    } else {
+        CoreJsonWriter w;
+        choiceValues(info, platform, &values);
+        if (values.count() > 0) {
+            core_json_writer_init(&w, &text, 0);
+            core_json_write_string(&w, core_str_from_cstr(values.at(0).cStr()));
+        }
+    }
+    if (text.len > 0) {
+        value = core_json_parse(arena, text.data, text.len, NULL, NULL);
+    }
+    core_strbuf_fini(&text);
+    return value;
+}

@@ -1,0 +1,271 @@
+/*
+ * z51/z51.h - The Z51 compiler (14-z51-language.md, 06 §5).
+ *
+ * Z51 is a language for the Z80. The compiler writes assembly for its own
+ * assembler (z51_asm.h), which makes the program's image: one compilation
+ * per program, no linker; split by responsibility (src/z51/README.md).
+ *
+ * Files are read only through the reader the caller gives (the library
+ * touches no file system); the outputs (.sna, .tap, .bin, the map) are
+ * bytes the caller writes.
+ *
+ * Ownership: the compiler owns everything it returns; pointers stay valid
+ * until z51_destroy. Thread-safety: none; one compiler per thread. Compile
+ * once per compiler.
+ */
+#ifndef Z51_Z51_H
+#define Z51_Z51_H
+
+#include "core/defs.h"
+#include "z51/z51_asm.h"
+
+CORE_EXTERN_C_BEGIN
+
+typedef struct Z51 Z51;
+
+typedef struct Z51Message {
+    const char *file;          /* as it was opened; "" for none */
+    int         line, col;     /* 1-based; 0 for none */
+    bool        warning;
+    char        text[200];
+    bool        info;          /* information, neither an error nor a warning (warning false):
+                                  what an imm parameter costs (D-071); "info" on the command
+                                  line */
+} Z51Message;
+
+/* A source line that made bytes. */
+typedef struct Z51Line {
+    int      file;             /* z51_file_name */
+    int      line;
+    uint16_t address;
+    uint16_t length;
+    int      bank;             /* in a bank { }: the 128K's bank at C000h it runs in; -1: the
+                                  memory always there */
+    int      copy;             /* code a line makes more than once (an inline fn's body where
+                                  called, an #include'd file): which copy (1, 2...); 0: its only
+                                  code */
+} Z51Line;
+
+Z51 *z51_create(Z51AsmReader reader, void *user);
+void z51_destroy(Z51 *r);
+
+/* A folder where import and #include look after the importing file's (the
+ * project's folders). */
+void z51_add_path(Z51 *r, const char *dir);
+/* Where the program starts (8000h by default). */
+void z51_set_org(Z51 *r, uint16_t org);
+/* The file may be a module read on its own (an editor's reading of screen.z51): without a main it
+ * is no error, and every function of the file is made as if called (each line's T-states, its
+ * code generation's messages); with one it is a program as always. */
+void z51_allow_module(Z51 *r);
+/* The machine: 48 (the default) or 128 (the 128K: bank { }, its .sna and .tap). */
+void z51_set_machine(Z51 *r, int model);
+/* B-10: where the code has several good translations, which one. balanced (the
+ * default) takes fixed rules measured on the benchmark; speed the fewest T-states, size
+ * the fewest bytes, by the instructions' costs. */
+typedef enum Z51Optimize {
+    Z51_OPTIMIZE_BALANCED,
+    Z51_OPTIMIZE_SPEED,
+    Z51_OPTIMIZE_SIZE
+} Z51Optimize;
+void z51_set_optimize(Z51 *r, Z51Optimize mode);
+/* A #define from outside (the project's configuration), before compiling;
+ * has_value false: defined without a number. */
+void z51_define(Z51 *r, const char *name, bool has_value, int32_t value);
+
+/* ---- The compiler's options as a command line writes them (z51's; the IDE's builds) ---- */
+
+#define Z51_MAX_OPTION_LIST 32
+
+/* What -O, -D, -I, --org and --machine say; the texts are borrowed from the words read. */
+typedef struct Z51Options {
+    int         machine;       /* 48 or 128 */
+    Z51Optimize optimize;
+    int         org;           /* -1: the default */
+    const char *defines[Z51_MAX_OPTION_LIST];   /* NAME or NAME=N */
+    const char *includes[Z51_MAX_OPTION_LIST];
+    int         ndefines, nincludes;
+} Z51Options;
+void z51_options_init(Z51Options *o);
+/* The compiler's option at argv[i], its value the next word or glued to a one-letter name
+ * (-Ospeed, -DNAME=1): the words it took (1 or 2); 0 when argv[i] is not one of them (a word the
+ * caller reads: -o, --debug, the source); -1 when its value is missing or wrong, `err` (cap bytes)
+ * saying so. */
+int z51_options_parse(Z51Options *o, int argc, const char *const *argv, int i, char *err,
+                      size_t cap);
+/* `o` given to `r` before compiling: the machine, the mode, org, folders and defines. */
+void z51_options_apply(Z51 *r, const Z51Options *o);
+
+/* ---- The program's names, for an editor (completion, hover, go to definition) ---- */
+
+typedef enum Z51SymbolKind {
+    Z51_SYMBOL_FN,
+    Z51_SYMBOL_VAR,
+    Z51_SYMBOL_CONST,
+    Z51_SYMBOL_STRUCT,
+    Z51_SYMBOL_ENUM,
+    Z51_SYMBOL_BITS,
+    Z51_SYMBOL_TYPE,           /* type X = ... */
+    Z51_SYMBOL_FIELD,
+    Z51_SYMBOL_ENUMVAL,
+    Z51_SYMBOL_PARAM,
+    Z51_SYMBOL_LOCAL
+} Z51SymbolKind;
+
+typedef struct Z51Symbol {
+    const char *name;
+    int  kind;                 /* Z51SymbolKind */
+    char type[120];            /* its type ("*Sprite", "byte[8]"); a function: its result ("" none);
+                                  a type: what it names; an enum's value or a constant without a
+                                  type: its value */
+    char params[200];          /* a function: "x: byte, y: byte" */
+    int  file, line, col;      /* z51_file_name; 1-based */
+    int  from, to;             /* a function: the lines of its body; a parameter, a local: where
+                                  it is seen */
+    int  parent;               /* a field, an enum's value: its struct / bits / enum; a parameter,
+                                  a local: its function */
+    int  members;              /* what `.` after it offers: the struct / bits (through pointers
+                                  and arrays) or, for an enum's name, the enum; -1 */
+    bool seen;                 /* named from the file analyzed (its own, or public in a module
+                                  it imports) */
+    char doc[200];             /* the /// lines above its declaration, joined */
+} Z51Symbol;
+
+/* The file read, parsed and checked as the start of a program, nothing
+ * made: its names and those of the modules it imports, also when there are
+ * errors (as far as they could be read). */
+bool z51_analyze_file(Z51 *r, const char *path);
+size_t z51_symbol_count(const Z51 *r);
+const Z51Symbol *z51_symbol_at(const Z51 *r, size_t i);
+
+/* True without errors. */
+bool z51_compile_file(Z51 *r, const char *path);
+bool z51_compile_text(Z51 *r, const char *name, const char *text);
+
+size_t z51_error_count(const Z51 *r);
+size_t z51_message_count(const Z51 *r);
+const Z51Message *z51_message_at(const Z51 *r, size_t i);
+
+/* The assembly the compiler wrote (also after errors, as far as it got). */
+const char *z51_listing(const Z51 *r);
+/* Where each line of z51_listing came from (false: none, the compiler's own),
+ * and which copy of it (Z51Line.copy). */
+size_t z51_listing_line_count(const Z51 *r);
+bool z51_listing_line_source(const Z51 *r, size_t i, int *file, int *line);
+int z51_listing_line_copy(const Z51 *r, size_t i);
+
+/* The assembled program: memory, symbols (NULL when it was not assembled). */
+const Z51Asm *z51_assembler(const Z51 *r);
+uint16_t z51_start(const Z51 *r);
+/* A .sna that starts the program: a 48K one, or a 128K one for the 128K;
+ * z51_sna_size bytes. */
+size_t z51_sna_size(const Z51 *r);
+void z51_make_sna(const Z51 *r, uint8_t *out);
+/* The program has things in banks (a .bin cannot hold it: z51_make_bin gives 0). */
+bool z51_has_banks(const Z51 *r);
+/* A .tap that loads and starts the program from BASIC (LOAD ""): its length
+ * (0: `cap` too small). */
+size_t z51_make_tap(const Z51 *r, const char *name, uint8_t *out, size_t cap);
+/* The memory from the lowest address used to the highest, and where it goes. */
+size_t z51_make_bin(const Z51 *r, uint8_t *out, size_t cap, uint16_t *start);
+
+/* The map, one symbol per line (from core_alloc, the caller frees it; NULL
+ * before assembling): "name = $ADDR ; kind, bytes, bank, file, locals,
+ * calls...", kind fn / rt (a runtime routine) / var / const / data (a
+ * literal) / at (a variable at a fixed address) / label (one of an asm { }
+ * or import asm); bank - when none; locals: a function's frame (bytes);
+ * calls: what its code calls or jumps to outside itself. */
+char *z51_make_map(const Z51 *r);
+
+/* What the program takes: the memory always there (code, data, locals, the
+ * interrupt's table, what is left for the stack) and each bank, a line each
+ * ("Memory 8000h-8F3Ah, ..."); its length. */
+size_t z51_memory_summary(const Z51 *r, char *out, size_t cap);
+
+size_t z51_file_count(const Z51 *r);
+const char *z51_file_name(const Z51 *r, int i);
+size_t z51_line_count(const Z51 *r);
+const Z51Line *z51_line_at(const Z51 *r, size_t i);
+
+/* ---- Debugging: the program's types and variables (after a compilation without errors) ---- */
+
+typedef enum Z51DebugKind {
+    Z51_DEBUG_BYTE,
+    Z51_DEBUG_WORD,
+    Z51_DEBUG_BOOL,
+    Z51_DEBUG_PTR,
+    Z51_DEBUG_ARRAY,
+    Z51_DEBUG_STRUCT,
+    Z51_DEBUG_ENUM
+} Z51DebugKind;
+
+typedef struct Z51DebugField {
+    const char *name;
+    int type;                  /* an index of z51_debug_types */
+    int off;
+} Z51DebugField;
+
+typedef struct Z51DebugValue {
+    const char *name;
+    int value;
+} Z51DebugValue;
+
+typedef struct Z51DebugType {
+    int kind;                  /* Z51DebugKind */
+    const char *name;          /* byte, word, bool; a struct's, an enum's, a bits' (a byte or
+                                  a word) */
+    int size;
+    int elem, n;               /* a pointer's and an array's element (an index); an array's count */
+    const Z51DebugField *fields;
+    int nfields;
+    const Z51DebugValue *values;
+    int nvalues;
+} Z51DebugType;
+
+typedef struct Z51DebugVar {
+    const char *name;
+    int type;
+    uint16_t addr;
+    bool param;
+    int bank;                  /* a global in a bank { }: its bank (RAM n); -1 none */
+    const char *reg;           /* a local kept in a register: "b", "c", "d", "e", "ixh", "ixl",
+                                  "bc", "de"; NULL in memory */
+    uint16_t live_lo, live_hi; /* in a register: the code where it holds the variable [lo, hi);
+                                  0, 0 none */
+    bool gone;                 /* a local the compiler took out (every write of it: nothing read
+                                  it back) */
+} Z51DebugVar;
+
+typedef struct Z51DebugFunc {
+    const char *name;
+    uint16_t lo, hi;           /* its code: [lo, hi) */
+    const Z51DebugVar *vars;   /* parameters, then locals (a for ... in's element: a pointer
+                                  to it) */
+    int nvars;
+    int file, line;
+    int bank;                  /* in a bank { }: its bank; -1 none */
+    bool interrupt;            /* the interrupt fn: entered by IM 2, not called */
+} Z51DebugFunc;
+
+/* A source line's code, its T-states: the fewest (jumps not taken, loops of one turn) and the
+ * most (taken; a block instruction's repeating turn); a line whose code is made more than once
+ * (an inline fn's body, an #include'd file): the range over its copies. Data lines have none. */
+typedef struct Z51LineCost {
+    int file, line;
+    int lo, hi;
+} Z51LineCost;
+
+size_t z51_line_costs(const Z51 *r, const Z51LineCost **out);
+
+size_t z51_debug_types(const Z51 *r, const Z51DebugType **out);
+/* The debug information as JSON (files, types, globals, functions with their variables, the
+ * line table, each line's T-states); the names (z51_analyze_file) as JSON. From core_alloc; the
+ * caller frees them. */
+char *z51_debug_json(const Z51 *r);
+char *z51_symbols_json(const Z51 *r);
+size_t z51_debug_globals(const Z51 *r, const Z51DebugVar **out);
+size_t z51_debug_funcs(const Z51 *r, const Z51DebugFunc **out);
+
+CORE_EXTERN_C_END
+
+#endif /* Z51_Z51_H */

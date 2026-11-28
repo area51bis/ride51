@@ -1,0 +1,113 @@
+/// bcd.z51 — numbers in BCD: two decimal digits in each byte (0x42 is 42), the lowest byte first; n
+/// bytes hold 2n digits (a score of 6 digits is a byte[3]: past 65535 without 32 bits). Added and
+/// taken away with DAA, compared, and written as text, in assembly. n is 1 or more.
+
+/// adds x (four BCD digits: 0x0150 is 150) to the n-byte number at v; true (the carry) when the
+/// number passes its largest (99...9) and goes round
+asm fn bcd_add(v: *byte in HL, n: byte in B, x: word in DE): bool in carry {
+    ld a,(hl)
+    add a,e
+    daa
+    ld (hl),a
+    dec b               ; (DEC, INC HL, LD and DJNZ leave the carry)
+    ret z
+    inc hl
+    ld a,(hl)
+    adc a,d
+    daa
+    ld (hl),a
+    dec b
+    ret z
+next:
+    inc hl
+    ld a,(hl)
+    adc a,0
+    daa
+    ld (hl),a
+    djnz next
+    ret
+}
+
+/// takes x (four BCD digits) away from the n-byte number at v; true (the carry) when it goes
+/// under 0 and round
+asm fn bcd_sub(v: *byte in HL, n: byte in B, x: word in DE): bool in carry {
+    ld a,(hl)
+    sub e
+    daa
+    ld (hl),a
+    dec b
+    ret z
+    inc hl
+    ld a,(hl)
+    sbc a,d
+    daa
+    ld (hl),a
+    dec b
+    ret z
+next:
+    inc hl
+    ld a,(hl)
+    sbc a,0
+    daa
+    ld (hl),a
+    djnz next
+    ret
+}
+
+/// the n-byte number at a is smaller than that at b
+asm fn bcd_less(a: *byte in HL, b: *byte in DE, n: byte in B): bool in carry {
+    ld c,b              ; HL and DE to the highest bytes: n - 1 on
+    dec c
+    ld a,l
+    add a,c
+    ld l,a
+    ld a,h
+    adc a,0
+    ld h,a
+    ld a,e
+    add a,c
+    ld e,a
+    ld a,d
+    adc a,0
+    ld d,a
+next:
+    ld a,(de)
+    ld c,a
+    ld a,(hl)
+    cp c                ; a's byte - b's: the carry when smaller
+    ret nz
+    dec hl
+    dec de
+    djnz next
+    ret                 ; equal: no carry
+}
+
+/// the n-byte number at v as 2n characters ('0' to '9', the highest first) into out (no 0 after
+/// them: print(out, 2 * n))
+asm fn bcd_text(v: *byte in HL, n: byte in B, out: *byte in DE) {
+    ld a,b              ; HL to the highest byte
+    dec a
+    add a,l
+    ld l,a
+    ld a,h
+    adc a,0
+    ld h,a
+next:
+    ld a,(hl)
+    rrca
+    rrca
+    rrca
+    rrca
+    and 15
+    add a,48
+    ld (de),a
+    inc de
+    ld a,(hl)
+    and 15
+    add a,48
+    ld (de),a
+    inc de
+    dec hl
+    djnz next
+    ret
+}

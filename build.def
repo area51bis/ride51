@@ -1,0 +1,118 @@
+# build.def - What the bootstrap builds (D-002), read by build.sh (Linux)
+# and build.bat (Windows): one definition for both.
+#
+# One entry per line; '#' starts a comment. Words prefixed "linux:" or
+# "windows:" count only on that host; the others on both.
+#
+#   lib     <name> <source dirs...>
+#           A static library of the *.c and *.cpp files of the directories
+#           (not recursive). Built in the order listed.
+#   exe     <name> <source dirs...> | <libraries, link order...> | <system groups...>
+#           An executable. Built in the order listed.
+#   system  <group> <libraries...>
+#           What a system group links: "-lname" for GCC and clang, the
+#           .lib's name without extension for MSVC.
+#   test    <executables...>
+#           The unit tests "test" runs, in order.
+#   windowed <executables...>
+#           Programs with windows. On Windows they are linked as windowed
+#           programs, without a console of their own (they write to the one
+#           they were started from, if any: plat_stdio_utf8); elsewhere
+#           nothing changes.
+#   icon    <executable> <.ico file>
+#           The executable's icon on Windows (the Explorer's, its resource
+#           1), compiled in by rc.exe; elsewhere nothing (programs have no
+#           icon of their own there: the windows take theirs at run time).
+#   data    <source dir or file>[?] <place under <bin>/data>
+#           Data the programs read from <program dir>/data (D-029), copied
+#           beside them. A missing one stops the build, but one ending in '?',
+#           skipped (the Spectrum's ROMs, tests/external/files, are not in git
+#           until they ship, D-020).
+#
+# The clean source of a release has no tests/ (D-074): then everything whose
+# sources are under tests/ is left out.
+
+system  math     linux:-lm
+# The plat library's (D-001, D-010).
+system  plat     linux:-lX11 linux:-lXext linux:-ldl linux:-lpthread linux:-lm
+system  plat     windows:kernel32 windows:user32 windows:gdi32 windows:shell32 windows:ole32
+system  plat     windows:ws2_32 windows:winmm
+
+lib  core           src/core
+lib  font           src/font
+lib  plat           src/plat src/plat/common linux:src/plat/posix linux:src/plat/x11
+lib  plat           linux:src/plat/linux_audio windows:src/plat/win
+lib  app            src/app
+lib  ui             src/ui src/ui/text src/ui/retro src/ui/modern src/ui/widgets src/ui/dock
+lib  ide            src/ide src/ide/editor src/ide/lang src/ide/tools src/ide/build
+lib  ide            src/ide/debug src/ide/config src/ide/workspace
+lib  rdp            src/rdp
+lib  emucommon      src/emu/common
+lib  emufront       src/emu/front
+lib  emuwindow      src/emu/window
+lib  pccore         src/emu/x86 src/emu/pc src/emu/bios src/emu/dos
+lib  zxcore         src/emu/z80 src/emu/zx
+lib  zx51app        apps/zx51/app
+lib  z51            src/z51
+lib  z80isa         src/z80isa
+lib  zxformat       src/zxformat
+lib  testframework  tests/framework
+lib  testsupport    tests/support
+lib  testui         tests/support/ui
+lib  testzx         tests/support/zx
+
+exe  test_core   tests/unit/core | testframework core | math
+exe  test_plat   tests/unit/plat | testframework testsupport plat core | plat
+exe  test_app    tests/unit/app | testframework testsupport app font plat core | plat
+exe  test_font   tests/unit/font | testframework testsupport app font plat core | plat
+exe  test_ui     tests/unit/ui | testframework testui testsupport ui app font plat core | plat
+exe  fake_tool   tests/unit/ide/fake_tool | plat core | plat
+exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa zxformat rdp ui app font plat core | plat
+exe  test_x86    tests/unit/x86 | testframework testsupport pccore emucommon app font rdp plat core | plat
+exe  test_emu    tests/unit/emu | testframework emufront emucommon plat core | plat
+exe  test_pc     tests/unit/pc | testframework testsupport pccore emucommon app font rdp plat core | plat
+exe  test_dos    tests/unit/dos | testframework testsupport pccore emucommon app font rdp plat core | plat
+exe  test_z80    tests/unit/z80 | testframework testsupport zxcore z80isa zxformat plat core | plat
+exe  test_z80isa tests/unit/z80isa | testframework z80isa core | math
+exe  test_z51    tests/unit/z51 | testframework testzx testsupport z51 zxcore z80isa zxformat emucommon rdp plat core | plat
+exe  test_zx     tests/unit/zx | testframework testzx testsupport zxcore z80isa zxformat emucommon rdp plat core | plat
+exe  test_zx51   tests/unit/zx51 | testframework testzx testui testsupport zx51app zxcore z80isa zxformat emuwindow emufront emucommon rdp ui app font plat core | plat
+exe  test_rdp    tests/unit/rdp | testframework rdp plat core | plat
+exe  ride51      apps/ride51 | ide z51 z80isa zxformat rdp ui app font plat core | plat
+exe  dos51       apps/dos51 | pccore emuwindow emufront emucommon rdp ui app font plat core | plat
+exe  zx51        apps/zx51 | zx51app zxcore z80isa zxformat emuwindow emufront emucommon rdp ui app font plat core | plat
+exe  z51         apps/z51 | z51 z80isa zxformat app font plat core | plat
+exe  plat_demo        tests/interactive/plat_demo | plat core | plat
+exe  clipboard_check  tests/interactive/clipboard_check | plat core | plat
+exe  font_sheet       tests/interactive/font_sheet | testsupport app font plat core | plat
+exe  cells_demo       tests/interactive/cells_demo | ui app font plat core | plat
+exe  retro_demo       tests/interactive/retro_demo | testsupport ui app font plat core | plat
+
+test  test_core test_plat test_app test_font test_ui test_ide test_x86 test_emu test_pc
+test  test_dos test_z80 test_z80isa test_z51 test_zx test_zx51 test_rdp
+
+windowed  ride51 dos51 zx51
+
+# The applications' icons (D-078), the ones their windows take from data/icons/apps.
+icon  ride51  data/icons/apps/ride51.ico
+icon  zx51    data/icons/apps/zx51.ico
+icon  dos51   data/icons/apps/dos51.ico
+
+# The programs' own files (D-078): the font, the modern style's icons, the built-in themes.
+data  data/fonts                          fonts
+data  data/icons                          icons
+data  data/themes                         themes
+
+# z51's library (z51 --lib's default)
+data  src/z51/lib                          z51/lib
+data  tests/external/files/zx/48.rom?       zx/48.rom
+data  tests/external/files/zx/128-0.rom?    zx/128-0.rom
+data  tests/external/files/zx/128-1.rom?    zx/128-1.rom
+data  tests/external/files/zx/trdos.rom?    zx/trdos.rom
+data  tests/external/files/zx/48es.rom?     zx/48es.rom
+data  tests/external/files/zx/128s.rom?     zx/128s.rom
+data  tests/external/files/zx/p2.rom?       zx/p2.rom
+data  tests/external/files/zx/p2s.rom?      zx/p2s.rom
+data  tests/external/files/zx/p2f.rom?      zx/p2f.rom
+data  tests/external/files/zx/pentagon.rom? zx/pentagon.rom
+data  tests/external/files/zx/inves.rom?    zx/inves.rom

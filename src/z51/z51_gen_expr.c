@@ -1,0 +1,1738 @@
+/*
+ * z51/z51_gen_expr.c - Code generation: expressions and conditions.
+ */
+#include "z51/z51_internal.h"
+
+#include "core/alloc.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* ---------------------------------------------------------------- expressions */
+
+enum { CC_Z, CC_NZ, CC_C, CC_NC, CC_ALWAYS, CC_NEVER };
+static const char *cc_names[] = { "z", "nz", "c", "nc" };
+static int cc_not(int cc)
+{
+    static const int n[] = { CC_NZ, CC_Z, CC_NC, CC_C, CC_NEVER, CC_ALWAYS };
+    return n[cc];
+}
+
+void z51_gen_value(Z51 *r, Z51Node *e)
+{
+    if (z51_word_like(r, e->type)) {
+        z51_gen_word(r, e);
+    } else {
+        z51_gen_byte(r, e);
+    }
+}
+
+static int log2_exact(int32_t v)
+{
+    if (v <= 0 || (v & (v - 1))) {
+        return -1;
+    }
+    int k = 0;
+    while (v > 1) {
+        v >>= 1, k++;
+    }
+    return k;
+}
+
+/* A = L op R for add a, / sub / and / or / xor / cp: R as a number, (hl) or a register */
+/* a byte value whose code needs A alone (and HL): no BC, DE or the stack, so a value can wait in B
+ * meanwhile (a place, a number, a unary or a shift by a number of one, an operation with a number)
+ */
+static bool a_only(Z51 *r, Z51Node *e)
+{
+    if (!e || !z51_byte_like(r, e->type)) {
+        return false;
+    }
+    if (z51_is_simple(r, e)) {
+        return true;
+    }
+    if (e->kind == Z51_N_UN && (e->op == '~' || e->op == '-')) {
+        return a_only(r, e->a);
+    }
+    if (e->kind == Z51_N_BIN && e->b && e->b->kind == Z51_N_NUM &&
+        (e->op == '+' || e->op == '-' || e->op == '&' || e->op == '|' || e->op == '^' ||
+         ((e->op == Z51_OP_SHL || e->op == Z51_OP_SHR) && !z51_is_signed(e->type)))) {
+        return a_only(r, e->a);
+    }
+    if (e->kind == Z51_N_BIN && e->a && e->a->kind == Z51_N_NUM &&
+        (e->op == '+' || e->op == '&' || e->op == '|' || e->op == '^')) {
+        return a_only(r, e->b); /* the number first: the operation turns round */
+    }
+    return false;
+}
+
+/* a byte value whose code leaves BC and the stack alone, so that a value can wait in B meanwhile:
+ * what a_only takes, and a byte read through a pointer variable or from an array at a fixed address
+ * with a number or an A-only index (HL, DE and A do it) */
+static bool keeps_b(Z51 *r, Z51Node *e)
+{
+    if (a_only(r, e)) {
+        return true;
+    }
+    if (!e || !z51_byte_like(r, e->type) || e->type == Z51_T_BOOL) {
+        return false;
+    }
+    const char *b;
+    int32_t o;
+    if (e->kind == Z51_N_DEREF) {
+        return z51_is_simple(r, e->a) && e->a->kind != Z51_N_NUM;
+    }
+    if (e->kind == Z51_N_FIELD && !e->f->width &&
+        z51_size_of(r, e->type) == 1) { /* a struct's at its place, p.x, e.x */
+        return z51_fixed(r, e, &b, &o) || (e->a->kind == Z51_N_DEREF && z51_is_simple(r, e->a->a) &&
+                                           e->a->a->kind != Z51_N_NUM);
+    }
+    if (e->kind == Z51_N_INDEX && z51_size_of(r, e->type) == 1) {
+        Z51Node *a = e->a, *i = e->b;
+        bool arr = z51_kind_of(r, a->type) == Z51_TY_ARRAY;
+        bool base_ok =
+            arr ? z51_fixed(r, a, &b, &o) : (z51_is_simple(r, a) && a->kind != Z51_N_NUM);
+        return base_ok && (i->kind == Z51_N_NUM || (i->type == Z51_T_BYTE && a_only(r, i)));
+    }
+    return false;
+}
+
+static void byte_op(Z51 *r, Z51Node *L, Z51Node *R, const char *ins)
+{
+    if (R->kind == Z51_N_NUM) {
+        z51_gen_byte(r, L);
+        z51_emit(r, "%s%d", ins, (int)(R->value & 0xFF));
+    } else if (R->kind == Z51_N_IMM) { /* its value in this instruction (D-071) */
+        z51_gen_byte(r, L);
+        z51_emit(r, "%s%s", ins, z51_imm_read(r, R));
+    } else if (z51_is_simple(r, R)) {
+        z51_gen_byte(r, L);
+        z51_emit(r, "ld hl,%s", z51_ref(r, R));
+        z51_emit(r, "%s(hl)", ins);
+    } else {
+        z51_gen_byte(r, R);
+        if (keeps_b(r, L)) {
+            z51_emit(r, "ld b,a");
+            z51_gen_byte(r, L);
+        } else {
+            z51_emit(r, "push af");
+            z51_gen_byte(r, L);
+            z51_emit(r, "pop bc");
+        }
+        z51_emit(r, "%sb", ins);
+    }
+}
+
+/* A = L, B = R */
+static void byte_pair(Z51 *r, Z51Node *L, Z51Node *R)
+{
+    if (R->kind == Z51_N_NUM || R->kind == Z51_N_IMM) {
+        z51_gen_byte(r, L);
+        if (R->kind == Z51_N_IMM) {
+            z51_emit(r, "ld b,%s", z51_imm_read(r, R));
+        } else {
+            z51_emit(r, "ld b,%d", (int)(R->value & 0xFF));
+        }
+        return;
+    }
+    z51_gen_byte(r, R);
+    if (keeps_b(r, L)) {
+        z51_emit(r, "ld b,a");
+        z51_gen_byte(r, L);
+    } else {
+        z51_emit(r, "push af");
+        z51_gen_byte(r, L);
+        z51_emit(r, "pop bc");
+    }
+}
+
+/* HL = L, DE = R */
+static void word_pair(Z51 *r, Z51Node *L, Z51Node *R)
+{
+    if (R->kind == Z51_N_NUM) {
+        z51_gen_word(r, L);
+        z51_emit(r, "ld de,%d", (int)(R->value & 0xFFFF));
+    } else if (R->kind == Z51_N_IMM) {
+        z51_gen_word(r, L);
+        z51_emit(r, "ld de,%s", z51_imm_read(r, R));
+    } else if (z51_is_simple(r, R)) {
+        z51_gen_word(r, L);
+        z51_emit(r, "ld de,(%s)", z51_ref(r, R));
+    } else {
+        z51_gen_word(r, R);
+        if (z51_is_simple(r, L)) {
+            z51_emit(r, "ex de,hl");
+            z51_gen_word(r, L);
+        } else {
+            z51_emit(r, "push hl");
+            z51_gen_word(r, L);
+            z51_emit(r, "pop de");
+        }
+    }
+}
+
+/* A = A * k */
+static void byte_mul_const(Z51 *r, int32_t k)
+{
+    k &= 0xFF;
+    if (!k) {
+        z51_emit(r, "xor a");
+        return;
+    }
+    int top = 7;
+    while (!(k & (1 << top))) {
+        top--;
+    }
+    if (k & (k - 1)) {
+        z51_emit(r, "ld c,a");
+    }
+    for (int b = top - 1; b >= 0; b--) {
+        z51_emit(r, "add a,a");
+        if (k & (1 << b)) {
+            z51_emit(r, "add a,c");
+        }
+    }
+}
+
+/* HL = HL * k (DE changed) */
+void z51_word_mul_const(Z51 *r, int32_t k)
+{
+    k &= 0xFFFF;
+    if (k == 1) {
+        return;
+    }
+    if (!k) {
+        z51_emit(r, "ld hl,0");
+        return;
+    }
+    int top = 15;
+    while (!(k & (1 << top))) {
+        top--;
+    }
+    if (k & (k - 1)) {
+        z51_emit(r, "ld d,h"), z51_emit(r, "ld e,l");
+    }
+    for (int b = top - 1; b >= 0; b--) {
+        z51_emit(r, "add hl,hl");
+        if (k & (1 << b)) {
+            z51_emit(r, "add hl,de");
+        }
+    }
+}
+
+/* a shift by a count in B (B and the value's register changed) */
+static void shift_loop(Z51 *r, const char *step1, const char *step2)
+{
+    const char *top = z51_new_label(r), *test = z51_new_label(r);
+    z51_emit(r, "inc b");
+    z51_emit(r, "jr %s", test);
+    z51_label(r, top);
+    z51_emit(r, "%s", step1);
+    if (step2) {
+        z51_emit(r, "%s", step2);
+    }
+    z51_label(r, test);
+    z51_emit(r, "djnz %s", top);
+}
+
+/* (x >> 1) | (y << 7) and (x << 1) | (y >> 7), a byte shifted with a bit of another (a sprite's
+ * bytes moved a pixel): y's bit through the carry, RRA / RLA, x loaded in between (a load: the
+ * carry stays) */
+static bool gen_through_carry(Z51 *r, Z51Node *a, Z51Node *b)
+{
+    Z51Node *pairs[2][2] = { { a, b }, { b, a } };
+    for (int t = 0; t < 2; t++) {
+        Z51Node *x = pairs[t][0], *y = pairs[t][1]; /* x shifted by 1, y by 7 */
+        if (x->kind != Z51_N_BIN || y->kind != Z51_N_BIN || x->b->kind != Z51_N_NUM ||
+            y->b->kind != Z51_N_NUM) {
+            continue;
+        }
+        if (z51_is_signed(x->type) || z51_is_signed(y->type) || z51_size_of(r, x->type) != 1 ||
+            z51_size_of(r, y->type) != 1) {
+            continue;
+        }
+        bool right =
+            x->op == Z51_OP_SHR && x->b->value == 1 && y->op == Z51_OP_SHL && y->b->value == 7;
+        bool left =
+            x->op == Z51_OP_SHL && x->b->value == 1 && y->op == Z51_OP_SHR && y->b->value == 7;
+        /* x a variable (LD A,(x): no flags; a number may be XOR A) */
+        if ((!right && !left) || x->a->kind == Z51_N_NUM || !z51_is_simple(r, x->a) ||
+            z51_size_of(r, x->a->type) != 1) {
+            continue;
+        }
+        z51_gen_byte(r, y->a);
+        z51_emit(r, right ? "rra" : "rla");
+        z51_gen_byte(r, x->a);
+        z51_emit(r, right ? "rra" : "rla");
+        return true;
+    }
+    return false;
+}
+
+static void gen_byte_binary(Z51 *r, Z51Node *e)
+{
+    Z51Node *L = e->a, *R = e->b;
+    int32_t k = R->kind == Z51_N_NUM ? R->value & 0xFF : -1;
+    if ((e->op == '+' || e->op == '&' || e->op == '|' || e->op == '^') &&
+        L->kind == Z51_N_IMM && R->kind != Z51_N_NUM && R->kind != Z51_N_IMM) {
+        L = e->b, R = e->a; /* the imm parameter the instruction's value (D-071) */
+    }
+    switch (e->op) {
+    case '+':
+        if (L->kind == Z51_N_NUM && R->kind != Z51_N_NUM) {
+            L = e->b, R = e->a, k = R->value & 0xFF;
+        }
+        if (k >= 1 && k <= 2) {
+            z51_gen_byte(r, L);
+            while (k--) {
+                z51_emit(r, "inc a");
+            }
+        } else {
+            byte_op(r, L, R, "add a,");
+        }
+        return;
+    case '-':
+        if (k >= 1 && k <= 2) {
+            z51_gen_byte(r, L);
+            while (k--) {
+                z51_emit(r, "dec a");
+            }
+        } else {
+            byte_op(r, L, R, "sub ");
+        }
+        return;
+    case '&':
+    case '|':
+    case '^':
+        if (e->op == '|' && gen_through_carry(r, L, R)) {
+            return;
+        }
+        if (L->kind == Z51_N_NUM && R->kind != Z51_N_NUM) {
+            L = e->b, R = e->a;
+        }
+        byte_op(r, L, R, e->op == '&' ? "and " : e->op == '|' ? "or " : "xor ");
+        return;
+    case '*':
+        if (L->kind == Z51_N_NUM && R->kind != Z51_N_NUM) {
+            L = e->b, R = e->a, k = R->value & 0xFF;
+        }
+        if (k >= 0) {
+            z51_gen_byte(r, L);
+            byte_mul_const(r, k);
+        } else {
+            byte_pair(r, L, R);
+            z51_emit(r, "call @mul8");
+            r->use_mul8 = true;
+        }
+        return;
+    case '/':
+    case '%': {
+        bool sgn = z51_is_signed(e->type);
+        int sh = k >= 0 && !sgn ? log2_exact(k) : -1;
+        if (sh >= 0) {
+            z51_gen_byte(r, L);
+            if (e->op == '%') {
+                z51_emit(r, "and %d", (int)(k - 1));
+            } else {
+                for (int i = 0; i < sh; i++) {
+                    z51_emit(r, "srl a");
+                }
+            }
+            return;
+        }
+        byte_pair(r, L, R);
+        z51_emit(r, sgn ? "call @div8s" : "call @div8");
+        if (e->op == '%') {
+            z51_emit(r, "ld a,c");
+        }
+        r->use_div8 = true, r->use_div8s |= sgn;
+        return;
+    }
+    case Z51_OP_SHL:
+    case Z51_OP_SHR: {
+        const char *right = z51_is_signed(e->type) ? "sra a" : "srl a";
+        if (k >= 0) {
+            z51_gen_byte(r, L);
+            if (k >= 8 && e->op == Z51_OP_SHR && z51_is_signed(e->type)) {
+                z51_emit(r, "add a,a"), z51_emit(r, "sbc a,a"); /* the sign */
+            } else if (k >= 8) {
+                z51_emit(r, "xor a");
+            } else if (e->op == Z51_OP_SHL &&
+                       k >= 5) { /* rotated the other way, the low bits cleared */
+                for (int i = 0; i < 8 - k; i++) {
+                    z51_emit(r, "rrca");
+                }
+                z51_emit(r, "and %d", (0xFF << k) & 0xFF);
+            } else if (e->op == Z51_OP_SHR && !z51_is_signed(e->type) &&
+                       k >= 2) { /* rotated, the high bits cleared */
+                for (int i = 0; i < (k >= 5 ? 8 - k : k); i++) {
+                    z51_emit(r, k >= 5 ? "rlca" : "rrca");
+                }
+                z51_emit(r, "and %d", 0xFF >> k);
+            } else {
+                for (int i = 0; i < k; i++) {
+                    z51_emit(r, "%s", e->op == Z51_OP_SHL ? "add a,a" : right);
+                }
+            }
+            return;
+        }
+        byte_pair(r, L, R);
+        shift_loop(r, e->op == Z51_OP_SHL ? "add a,a" : right, NULL);
+        return;
+    }
+    }
+}
+
+void z51_gen_byte(Z51 *r, Z51Node *e)
+{
+    if (e->type == Z51_T_BOOL) {
+        z51_gen_bool(r, e);
+        return;
+    }
+    switch (e->kind) {
+    case Z51_N_NUM:
+        if (e->value & 0xFF) {
+            z51_emit(r, "ld a,%d", (int)(e->value & 0xFF));
+        } else {
+            z51_emit(r, "xor a");
+        }
+        return;
+    case Z51_N_IMM: z51_emit(r, "ld a,%s", z51_imm_read(r, e)); return;
+    case Z51_N_NAME:
+    case Z51_N_INDEX:
+    case Z51_N_DEREF: z51_load_byte(r, e); return;
+    case Z51_N_FIELD:
+        if (e->f->width) {
+            z51_gen_bits_field(r, e);
+        } else {
+            z51_load_byte(r, e);
+        }
+        return;
+    case Z51_N_CAST: z51_gen_byte(r, e->a); return;
+    case Z51_N_UN:
+        z51_gen_byte(r, e->a);
+        z51_emit(r, e->op == '-' ? "neg" : "cpl");
+        return;
+    case Z51_N_BIN: gen_byte_binary(r, e); return;
+    case Z51_N_CALL:
+        if (e->builtin) {
+            z51_gen_builtin(r, e);
+        } else {
+            z51_gen_call(r, e);
+        }
+        return;
+    }
+}
+
+static bool hl_free(Z51 *r, Z51Node *e);
+
+/* a byte made a word without its sign (word(b), or b widened where a word goes): the byte, or NULL
+ */
+static Z51Node *unsigned_byte(Z51 *r, Z51Node *e)
+{
+    Z51Node *b = NULL;
+    if (e->kind == Z51_N_WIDEN && !e->op) {
+        b = e->a;
+    } else if (e->kind == Z51_N_CALL && e->builtin == Z51_B_WORD && e->nargs == 1) {
+        b = e->args[0];
+    }
+    return b && b->kind != Z51_N_NUM && z51_byte_like(r, b->type) && b->type != Z51_T_SBYTE &&
+                   b->type != Z51_T_BOOL
+               ? b
+               : NULL;
+}
+
+static void gen_word_binary(Z51 *r, Z51Node *e)
+{
+    Z51Node *L = e->a, *R = e->b;
+    int32_t k = R->kind == Z51_N_NUM ? R->value & 0xFFFF : -1;
+    switch (e->op) {
+    case '+': {
+        if (L->kind == Z51_N_NUM && R->kind != Z51_N_NUM) {
+            L = e->b, R = e->a, k = R->value & 0xFFFF;
+        }
+        if (k >= 1 && k <= 3) {
+            z51_gen_word(r, L);
+            while (k--) {
+                z51_emit(r, "inc hl");
+            }
+            return;
+        }
+        /* a word plus a byte (a pointer and an offset: p + word(col)): the word in HL, the byte
+         * added to L and the carry to H, through A; nothing on the stack */
+        Z51Node *b = unsigned_byte(r, R), *w = L;
+        if (!b && (b = unsigned_byte(r, L))) {
+            w = R;
+        }
+        if (b && w->kind != Z51_N_NUM && hl_free(r, b)) {
+            z51_gen_word(r, w);
+            z51_gen_byte(r, b);
+            z51_emit(r, "add a,l"), z51_emit(r, "ld l,a"), z51_emit(r, "adc a,h"),
+                z51_emit(r, "sub l"), z51_emit(r, "ld h,a");
+            return;
+        }
+        word_pair(r, L, R);
+        z51_emit(r, "add hl,de");
+        return;
+    }
+    case '-':
+        if (k >= 1 && k <= 3) {
+            z51_gen_word(r, L);
+            while (k--) {
+                z51_emit(r, "dec hl");
+            }
+            return;
+        }
+        if (k > 0) { /* + its negative */
+            z51_gen_word(r, L);
+            z51_emit(r, "ld de,%d", (int)((-k) & 0xFFFF));
+            z51_emit(r, "add hl,de");
+            return;
+        }
+        word_pair(r, L, R);
+        z51_emit(r, "or a");
+        z51_emit(r, "sbc hl,de");
+        return;
+    case '&':
+    case '|':
+    case '^': {
+        const char *ins = e->op == '&' ? "and" : e->op == '|' ? "or" : "xor";
+        if (L->kind == Z51_N_NUM && R->kind != Z51_N_NUM) {
+            L = e->b, R = e->a, k = R->value & 0xFFFF;
+        }
+        if (k >= 0) { /* each byte: nothing to do (OR / XOR 0, AND FFh), a known one (AND 0, OR
+                         FFh), or the op */
+            z51_gen_word(r, L);
+            for (int half = 0; half < 2; half++) {
+                int v = half ? (int)(k & 0xFF) : (int)(k >> 8);
+                const char *reg = half ? "l" : "h";
+                bool and_ = e->op == '&';
+                if ((!and_ && v == 0) || (and_ && v == 0xFF)) {
+                    continue;
+                }
+                if (and_ && v == 0) {
+                    z51_emit(r, "ld %s,0", reg);
+                } else if (e->op == '|' && v == 0xFF) {
+                    z51_emit(r, "ld %s,255", reg);
+                } else {
+                    z51_emit(r, "ld a,%s", reg), z51_emit(r, "%s %d", ins, v),
+                        z51_emit(r, "ld %s,a", reg);
+                }
+            }
+            return;
+        }
+        word_pair(r, L, R);
+        z51_emit(r, "ld a,h"), z51_emit(r, "%s d", ins), z51_emit(r, "ld h,a");
+        z51_emit(r, "ld a,l"), z51_emit(r, "%s e", ins), z51_emit(r, "ld l,a");
+        return;
+    }
+    case '*':
+        if (z51_is_fixed(e->type) && !e->value) { /* 8.8 times 8.8 */
+            word_pair(r, L, R);
+            bool sgn = e->type == Z51_T_SFIX;
+            z51_emit(r, sgn ? "call @mulsfix" : "call @mulfix");
+            r->use_mulfix = true, r->use_mulsfix |= sgn;
+            return;
+        }
+        if (L->kind == Z51_N_NUM && R->kind != Z51_N_NUM) {
+            L = e->b, R = e->a, k = R->value & 0xFFFF;
+        }
+        if (k >= 0) {
+            z51_gen_word(r, L);
+            z51_word_mul_const(r, k);
+            return;
+        }
+        word_pair(r, L, R);
+        z51_emit(r, "call @mul16");
+        r->use_mul16 = true;
+        return;
+    case '/':
+    case '%': {
+        if (z51_is_fixed(e->type) && !e->value) { /* 8.8 divided by 8.8 */
+            word_pair(r, L, R);
+            bool sgn = e->type == Z51_T_SFIX;
+            z51_emit(r, sgn ? "call @divsfix" : "call @divfix");
+            r->use_divfix = true, r->use_divsfix |= sgn;
+            return;
+        }
+        if (z51_is_signed(e->type)) {
+            word_pair(r, L, R);
+            z51_emit(r, "call @div16s");
+            if (e->op == '%') {
+                z51_emit(r, "ex de,hl");
+            }
+            r->use_div16 = r->use_div16s = true;
+            return;
+        }
+        int sh = k >= 0 ? log2_exact(k) : -1;
+        if (sh >= 0) {
+            z51_gen_word(r, L);
+            if (e->op == '%') {
+                z51_emit(r, "ld a,h"), z51_emit(r, "and %d", (int)((k - 1) >> 8)),
+                    z51_emit(r, "ld h,a");
+                z51_emit(r, "ld a,l"), z51_emit(r, "and %d", (int)((k - 1) & 0xFF)),
+                    z51_emit(r, "ld l,a");
+                return;
+            }
+            if (sh >= 8) {
+                z51_emit(r, "ld l,h"), z51_emit(r, "ld h,0"), sh -= 8;
+            }
+            for (int i = 0; i < sh; i++) {
+                z51_emit(r, "srl h"), z51_emit(r, "rr l");
+            }
+            return;
+        }
+        word_pair(r, L, R);
+        z51_emit(r, "call @div16");
+        if (e->op == '%') {
+            z51_emit(r, "ex de,hl");
+        }
+        r->use_div16 = true;
+        return;
+    }
+    case Z51_OP_SHL:
+    case Z51_OP_SHR:
+        if (R->kind == Z51_N_NUM) {
+            int32_t n = R->value & 0xFF;
+            z51_gen_word(r, L);
+            if (n >= 16) {
+                if (e->op == Z51_OP_SHR && z51_is_signed(e->type)) {
+                    z51_emit(r, "ld a,h"), z51_emit(r, "rla"), z51_emit(r, "sbc a,a"),
+                        z51_emit(r, "ld h,a"), z51_emit(r, "ld l,a");
+                } else {
+                    z51_emit(r, "ld hl,0");
+                }
+                return;
+            }
+            if (n >= 8) {
+                if (e->op == Z51_OP_SHL) {
+                    z51_emit(r, "ld h,l"), z51_emit(r, "ld l,0");
+                } else if (z51_is_signed(e->type)) {
+                    z51_emit(r, "ld l,h"), z51_emit(r, "ld a,h"), z51_emit(r, "rla"),
+                        z51_emit(r, "sbc a,a"), z51_emit(r, "ld h,a");
+                } else {
+                    z51_emit(r, "ld l,h"), z51_emit(r, "ld h,0");
+                }
+                n -= 8;
+            }
+            const char *hi = z51_is_signed(e->type) ? "sra h" : "srl h";
+            for (int i = 0; i < n; i++) {
+                if (e->op == Z51_OP_SHL) {
+                    z51_emit(r, "add hl,hl");
+                } else {
+                    z51_emit(r, "%s", hi), z51_emit(r, "rr l");
+                }
+            }
+            return;
+        }
+        z51_gen_byte(r, R);
+        if (z51_is_simple(r, L)) {
+            z51_emit(r, "ld b,a");
+            z51_gen_word(r, L);
+        } else {
+            z51_emit(r, "push af");
+            z51_gen_word(r, L);
+            z51_emit(r, "pop bc");
+        }
+        if (e->op == Z51_OP_SHL) {
+            shift_loop(r, "add hl,hl", NULL);
+        } else {
+            shift_loop(r, z51_is_signed(e->type) ? "sra h" : "srl h", "rr l");
+        }
+        return;
+    }
+}
+
+void z51_gen_word(Z51 *r, Z51Node *e)
+{
+    switch (e->kind) {
+    case Z51_N_NUM: z51_emit(r, "ld hl,%d", (int)(e->value & 0xFFFF)); return;
+    case Z51_N_IMM: z51_emit(r, "ld hl,%s", z51_imm_read(r, e)); return;
+    case Z51_N_NAME:
+    case Z51_N_INDEX:
+    case Z51_N_DEREF: z51_load_word(r, e); return;
+    case Z51_N_FIELD:
+        if (e->f->width) {
+            z51_gen_bits_field(r, e);
+        } else {
+            z51_load_word(r, e);
+        }
+        return;
+    case Z51_N_ADDR:
+    case Z51_N_DECAY: z51_gen_addr(r, e->a); return;
+    case Z51_N_CAST: z51_gen_word(r, e->a); return;
+    case Z51_N_WIDEN:
+        if (e->a->kind == Z51_N_NUM) {
+            int32_t v = e->a->type == Z51_T_SBYTE ? (int8_t)e->a->value : e->a->value & 0xFF;
+            z51_emit(r, "ld hl,%d", (int)((e->op == 'f' ? v * 256 : v) & 0xFFFF));
+            return;
+        }
+        z51_gen_byte(r, e->a);
+        if (e->op == 'f') {
+            z51_emit(r, "ld h,a"), z51_emit(r, "ld l,0"); /* the integer part */
+        } else if (e->op == 's') {
+            z51_emit(r, "ld l,a"), z51_emit(r, "rla"), z51_emit(r, "sbc a,a"),
+                z51_emit(r, "ld h,a"); /* its sign */
+        } else {
+            z51_emit(r, "ld l,a"), z51_emit(r, "ld h,0");
+        }
+        return;
+    case Z51_N_UN:
+        z51_gen_word(r, e->a);
+        if (e->op == '-') {
+            z51_emit(r, "xor a"), z51_emit(r, "sub l"), z51_emit(r, "ld l,a");
+            z51_emit(r, "sbc a,a"), z51_emit(r, "sub h"), z51_emit(r, "ld h,a");
+        } else {
+            z51_emit(r, "ld a,h"), z51_emit(r, "cpl"), z51_emit(r, "ld h,a");
+            z51_emit(r, "ld a,l"), z51_emit(r, "cpl"), z51_emit(r, "ld l,a");
+        }
+        return;
+    case Z51_N_BIN: gen_word_binary(r, e); return;
+    case Z51_N_CALL:
+        if (e->builtin) {
+            z51_gen_builtin(r, e);
+        } else {
+            z51_gen_call(r, e);
+        }
+        return;
+    }
+}
+
+/* the flags of a comparison: the condition that means true */
+/* the flags of a comparison: the condition that means true. Signed ones compare with the sign
+ * bit flipped on both sides (-128...127 becomes 0...255) */
+static int gen_compare(Z51 *r, Z51Node *e)
+{
+    Z51Node *L = e->a, *R = e->b;
+    int op = e->op;
+    bool word = z51_word_like(r, L->type) || z51_word_like(r, R->type);
+    int32_t max = word ? 0xFFFF : 0xFF;
+    bool sgn =
+        op != Z51_OP_EQ && op != Z51_OP_NE && (z51_is_signed(L->type) || z51_is_signed(R->type));
+    int32_t bias = sgn ? (word ? 0x8000 : 0x80) : 0;
+    int32_t plus = 0; /* compare with R + 1: for > and <= with a number */
+    int32_t rv = R->kind == Z51_N_NUM ? (R->value ^ bias) & max : 0;
+    if (op == '>' || op == Z51_OP_LE) {
+        if (R->kind == Z51_N_NUM) {
+            if (rv == max && z51_is_simple(r, L)) {
+                return op == '>' ? CC_NEVER : CC_ALWAYS;
+            }
+            if (rv != max) {
+                plus = 1;
+            }
+        }
+        if (!plus) { /* L > R is R < L */
+            Z51Node *t = L;
+            L = R, R = t;
+            op = op == '>' ? '<' : Z51_OP_GE;
+            rv = R->kind == Z51_N_NUM ? (R->value ^ bias) & max : 0;
+        } else {
+            op = op == '>' ? Z51_OP_GE : '<';
+        }
+    }
+    if ((op == '<' || op == Z51_OP_GE) && R->kind == Z51_N_NUM && !rv && !plus &&
+        z51_is_simple(r, L)) {
+        return op == '<' ? CC_NEVER : CC_ALWAYS;
+    }
+    int32_t k = R->kind == Z51_N_NUM ? (rv + plus) & max : -1;
+    bool eq = op == Z51_OP_EQ || op == Z51_OP_NE;
+    if (word) {
+        if (k == 0 && eq) {
+            z51_gen_word(r, L);
+            z51_emit(r, "ld a,h");
+            z51_emit(r, "or l");
+        } else if (k >= 0 && !eq &&
+                   !sgn) { /* < and >=: the carry only, a byte at a time in A (HL, DE kept; not
+                            * signed: XOR 128 would lose the low byte's borrow) */
+            z51_gen_word(r, L);
+            if (k & 0xFF) {
+                z51_emit(r, "ld a,l"), z51_emit(r, "sub %d", (int)(k & 0xFF)),
+                    z51_emit(r, "ld a,h");
+            } else {
+                z51_emit(r, "ld a,h");
+            }
+            z51_emit(r, (k & 0xFF) ? "sbc a,%d" : "cp %d", (int)(k >> 8));
+        } else if (k >= 0) {
+            z51_gen_word(r, L);
+            if (sgn) {
+                z51_emit(r, "ld a,h"), z51_emit(r, "xor 128"), z51_emit(r, "ld h,a");
+            }
+            z51_emit(r, "ld de,%d", (int)k);
+            z51_emit(r, "or a");
+            z51_emit(r, "sbc hl,de");
+        } else {
+            word_pair(r, L, R);
+            if (sgn) {
+                z51_emit(r, "ld a,h"), z51_emit(r, "xor 128"), z51_emit(r, "ld h,a");
+                z51_emit(r, "ld a,d"), z51_emit(r, "xor 128"), z51_emit(r, "ld d,a");
+            }
+            z51_emit(r, "or a");
+            z51_emit(r, "sbc hl,de");
+        }
+    } else {
+        if (k == 0 && eq) {
+            z51_gen_byte(r, L);
+            z51_emit(r, "or a");
+        } else if (k >= 0) {
+            z51_gen_byte(r, L);
+            if (sgn) {
+                z51_emit(r, "xor 128");
+            }
+            z51_emit(r, "cp %d", (int)k);
+        } else if (sgn) {
+            byte_pair(r, L, R);
+            z51_emit(r, "xor 128"), z51_emit(r, "ld c,a"), z51_emit(r, "ld a,b"),
+                z51_emit(r, "xor 128"), z51_emit(r, "ld b,a"), z51_emit(r, "ld a,c");
+            z51_emit(r, "cp b");
+        } else {
+            byte_op(r, L, R, "cp ");
+        }
+    }
+    switch (op) {
+    case Z51_OP_EQ: return CC_Z;
+    case Z51_OP_NE: return CC_NZ;
+    case '<': return CC_C;
+    default: return CC_NC;
+    }
+}
+
+static void jump_if(Z51 *r, int cc, const char *to, bool when)
+{
+    if (!when) {
+        cc = cc_not(cc);
+    }
+    if (cc == CC_ALWAYS) {
+        z51_emit(r, "jp %s", to);
+    } else if (cc != CC_NEVER) {
+        z51_emit(r, "jp %s,%s", cc_names[cc], to);
+    }
+}
+
+/* the flag a call's bool result is in, after the call */
+static int call_flag(Z51 *r, Z51Node *e)
+{
+    Z51Fn *f = e->sym->f;
+    z51_gen_call(r, e);
+    if (f->rreg == Z51_F_CARRY) {
+        return CC_C;
+    }
+    if (f->rreg == Z51_F_ZERO) {
+        return CC_Z;
+    }
+    if (f->rreg != Z51_R_A) {
+        z51_emit(r, "ld a,%s", z51_reg_names[f->rreg]);
+    }
+    z51_emit(r, "or a");
+    return CC_NZ;
+}
+
+void z51_gen_cond(Z51 *r, Z51Node *e, const char *to, bool when)
+{
+    switch (e->kind) {
+    case Z51_N_NUM:
+        if ((e->value != 0) == when) {
+            z51_emit(r, "jp %s", to);
+        }
+        return;
+    case Z51_N_UN:
+        if (e->op == '!') {
+            z51_gen_cond(r, e->a, to, !when);
+            return;
+        }
+        break;
+    case Z51_N_BIN:
+        if (e->op == Z51_OP_ANDAND || e->op == Z51_OP_OROR) {
+            bool and_ = e->op == Z51_OP_ANDAND;
+            if (and_ != when) { /* && jumping when false, || jumping when true: either side */
+                z51_gen_cond(r, e->a, to, when);
+                z51_gen_cond(r, e->b, to, when);
+            } else {
+                const char *skip = z51_new_label(r);
+                z51_gen_cond(r, e->a, skip, !when);
+                z51_gen_cond(r, e->b, to, when);
+                z51_label(r, skip);
+            }
+            return;
+        }
+        if (z51_is_compare(e->op)) {
+            jump_if(r, gen_compare(r, e), to, when);
+            return;
+        }
+        break;
+    case Z51_N_FIELD: { /* a 1-bit field: BIT */
+        int off;
+        if (e->f->width == 1 && z51_bits_in_byte(r, e, &off)) {
+            z51_emit(r, "bit %d,a", off);
+            jump_if(r, CC_NZ, to, when);
+            return;
+        }
+        break;
+    }
+    case Z51_N_CALL:
+        if (!e->builtin) {
+            jump_if(r, call_flag(r, e), to, when);
+            return;
+        }
+        break;
+    }
+    z51_gen_byte(r, e); /* a bool in memory */
+    z51_emit(r, "or a");
+    jump_if(r, CC_NZ, to, when);
+}
+
+void z51_gen_bool(Z51 *r, Z51Node *e)
+{
+    if (e->kind == Z51_N_NUM) {
+        if (e->value) {
+            z51_emit(r, "ld a,1");
+        } else {
+            z51_emit(r, "xor a");
+        }
+        return;
+    }
+    if (e->kind == Z51_N_IMM) {
+        z51_emit(r, "ld a,%s", z51_imm_read(r, e));
+        return;
+    }
+    if (z51_is_place_kind(e) && e->kind != Z51_N_FIELD) {
+        z51_load_byte(r, e);
+        return;
+    }
+    if (e->kind == Z51_N_FIELD) {
+        if (e->f->width) {
+            z51_gen_bits_field(r, e);
+        } else {
+            z51_load_byte(r, e);
+        }
+        return;
+    }
+    if (e->kind == Z51_N_CALL && e->builtin) {
+        z51_gen_builtin(r, e);
+        return;
+    }
+    if (e->kind == Z51_N_CALL) {
+        Z51Fn *f = e->sym->f;
+        z51_gen_call(r, e);
+        if (f->rreg == Z51_F_CARRY) {
+            z51_emit(r, "ld a,0");
+            z51_emit(r, "rla");
+        } else if (f->rreg == Z51_F_ZERO) {
+            const char *l = z51_new_label(r);
+            z51_emit(r, "ld a,0");
+            z51_emit(r, "jr nz,%s", l);
+            z51_emit(r, "inc a");
+            z51_label(r, l);
+        } else if (f->rreg != Z51_R_A) {
+            z51_emit(r, "ld a,%s", z51_reg_names[f->rreg]);
+        }
+        return;
+    }
+    if (e->kind == Z51_N_UN && e->op == '!' && e->a->kind == Z51_N_CALL && !e->a->builtin &&
+        (e->a->sym->f->rreg == Z51_F_CARRY ||
+         e->a->sym->f->rreg == Z51_F_ZERO)) { /* not a flag: without jumps */
+        z51_gen_call(r, e->a);
+        if (e->a->sym->f->rreg == Z51_F_CARRY) {
+            z51_emit(r, "sbc a,a"); /* carry: FFh, else 0 */
+            z51_emit(r, "inc a");
+        } else {
+            const char *l = z51_new_label(r);
+            z51_emit(r, "ld a,0");
+            z51_emit(r, "jr z,%s", l);
+            z51_emit(r, "inc a");
+            z51_label(r, l);
+        }
+        return;
+    }
+    const char *no = z51_new_label(r), *end = z51_new_label(r);
+    z51_gen_cond(r, e, no, false);
+    z51_emit(r, "ld a,1");
+    z51_emit(r, "jr %s", end);
+    z51_label(r, no);
+    z51_emit(r, "xor a");
+    z51_label(r, end);
+}
+
+/* a simple value (a number or a variable) straight into a register */
+/* an address the program knows (&x of a fixed place, an array at its place, a string): its text */
+static const char *const_addr(Z51 *r, Z51Node *e)
+{
+    const char *b;
+    int32_t o;
+    if ((e->kind == Z51_N_ADDR || e->kind == Z51_N_DECAY) && z51_fixed(r, e->a, &b, &o)) {
+        return z51_addr_text(r, b, o);
+    }
+    if (e->kind == Z51_N_STR) {
+        return z51_data_label(r, e);
+    }
+    return NULL;
+}
+
+/* an argument loaded straight into its register or parameter: a number, a place, a known address */
+static bool arg_simple(Z51 *r, Z51Node *e)
+{
+    if (z51_is_simple(r, e)) {
+        return true;
+    }
+    const char *b;
+    int32_t o;
+    return ((e->kind == Z51_N_ADDR || e->kind == Z51_N_DECAY) && z51_fixed(r, e->a, &b, &o)) ||
+           e->kind == Z51_N_STR;
+}
+
+static void load_simple(Z51 *r, Z51Node *e, int reg)
+{
+    const char *ca = !z51_is_simple(r, e) ? const_addr(r, e) : NULL;
+    if (ca) {
+        z51_emit(r, "ld %s,%s", z51_reg_is_word(reg) ? z51_reg_names[reg] : "hl", ca);
+        return;
+    }
+    if (z51_reg_is_word(reg)) {
+        if (e->kind == Z51_N_NUM) {
+            z51_emit(r, "ld %s,%d", z51_reg_names[reg], (int)(e->value & 0xFFFF));
+        } else {
+            z51_emit(r, "ld %s,(%s)", z51_reg_names[reg], z51_ref(r, e));
+        }
+        return;
+    }
+    if (e->kind == Z51_N_NUM) {
+        z51_emit(r, "ld %s,%d", z51_reg_names[reg], (int)(e->value & 0xFF));
+    } else {
+        z51_emit(r, "ld a,(%s)", z51_ref(r, e));
+        if (reg != Z51_R_A) {
+            z51_emit(r, "ld %s,a", z51_reg_names[reg]);
+        }
+    }
+}
+
+/* the values in their registers (or the function's frame), the call, the result as an
+ * expression expects it. Everything that needs code is computed first, on the stack: a call
+ * in a value may use the memory of the parameters (the frames of functions never active together
+ * share it). Pushed: the one for A first, the ones in memory last; they come off in reverse. */
+/* whether a call to `from` can come back to `to` (its recursion) */
+static bool reaches(Z51Fn *from, Z51Fn *to, int depth)
+{
+    if (from == to) {
+        return true;
+    }
+    if (depth > 64) {
+        return false;
+    }
+    for (int i = 0; i < from->ncalls; i++) {
+        if (from->calls[i] != from && reaches(from->calls[i], to, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void gen_call_inner(Z51 *r, Z51Node *e);
+
+/* a recursive fn calling what can come back to it keeps its locals on the stack meanwhile (they
+ * stay at their addresses: the code is the same; the debugger sees the current call's) */
+/* ---- inline fns that hand their parameters on --------------------------------------------- */
+
+/* Without effects: no call (but a conversion and the built-ins that only read), no ++ / --; its
+ * value the same wherever it is computed. */
+static bool pure(const Z51Node *e)
+{
+    if (!e) {
+        return true;
+    }
+    if (e->kind == Z51_N_CALL && !e->cast && e->builtin != Z51_B_BYTE &&
+        e->builtin != Z51_B_WORD && e->builtin != Z51_B_WORD2 && e->builtin != Z51_B_HI &&
+        e->builtin != Z51_B_LO && e->builtin != Z51_B_PEEK && e->builtin != Z51_B_PEEKW) {
+        return false;
+    }
+    if (e->kind == Z51_N_UN && (e->op == Z51_OP_INC || e->op == Z51_OP_DEC)) {
+        return false;
+    }
+    if (!pure(e->a) || !pure(e->b)) {
+        return false;
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        if (!pure(e->args[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* f's parameter that `e` names, or -1 */
+static int param_of(const Z51Fn *f, const Z51Node *e)
+{
+    for (int i = 0; e->kind == Z51_N_NAME && e->sym && i < f->nparams; i++) {
+        if (f->params[i].var == e->sym) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* How often `e` reads each of f's parameters (reads[]); false when it changes one or takes its
+ * address (then it is a place, not a value to hand on). */
+static bool param_reads(const Z51Fn *f, const Z51Node *e, int *reads)
+{
+    if (!e) {
+        return true;
+    }
+    if ((e->kind == Z51_N_ADDR || e->kind == Z51_N_DECAY ||
+         (e->kind == Z51_N_UN && (e->op == Z51_OP_INC || e->op == Z51_OP_DEC))) &&
+        e->a && param_of(f, e->a) >= 0) {
+        return false;
+    }
+    int i = param_of(f, e);
+    if (i >= 0) {
+        reads[i]++;
+        return true;
+    }
+    if (!param_reads(f, e->a, reads) || !param_reads(f, e->b, reads)) {
+        return false;
+    }
+    for (int k = 0; k < e->nargs; k++) {
+        if (!param_reads(f, e->args[k], reads)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* `e` with f's parameters given their arguments' expressions (a copy where it changes) */
+static Z51Node *handed(Z51 *r, const Z51Fn *f, Z51Node *e, Z51Node **args)
+{
+    if (!e) {
+        return NULL;
+    }
+    int i = param_of(f, e);
+    if (i >= 0) {
+        return args[i];
+    }
+    Z51Node *c = z51_alloc(r, sizeof *c);
+    *c = *e;
+    c->a = handed(r, f, e->a, args);
+    c->b = handed(r, f, e->b, args);
+    if (e->nargs) {
+        c->args = z51_alloc(r, sizeof(Z51Node *) * (size_t)e->nargs);
+        for (int k = 0; k < e->nargs; k++) {
+            c->args[k] = handed(r, f, e->args[k], args);
+        }
+    }
+    return c;
+}
+
+/* An inline fn whose body is one expression (a call, or return of a value) and whose arguments
+ * can be handed on as they are (without effects; a parameter read more than once only when its
+ * argument is a name or a number): its body made with the arguments in place of the parameters,
+ * nothing copied into them. False: expanded as any inline fn. */
+static bool gen_handed_on(Z51 *r, Z51Node *e)
+{
+    Z51Fn *f = e->sym->f;
+    const Z51Stmt *b = f->body && f->body->kind == Z51_ST_BLOCK ? f->body->first : f->body;
+    int reads[Z51_MAX_PARAMS] = { 0 };
+    if (f->is_asm || !b || b->next || !b->e ||
+        !(b->kind == Z51_ST_EXPR ||
+          (b->kind == Z51_ST_RETURN && f->rtype != Z51_T_BOOL && f->rtype != Z51_T_VOID)) ||
+        !param_reads(f, b->e, reads)) {
+        return false;
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        Z51Node *a = e->args[i];
+        bool cheap = a->kind == Z51_N_NUM || a->kind == Z51_N_NAME;
+        if (f->params[i].imm || !pure(a) || (reads[i] > 1 && !cheap)) {
+            return false;
+        }
+    }
+    Z51Node *body = handed(r, f, b->e, e->args);
+    int unit = r->unit;
+    Z51SourcePos at = r->at;
+    r->unit = f->unit;
+    if (b->kind == Z51_ST_RETURN) {
+        z51_gen_value(r, body);
+    } else if (body->kind == Z51_N_CALL && body->builtin) { /* as a statement of it */
+        z51_gen_builtin(r, body);
+    } else if (body->kind == Z51_N_CALL) {
+        z51_gen_call(r, body);
+    } else {
+        r->unit = unit;
+        return false;
+    }
+    r->unit = unit, r->at = at;
+    return true;
+}
+
+void z51_gen_call(Z51 *r, Z51Node *e)
+{
+    Z51Fn *cur = r->cur, *f = e->sym->f;
+    if (f->is_sig) { /* the pointer into its CALL's address (no register taken), then the call as to
+                        any */
+        const char *at = z51_new_label(r), *outer = r->icall;
+        int words = cur && cur->recursive && cur->frame && reaches(f, cur, 0) ? cur->frame / 2 : 0;
+        for (int k = 0; k < words; k++) {
+            z51_emit(r, "ld hl,(@locals+%d)", cur->frame_off + 2 * k), z51_emit(r, "push hl");
+        }
+        z51_gen_word(r, e->a);
+        z51_emit(r, "ld (%s+1),hl", at);
+        r->icall = at;
+        gen_call_inner(r, e);
+        r->icall = outer;
+        for (int k = words - 1; k >= 0; k--) {
+            z51_emit(r, "pop de"), z51_emit(r, "ld (@locals+%d),de", cur->frame_off + 2 * k);
+        }
+        return;
+    }
+    if (f->is_inline && gen_handed_on(r, e)) {
+        return;
+    }
+    if (f->is_inline) { /* its locals are the caller's copies while it is expanded */
+        const char **saved = core_alloc(sizeof(char *) * (size_t)(f->nlocals ? f->nlocals : 1));
+        for (int k = 0; k < f->nlocals; k++) {
+            saved[k] = f->locals[k]->label;
+            for (int i = 0; i < cur->ninl; i++) {
+                if (cur->inl_of[i] == f->locals[k]) {
+                    f->locals[k]->label = cur->inl_as[i]->label;
+                }
+            }
+        }
+        gen_call_inner(r, e);
+        for (int k = 0; k < f->nlocals; k++) {
+            f->locals[k]->label = saved[k];
+        }
+        core_free(saved);
+        return;
+    }
+    int words = cur && cur->recursive && cur->frame && reaches(f, cur, 0) ? cur->frame / 2 : 0;
+    for (int k = 0; k < words; k++) {
+        z51_emit(r, "ld hl,(@locals+%d)", cur->frame_off + 2 * k), z51_emit(r, "push hl");
+    }
+    bool weighed = f->imm_fn && !f->is_asm; /* its call's code, weighed (z51_imm_weigh) */
+    if (weighed) {
+        z51_out_line(r, z51_strf(r, ";@imm call %s", f->s->label));
+    }
+    gen_call_inner(r, e);
+    if (weighed) {
+        z51_out_line(r, ";@end imm call");
+    }
+    for (int k = words - 1; k >= 0; k--) {
+        z51_emit(r, "pop de"), z51_emit(r, "ld (@locals+%d),de", cur->frame_off + 2 * k);
+    }
+}
+
+static void gen_call_inner(Z51 *r, Z51Node *e)
+{
+    Z51Fn *f = e->sym->f;
+    bool far = z51_fn_bank(f) >= 0 && z51_fn_bank(f) != z51_fn_bank(r->cur);
+    if (far) {
+        r->far_args++; /* its literals where every bank sees them */
+    }
+    int order[Z51_MAX_PARAMS], n = 0, a_complex = -1;
+    for (int i = 0; i < f->nparams; i++) {
+        if (f->params[i].reg == Z51_R_A && !arg_simple(r, e->args[i])) {
+            order[n++] = a_complex = i;
+        }
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (f->params[i].reg && f->params[i].reg != Z51_R_A && !arg_simple(r, e->args[i])) {
+            order[n++] = i;
+        }
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (!f->params[i].reg && !arg_simple(r, e->args[i])) {
+            order[n++] = i;
+        }
+    }
+    /* one computed value, in HL (or in A with only numbers besides): straight there */
+    if (n == 1) {
+        Z51Param *p = &f->params[order[0]];
+        bool direct = p->reg == Z51_R_HL;
+        for (int i = 0; i < f->nparams && direct; i++) {
+            direct = f->params[i].reg != Z51_R_NONE;
+        }
+        if (p->reg == Z51_R_A) {
+            direct = true;
+            for (int i = 0; i < f->nparams && direct; i++) {
+                direct = i == order[0] || (f->params[i].reg && (e->args[i]->kind == Z51_N_NUM ||
+                                                                z51_reg_is_word(f->params[i].reg)));
+            }
+        }
+        if (direct) {
+            z51_gen_value(r, e->args[order[0]]);
+            for (int pass = 0; pass < 2;
+                 pass++) { /* A last: the other byte registers are loaded through it */
+                for (int i = 0; i < f->nparams; i++) {
+                    if (i != order[0] && (f->params[i].reg == Z51_R_A) == (pass == 1)) {
+                        load_simple(r, e->args[i], f->params[i].reg);
+                    }
+                }
+            }
+            n = -1;
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        Z51Node *a = e->args[order[k]];
+        z51_gen_value(r, a);
+        z51_emit(r, z51_word_like(r, a->type) ? "push hl" : "push af");
+    }
+    if (n < 0) {
+        goto call;
+    }
+    int nreg = 0; /* order[0, nreg): registers; [nreg, n): memory */
+    while (nreg < n && f->params[order[nreg]].reg) {
+        nreg++;
+    }
+    /* memory first (through A or HL, before any register is set) */
+    for (int k = n - 1; k >= nreg; k--) {
+        Z51Param *p = &f->params[order[k]];
+        bool w = z51_word_like(r, p->type);
+        z51_emit(r, w ? "pop hl" : "pop af");
+        z51_emit(r, w ? "ld (%s),hl" : "ld (%s),a", p->var->label);
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        Z51Param *p = &f->params[i];
+        if (p->reg || !arg_simple(r, e->args[i]) || (p->imm && p->imm_same)) {
+            continue; /* (an imm parameter every call gives the same: in the code already) */
+        }
+        bool w = z51_word_like(r, p->type);
+        load_simple(r, e->args[i], w ? Z51_R_HL : Z51_R_A);
+        z51_emit(r, w ? "ld (%s),hl" : "ld (%s),a", p->var->label);
+    }
+    /* then the registers: A last, the others go through it */
+    for (int k = nreg - 1; k >= 0; k--) {
+        Z51Param *p = &f->params[order[k]];
+        if (order[k] == a_complex) {
+            continue;
+        }
+        if (z51_reg_is_word(p->reg)) {
+            z51_emit(r, "pop %s", z51_reg_names[p->reg]);
+        } else {
+            z51_emit(r, "pop af"), z51_emit(r, "ld %s,a", z51_reg_names[p->reg]);
+        }
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (f->params[i].reg && f->params[i].reg != Z51_R_A && arg_simple(r, e->args[i])) {
+            load_simple(r, e->args[i], f->params[i].reg);
+        }
+    }
+    if (a_complex >= 0) {
+        z51_emit(r, "pop af");
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (f->params[i].reg == Z51_R_A && arg_simple(r, e->args[i])) {
+            load_simple(r, e->args[i], Z51_R_A);
+        }
+    }
+call:
+    if (far) {
+        r->far_args--;
+    }
+    if (f->is_inline) { /* its body here; its returns jump to the end (the result in A, HL or the
+                           carry) */
+        Z51Fn *outer = r->inl;
+        const char *outer_end = r->inl_end;
+        int unit = r->unit, copy = r->inl_copy;
+        Z51SourcePos at = r->at;
+        r->inl = f, r->inl_end = z51_new_label(r), r->unit = f->unit, r->inl_copy = ++r->ncopies;
+        const char *end = r->inl_end;
+        z51_gen_block(r, f->body); /* (its loops go above the caller's: a break in it is its own) */
+        z51_label(r, end);
+        r->inl = outer, r->inl_end = outer_end, r->unit = unit, r->at = at, r->inl_copy = copy;
+        return;
+    }
+    if (f->is_sig) {
+        z51_label(r, r->icall), z51_emit(r, "call 0"); /* (its address written there just before) */
+    } else {
+        z51_emit(r, "call %s%s", far ? "@far." : "", f->s->label);
+    }
+    if (z51_byte_like(r, f->rtype) && f->rtype != Z51_T_BOOL && f->rreg != Z51_R_A) {
+        z51_emit(r, "ld a,%s", z51_reg_names[f->rreg]);
+    }
+    if (z51_word_like(r, f->rtype)) {
+        if (f->rreg == Z51_R_DE) {
+            z51_emit(r, "ex de,hl");
+        } else if (f->rreg == Z51_R_BC) {
+            z51_emit(r, "ld h,b"), z51_emit(r, "ld l,c");
+        } else if (f->rreg == Z51_R_IX) {
+            z51_emit(r, "push ix"), z51_emit(r, "pop hl");
+        }
+    }
+}
+
+/* the same place, written the same way, with no call or ++ / -- in it (an address made twice gives
+ * the same) */
+bool z51_same_place(const Z51Node *a, const Z51Node *b)
+{
+    if (!a || !b) {
+        return a == b;
+    }
+    if (a->kind != b->kind || a->op != b->op || a->type != b->type) {
+        return false;
+    }
+    switch (a->kind) {
+    case Z51_N_NUM: return a->value == b->value;
+    case Z51_N_NAME: return a->sym == b->sym;
+    case Z51_N_FIELD: return a->f == b->f && z51_same_place(a->a, b->a);
+    case Z51_N_INDEX:
+    case Z51_N_BIN: return z51_same_place(a->a, b->a) && z51_same_place(a->b, b->b);
+    case Z51_N_UN: return a->op != Z51_OP_INC && a->op != Z51_OP_DEC && z51_same_place(a->a, b->a);
+    case Z51_N_DEREF:
+    case Z51_N_CAST:
+    case Z51_N_WIDEN: return z51_same_place(a->a, b->a);
+    default: return false;
+    }
+}
+
+/* a, b = b, a on bytes: each address once (DE, HL), the bytes crossed through A and B, nothing on
+ * the stack */
+bool z51_gen_swap2(Z51 *r, const Z51Stmt *s)
+{
+    if (s->n != 2) {
+        return false;
+    }
+    Z51Node *t0 = s->targets[0], *t1 = s->targets[1];
+    if (z51_size_of(r, t0->type) != 1 || z51_size_of(r, t1->type) != 1 ||
+        !z51_same_place(s->values[0], t1) || !z51_same_place(s->values[1], t0)) {
+        return false;
+    }
+    z51_gen_addr(r, t1);
+    size_t mark = r->outlen;
+    int nmark = r->nmap;
+    z51_emit(r, "ex de,hl");
+    size_t from = r->outlen;
+    z51_gen_addr(r, t0);
+    bool de = false; /* did t0's address need DE (or call something)? then through the stack */
+    for (const char *l = r->out + from; *l && !de;) {
+        const char *e = strchr(l, '\n');
+        char line[300];
+        snprintf(line, sizeof line, "%.*s", (int)(e ? e - l : (long)strlen(l)), l);
+        de = (z51_line_regs(line, NULL, 0) & (Z51_RG_D | Z51_RG_E)) || strstr(line, "call") ||
+             strstr(line, "rst") || strstr(line, "ex de");
+        l = e ? e + 1 : l + strlen(l);
+    }
+    if (de) {
+        r->outlen = mark, r->out[mark] = 0, r->nmap = nmark;
+        z51_emit(r, "push hl");
+        z51_gen_addr(r, t0);
+        z51_emit(r, "pop de");
+    }
+    z51_emit(r, "ld a,(de)"), z51_emit(r, "ld b,(hl)"), z51_emit(r, "ld (hl),a"),
+        z51_emit(r, "ld a,b"), z51_emit(r, "ld (de),a");
+    return true;
+}
+
+Z51Node *z51_synth(Z51 *r, int kind, Z51Node *a, int type)
+{
+    Z51Node *n = z51_alloc(r, sizeof *n);
+    n->kind = kind, n->a = a, n->type = type, n->checked = true;
+    if (a) {
+        n->line = a->line, n->col = a->col;
+    }
+    return n;
+}
+
+Z51Node *z51_num(Z51 *r, int32_t v, int type)
+{
+    Z51Node *n = z51_synth(r, Z51_N_NUM, NULL, type);
+    n->value = v;
+    return n;
+}
+
+/* the elements of an array place after the first take its value: an overlapping copy */
+void z51_spread_first(Z51 *r, Z51Node *a)
+{
+    Z51TypeInfo *t = z51_ty(r, a->type);
+    int esize = z51_size_of(r, t->elem), total = t->size;
+    if (total <= esize) {
+        return;
+    }
+    z51_gen_addr(r, a);
+    z51_emit(r, "ld d,h"), z51_emit(r, "ld e,l");
+    if (esize <= 3) {
+        for (int i = 0; i < esize; i++) {
+            z51_emit(r, "inc de");
+        }
+    } else {
+        z51_emit(r, "push hl"), z51_emit(r, "ld hl,%d", esize), z51_emit(r, "add hl,de"),
+            z51_emit(r, "ex de,hl"), z51_emit(r, "pop hl");
+    }
+    z51_emit(r, "ld bc,%d", total - esize);
+    z51_emit(r, "ldir");
+}
+
+Z51Node *z51_element(Z51 *r, Z51Node *a, int i)
+{
+    Z51Node *x = z51_synth(r, Z51_N_INDEX, a, z51_ty(r, a->type)->elem);
+    x->b = z51_num(r, i, i <= 255 ? Z51_T_BYTE : Z51_T_WORD);
+    return x;
+}
+
+/* a number made another (what convert() left for run time) */
+static void gen_convert(Z51 *r, Z51Node *e)
+{
+    Z51Node *x = e->args[0];
+    int from = x->type, to = e->type;
+    bool simple = z51_is_simple(r, x) && x->kind != Z51_N_NUM;
+    if (from == Z51_T_BOOL) {
+        z51_gen_bool(r, x);
+        if (z51_word_like(r, to)) {
+            z51_emit(r, "ld l,a"), z51_emit(r, "ld h,0");
+        }
+        return;
+    }
+    if (e->builtin == Z51_B_FRAC) {
+        if (simple) {
+            z51_emit(r, "ld a,(%s)", z51_ref(r, x));
+        } else {
+            z51_gen_word(r, x), z51_emit(r, "ld a,l");
+        }
+        return;
+    }
+    if (z51_is_fixed(from) && !z51_is_fixed(to)) { /* the integer part */
+        if (simple) {
+            z51_emit(r, "ld a,(%s+1)", z51_ref(r, x));
+        } else {
+            z51_gen_word(r, x), z51_emit(r, "ld a,h");
+        }
+        if (z51_word_like(r, to)) {
+            if (from == Z51_T_SFIX) {
+                z51_emit(r, "ld l,a"), z51_emit(r, "rla"), z51_emit(r, "sbc a,a"),
+                    z51_emit(r, "ld h,a");
+            } else {
+                z51_emit(r, "ld l,a"), z51_emit(r, "ld h,0");
+            }
+        }
+        return;
+    }
+    if (!z51_is_fixed(from) && z51_is_fixed(to)) { /* the whole number as the integer part */
+        if (z51_byte_like(r, from)) {
+            z51_gen_byte(r, x);
+        } else if (simple) {
+            z51_emit(r, "ld a,(%s)", z51_ref(r, x));
+        } else {
+            z51_gen_word(r, x), z51_emit(r, "ld a,l");
+        }
+        z51_emit(r, "ld h,a"), z51_emit(r, "ld l,0");
+        return;
+    }
+    if (z51_byte_like(r, to)) { /* a word's low byte */
+        if (!z51_word_like(r, from)) {
+            z51_gen_byte(r, x);
+        } else if (simple) {
+            z51_emit(r, "ld a,(%s)", z51_ref(r, x));
+        } else {
+            z51_gen_word(r, x), z51_emit(r, "ld a,l");
+        }
+        return;
+    }
+    if (z51_byte_like(r, from)) {
+        z51_gen_byte(r, x);
+        if (from == Z51_T_SBYTE) {
+            z51_emit(r, "ld l,a"), z51_emit(r, "rla"), z51_emit(r, "sbc a,a"),
+                z51_emit(r, "ld h,a");
+        } else {
+            z51_emit(r, "ld l,a"), z51_emit(r, "ld h,0");
+        }
+    } else {
+        z51_gen_word(r, x);
+    }
+}
+
+/* a byte value whose code leaves HL alone (A, and B for an operation's other side) */
+static bool hl_free(Z51 *r, Z51Node *e)
+{
+    if (a_only(r, e)) {
+        return true;
+    }
+    return e->kind == Z51_N_BIN && z51_byte_like(r, e->type) && e->type != Z51_T_BOOL &&
+           (e->op == '&' || e->op == '|' || e->op == '^' || e->op == '+' || e->op == '-') &&
+           !(z51_is_simple(r, e->b) && e->b->kind != Z51_N_NUM) && hl_free(r, e->a) &&
+           hl_free(r, e->b);
+}
+
+void z51_gen_builtin(Z51 *r, Z51Node *e)
+{
+    Z51Node *x = e->nargs > 0 ? e->args[0] : NULL, *y = e->nargs > 1 ? e->args[1] : NULL,
+            *z = e->nargs > 2 ? e->args[2] : NULL;
+    switch (e->builtin) {
+    case Z51_B_MIN:
+    case Z51_B_MAX: { /* compared unsigned (signed ones with their sign bits turned over), the other
+                         kept */
+        bool sgn = z51_is_signed(e->type);
+        const char *keep = z51_new_label(r),
+                   *jump = e->builtin == Z51_B_MIN ? "jp c,%s" : "jp nc,%s";
+        if (x->kind == Z51_N_NUM && y->kind != Z51_N_NUM) {
+            x = e->args[1], y = e->args[0]; /* (either way round) */
+        }
+        if (z51_size_of(r, e->type) == 1 &&
+            y->kind == Z51_N_NUM) { /* CP n: n (its sign bit turned over) */
+            int k = (int)(y->value & 0xFF) ^ (sgn ? 128 : 0);
+            z51_gen_byte(r, x);
+            if (sgn) {
+                z51_emit(r, "xor 128");
+            }
+            z51_emit(r, "cp %d", k);
+            z51_emit(r, jump, keep);
+            z51_emit(r, "ld a,%d", k);
+            z51_label(r, keep);
+            if (sgn) {
+                z51_emit(r, "xor 128");
+            }
+        } else if (z51_size_of(r, e->type) == 1) { /* A = x, B = y */
+            byte_pair(r, x, y);
+            if (sgn) {
+                z51_emit(r, "xor 128"), z51_emit(r, "ld c,a"), z51_emit(r, "ld a,b"),
+                    z51_emit(r, "xor 128"), z51_emit(r, "ld b,a"), z51_emit(r, "ld a,c");
+            }
+            z51_emit(r, "cp b");
+            z51_emit(r, jump, keep);
+            z51_emit(r, "ld a,b");
+            z51_label(r, keep);
+            if (sgn) {
+                z51_emit(r, "xor 128");
+            }
+        } else { /* HL = x, DE = y; HL - DE + DE leaves HL and the carry of x < y */
+            word_pair(r, x, y);
+            if (sgn) {
+                z51_emit(r, "ld a,h"), z51_emit(r, "xor 128"), z51_emit(r, "ld h,a"),
+                    z51_emit(r, "ld a,d"), z51_emit(r, "xor 128"), z51_emit(r, "ld d,a");
+            }
+            z51_emit(r, "or a"), z51_emit(r, "sbc hl,de"), z51_emit(r, "add hl,de");
+            z51_emit(r, jump, keep);
+            z51_emit(r, "ex de,hl");
+            z51_label(r, keep);
+            if (sgn) {
+                z51_emit(r, "ld a,h"), z51_emit(r, "xor 128"), z51_emit(r, "ld h,a");
+            }
+        }
+        return;
+    }
+    case Z51_B_WORD2: /* H and L: the one whose code leaves HL alone last, or the low byte kept on
+                         the stack */
+        if (hl_free(r, y)) {
+            z51_gen_byte(r, x), z51_emit(r, "ld h,a");
+            z51_gen_byte(r, y), z51_emit(r, "ld l,a");
+        } else if (hl_free(r, x)) {
+            z51_gen_byte(r, y), z51_emit(r, "ld l,a");
+            z51_gen_byte(r, x), z51_emit(r, "ld h,a");
+        } else {
+            z51_gen_byte(r, y), z51_emit(r, "push af");
+            z51_gen_byte(r, x), z51_emit(r, "ld h,a");
+            z51_emit(r, "pop af"), z51_emit(r, "ld l,a");
+        }
+        return;
+    case Z51_B_BYTE:
+    case Z51_B_WORD:
+    case Z51_B_SBYTE:
+    case Z51_B_SWORD:
+    case Z51_B_FIX:
+    case Z51_B_SFIX:
+    case Z51_B_INT:
+    case Z51_B_FRAC: gen_convert(r, e); return;
+    case Z51_B_HI:
+    case Z51_B_LO:
+        if (z51_is_simple(r, x) && x->kind != Z51_N_NUM) {
+            z51_emit(r, "ld a,(%s%s)", z51_ref(r, x), e->builtin == Z51_B_HI ? "+1" : "");
+        } else {
+            z51_gen_word(r, x), z51_emit(r, e->builtin == Z51_B_HI ? "ld a,h" : "ld a,l");
+        }
+        return;
+    case Z51_B_IN:
+        if (x->kind == Z51_N_NUM) {
+            z51_emit(r, "ld a,%d", (int)((x->value >> 8) & 0xFF));
+            z51_emit(r, "in a,(%d)", (int)(x->value & 0xFF));
+        } else {
+            z51_gen_word(r, x);
+            z51_emit(r, "ld b,h"), z51_emit(r, "ld c,l"), z51_emit(r, "in a,(c)");
+        }
+        return;
+    case Z51_B_OUT:
+        if (x->kind == Z51_N_NUM && x->value <= 0xFF) {
+            z51_gen_byte(r, y);
+            z51_emit(r, "out (%d),a", (int)x->value);
+        } else if (z51_is_simple(r, x)) {
+            z51_gen_byte(r, y);
+            load_simple(r, x, Z51_R_BC);
+            z51_emit(r, "out (c),a");
+        } else {
+            z51_gen_word(r, x);
+            z51_emit(r, "push hl");
+            z51_gen_byte(r, y);
+            z51_emit(r, "pop bc");
+            z51_emit(r, "out (c),a");
+        }
+        return;
+    case Z51_B_HALT: z51_emit(r, "halt"); return;
+    case Z51_B_DI: z51_emit(r, "di"); return;
+    case Z51_B_EI: z51_emit(r, "ei"); return;
+    case Z51_B_ROL: z51_gen_byte(r, x), z51_emit(r, "rlca"); return;
+    case Z51_B_ROR: z51_gen_byte(r, x), z51_emit(r, "rrca"); return;
+    case Z51_B_SWAP:
+        z51_gen_byte(r, x), z51_emit(r, "rlca"), z51_emit(r, "rlca"), z51_emit(r, "rlca"),
+            z51_emit(r, "rlca");
+        return;
+    case Z51_B_COPY: {
+        if (z->kind == Z51_N_NUM && !z->value) {
+            return;
+        }
+        if (z->kind == Z51_N_NUM) { /* the count known: balanced, a few bytes through A (BC left
+                                     * alone), more by LDIR; speed and size: B-10 */
+            int n = (int)(z->value & 0xFFFF);
+            word_pair(r, y, x); /* HL from, DE to */
+            z51_emit_copy(r, n, z51_copy_way(r, n, n <= 8 ? Z51_COPY_THROUGH_A : Z51_COPY_LDIR));
+            return;
+        }
+        z51_gen_word(r, x), z51_emit(r, "push hl");
+        z51_gen_word(r, y), z51_emit(r, "push hl");
+        z51_gen_word(r, z), z51_emit(r, "ld b,h"), z51_emit(r, "ld c,l");
+        z51_emit(r, "pop hl"), z51_emit(r, "pop de");
+        const char *skip = NULL;
+        if (z->kind != Z51_N_NUM) {
+            skip = z51_new_label(r);
+            z51_emit(r, "ld a,b"), z51_emit(r, "or c"), z51_emit(r, "jr z,%s", skip);
+        }
+        z51_emit(r, "ldir");
+        if (skip) {
+            z51_label(r, skip);
+        }
+        return;
+    }
+    case Z51_B_FILL: {
+        if (z->kind == Z51_N_NUM && !z->value) {
+            return;
+        }
+        z51_gen_word(r, x), z51_emit(r, "push hl");
+        z51_gen_word(r, z), z51_emit(r, "push hl");
+        z51_gen_byte(r, y);
+        z51_emit(r, "pop bc"), z51_emit(r, "pop hl");
+        const char *skip = z51_new_label(r);
+        if (z->kind != Z51_N_NUM) {
+            z51_emit(r, "ld e,a");
+            z51_emit(r, "ld a,b"), z51_emit(r, "or c"), z51_emit(r, "jr z,%s", skip);
+            z51_emit(r, "ld (hl),e");
+        } else {
+            z51_emit(r, "ld (hl),a");
+        }
+        z51_emit(r, "dec bc");
+        z51_emit(r, "ld a,b"), z51_emit(r, "or c"), z51_emit(r, "jr z,%s", skip);
+        z51_emit(r, "ld d,h"), z51_emit(r, "ld e,l"), z51_emit(r, "inc de");
+        z51_emit(r, "ldir");
+        z51_label(r, skip);
+        return;
+    }
+    case Z51_B_CLEAR: {
+        Z51TypeInfo *t = z51_ty(r, x->type);
+        if (z51_size_of(r, t->elem) == 1) {
+            z51_gen_byte(r, y);
+            z51_emit(r, "push af");
+            z51_gen_addr(r, x);
+            z51_emit(r, "pop af");
+            z51_emit(r, "ld (hl),a");
+            if (t->n > 1) {
+                z51_emit(r, "ld d,h"), z51_emit(r, "ld e,l"), z51_emit(r, "inc de"),
+                    z51_emit(r, "ld bc,%d", t->n - 1), z51_emit(r, "ldir");
+            }
+            return;
+        }
+        z51_gen_assign(r, z51_element(r, x, 0), y);
+        z51_spread_first(r, x);
+        return;
+    }
+    }
+}

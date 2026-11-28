@@ -1,0 +1,153 @@
+/*
+ * ide/build/IDEBuilder.h - Building from the IDE (spec §6.6, D-042, D-044):
+ * the Build commands, the Output and Problems panels, and going from a
+ * diagnostic to its place in the code.
+ *
+ * Build (build.build, F9) builds what the workspace says (D-055): the open
+ * project in its active build configuration, or, without one, the current
+ * document as a loose file (D-043: a project of that file, through the
+ * same engine) of the global platform, over its globals. It saves every
+ * document with changes that has a file first, since the build may read
+ * them; a loose file's document is saved even when new (asking where;
+ * cancelling cancels the build). The Output panel shows what the
+ * build prints as it comes, without taking the focus from the editor; at
+ * the end the Problems panel shows the diagnostics, if there are any.
+ *
+ * Rebuild (build.rebuild) cleans first, then builds; Clean (build.clean)
+ * removes what a build of the same thing writes: the objects' directory
+ * (a project's build/<configuration>, a loose file's .obj) and every
+ * output of its plan (the program, symbols, lines), saying how many in
+ * the Output panel (Visual Studio's Clean and Rebuild).
+ * Cancel build (build.cancel, Ctrl+F2) kills the tool. Next and Previous
+ * problem (build.nextProblem, Alt+F8; build.previousProblem, Alt+F7, as
+ * in Borland C++) go through the diagnostics of the last build, wrapping
+ * around. Going to a diagnostic (also Enter or a double-click in either
+ * panel) selects it in both panels and opens its file at its line, with
+ * the focus in the editor; a diagnostic without a file shows its line of
+ * the output. When the tool a build needs is nowhere (and no path of the
+ * user's is configured for it), Build first offers to install it: the
+ * Platforms and tools dialog opens on it (D-054), and the build goes on
+ * either way (failing as before when the tool is still missing).
+ *
+ * Limits: the global platform is MS-DOS (the selector comes with the
+ * platform settings, 05 §1); the editor does not mark the lines of
+ * diagnostics yet, and they do not move with later edits; a compiler's
+ * column is taken as a character column.
+ * It also tells the documents' analysis where the headers are: the
+ * include directories of the context's settings, then those of the
+ * toolchain that would build the file (D-046).
+ *
+ * Ownership: owns its build; the dock area owns the panels. Thread-safety:
+ * UI thread only.
+ */
+#ifndef IDE_BUILD_BUILDER_H
+#define IDE_BUILD_BUILDER_H
+
+#include "ide/build/IDEBuild.h"
+#include "ide/build/IDEOutputPanel.h"
+#include "ide/build/IDEProblemsPanel.h"
+#include "ide/editor/IDEDocuments.h"
+#include "ide/workspace/IDEWorkspace.h"
+#include "ui/dock/UIDockArea.h"
+
+/* Hears the end of a build it asked for (Run and Debug build first). */
+class IDEBuildFollower {
+public:
+    virtual ~IDEBuildFollower();
+    virtual void buildEnded(const IDEBuild &build) = 0;
+};
+
+class IDEBuilder : public UICommandHandler,
+                   public IDEBuildContext,
+                   private IDEDocumentsListener,
+                   private IDEBuildListener,
+                   private IDEDiagnosticNavigator {
+public:
+    /* Adds its commands to `commands` and its panels to `dock`. */
+    IDEBuilder(IDEDocuments *documents, IDEWorkspace *workspace, UIDockArea *dock,
+               UICommandTable &commands, AppLoop *loop, IDETools &tools);
+    virtual ~IDEBuilder();
+
+    const IDEBuild   &build() const { return _build; }
+    IDEOutputPanel   *output() const { return _output; }
+    IDEProblemsPanel *problems() const { return _problems; }
+    const char       *platform() const { return _workspace->platform(); }
+    IDEWorkspace     *workspace() const { return _workspace; }
+    const IDETools   &tools() const { return _tools; }
+    /* The diagnostic last gone to, or -1. */
+    int               currentDiagnostic() const { return _current; }
+
+    /* Builds the project or the current document (see above); `then`
+     * hears when the build ends. False when no build started (nothing to
+     * build, the save was cancelled): `then` hears nothing. */
+    bool buildActive(IDEBuildFollower *then = NULL, bool cleanFirst = false);
+    /* Goes to diagnostic `index` of the last build. */
+    virtual void showDiagnostic(int index);
+
+    /* UICommandHandler */
+    virtual bool commandEnabled(UICommandId id);
+    virtual void commandExecute(UICommandId id);
+
+    /* IDEBuildContext: the include directories of the toolchain that
+     * would build `file` (the platform's first one for a header); the
+     * arguments of the step of the build plan that compiles it (the
+     * program's step when none names it: Z51's whole program). */
+    virtual void includeDirs(const char *file, UIStringList *out);
+    virtual void compileArguments(const char *file, UIStringList *out);
+    virtual void sources(const char *file, UIStringList *out);
+
+protected:
+    /* `tool`, which a build needs, is nowhere: asks whether to install it
+     * and opens Platforms and tools on it. True if it is there afterwards.
+     * Virtual so tests answer. */
+    virtual bool offerTool(const IDEToolInfo &tool);
+
+private:
+    struct Command;
+    static const Command COMMANDS[];
+
+    IDEDocuments     *_documents;
+    IDEWorkspace     *_workspace;
+    UIDockArea       *_dock;
+    IDETools         &_tools;
+    AppLoop          *_loop;
+    IDEBuild          _build;
+    IDEOutputPanel   *_output;
+    IDEProblemsPanel *_problems;
+    int               _current;
+    IDEBuildFollower *_follower;
+
+    static const Command *find(UICommandId id);
+    bool saveForBuild();
+    /* What Build builds: the open project, or the loose file `loose`. */
+    void request(const char *loose, IDEBuildRequest *out) const;
+    void say(const char *text, IDESeverity severity);
+    void startOutput();
+    void activeRequest(IDEBuildRequest *out) const;
+    void clean(const IDEBuildRequest &request);
+
+    virtual void buildLine(IDEBuild &build, int index, CoreStr text, IDESeverity severity,
+                           int diagnostic);
+    virtual void buildFinished(IDEBuild &build);
+    /* IDEDocumentsListener: the loose file the context is of. */
+    virtual void documentShown(IDEEditorPage *page);
+
+    /* Command actions and conditions. */
+    void runBuild() { buildActive(); }
+    void runRebuild() { buildActive(NULL, true); }
+    void runClean();
+    void runCancel() { _build.cancel(); }
+    void runNext();
+    void runPrevious();
+    bool canBuild() const
+    {
+        return (_workspace->project() || _documents->current()) && !_build.running();
+    }
+    bool isRunning() const { return _build.running(); }
+    bool hasDiagnostics() const { return _build.diagnostics().count() > 0; }
+
+    IDEBuilder(const IDEBuilder &);
+    IDEBuilder &operator=(const IDEBuilder &);
+};
+
+#endif /* IDE_BUILD_BUILDER_H */

@@ -1,0 +1,22 @@
+# emu/front — emulator front ends
+
+Library `emufront`. C99 (D-017). Prefix (D-030): `emu_` / `Emu` / `EMU_`.
+
+What the emulator programs (`dos51`, `zx51`) share around their machines,
+none of it knowing a machine: emulated time paced by the host's clock
+(07 §3), the machine's sound to the host's audio device (02 §7), pictures
+saved as PNG (headless screenshots, tests), the options every emulator
+takes and exit statuses, serving the machine to the debugger (D-050).
+
+| File | Contents |
+|------|----------|
+| `emu_front.h` | The API |
+| `emu_pace.c` | Each turn runs the machine to where the host's clock says; after a pause of the host (over 100 ms behind) it goes on from now; unlimited, a frame a turn |
+| `emu_audio.c` | The device's thread pulls the machine's sound ring and keeps it near a target fill by playing at most 0.5% faster or slower (linear interpolation); dry, the last frame is held; far too full, the excess is dropped |
+| `emu_png.c` | 0xRRGGBB pixels as a PNG (core/png), written atomically |
+| `emu_options.c` | The common options (`--headless`, `--debug-port`, `--screenshot`, ...) beside each program's own, from one table each |
+| `emu_debug.c` | Listening for the debugger, and one turn of serving it paced as the window runs |
+| `emu_screen.c` | The IDE's screen (`--screen`, D-051's integrated mode): the shared memory opened as an `rdp_screen` writer, and the run that serves the debugger, draws each changed picture there and tells it (FRAME), and between frames waits for requests (`rdp_server_wait`) so keys are taken at once |
+
+Limitations: without an audio library or device the program carries on
+silent (the reason on stderr).

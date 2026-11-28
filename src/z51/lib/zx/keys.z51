@@ -1,0 +1,59 @@
+/// keys.z51 — the keyboard, read by half-rows: several keys at once, no system variables.
+/// A key is its half-row's port (the high byte) and its bit (the low byte): key(KEY_O)
+
+const KEY_SHIFT = 0xFE01
+const KEY_Z = 0xFE02
+const KEY_X = 0xFE04
+const KEY_C = 0xFE08
+const KEY_V = 0xFE10
+const KEY_A = 0xFD01
+const KEY_S = 0xFD02
+const KEY_D = 0xFD04
+const KEY_F = 0xFD08
+const KEY_G = 0xFD10
+const KEY_Q = 0xFB01
+const KEY_W = 0xFB02
+const KEY_E = 0xFB04
+const KEY_R = 0xFB08
+const KEY_T = 0xFB10
+const KEY_1 = 0xF701
+const KEY_2 = 0xF702
+const KEY_3 = 0xF704
+const KEY_4 = 0xF708
+const KEY_5 = 0xF710
+const KEY_0 = 0xEF01
+const KEY_9 = 0xEF02
+const KEY_8 = 0xEF04
+const KEY_7 = 0xEF08
+const KEY_6 = 0xEF10
+const KEY_P = 0xDF01
+const KEY_O = 0xDF02
+const KEY_I = 0xDF04
+const KEY_U = 0xDF08
+const KEY_Y = 0xDF10
+const KEY_ENTER = 0xBF01
+const KEY_L = 0xBF02
+const KEY_K = 0xBF04
+const KEY_J = 0xBF08
+const KEY_H = 0xBF10
+const KEY_SPACE = 0x7F01
+const KEY_SYMBOL = 0x7F02
+const KEY_M = 0x7F04
+const KEY_N = 0x7F08
+const KEY_B = 0x7F10
+
+/// a key down now
+fn key(k: word): bool {
+    return in((k & 0xFF00) | 0xFE) & lo(k) == 0
+}
+
+/// any key down now
+fn any_key(): bool {
+    return in(0x00FE) & 0x1F != 0x1F
+}
+
+/// waits for every key up, then for one down
+fn wait_key() {
+    while any_key() { }
+    while !any_key() { }
+}

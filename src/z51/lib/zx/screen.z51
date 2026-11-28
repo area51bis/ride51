@@ -1,0 +1,112 @@
+/// screen.z51 — the Spectrum's screen: its colours and attributes, where its cells and pixels
+/// are, clearing and scrolling it, the border. Text is text.z51's.
+/// No system variables, IY free, any interrupt mode.
+
+/// the colours
+const BLACK = 0
+const BLUE = 1
+const RED = 2
+const MAGENTA = 3
+const GREEN = 4
+const CYAN = 5
+const YELLOW = 6
+const WHITE = 7
+
+/// a cell's attribute: ink, paper, bright, flash
+bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }
+
+/// the border's colour (the beeper keeps it)
+var border_colour: byte = WHITE
+
+/// the border's colour
+fn border(c: byte) {
+    border_colour = c & 7
+    out(0xFE, border_colour)
+}
+
+/// the address of a cell's attribute (x 0-31, y 0-23)
+asm fn attr_addr(x: byte in C, y: byte in B): *byte in HL {
+    ld a,b              ; 5800h + y * 32 + x
+    rrca
+    rrca
+    rrca
+    ld l,a
+    and 3
+    or 0x58
+    ld h,a
+    ld a,l
+    and 0xE0
+    or c
+    ld l,a
+    ret
+}
+
+/// the address of a cell's first row of pixels (the next rows: 256 bytes further each)
+asm fn screen_addr(x: byte in C, y: byte in B): *byte in HL {
+    ld a,b              ; 010 y4 y3 000 / y2 y1 y0 x4 x3 x2 x1 x0
+    and 0x18
+    or 0x40
+    ld h,a
+    ld a,b
+    rrca
+    rrca
+    rrca
+    and 0xE0
+    or c
+    ld l,a
+    ret
+}
+
+/// the address of a cell's first row of pixels from its attribute's (the same cell)
+asm fn cell_pixels(a: *byte in HL): *byte in HL {
+    ld a,h              ; 58h + y / 8 -> 40h + (y / 8) * 8; the low byte is the same
+    and 3
+    rlca
+    rlca
+    rlca
+    or 0x40
+    ld h,a
+    ret
+}
+
+/// every pixel off, every cell the attribute a (the text's cursor and attribute stay: text.z51)
+fn clear_screen(a: Attr) {
+    fill(0x4000, 0, 6144)
+    fill(0x5800, (byte)a, 768)
+}
+
+/// the attribute of a rectangle of cells: w x h from (x, y)
+fn fill_attr(x: byte, y: byte, w: byte, h: byte, a: Attr) {
+    var p: *byte = attr_addr(x, y)
+    repeat h {
+        fill(p, (byte)a, (word)w)
+        p += 32
+    }
+}
+
+/// a rectangle of cells cleared: every pixel off, the attribute a
+fn clear_rect(x: byte, y: byte, w: byte, h: byte, a: Attr) {
+    for row in y..y + h - 1 {
+        var p: *byte = screen_addr(x, row)
+        repeat 8 {
+            fill(p, 0, (word)w)
+            p += 256
+        }
+    }
+    fill_attr(x, y, w, h, a)
+}
+
+/// the whole screen up a row of cells (pixels and attributes); the last row cleared with a
+fn scroll_up(a: Attr) {
+    for row in 0..22 {
+        var dst: *byte = screen_addr(0, row)
+        var src: *byte = screen_addr(0, row + 1)
+        repeat 8 {
+            copy(dst, src, 32)
+            dst += 256
+            src += 256
+        }
+    }
+    copy((*byte)0x5800, (*byte)0x5820, 736)
+    clear_rect(0, 23, 32, 1, a)
+}

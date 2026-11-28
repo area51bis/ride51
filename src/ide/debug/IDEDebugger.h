@@ -1,0 +1,323 @@
+/*
+ * ide/debug/IDEDebugger.h - Running and debugging from the IDE (spec
+ * §6.7, D-048 step 5, D-050): the Run menu's commands and the debugger's
+ * panels.
+ *
+ * Run (run.run, Ctrl+F9) builds the current document and runs the program
+ * in its platform's emulator, in the emulator's window; while debugging
+ * and stopped, it goes on. Debug (run.debug, Shift+F9) builds and runs it
+ * for the debugger, which stops it at main: at its first line after its
+ * prologue when the program's functions are known (as debuggers stop
+ * there), else at the symbol "main_", "_main" or "main"; at its first
+ * instruction when there is none. Step into
+ * (F7) and Step over (F8) also start debugging when nothing runs; Step
+ * out (Shift+F8) runs until the routine returns. Run to cursor (F4,
+ * Borland's Go to cursor) runs to the editor's line or the Disassembly's
+ * instruction (from the start, instead of main, when nothing runs) with a
+ * temporary breakpoint that any stop takes away. Pause stops a running
+ * program; Stop (Ctrl+F2, Borland's Program reset) ends it and the
+ * emulator. Toggle breakpoint (Ctrl+F8) sets or clears one on the
+ * Disassembly panel's line with the cursor; breakpoints stay for the
+ * next sessions. A click on an editor's gutter, left of the line numbers,
+ * sets or clears one on that line; the gutter shows them (a dot; a ring
+ * while debugging when no code is there) and the line where the program
+ * stopped (an arrow, and the line in the execution colours).
+ *
+ * Source lines (the toolchain's line information, IDESymbols): when the
+ * program stops on a line, its file opens at it and the line shows in the
+ * debugging colour; Step into and Step over then go by lines (the
+ * emulator runs a line's address ranges, over or into its calls), and a
+ * step into code without lines (the C library) comes back out and goes on
+ * to the end of the line, as Borland's debugger does; a step into a
+ * function goes on through its prologue to its first line. With the focus in
+ * the Disassembly panel they go by instructions. Toggle breakpoint sets
+ * one on the editor's line (placed on the first line with code from it
+ * when the program's lines are known) or, in the Disassembly panel, on an
+ * instruction; breakpoints show in the editor too.
+ *
+ * When the program stops, the call stack is unwound (IDEFrames) and the
+ * Disassembly panel shows where, the CPU and Memory panels what it has,
+ * the Call Stack panel its frames (Enter there chooses one: its line in
+ * the editor, in the frame colours, and its variables), the Variables
+ * panel the variables of the frame chosen (with the
+ * program's types and variables: z51's, Open Watcom's DWARF), and the Run
+ * panel what happened; a stop on a line of a program with variables
+ * shows Variables.
+ *
+ * What runs is what Build built (IDEBuilder: the open project, or the
+ * current document), from the project's dist directory when it has one
+ * (D-053). Its command line (Run ▸ Arguments) is, in a project, the
+ * active run configuration's `run.arguments`, which the dialog sets there
+ * and saves in ride51.json; for a loose file it is kept per source while
+ * the IDE runs.
+ *
+ * Breakpoints (IDEBreakpoints) and watches are kept: a project's in its
+ * .ride51/workspace.json (IDEWorkspaceState), the loose sources' in the
+ * debugger's own file (setStateFile). Editing a source moves its
+ * breakpoints with their lines, and the program's lines (of the text that
+ * was built) are shown where they are now (IDESourceEdits); a breakpoint
+ * set on a line while debugging goes to the code that line was built from.
+ * The Breakpoints panel lists them (Enter, Space, Delete).
+ *
+ * Expressions (IDEExpression): Add watch (Ctrl+F7), Evaluate/Modify, Set
+ * value (F2 in Variables and Watches).
+ *
+ * The program's screen is the Screen panel's (IDEScreenPanel; the
+ * setting run.screen, D-051), shown when it starts (and focused when it
+ * only runs, for its keys); Capture keyboard and mouse (Ctrl+Alt+G,
+ * QEMU's) gives it every key and the mouse, Ctrl+Alt+G again or Right
+ * Ctrl (VirtualBox's host key) releases them.
+ * Ownership: owns its session; the dock area owns the panels.
+ * Thread-safety: UI thread only.
+ */
+#ifndef IDE_DEBUG_DEBUGGER_H
+#define IDE_DEBUG_DEBUGGER_H
+
+#include "ide/build/IDEBuilder.h"
+#include "ide/debug/IDEBreakpointDialog.h"
+#include "ide/debug/IDEBreakpoints.h"
+#include "ide/debug/IDEBreakpointsPanel.h"
+#include "ide/debug/IDECallStackPanel.h"
+#include "ide/debug/IDEDebugPanel.h"
+#include "ide/debug/IDECpuPanel.h"
+#include "ide/debug/IDEDebugPanels.h"
+#include "ide/debug/IDEDebugSession.h"
+#include "ide/debug/IDEExtender.h"
+#include "ide/debug/IDEFrames.h"
+#include "ide/debug/IDEScreenPanel.h"
+#include "ide/debug/IDEVariablesPanel.h"
+#include "ide/debug/IDEWatchesPanel.h"
+
+class UIApplication;
+
+class IDEDebugger : public UICommandHandler,
+                    private IDEDocumentsListener,
+                    private UICodeEditor::GutterListener,
+                    private IDEDebugListener,
+                    private IDECpuPanel::Listener,
+                    private IDECallStackPanel::Listener,
+                    private IDEBuildFollower,
+                    private IDEValueSource,
+                    public IDEWorkspaceState {
+public:
+    /* The Run menu of its commands (owned by the caller). */
+    UIMenu *createMenu(const char *title) const;
+
+    /* Adds its commands to `commands` and its panels to `dock`. */
+    IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockArea *dock,
+                UICommandTable &commands, AppLoop *loop);
+    virtual ~IDEDebugger();
+
+    IDEDebugSession     &session() { return _session; }
+    IDECpuPanel         *cpu() const { return _cpu; }
+    IDEDisassemblyPanel *disassembly() const { return _disassembly; }
+    IDEMemoryPanel      *memory() const { return _memory; }
+    IDEDebugPanel       *debugPanel() const { return _debugPanel; }
+    IDEVariablesPanel   *variables() const { return _variables; }
+    IDECallStackPanel   *callStack() const { return _callStack; }
+    IDEWatchesPanel     *watches() const { return _watches; }
+    IDEBreakpointsPanel *breakpointsPanel() const { return _breakpointsPanel; }
+    const IDEFrames     &frames() const { return _frames; }
+    int                  chosenFrame() const { return _frame; }
+    IDERunPanel         *runPanel() const { return _run; }
+    IDEScreenPanel      *screen() const { return _screen; }
+    /* How many programs it has started (Run, Debug, Rerun). */
+    unsigned             startCount() const { return _starts; }
+    /* The application whose input the Screen panel captures (run.captureInput; NULL: none). */
+    void                 setApplication(UIApplication *app) { _application = app; }
+    unsigned             breakpointCount() const { return (unsigned)_breakpoints.count(); }
+    const IDEBreakpoints &breakpoints() const { return _breakpoints; }
+    /* The loose sources' breakpoints and watches are kept in `path` (config/ride51/); a
+     * project's in its .ride51/workspace.json. */
+    void                 setStateFile(const char *path);
+    /* The line where the program stopped (from 1) and its file, or 0. */
+    int                  stopLine(UIString *file) const;
+    /* The command line given to the loose program built from `source`
+     * (Run ▸ Arguments); empty when none. */
+    const char          *arguments(const char *source) const;
+    void                 setArguments(const char *source, const char *text);
+    /* The command line of what Run starts now: the project's active run
+     * configuration's, or the current document's. */
+    void                 programArguments(UIString *out) const;
+
+    /* IDEWorkspaceState: the breakpoints and watches of a project. */
+    virtual void readWorkspaceState(const CoreJsonValue *root, const char *dir);
+    virtual void writeWorkspaceState(CoreJsonWriter *w, const char *dir) const;
+
+    /* The program's registers or memory were changed: every panel reads them again. */
+    void                 valuesChanged();
+
+    /* UICommandHandler */
+    virtual bool commandEnabled(UICommandId id);
+    virtual void commandExecute(UICommandId id);
+
+private:
+    struct Command;
+    static const Command COMMANDS[];
+    enum { MAX_HITS = 4096 };
+
+    enum After { AFTER_NOTHING, AFTER_RUN, AFTER_DEBUG };
+    /* Where a debugging session goes from its first stop (the program loaded): on to its
+     * breakpoints (Debug, IntelliJ's), to main (a step started it), to the cursor (Run to
+     * cursor; main without code there). */
+    enum StartGoal { START_FREE, START_MAIN, START_CURSOR };
+
+    class Follower;
+
+    IDEDocuments        *_documents;
+    IDEBuilder          *_builder;
+    UIDockArea          *_dock;
+    IDEDebugSession      _session;
+    IDECpuPanel         *_cpu;
+    IDEDisassemblyPanel *_disassembly;
+    IDEMemoryPanel      *_memory;
+    IDEDebugPanel       *_debugPanel;    /* holds the three below */
+    IDEVariablesPanel   *_variables;
+    IDECallStackPanel   *_callStack;
+    IDEWatchesPanel     *_watches;
+    IDEBreakpointsPanel *_breakpointsPanel;
+    IDERunPanel         *_run;
+    IDEScreenPanel      *_screen;
+    UIApplication       *_application;
+    UICommandTable      *_commands;
+    IDEBreakpoints       _breakpoints;
+    IDESourceEdits       _edits;         /* since the program debugged was built */
+    CoreArray            _followers;     /* Follower *: of each document's edits */
+    CoreArray            _sent;          /* uint32_t: the ids last sent, in their order */
+    UIString             _stateFile;
+    IDEExtender          _extender;      /* a DOS extender's program being found */
+    CoreArray            _extenderCode;  /* uint8_t: the condition of its MODE breakpoint */
+    UIStringList         _argumentSources, _argumentTexts;   /* Run ▸ Arguments, by source */
+    UIString             _startArguments;   /* those of the program being started */
+    After                _after;         /* what the build is for */
+    unsigned             _starts;  /* programs started (startCount) */
+    After                _rerun;   /* Rerun: how to start again once it has ended */
+    StartGoal            _startGoal;     /* of the session started (kept for Rerun) */
+    bool                 _starting;      /* its first stop is pending */
+    bool                 _temporary;     /* the emulator has the temporary breakpoint */
+    const char          *_temporaryWhy;  /* what its stop is: "after the step", "at main" */
+    bool                 _cursorInDisassembly;   /* Run to cursor's: an instruction */
+    RdpAddress           _cursorAt;
+    UIString             _cursorPath;    /* ... or a line */
+    int                  _cursorLine;
+    bool                 _lineStep;      /* a step by lines is going */
+    int                  _stepFile, _stepLine, _stepRounds;
+    bool                 _stepOver;
+    IDEFrames            _frames;        /* the call stack of the stop */
+    int                  _frame;         /* the frame chosen in it */
+    unsigned             _framesStop;    /* the stop _frames is of */
+
+    static const Command *find(UICommandId id);
+    void start(bool debug);
+    void sendBreakpoints(bool withTemporary, const RdpAddress &temporary);
+    void sendBreakpoints(bool withTemporary, const RdpBreak &temporary);
+    bool extenderGoesOn(IDEDebugSession &s);
+    bool cursorAddress(RdpAddress *out) const;
+    void placeBreakpoints();
+    void showStop();
+    void showSource(int line, const UIString &file);
+    int  lineAt(const RdpAddress &at, UIString *file) const;
+    int  frameLine(UIString *file) const;
+    int  nowLine(int line, const UIString *file) const;
+    void follow(IDEEditorPage *page);
+    void unfollow(IDEEditorPage *page);
+    void textEdited(IDEEditorPage *page, const UITextChange &change);
+    void readState(const CoreJsonValue *root, const char *dir);
+    void readHits();
+    void readLooseState();
+    void saveState() const;
+    void markEditors();
+    void updatePanels();
+    void refreshFrames(bool again);
+    bool mainAddress(RdpAddress *out) const;
+    bool goByLine(bool over);
+    bool lineStepGoesOn();
+    bool inPrologue(RdpRange *out) const;
+    void toggleLine(const char *path, int line);
+    /* The breakpoints changed: to the emulator, the editors, the panels. */
+    void breakpointsChanged();
+
+    virtual void documentOpened(IDEEditorPage *page);
+    virtual void documentClosing(IDEEditorPage *page);
+    virtual void gutterClicked(UICodeEditor *editor, int line);
+
+    virtual void buildEnded(const IDEBuild &build);
+    virtual void debugStateChanged(IDEDebugSession &session);
+    virtual void debugMessage(IDEDebugSession &session, const char *text);
+    virtual void debugScreen(IDEDebugSession &session);
+    virtual void registersWritten();
+    virtual void showInMemory(const RdpAddress &at);
+    virtual void frameChosen(int frame);
+    /* IDEValueSource: the editor's tooltips while stopped (IntelliJ's). */
+    virtual UIWidget *valueView(const char *expression);
+
+    /* Command actions and conditions. */
+    void runRun();
+    void runDebug();
+    void runResume();
+    void runPause() { _session.pause(); }
+    void runStop() { _session.stop(); }
+    void runRerun();
+    static void startAgain(void *user);
+    void runStepInto() { step(RDP_GO_STEP_INTO); }
+    void runStepOver() { step(RDP_GO_STEP_OVER); }
+    void runStepOut() { step(RDP_GO_STEP_OUT); }
+    void runToggleBreakpoint();
+    void runRunToCursor();
+    void runGoToBreakpoint();
+    void runEditBreakpoint();
+    void runNewDataBreakpoint();
+    void runNewPortBreakpoint();
+    void runNewInterruptBreakpoint();
+    void runBreakOnChange();
+    bool canBreakOnChange() const;
+    bool canEditBreakpoint() const;
+    int  breakpointToEdit() const;
+    bool editBreakpoint(int i, const char *title);
+    void newBreakpoint(IDEBreakpointKind kind, const char *title, const char *what);
+    void runEnableBreakpoint();
+    void runRemoveBreakpoint();
+    void runRemoveAllBreakpoints();
+    void runEnableAllBreakpoints() { enableAll(true); }
+    void runDisableAllBreakpoints() { enableAll(false); }
+    void enableAll(bool enabled);
+    bool onBreakpoint() const;
+    bool hasBreakpoints() const { return _breakpoints.count() > 0; }
+    bool canRunToCursor() const;
+    void runArguments();
+    void runCaptureInput();
+    void runReleaseInput();
+    bool canCapture() const;
+    bool captured() const;
+    void runAddWatch();
+    void runAddToWatches();
+    bool canAddToWatches() const;
+    void runEvaluate();
+    void runSetValue();
+    void runNewWatch();
+    void runEditWatch();
+    void runRemoveWatch();
+    void addWatch(const char *expression);
+    bool askExpression(const char *title, const char *text, UIString *out);
+    void suggestedExpression(UIString *out) const;
+    IDEValuePanel *valuePanel() const;
+    bool canSetValue() const;
+    bool onWatch() const;
+    bool always() const { return true; }
+    void step(RdpGoalKind kind);
+    bool canStart() const;
+    bool canRun() const { return canStart() || stopped(); }
+    bool canStep() const { return canStart() || stopped(); }
+    bool stopped() const { return _session.state() == IDE_DEBUG_STOPPED; }
+    bool running() const { return _session.debugging() && _session.state() == IDE_DEBUG_RUNNING; }
+    bool active() const { return _session.active(); }
+    bool canToggle() const;
+    bool hasSource() const;
+    bool hasProgram() const { return _builder->workspace()->project() != NULL || hasSource(); }
+    bool inDisassembly() const;
+
+    IDEDebugger(const IDEDebugger &);
+    IDEDebugger &operator=(const IDEDebugger &);
+};
+
+#endif /* IDE_DEBUG_DEBUGGER_H */

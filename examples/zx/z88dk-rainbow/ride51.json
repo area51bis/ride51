@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "z88dk-rainbow",
+  "platform": "zxspectrum",
+  "settings": {
+    "toolchain": "z88dk",
+    "tool.z88dk.ldflags": "-pragma-redirect:fputc_cons=fputc_cons_rom_rst"
+  }
+}

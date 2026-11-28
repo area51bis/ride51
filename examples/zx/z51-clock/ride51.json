@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "z51-clock",
+  "platform": "zxspectrum",
+  "settings": {
+    "toolchain": "z51"
+  }
+}

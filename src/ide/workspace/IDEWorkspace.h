@@ -1,0 +1,187 @@
+/*
+ * ide/workspace/IDEWorkspace.h - The project open in the IDE and its
+ * active configurations (D-053, D-055): what Build, Run and Debug act on.
+ *
+ * One project at a time. While one is open, Build, Run and Debug act on
+ * it in its active build and run configurations (the user, 2026-11-23:
+ * always the project); without one, on the current document as a loose
+ * file (setLooseFile) of the global platform (MS-DOS until the selector
+ * exists, 05 §1), or of the first platform whose toolchains take it when
+ * the global one's do not (a .z51 is the Spectrum's), over that
+ * platform's globals. resolve() gives either context's settings;
+ * platformOf() and resolveFor() give those of any file (the language
+ * services ask for the documents they analyse). usesMain() says
+ * whether the context's toolchain makes the program from the file the
+ * project's `main` names (NASM alone, SjASMPlus: an assembler's program
+ * starts at its first byte); Z51 finds its own (the source with `fn
+ * main()`), and the others build every source (Open Watcom, DJGPP, z88dk).
+ *
+ * The documents' editor settings (IDEEditorSettingsSource) are the IDE's
+ * (setEditorSettings) under the open project's code style, whatever the
+ * document is (as the context of a build).
+ *
+ * Which configurations are active is the user's state, not the project's:
+ * `<project>/.ride51/workspace.json` (D-072, D-075), {"format": 1, "config": "debug",
+ * "run": "Default"} and the parts of a state client (the debugger's
+ * "breakpoints" and "watches"), written when it changes; a name the
+ * project no longer has falls back to its first configuration.
+ *
+ * create() makes a new project: `<location>/<name>/` with ride51.json,
+ * src/ and res/, and, if asked, a first source that builds with the
+ * toolchain chosen (a C program for Open Watcom; a .COM for NASM alone,
+ * which is then the project's main and its format), then opens it.
+ *
+ * Listeners hear what changed (IDEWorkspaceChange bits).
+ *
+ * Limits: one project; the last project is not reopened when the IDE
+ * starts; the global platform selector is MS-DOS.
+ * Ownership: owns its project; not the platform globals nor the
+ * listeners. Thread-safety: UI thread only.
+ */
+#ifndef IDE_WORKSPACE_WORKSPACE_H
+#define IDE_WORKSPACE_WORKSPACE_H
+
+#include "ide/config/IDEPlatformGlobals.h"
+#include "ide/workspace/IDEProject.h"
+
+class IDEWorkspace;
+
+/* What changed in the workspace (bits). */
+enum IDEWorkspaceChange {
+    IDE_WORKSPACE_PROJECT = 1 << 0,    /* a project was opened or closed */
+    IDE_WORKSPACE_ACTIVE = 1 << 1,     /* the active build or run configuration */
+    IDE_WORKSPACE_CONTENTS = 1 << 2,   /* the project's file: members, settings, configurations */
+    IDE_WORKSPACE_FILES = 1 << 3       /* files of the project were added, renamed or removed */
+};
+
+class IDEWorkspaceListener {
+public:
+    virtual ~IDEWorkspaceListener();
+    /* `what`: IDEWorkspaceChange bits. */
+    virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what) = 0;
+};
+
+/* A part of the user's state of a project kept with it in .ride51/workspace.json (the
+ * debugger's breakpoints and watches): read when the project opens (NULL: it has none; also
+ * when it closes, with no project), written whenever saveState() is called. */
+class IDEWorkspaceState {
+public:
+    virtual ~IDEWorkspaceState();
+    /* `root`: the state file's object, or NULL; `dir`: the project's directory ("" for none). */
+    virtual void readWorkspaceState(const CoreJsonValue *root, const char *dir) = 0;
+    /* Its members of the state file's object. */
+    virtual void writeWorkspaceState(CoreJsonWriter *w, const char *dir) const = 0;
+};
+
+/* What New project makes. */
+struct IDENewProjectSpec {
+    UIString location;    /* the directory the project's goes in */
+    UIString name;        /* the project's directory and name */
+    UIString platform;
+    UIString toolchain;
+    bool     starter;     /* a first source */
+
+    IDENewProjectSpec() : starter(true) {}
+};
+
+class IDEWorkspace : public IDEEditorSettingsSource {
+public:
+    static const char STATE_FILE[];   /* ".ride51/workspace.json" */
+
+    /* `globals`: each platform's global settings (not owned; may be NULL). */
+    explicit IDEWorkspace(IDEPlatformGlobals *globals);
+    virtual ~IDEWorkspace();
+
+    /* The IDE's editor settings (not owned; NULL: the built-in defaults). */
+    void                   setEditorSettings(const IDEEditorLayers *ide) { _editor = ide; }
+    const IDEEditorLayers *editorSettings() const { return _editor; }
+    /* IDEEditorSettingsSource: the IDE's, then the open project's code style. */
+    virtual void editorSettings(const char *language, IDEResolvedConfig *out) const;
+
+    void addListener(IDEWorkspaceListener *listener);
+    void removeListener(IDEWorkspaceListener *listener);
+    /* Parts of the user's state (not owned); one at a time is enough for now. */
+    void setStateClient(IDEWorkspaceState *client);
+    /* Writes the state file (with the client's part) when a project is open. */
+    void saveState() const;
+    /* Tells the listeners (IDEWorkspaceChange bits). */
+    void changed(unsigned what);
+
+    /* The open project, or NULL. */
+    IDEProject *project() { return _open ? &_project : NULL; }
+    const IDEProject *project() const { return _open ? &_project : NULL; }
+
+    /* Opens the project of file `file` (absolute), closing the one open.
+     * False, nothing changed, if it cannot be read. */
+    bool open(const char *file, CoreError *err);
+    void close();
+    /* Makes the project of `spec` and opens it; the first source's path
+     * in `starter` ("" without one). False, with why, if the directory
+     * exists and is not empty, or something cannot be written. */
+    bool create(const IDENewProjectSpec &spec, UIString *starter, CoreError *err);
+    /* The project becomes `edited` (the settings dialog's copy) and is
+     * written; the configurations named `config` and `run` become the
+     * active ones (missing: the first). */
+    bool update(const IDEProject &edited, const char *config, const char *run, CoreError *err);
+    /* Writes the open project's file and tells IDE_WORKSPACE_CONTENTS. */
+    bool save(CoreError *err);
+    /* Sets `key` to `value` where the settings dialogs keep it, and writes it: a Run setting
+     * in the active run configuration, another in the project's own settings (every
+     * configuration's); without a project, in the platform's settings (Tools ▸ Platform
+     * settings). Tells IDE_WORKSPACE_CONTENTS. */
+    bool setSetting(const char *key, const char *value, CoreError *err);
+
+    /* The active configurations (-1 without a project). */
+    int  activeConfig() const { return _open ? _config : -1; }
+    int  activeRun() const { return _open ? _run : -1; }
+    void setActiveConfig(int index);
+    void setActiveRun(int index);
+
+    /* The current loose file (absolute; "" for none or a new document): without a project, the
+     * context's platform is its own. Tells IDE_WORKSPACE_ACTIVE when that platform changes. */
+    void                    setLooseFile(const char *path);
+    /* The project's platform, or the current loose file's (see above). */
+    const char             *platform() const;
+    /* The project's platform, or loose file `file`'s. */
+    const char             *platformOf(const char *file) const;
+    /* `platform`'s globals, or NULL without them. */
+    const IDESettingsLayer *globals(const char *platform) const;
+    /* The settings of the context (see above). */
+    void resolve(IDEResolvedConfig *out) const;
+    /* The settings a file is built with: the project's, or those of loose file `file`. */
+    void resolveFor(const char *file, IDEResolvedConfig *out) const;
+    /* Whether the context's toolchain builds the program from the project's `main` (see above). */
+    bool usesMain() const;
+
+    /* Whether `platform` has a toolchain (a new project needs one). */
+    static bool        hasToolchains(const char *platform);
+    /* The first source a new project of `toolchain` starts with
+     * ("src/main.c"), or NULL if it has none. */
+    static const char *starterFile(const char *toolchain);
+
+private:
+    struct Starter;
+    static const Starter STARTERS[];
+
+    IDEPlatformGlobals *_globals;
+    const IDEEditorLayers *_editor;
+    IDEProject          _project;
+    bool                _open;
+    int                 _config, _run;
+    CoreArray           _listeners;   /* IDEWorkspaceListener* */
+    IDEWorkspaceState  *_stateClient;
+    const char         *_globalPlatform;   /* the global selector's */
+    UIString            _looseFile;
+
+    void statePath(UIString *out) const;   /* the state file */
+    void readState();
+    void writeState() const;
+    static void writeStateMembers(CoreJsonWriter *w, void *user);
+    static const Starter *starterOf(const char *toolchain);
+    bool writeStarter(const Starter &starter, UIString *path, CoreError *err);
+
+    IDEWorkspace(const IDEWorkspace &);
+    IDEWorkspace &operator=(const IDEWorkspace &);
+};
+
+#endif /* IDE_WORKSPACE_WORKSPACE_H */

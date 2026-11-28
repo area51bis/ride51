@@ -1,0 +1,24 @@
+/// random.z51 — numbers that look random (a 16-bit xorshift: the same series from the same seed)
+
+var _state: word = 0xACE1
+
+/// where the series starts (any number: 0 is taken as 1)
+fn seed(s: word) {
+    _state = s
+    if _state == 0 { _state = 1 }
+}
+
+/// the next number of the series, 0-65535
+fn random_word(): word {
+    var x: word = _state
+    x ^= x << 7
+    x ^= x >> 9
+    x ^= x << 8
+    _state = x
+    return x
+}
+
+/// 0-255
+fn random(): byte {
+    return (byte)random_word()
+}

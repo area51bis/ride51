@@ -1,0 +1,617 @@
+#include "ide/debug/IDEDebugSession.h"
+
+#include "ide/build/IDEToolchains.h"
+
+#include "core/path.h"
+#include "core/template.h"
+#include "plat/fs.h"
+#include "plat/thread.h"
+#include "plat/time.h"
+#include "rdp/rdp_wire.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* The thread that waits on the connection and wakes the loop when the emulator sends
+ * something; it waits again once the loop has read it (`pending` cleared). */
+struct IDEDebugSession::Waker {
+    RdpClient   *client;
+    AppLoop     *loop;
+    AppSignalId  signal;
+    PlatMutex   *lock;
+    PlatCond    *cond;
+    PlatThread  *thread;
+    bool         stop, pending;
+};
+
+enum { WAKER_WAIT_MS = 50 };   /* how often the thread looks at `stop` */
+
+int IDEDebugSession::wakerThread(void *user)
+{
+    Waker *w = (Waker *)user;
+    for (;;) {
+        plat_mutex_lock(w->lock);
+        while (w->pending && !w->stop) {
+            plat_cond_wait(w->cond, w->lock);
+        }
+        bool stop = w->stop;
+        plat_mutex_unlock(w->lock);
+        if (stop) {
+            return 0;
+        }
+        if (rdp_client_wait(w->client, WAKER_WAIT_MS)) {
+            plat_mutex_lock(w->lock);
+            w->pending = true;
+            plat_mutex_unlock(w->lock);
+            app_loop_raise(w->loop, w->signal);
+        }
+    }
+}
+
+void IDEDebugSession::woken(void *user)
+{
+    IDEDebugSession *s = (IDEDebugSession *)user;
+    poll(s);
+    if (s->_waker != NULL) {   /* read: the thread waits again */
+        plat_mutex_lock(s->_waker->lock);
+        s->_waker->pending = false;
+        plat_cond_signal(s->_waker->cond);
+        plat_mutex_unlock(s->_waker->lock);
+    }
+}
+
+IDEDebugListener::~IDEDebugListener() {}
+
+void IDEDebugListener::debugScreen(IDEDebugSession &session)
+{
+    CORE_UNUSED(session);
+}
+
+/* ---- The emulators ------------------------------------------------------------- */
+
+/* Variables: ${dir} and ${file} of the program, ${token} of the session. */
+static const char *const DOS51_RUN[] = { "--mount", "C=${dir}", "--drive", "C", "${file}", NULL };
+static const char *const DOS51_DEBUG[] = { "--mount", "C=${dir}", "--drive", "C",
+                                           "--debug-port", "0", "--debug-token", "${token}",
+                                           "${file}", NULL };
+
+/* zx51: a snapshot starts at once (in the model it is of); a tape is in the player and
+ * loads as the model's ROM loads one (zx51 --auto-load: LOAD "" on the 48K); a disk is in
+ * drive A and boots (--auto-load: TR-DOS starts and runs its "boot") */
+static const char *const ZX51_RUN[] = { "${file}", NULL };
+static const char *const ZX51_DEBUG[] = { "--debug-port", "0", "--debug-token", "${token}",
+                                          "${file}", NULL };
+static const char *const ZX51_LOAD[] = { "--auto-load", NULL };
+/* the settings an emulator follows: the model the program is built for */
+static const IDEToolchainOption DOS51_SETTINGS[] = {
+    /* the program's processor: a 486 DX for a 486's, older ones run on its 386 DX; or the
+     * one the run chose */
+    { "cpu", "486", "--cpu 486", "dos.cpu=program" },
+    { "dos.cpu", "386", "--cpu 386", NULL },    { "dos.cpu", "486", "--cpu 486", NULL },
+    { "dos.ram", "1", "--ram 1024", NULL },     { "dos.ram", "2", "--ram 2048", NULL },
+    { "dos.ram", "4", "--ram 4096", NULL },     { "dos.ram", "8", "--ram 8192", NULL },
+    { "dos.ram", "16", "--ram 16384", NULL },   { "dos.ram", "32", "--ram 32768", NULL },
+    { "dos.ram", "64", "--ram 65536", NULL },
+    { "dos.mhz", "8", "--mhz 8", NULL },        { "dos.mhz", "12", "--mhz 12", NULL },
+    { "dos.mhz", "16", "--mhz 16", NULL },      { "dos.mhz", "25", "--mhz 25", NULL },
+    { "dos.mhz", "33", "--mhz 33", NULL },      { "dos.mhz", "40", "--mhz 40", NULL },
+    { "dos.mhz", "50", "--mhz 50", NULL },      { "dos.mhz", "66", "--mhz 66", NULL },
+    { "dos.mhz", "100", "--mhz 100", NULL },
+    { "dos.video", "svga", "--video svga", NULL }, { "dos.video", "vga", "--video vga", NULL },
+    { "dos.video", "ega", "--video ega", NULL },   { "dos.video", "cga", "--video cga", NULL },
+    { "dos.sound", "sb16", "--sound sb16", NULL },
+    { "dos.sound", "sbpro2", "--sound sbpro2", NULL },
+    { "dos.sound", "sbpro", "--sound sbpro", NULL },
+    { "dos.sound", "sb2", "--sound sb2", NULL },
+    { "dos.sound", "adlib", "--sound adlib", NULL },
+    { "dos.sound", "none", "--sound none", NULL },
+    { NULL, NULL, NULL, NULL },
+};
+static const IDEToolchainOption ZX51_SETTINGS[] = {
+    { "zx.machine", "48k", "--machine 48k", NULL },
+    { "zx.machine", "128k", "--machine 128k", NULL },
+    { "zx.machine", "pentagon", "--machine pentagon", NULL },
+    { "zx.machine", "inves", "--machine inves", NULL },
+    { "zx.roms", "default", "", NULL },
+    { "zx.roms", "sinclair", "--roms sinclair", NULL },
+    { "zx.roms", "spanish", "--roms spanish", NULL },
+    { "zx.roms", "plus2", "--roms plus2", NULL },
+    { "zx.roms", "plus2-spanish", "--roms plus2-spanish", NULL },
+    { "zx.roms", "plus2-french", "--roms plus2-french", NULL },
+    { "zx.roms", "pentagon", "--roms pentagon", NULL },
+    { "zx.roms", "inves", "--roms inves", NULL },
+    { NULL, NULL, NULL, NULL },
+};
+
+static const struct Emulator {
+    const char        *platform;
+    const char        *program;
+    const char *const *run;
+    const char *const *debug;
+    const char        *headless;   /* the argument for no window */
+    const char        *loaded;     /* the program's extensions that are loaded (tapes, disks):
+                                      ';' between */
+    const char *const *load;       /* their arguments before the others: what loads them */
+    const IDEToolchainOption *settings;   /* settings and the arguments they give */
+} EMULATORS[] = {
+    { "msdos", "dos51", DOS51_RUN, DOS51_DEBUG, "--headless", NULL, NULL, DOS51_SETTINGS },
+    { "zxspectrum", "zx51", ZX51_RUN, ZX51_DEBUG, "--headless", "tap;tzx;trd;scl", ZX51_LOAD,
+      ZX51_SETTINGS },
+};
+
+/* Whether `program` is one of what `emulator` loads (a tape, a disk). */
+static bool isLoaded(const Emulator *emulator, const char *program)
+{
+    CoreStr ext = core_path_extension(core_str_from_cstr(program));
+    const char *p = emulator->loaded;
+    while (p != NULL && *p) {
+        size_t n = strcspn(p, ";");
+        if (ext.len == n && core_str_eq_nocase(ext, core_str_make(p, n))) {
+            return true;
+        }
+        p += n + (p[n] == ';');
+    }
+    return false;
+}
+
+static const Emulator *emulatorOf(const char *platform)
+{
+    size_t i;
+    for (i = 0; i < CORE_ARRAY_COUNT(EMULATORS); i++) {
+        if (strcmp(EMULATORS[i].platform, platform) == 0) {
+            return &EMULATORS[i];
+        }
+    }
+    return NULL;
+}
+
+struct Variables {
+    CoreStr dir, file, token;
+};
+
+static bool lookup(CoreStr name, CoreStrBuf *out, void *user)
+{
+    const Variables *v = (const Variables *)user;
+    const struct {
+        const char *name;
+        CoreStr     value;
+    } VALUES[] = { { "dir", v->dir }, { "file", v->file }, { "token", v->token } };
+    size_t i;
+    for (i = 0; i < CORE_ARRAY_COUNT(VALUES); i++) {
+        if (core_str_eq_cstr(name, VALUES[i].name)) {
+            core_strbuf_append_str(out, VALUES[i].value);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ---- Session -------------------------------------------------------------------- */
+
+IDEDebugSession::IDEDebugSession(AppLoop *loop)
+    : _loop(loop), _run(loop), _listener(NULL), _client(NULL), _description(NULL),
+      _state(IDE_DEBUG_IDLE), _stop(RDP_STOP_NONE), _breakpoint(0), _stopHits(0),
+      _conditionError(false), _exitCode(0), _stops(0), _timer(0), _waker(NULL),
+      _headless(false), _relocating(true), _integrated(true), _muted(false), _debug(false),
+      _screen(NULL), _screenShown(false)
+{
+    memset(&_position, 0, sizeof(_position));
+    memset(&_reader, 0, sizeof(_reader));
+    core_strbuf_init(&_line);
+}
+
+IDEDebugSession::~IDEDebugSession()
+{
+    _listener = NULL;
+    stop();
+    core_strbuf_fini(&_line);
+    plat_shared_destroy(_screen);
+}
+
+void IDEDebugSession::setProgramArguments(const char *text)
+{
+    IDEProcessRun::splitArguments(text, &_programArguments);
+}
+
+void IDEDebugSession::setSettings(const IDEResolvedConfig &config)
+{
+    const Emulator *emulator = emulatorOf(config.platform());
+    const IDEToolchainOption *row;
+    _settingArguments.clear();
+    _integrated = strcmp(config.string("run.screen"), "window") != 0;
+    for (row = emulator != NULL ? emulator->settings : NULL; row != NULL && row->setting; row++) {
+        if (IDEToolchains::applies(*row, config)) {
+            UIStringList words;
+            IDEProcessRun::splitArguments(row->arguments, &words);
+            for (int i = 0; i < words.count(); i++) {
+                _settingArguments.add(words.at(i).cStr());
+            }
+        }
+    }
+}
+
+void IDEDebugSession::setState(IDEDebugState state)
+{
+    _state = state;
+    if (_listener != NULL) {
+        _listener->debugStateChanged(*this);
+    }
+}
+
+bool IDEDebugSession::start(const char *platform, const char *program, bool debug,
+                            const IDESymbolSource *sources, unsigned count,
+                            IDEDebugListener *listener, UIString *why)
+{
+    const Emulator *emulator = emulatorOf(platform);
+    UIStringList arguments, environment;
+    CoreStrBuf exe, buf, token;
+    Variables v;
+    const char *const *a;
+    bool ok = true;
+    if (active()) {
+        why->set("a program is running");
+        return false;
+    }
+    if (emulator == NULL) {
+        why->set("no emulator for this platform yet");
+        return false;
+    }
+    core_strbuf_init(&exe);
+    core_strbuf_init(&buf);
+    core_strbuf_init(&token);
+    if (_emulatorDir.length() > 0) {
+        core_strbuf_append_cstr(&exe, _emulatorDir.cStr());
+    } else {
+        plat_program_path(&exe, NULL);
+        core_strbuf_truncate(&exe, core_path_parent(core_strbuf_view(&exe)).len);
+    }
+    core_path_append(&exe, core_str_from_cstr(emulator->program));
+    core_strbuf_append_cstr(&exe, CORE_HOST_EXE_SUFFIX);
+    arguments.add(exe.data);
+    _screenShown = _integrated && !_headless && openScreen();
+    _debug = debug;
+    if (_headless) {
+        arguments.add(emulator->headless);
+    }
+    if (_muted) {
+        arguments.add("--mute");   /* every emulator's (emu_front.h) */
+    }
+    if (_screenShown) {
+        char handle[32];
+        plat_shared_handle(_screen, handle);
+        arguments.add("--screen");
+        arguments.add(handle);
+    }
+    for (int i = 0; i < _settingArguments.count(); i++) {
+        arguments.add(_settingArguments.at(i).cStr());
+    }
+    for (a = isLoaded(emulator, program) ? emulator->load : NULL; a != NULL && *a != NULL;
+         a++) {
+        arguments.add(*a);
+    }
+    /* a token nobody else knows: what the connection must say */
+    {
+        uint64_t seed = plat_time_ns() * 2654435761u;
+        core_strbuf_append_fmt(&token, "%08lx%08lx", (unsigned long)(seed >> 32),
+                               (unsigned long)(seed & 0xFFFFFFFFu));
+    }
+    v.dir = core_path_parent(core_str_from_cstr(program));
+    v.file = core_path_filename(core_str_from_cstr(program));
+    v.token = core_strbuf_view(&token);
+    /* in the IDE's screen the emulator is connected to also when it only runs (its keys) */
+    for (a = debug || _screenShown ? emulator->debug : emulator->run; *a != NULL && ok; a++) {
+        core_strbuf_clear(&buf);
+        ok = core_template_expand(core_str_from_cstr(*a), lookup, &v, &buf, NULL) ==
+             CORE_STATUS_OK;
+        arguments.add(buf.data != NULL ? buf.data : "");
+    }
+    for (int i = 0; i < _programArguments.count(); i++) {   /* after the program */
+        arguments.add(_programArguments.at(i).cStr());
+    }
+    _token.set(token.data);
+    _symbolPaths.clear();
+    _symbolFormats.clear();
+    _symbolDirs.clear();
+    for (unsigned i = 0; i < count; i++) {
+        if (sources[i].path != NULL && sources[i].path[0] != '\0' && sources[i].format != NULL) {
+            _symbolPaths.add(sources[i].path);
+            _symbolFormats.add(sources[i].format);
+            _symbolDirs.add(sources[i].dir != NULL ? sources[i].dir : "");
+        }
+    }
+    _symbols.clear();
+    core_strbuf_clear(&_line);
+    _listener = listener;
+    _stop = RDP_STOP_NONE;
+    _exitCode = 0;
+    {
+        UIString dir(v.dir.ptr, v.dir.len);
+        ok = ok && _run.start(arguments, environment, dir.cStr(), this,
+                              _screenShown ? _screen : NULL);
+    }
+    core_strbuf_fini(&exe);
+    core_strbuf_fini(&buf);
+    core_strbuf_fini(&token);
+    if (!ok) {
+        why->set("the emulator could not start");
+        return false;
+    }
+    setState(debug ? IDE_DEBUG_STARTING : IDE_DEBUG_RUNNING);
+    return true;
+}
+
+void IDEDebugSession::disconnect()
+{
+    if (_timer != 0) {
+        app_loop_cancel_timer(_loop, _timer);
+        _timer = 0;
+    }
+    if (_waker != NULL) {
+        Waker *w = _waker;
+        _waker = NULL;
+        plat_mutex_lock(w->lock);
+        w->stop = true;
+        plat_cond_signal(w->cond);
+        plat_mutex_unlock(w->lock);
+        plat_thread_join(w->thread);
+        app_loop_remove_signal(_loop, w->signal);
+        plat_cond_destroy(w->cond);
+        plat_mutex_destroy(w->lock);
+        delete w;
+    }
+    rdp_client_destroy(_client);
+    _client = NULL;
+    _description = NULL;
+}
+
+void IDEDebugSession::stop()
+{
+    if (_client != NULL) {
+        rdp_client_quit(_client, NULL);
+    }
+    disconnect();
+    if (_run.running()) {
+        _run.cancel();
+    }
+}
+
+/* ---- The emulator's output ------------------------------------------------------- */
+
+void IDEDebugSession::processOutput(IDEProcessRun &run, const char *data, size_t length)
+{
+    size_t i;
+    CORE_UNUSED(run);
+    for (i = 0; i < length; i++) {
+        if (data[i] == '\n') {
+            emulatorLine(core_strbuf_cstr(&_line));
+            core_strbuf_clear(&_line);
+        } else if (data[i] != '\r') {
+            core_strbuf_append_char(&_line, data[i]);
+        }
+    }
+}
+
+void IDEDebugSession::emulatorLine(const char *line)
+{
+    const char *port = strstr(line, ": debug port ");
+    if (port != NULL && _client == NULL &&
+        (_state == IDE_DEBUG_STARTING || (_state == IDE_DEBUG_RUNNING && !_debug))) {
+        connect((uint16_t)atoi(port + strlen(": debug port ")));
+        return;
+    }
+    if (strncmp(line, "[I] ", 4) != 0 && _listener != NULL) {   /* not plat's notes */
+        _listener->debugMessage(*this, line);
+    }
+}
+
+void IDEDebugSession::connect(uint16_t port)
+{
+    CoreError err;
+    if (rdp_client_connect(port, _token.cStr(), &_client, &err) != CORE_STATUS_OK ||
+        rdp_client_describe(_client, &_description, &err) != CORE_STATUS_OK) {
+        if (_listener != NULL) {
+            _listener->debugMessage(*this, err.message);
+        }
+        disconnect();
+        stop();
+        return;
+    }
+    _timer = app_loop_add_timer(_loop, (uint64_t)POLL_MS * 1000000u, true, poll, this);
+    _waker = new Waker();
+    _waker->client = _client;
+    _waker->loop = _loop;
+    _waker->signal = app_loop_add_signal(_loop, woken, this);
+    _waker->lock = plat_mutex_create();
+    _waker->cond = plat_cond_create();
+    _waker->stop = false;
+    _waker->pending = false;
+    _waker->thread = plat_thread_create("debug-events", wakerThread, _waker, NULL);
+    if (_waker->thread == NULL) {   /* the timer alone */
+        app_loop_remove_signal(_loop, _waker->signal);
+        plat_cond_destroy(_waker->cond);
+        plat_mutex_destroy(_waker->lock);
+        delete _waker;
+        _waker = NULL;
+    }
+    poll(this);   /* MODULE and STOPPED (attached), sent after the hello */
+}
+
+void IDEDebugSession::processFinished(IDEProcessRun &run, int exitCode, bool cancelled,
+                                      const CoreError &error)
+{
+    CORE_UNUSED(run);
+    CORE_UNUSED(cancelled);
+    if (core_strbuf_view(&_line).len > 0) {
+        emulatorLine(core_strbuf_cstr(&_line));
+        core_strbuf_clear(&_line);
+    }
+    if (error.code != CORE_STATUS_OK && _listener != NULL) {
+        _listener->debugMessage(*this, error.message);
+    }
+    disconnect();
+    if (_state != IDE_DEBUG_ENDED) {
+        _exitCode = exitCode;
+        _stop = RDP_STOP_ENDED;
+        setState(IDE_DEBUG_ENDED);
+    }
+}
+
+/* ---- Events ----------------------------------------------------------------------- */
+
+void IDEDebugSession::event(const RdpEvent &e)
+{
+    switch (e.type) {
+    case RDP_MODULE: {
+        int i;
+        _symbols.clear();
+        for (i = 0; i < _symbolPaths.count() && _debug; i++) {   /* running: none needed */
+            UIString why;
+            _symbols.setRelativeTo(_symbolDirs.at(i).cStr());
+            if (!_symbols.load(_symbolPaths.at(i).cStr(), _symbolFormats.at(i).cStr(), &why) &&
+                _listener != NULL) {
+                _listener->debugMessage(*this, why.cStr());
+            }
+        }
+        _symbols.setRelativeTo(NULL);
+        _symbols.nameSources(_objects, _sources);
+        _symbols.mapSources(_sourcePrefixes, _sourceRoots);
+        if (_relocating) {
+            _symbols.relocate(e.at);
+        }
+        _position.space = e.at.space;
+        break;
+    }
+    case RDP_STOPPED:
+        if (!_debug) {   /* only running: on from its first instruction */
+            RdpGoal goal;
+            goal.kind = RDP_GO_RUN;
+            goal.ranges = NULL;
+            goal.range_count = 0;
+            rdp_client_go(_client, &goal, NULL);
+            break;
+        }
+        _stop = e.why;
+        _breakpoint = e.breakpoint;
+        _stopHits = e.hits;
+        _conditionError = e.condition_error;
+        _position = e.at;
+        _stops++;
+        setState(IDE_DEBUG_STOPPED);
+        break;
+    case RDP_ENDED:
+        _stop = RDP_STOP_ENDED;
+        _exitCode = e.exit_code;
+        rdp_client_quit(_client, NULL);   /* the emulator ends too */
+        disconnect();
+        setState(IDE_DEBUG_ENDED);
+        break;
+    default:
+        break;   /* OUTPUT: the program's screen shows it */
+    }
+}
+
+bool IDEDebugSession::setRegister(unsigned index, const RdpValue &value, UIString *why)
+{
+    CoreError err;
+    core_error_clear(&err);
+    if (_state != IDE_DEBUG_STOPPED || _client == NULL ||
+        rdp_client_set_register(_client, index, &value, &_position, &err) != CORE_STATUS_OK) {
+        why->set(_client == NULL || _state != IDE_DEBUG_STOPPED ? "the program is not stopped"
+                                                                : err.message);
+        return false;
+    }
+    return true;
+}
+
+/* The screen's memory (made once, formatted for each session): false if there is none. */
+bool IDEDebugSession::openScreen()
+{
+    if (_screen == NULL &&
+        plat_shared_create(rdp_screen_bytes(RDP_SCREEN_MAX_WIDTH, RDP_SCREEN_MAX_HEIGHT),
+                           &_screen, NULL) != CORE_STATUS_OK) {
+        return false;
+    }
+    rdp_screen_format(plat_shared_data(_screen), RDP_SCREEN_MAX_WIDTH, RDP_SCREEN_MAX_HEIGHT);
+    rdp_screen_reader_init(&_reader, plat_shared_data(_screen));
+    return true;
+}
+
+const uint32_t *IDEDebugSession::currentFrame(RdpScreenFrame *frame) const
+{
+    return _screenShown ? rdp_screen_current(&_reader, frame) : NULL;
+}
+
+bool IDEDebugSession::input(const RdpInput *list, unsigned count)
+{
+    return _client != NULL && rdp_client_input(_client, list, count, NULL) == CORE_STATUS_OK;
+}
+
+void IDEDebugSession::poll(void *user)
+{
+    IDEDebugSession *s = (IDEDebugSession *)user;
+    RdpEvent e;
+    CoreStatus status;
+    status = CORE_STATUS_TIMEOUT;
+    while (s->_client != NULL &&
+           (status = rdp_client_event(s->_client, 0, &e, NULL)) == CORE_STATUS_OK) {
+        s->event(e);
+    }
+    if (s->_screenShown && s->_listener != NULL) {   /* a picture: a look at a word */
+        RdpScreenFrame frame;
+        if (rdp_screen_take(&s->_reader, &frame) != NULL) {
+            s->_listener->debugScreen(*s);
+        }
+    }
+    if (s->_client != NULL && status != CORE_STATUS_TIMEOUT) {
+        s->disconnect();   /* the emulator went away: its process tells the end */
+    }
+}
+
+/* ---- Control ------------------------------------------------------------------------ */
+
+bool IDEDebugSession::go(RdpGoalKind kind, const RdpRange *ranges, unsigned count)
+{
+    RdpGoal goal;
+    if (_client == NULL || _state != IDE_DEBUG_STOPPED) {
+        return false;
+    }
+    goal.kind = kind;
+    goal.ranges = ranges;
+    goal.range_count = count;
+    if (rdp_client_go(_client, &goal, NULL) != CORE_STATUS_OK) {
+        return false;
+    }
+    setState(IDE_DEBUG_RUNNING);
+    return true;
+}
+
+bool IDEDebugSession::pause()
+{
+    return _client != NULL && _state == IDE_DEBUG_RUNNING &&
+           rdp_client_pause(_client, NULL) == CORE_STATUS_OK;
+}
+
+bool IDEDebugSession::setBreakpoints(const RdpBreakpoint *list, unsigned count)
+{
+    return _client != NULL &&
+           rdp_client_set_breakpoints(_client, list, count, NULL) == CORE_STATUS_OK;
+}
+
+bool IDEDebugSession::ownGlobal(const IDEVariable &v) const
+{
+    if (v.source == NULL || _sources.count() == 0) {
+        return true;
+    }
+    CoreStrBuf path;
+    bool       own = false;
+    core_strbuf_init(&path);
+    for (int i = 0; i < _sources.count() && !own; i++) {
+        core_strbuf_clear(&path);
+        core_strbuf_append_cstr(&path, _sources.at(i).cStr());
+        core_path_normalize(&path);
+        own = strcmp(path.data, v.source) == 0;
+    }
+    core_strbuf_fini(&path);
+    return own;
+}

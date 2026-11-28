@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "sound",
+  "platform": "msdos",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "nasm",
+    "dos.format": "com"
+  }
+}

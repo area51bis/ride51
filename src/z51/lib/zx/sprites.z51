@@ -1,0 +1,60 @@
+/// sprites.z51 — sprites: graphics (graphics.z51) with their size in front.
+///
+/// A sprite is its width in bytes (8 pixels each), its height in lines, then its lines from the
+/// top, each of `width` bytes, the left one first:
+///
+///     const BALL: byte[2 + 8] = [1, 8, 0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C]
+///
+/// A masked sprite has two bytes for each one, its mask and then its graphic; the mask's 1s are
+/// where the sprite is (what it covers), its 0s where the screen shows through.
+///
+/// x 0-255 and y 0-191 from the top left; what goes past the right edge or the bottom is not drawn.
+/// A sprite takes `width` + 1 bytes of each line (one more for the shift). Attributes are not
+/// touched. IX is used; IY is not.
+import "graphics"
+
+/// draws it with XOR: drawn again at the same place, it is gone and the screen as it was
+fn sprite_xor(x: byte, y: byte, spr: *byte) {
+    draw_xor(x, y, spr + 2, spr[0], spr[1])
+}
+
+/// draws its 1s over the screen (OR): what was there stays
+fn sprite_or(x: byte, y: byte, spr: *byte) {
+    draw_or(x, y, spr + 2, spr[0], spr[1])
+}
+
+/// draws a masked sprite: under its mask's 1s the screen becomes its graphic
+fn sprite_mask(x: byte, y: byte, spr: *byte) {
+    draw_mask(x, y, spr + 2, spr[0], spr[1])
+}
+
+/// the bytes of the screen a sprite drawn at (x, y) would take, into `buf`, to be put back with
+/// sprite_restore: (width + 1) * height bytes
+inline fn sprite_save(x: byte, y: byte, spr: *byte, buf: *byte) {
+    save_rect(x, y, spr[0] + 1, spr[1], buf)
+}
+
+/// puts back what sprite_save kept, at the same place
+inline fn sprite_restore(x: byte, y: byte, spr: *byte, buf: *byte) {
+    restore_rect(x, y, spr[0] + 1, spr[1], buf)
+}
+
+/// the bytes needed by sprite_save
+fn sprite_save_size(spr: *byte): word {
+    return (word)(spr[0] + 1) * (word)spr[1]
+}
+
+/// two boxes overlap: (x1, y1) w1 x h1 pixels and (x2, y2) w2 x h2
+fn boxes_touch(x1: byte, y1: byte, w1: byte, h1: byte, x2: byte, y2: byte, w2: byte, h2: byte): bool {
+    if x1 < x2 {
+        if x2 - x1 >= w1 { return false }
+    } else {
+        if x1 - x2 >= w2 { return false }
+    }
+    if y1 < y2 {
+        if y2 - y1 >= h1 { return false }
+    } else {
+        if y1 - y2 >= h2 { return false }
+    }
+    return true
+}

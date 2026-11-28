@@ -1,0 +1,74 @@
+#include "plat/x11/x11_keymap.h"
+
+/* evdev key code -> USB HID usage. Codes from linux/input-event-codes.h;
+ * unlisted codes map to PLAT_SCANCODE_UNKNOWN (0). */
+static const uint8_t g_evdev_to_hid[128] = {
+    /*   0 */ 0, PLAT_SCANCODE_ESCAPE,
+    /*   2 */ PLAT_SCANCODE_1, PLAT_SCANCODE_2, PLAT_SCANCODE_3, PLAT_SCANCODE_4,
+    /*   6 */ PLAT_SCANCODE_5, PLAT_SCANCODE_6, PLAT_SCANCODE_7, PLAT_SCANCODE_8,
+    /*  10 */ PLAT_SCANCODE_9, PLAT_SCANCODE_0, PLAT_SCANCODE_MINUS, PLAT_SCANCODE_EQUALS,
+    /*  14 */ PLAT_SCANCODE_BACKSPACE, PLAT_SCANCODE_TAB,
+    /*  16 */ PLAT_SCANCODE_Q, PLAT_SCANCODE_W, PLAT_SCANCODE_E, PLAT_SCANCODE_R,
+    /*  20 */ PLAT_SCANCODE_T, PLAT_SCANCODE_Y, PLAT_SCANCODE_U, PLAT_SCANCODE_I,
+    /*  24 */ PLAT_SCANCODE_O, PLAT_SCANCODE_P,
+    /*  26 */ PLAT_SCANCODE_LEFTBRACKET, PLAT_SCANCODE_RIGHTBRACKET,
+    /*  28 */ PLAT_SCANCODE_RETURN, PLAT_SCANCODE_LCTRL,
+    /*  30 */ PLAT_SCANCODE_A, PLAT_SCANCODE_S, PLAT_SCANCODE_D, PLAT_SCANCODE_F,
+    /*  34 */ PLAT_SCANCODE_G, PLAT_SCANCODE_H, PLAT_SCANCODE_J, PLAT_SCANCODE_K,
+    /*  38 */ PLAT_SCANCODE_L, PLAT_SCANCODE_SEMICOLON,
+    /*  40 */ PLAT_SCANCODE_APOSTROPHE, PLAT_SCANCODE_GRAVE,
+    /*  42 */ PLAT_SCANCODE_LSHIFT, PLAT_SCANCODE_BACKSLASH,
+    /*  44 */ PLAT_SCANCODE_Z, PLAT_SCANCODE_X, PLAT_SCANCODE_C, PLAT_SCANCODE_V,
+    /*  48 */ PLAT_SCANCODE_B, PLAT_SCANCODE_N, PLAT_SCANCODE_M, PLAT_SCANCODE_COMMA,
+    /*  52 */ PLAT_SCANCODE_PERIOD, PLAT_SCANCODE_SLASH,
+    /*  54 */ PLAT_SCANCODE_RSHIFT, PLAT_SCANCODE_KP_MULTIPLY,
+    /*  56 */ PLAT_SCANCODE_LALT, PLAT_SCANCODE_SPACE, PLAT_SCANCODE_CAPSLOCK,
+    /*  59 */ PLAT_SCANCODE_F1, PLAT_SCANCODE_F2, PLAT_SCANCODE_F3, PLAT_SCANCODE_F4,
+    /*  63 */ PLAT_SCANCODE_F5, PLAT_SCANCODE_F6, PLAT_SCANCODE_F7, PLAT_SCANCODE_F8,
+    /*  67 */ PLAT_SCANCODE_F9, PLAT_SCANCODE_F10, PLAT_SCANCODE_NUMLOCK, PLAT_SCANCODE_SCROLLLOCK,
+    /*  71 */ PLAT_SCANCODE_KP_7, PLAT_SCANCODE_KP_8, PLAT_SCANCODE_KP_9, PLAT_SCANCODE_KP_MINUS,
+    /*  75 */ PLAT_SCANCODE_KP_4, PLAT_SCANCODE_KP_5, PLAT_SCANCODE_KP_6, PLAT_SCANCODE_KP_PLUS,
+    /*  79 */ PLAT_SCANCODE_KP_1, PLAT_SCANCODE_KP_2, PLAT_SCANCODE_KP_3, PLAT_SCANCODE_KP_0,
+    /*  83 */ PLAT_SCANCODE_KP_PERIOD, 0, 0,
+    /*  86 */ PLAT_SCANCODE_NONUSBACKSLASH, PLAT_SCANCODE_F11, PLAT_SCANCODE_F12,
+    /*  89 */ 0, 0, 0, 0, 0, 0, 0,
+    /*  96 */ PLAT_SCANCODE_KP_ENTER, PLAT_SCANCODE_RCTRL, PLAT_SCANCODE_KP_DIVIDE,
+    /*  99 */ PLAT_SCANCODE_PRINTSCREEN, PLAT_SCANCODE_RALT, 0,
+    /* 102 */ PLAT_SCANCODE_HOME, PLAT_SCANCODE_UP, PLAT_SCANCODE_PAGEUP, PLAT_SCANCODE_LEFT,
+    /* 106 */ PLAT_SCANCODE_RIGHT, PLAT_SCANCODE_END, PLAT_SCANCODE_DOWN, PLAT_SCANCODE_PAGEDOWN,
+    /* 110 */ PLAT_SCANCODE_INSERT, PLAT_SCANCODE_DELETE,
+    /* 112 */ 0, 0, 0, 0, 0, 0, 0,
+    /* 119 */ PLAT_SCANCODE_PAUSE, 0, 0, 0, 0, 0,
+    /* 125 */ PLAT_SCANCODE_LGUI, PLAT_SCANCODE_RGUI, PLAT_SCANCODE_APPLICATION,
+};
+
+#define X11_EVDEV_OFFSET 8
+
+PlatScancode x11_scancode_from_keycode(unsigned keycode)
+{
+    unsigned evdev = keycode - X11_EVDEV_OFFSET;
+    if (keycode < X11_EVDEV_OFFSET || evdev >= CORE_ARRAY_COUNT(g_evdev_to_hid)) {
+        return PLAT_SCANCODE_UNKNOWN;
+    }
+    return (PlatScancode)g_evdev_to_hid[evdev];
+}
+
+uint32_t x11_keysym_to_unicode(unsigned long keysym)
+{
+    /* Latin-1 keysyms equal their code points; keysyms 0x01000000 + cp
+     * encode any other Unicode character. Legacy non-Latin-1 keysym blocks
+     * are not translated (the layouts in use emit Unicode keysyms). */
+    if ((keysym >= 0x20 && keysym <= 0x7E) || (keysym >= 0xA0 && keysym <= 0xFF)) {
+        return (uint32_t)keysym;
+    }
+    if (keysym >= 0x01000100 && keysym <= 0x0110FFFF) {
+        return (uint32_t)(keysym - 0x01000000);
+    }
+    return 0;
+}
+
+PlatKey x11_logical_key(unsigned long unshifted_keysym, PlatScancode sc)
+{
+    uint32_t cp = x11_keysym_to_unicode(unshifted_keysym);
+    return cp ? (PlatKey)cp : PLAT_KEY_FROM_SCANCODE(sc);
+}

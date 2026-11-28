@@ -1,0 +1,343 @@
+/// text.z51 — text on the screen: at the cursor in the cells (print, print_codes, numbers), at any
+/// pixel, and two and four times as large. The characters are the ROM's (always there, at 3D00h)
+/// unless set_font gives others: 96 of 8 bytes, from the space. The cursor (set_cursor_pos) is
+/// where the next character goes; set_attr the attribute it gets (clear_screen changes neither).
+/// print writes text there, print_codes also takes the Spectrum's control codes ("\{INK, RED}HI").
+import "screen"
+import "graphics"
+import "strings"
+
+/// the Spectrum's control codes, as PRINT takes them; print_codes reads them in a text, each
+/// followed by its value: INK, PAPER 0-7; FLASH, BRIGHT, INVERSE (ink and paper swapped), OVER
+/// (the character XORed with what is there) 0 or 1; AT a row and a column; TAB a column
+const INK = 16
+const PAPER = 17
+const FLASH = 18
+const BRIGHT = 19
+const INVERSE = 20
+const OVER = 21
+const AT = 22
+const TAB = 23
+
+/// the ROM's characters, from the space
+const ROM_FONT: *byte = 0x3D00
+
+var _glyphs: *byte = 0x3C00  // the font as if it began at character 0 (ROM_FONT - 256)
+var _attr: byte = 0x38
+var _cell: *byte = 0x5800   // the cursor: its cell's attribute (its pixels: cell_pixels)
+var _scroll: bool
+var _style: byte            // INVERSE in bit 0, OVER in bit 1 (print_codes)
+var _code: byte             // a control code waiting for its values (print_codes); 0: none
+var _row: byte              // AT's row, until its column comes
+/// another font: 96 characters of 8 bytes, from the space (32)
+fn set_font(f: *byte) {
+    _glyphs = f - 256
+}
+
+/// the 8 bytes of a character in the font (from its top line)
+fn char_gfx(c: byte): *byte {
+    return _glyphs + (word)c * 8
+}
+
+/// the attribute the next characters get
+fn set_attr(a: Attr) {
+    _attr = (byte)a
+}
+
+/// the attribute the characters get now
+fn text_attr(): Attr {
+    return (Attr)_attr
+}
+
+/// where the next character goes: column x (0-31), row y (0-23) from the top left
+fn set_cursor_pos(x: byte, y: byte) {
+    _cell = attr_addr(x, y)
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with set_scroll); \n goes to the next row
+fn print_char(c: byte) {
+    if c == 13 {
+        _new_line()
+        return
+    }
+    if _style == 0 {
+        _put_glyph(_glyphs + (word)c * 8, cell_pixels(_cell))
+    } else {
+        _put_glyph_style(_glyphs + (word)c * 8, cell_pixels(_cell))
+    }
+    *_cell = _attr
+    _cell++   // past the last column: the next row's first
+    if _cell == (*byte)0x5B00 { _past_bottom() }
+}
+
+/// a character's 8 bytes into a cell
+asm fn _put_glyph(g: *byte in DE, p: *byte in HL) {
+    ld b,8
+line:
+    ld a,(de)
+    ld (hl),a
+    inc de
+    inc h
+    djnz line
+    ret
+}
+
+/// the same with INVERSE (each byte complemented) and OVER (XORed with the screen's)
+asm fn _put_glyph_style(g: *byte in DE, p: *byte in HL) {
+    ld a,(_style)
+    rrca                ; INVERSE: a mask of 1s
+    sbc a,a
+    ld c,a
+    ld a,(_style)
+    and 2
+    ld b,8
+line:
+    jr z,plain
+    ld a,(de)           ; OVER
+    xor c
+    xor (hl)
+    jr put
+plain:
+    ld a,(de)
+    xor c
+put:
+    ld (hl),a
+    inc de
+    inc h
+    ld a,(_style)
+    and 2
+    djnz line
+    ret
+}
+
+/// the start of the next row: under the last, the top (or the screen scrolls, with set_scroll)
+fn _new_line() {
+    _cell = (*byte)(((word)_cell & 0xFFE0) + 32)
+    if _cell == (*byte)0x5B00 { _past_bottom() }
+}
+
+/// the cursor went past the last row: to the top, or the screen up a row (set_scroll)
+fn _past_bottom() {
+    if _scroll {
+        scroll_up((Attr)_attr)
+        _cell = 0x5AE0
+    } else {
+        _cell = 0x5800
+    }
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+fn set_scroll(on: bool) {
+    _scroll = on
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+fn print(s: *byte, n: byte = LEN_Z) {
+    if n == LEN_Z {
+        for c in s while c != 0 { print_char(c) }
+    } else {
+        for c in s[0..<n] { print_char(c) }
+    }
+}
+
+/// a text with the Spectrum's control codes (INK, PAPER, FLASH, BRIGHT, INVERSE, OVER, AT, TAB),
+/// each with its values: "\{INK, RED, AT, 2, 0}HI" (AT a row, then a column, as PRINT). n
+/// characters, or (LEN_Z) up to its 0 (a code's value may be 0: it does not end the text).
+/// INK and the rest stay for the next texts, as set_attr
+fn print_codes(s: *byte, n: byte = LEN_Z) {
+    if n == LEN_Z {
+        for c in s while c != 0 || _code != 0 { _print_code(c) }
+    } else {
+        for c in s[0..<n] { _print_code(c) }
+    }
+}
+
+/// a character of print_codes: a code, a code's value, or one to print
+fn _print_code(c: byte) {
+    if _code == 0 {
+        if c >= INK && c <= TAB {
+            _code = c
+        } else {
+            print_char(c)
+        }
+        return
+    }
+    when _code {
+        INK: _attr = (_attr & 0xF8) | (c & 7)
+        PAPER: _attr = (_attr & 0xC7) | (c & 7) << 3
+        FLASH: _attr = (_attr & 0x7F) | (c & 1) << 7
+        BRIGHT: _attr = (_attr & 0xBF) | (c & 1) << 6
+        INVERSE: _style = (_style & 2) | (c & 1)
+        OVER: _style = (_style & 1) | (c & 1) << 1
+        AT: {
+            _row = c
+            _code = 0x80 | AT   // its column next
+            return
+        }
+        0x80 | AT: set_cursor_pos(c & 31, _row)
+        TAB: {
+            if c & 31 < lo((word)_cell) & 31 { _new_line() }
+            _cell = (*byte)(((word)_cell & 0xFFE0) | (word)(c & 31))
+        }
+    }
+    _code = 0
+}
+
+/// a number in decimal
+fn print_num(n: word) {
+    var shown: bool = false
+    for k in 0..4 {
+        var d: byte = _digit(&n, _POW10[k])
+        if d != '0' || shown || k == 4 {
+            print_char(d)
+            shown = true
+        }
+    }
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: print_digits(120, 5) is 00120
+fn print_digits(n: word, count: byte) {
+    for k in 0..4 {
+        var d: byte = _digit(&n, _POW10[k])
+        if k >= 5 - count { print_char(d) }
+    }
+}
+
+const _POW10: word[5] = [10000, 1000, 100, 10, 1]
+
+/// the digit of *n for the power of ten p (*n below 10 * p), taken out of *n: subtractions, no
+/// division
+fn _digit(n: *word, p: word): byte {
+    var d: byte = '0'
+    var v: word = *n
+    while v >= p {
+        v -= p
+        d++
+    }
+    *n = v
+    return d
+}
+
+/// a byte in hexadecimal, two digits
+fn print_hex(b: byte) {
+    print_char(_hex_digit(b >> 4))
+    print_char(_hex_digit(b & 15))
+}
+
+/// a word in hexadecimal, four digits
+fn print_hex_word(w: word) {
+    print_hex(hi(w))
+    print_hex(lo(w))
+}
+
+fn _hex_digit(d: byte): byte {
+    if d < 10 { return d + '0' }
+    return d + 'A' - 10
+}
+
+var _big_pixels: *byte   // print_tall, print_big: the next character's cell's first pixel row
+var _big_cell: *byte     // and its attribute
+var _big_attr: byte      // the attribute they get
+
+/// a text at any pixel (x 0-255, y 0-191), its 1s over the screen (OR); the attributes are not
+/// touched. n characters, or (LEN_Z) up to its 0, as print
+fn print_px(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px(x, y, s, n, false)
+}
+
+/// the same with XOR: printed again at the same place, it is gone
+fn print_px_xor(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px(x, y, s, n, true)
+}
+
+fn _print_px(x: byte, y: byte, s: *byte, n: byte, xor: bool) {
+    if n == LEN_Z {
+        for c in s while c != 0 { x = _px_char(x, y, c, xor) }
+    } else {
+        for c in s[0..<n] { x = _px_char(x, y, c, xor) }
+    }
+}
+
+/// a character at pixel (x, y); the x of the next
+fn _px_char(x: byte, y: byte, c: byte, xor: bool): byte {
+    if xor {
+        draw_xor(x, y, char_gfx(c), 1, 8)
+    } else {
+        draw_or(x, y, char_gfx(c), 1, 8)
+    }
+    return x + 8
+}
+
+/// a text twice as tall, at the cell (x, y): it takes rows y and y + 1, with the attribute of
+/// set_attr
+fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _start(x, y)
+    if n == LEN_Z {
+        for c in s while c != 0 { _tall_char(c) }
+    } else {
+        for c in s[0..<n] { _tall_char(c) }
+    }
+}
+
+/// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
+fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _start(x, y)
+    if n == LEN_Z {
+        for c in s while c != 0 { _big_char(c) }
+    } else {
+        for c in s[0..<n] { _big_char(c) }
+    }
+}
+
+/// where print_tall and print_big begin, and with what attribute
+fn _start(x: byte, y: byte) {
+    _big_pixels = screen_addr(x, y)
+    _big_cell = attr_addr(x, y)
+    _big_attr = (byte)text_attr()
+}
+
+/// a character twice as tall at _big_pixels, which moves to the next cell
+fn _tall_char(c: byte) {
+    var g: *byte = char_gfx(c)
+    var p: *byte = _big_pixels
+    repeat 8 {
+        *p = *g
+        p = next_line(p)
+        *p = *g
+        p = next_line(p)
+        g++
+    }
+    _big_cell[0] = _big_attr
+    _big_cell[32] = _big_attr
+    _big_pixels++
+    _big_cell++
+}
+
+/// a character twice as wide and twice as tall at _big_pixels (2 x 2 cells), which moves on two
+fn _big_char(c: byte) {
+    var g: *byte = char_gfx(c)
+    var p: *byte = _big_pixels
+    repeat 8 {
+        var left: byte = _DOUBLE[*g >> 4]
+        var right: byte = _DOUBLE[*g & 15]
+        p[0] = left
+        p[1] = right
+        p = next_line(p)
+        p[0] = left
+        p[1] = right
+        p = next_line(p)
+        g++
+    }
+    _big_cell[0] = _big_attr
+    _big_cell[1] = _big_attr
+    _big_cell[32] = _big_attr
+    _big_cell[33] = _big_attr
+    _big_pixels += 2
+    _big_cell += 2
+}
+
+/// each of 4 bits twice: 0101b is 00110011b
+const _DOUBLE: byte[16] = [0x00, 0x03, 0x0C, 0x0F, 0x30, 0x33, 0x3C, 0x3F,
+                           0xC0, 0xC3, 0xCC, 0xCF, 0xF0, 0xF3, 0xFC, 0xFF]

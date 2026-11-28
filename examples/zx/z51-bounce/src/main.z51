@@ -1,0 +1,62 @@
+// bounce — balls that bounce off the screen's edges. Each one is drawn with XOR, so drawing it
+// again where it was rubs it out and leaves the screen as it was.
+
+import "screen"
+import "sprites"
+import "random"
+
+const BALL: byte[2 + 8] = [1, 8, 0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C]
+const BALLS = 6
+const RIGHT_EDGE = 256 - 8              // the last x a ball fits at
+const BOTTOM_EDGE = 192 - 8
+
+struct Ball {
+    x: byte
+    y: byte
+    speed_x: byte                       // pixels a frame
+    speed_y: byte
+    right: bool                         // going right; else left
+    down: bool
+}
+
+var balls: Ball[BALLS]
+var moves: word                         // frames moved
+
+/// one coordinate one step on, turning at 0 and at `edge`
+fn bounce(at: *byte, speed: byte, forward: *bool, edge: byte) {
+    if *forward {
+        if *at >= edge - speed {
+            *forward = false
+        } else {
+            *at += speed
+        }
+    } else if *at < speed {
+        *forward = true
+    } else {
+        *at -= speed
+    }
+}
+
+fn main() {
+    clear_screen(Attr { ink: YELLOW, paper: BLUE, bright: true })
+    border(BLUE)
+    for b in &balls {
+        b->x = (random() & 127) + 40
+        b->y = (random() & 63) + 40
+        b->speed_x = (random() & 3) + 1
+        b->speed_y = (random() & 1) + 1
+        b->right = random() & 1 == 1
+        b->down = random() & 1 == 1
+        sprite_xor(b->x, b->y, BALL)
+    }
+    loop {
+        halt()
+        for b in &balls {
+            sprite_xor(b->x, b->y, BALL)    // gone
+            bounce(&b->x, b->speed_x, &b->right, RIGHT_EDGE)
+            bounce(&b->y, b->speed_y, &b->down, BOTTOM_EDGE)
+            sprite_xor(b->x, b->y, BALL)    // drawn where it is now
+        }
+        moves++
+    }
+}
