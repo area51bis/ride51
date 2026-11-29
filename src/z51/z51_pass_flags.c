@@ -6,6 +6,7 @@
 #include "core/alloc.h"
 #include "core/str.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -79,8 +80,9 @@ static void insn_af(const char *l, int *reads, int *writes, int *jump, char *tar
         return;
     }
     bool a_op = !strncmp(o, "a,", 2) || !strcmp(o, "a");
-    bool wide = !strncmp(o, "hl", 2) || !strncmp(o, "ix", 2) || !strncmp(o, "iy", 2) ||
-                !strncmp(o, "sp", 2) || !strncmp(o, "bc", 2) || !strncmp(o, "de", 2);
+    bool wide = (!strncmp(o, "hl", 2) || !strncmp(o, "ix", 2) || !strncmp(o, "iy", 2) ||
+                 !strncmp(o, "sp", 2) || !strncmp(o, "bc", 2) || !strncmp(o, "de", 2)) &&
+                (!o[2] || o[2] == ','); /* (a pair; not IXH, IXL) */
     /* the flags */
     if (!strcmp(mn, "adc") || !strcmp(mn, "sbc") || !strcmp(mn, "rla") || !strcmp(mn, "rra") ||
         !strcmp(mn, "rl") || !strcmp(mn, "rr") || !strcmp(mn, "ccf")) {
@@ -305,6 +307,82 @@ static int one_bit(int v)
     return -1;
 }
 
+/* what a RET still needs (LV_*: the result) in the routine a line starts (a label without a '.'),
+ * else `now` */
+static int ret_needs(Z51 *r, const char *l, int now)
+{
+    char fname[300];
+    if (!l || !z51_label_name(l, fname, sizeof fname) || strchr(fname, '.')) {
+        return now;
+    }
+    int at_ret = LV_A | LV_F;
+    for (int q = 0; q < r->nfns; q++) {
+        Z51Fn *f = r->fns[q];
+        if (!strcmp(f->s->label, fname) && !f->is_asm) {
+            at_ret = f->rtype == Z51_T_VOID || z51_word_like(r, f->rtype) ? 0
+                     : f->rreg == Z51_F_CARRY                             ? LV_FC
+                     : f->rreg == Z51_F_ZERO                              ? LV_FZ
+                     : f->rreg == Z51_R_A                                 ? LV_A
+                                                                          : 0;
+            if (f->interrupt) {
+                at_ret = LV_A | LV_F;
+            }
+        }
+    }
+    return at_ret;
+}
+
+/* PUSH rr / ... / POP rr (AF, BC, DE, HL) along straight code where nothing between changes rr
+ * or the stack (for AF: A, and the flags unless nothing reads them after): both go */
+static void pushes_undone(Z51 *r, Z51Lines *L, const bool *own)
+{
+    static const char *const pairs[] = { "af", "hl", "de", "bc", NULL };
+    static const int hv[] = { 1 << Z51_HV_A, 1 << Z51_HV_HL, 1 << Z51_HV_DE, 1 << Z51_HV_BC };
+    int at_ret = LV_A | LV_F;
+    for (int i = 0; i < L->n; i++) {
+        const char *a = L->text[i];
+        at_ret = ret_needs(r, a, at_ret);
+        if (!a || own[i] || strncmp(a, "\tpush ", 6)) {
+            continue;
+        }
+        int p = -1;
+        for (int k = 0; pairs[k]; k++) {
+            if (!strcmp(a + 6, pairs[k])) {
+                p = k;
+            }
+        }
+        if (p < 0) {
+            continue;
+        }
+        char pop[16];
+        snprintf(pop, sizeof pop, "\tpop %s", pairs[p]);
+        bool flags = false;
+        int q = z51_next_line(L, i);
+        for (int steps = 0; q >= 0 && steps < 16; q = z51_next_line(L, q), steps++) {
+            const char *t = L->text[q];
+            char mn[16];
+            const char *ops;
+            if (own[q] || z51_is_label(t) || !strcmp(t, pop) ||
+                !z51_split_insn(t, mn, sizeof mn, &ops)) {
+                break;
+            }
+            int rd, wr, jump, ch = z51_insn_changes(t);
+            char to[300];
+            insn_af(t, &rd, &wr, &jump, to, sizeof to);
+            if (jump || ch < 0 || ch & hv[p] || !strcmp(mn, "push") || !strcmp(mn, "pop") ||
+                strstr(ops, "sp") || (p == 0 && wr & LV_A)) {
+                q = -1;
+                break;
+            }
+            flags |= p == 0 && (wr & LV_F);
+        }
+        int after = q >= 0 && L->text[q] && !strcmp(L->text[q], pop) ? z51_next_line(L, q) : -1;
+        if (after >= 0 && (!flags || !live_from(L, after, LV_F, at_ret, 0))) {
+            z51_drop(L, i), z51_drop(L, q);
+        }
+    }
+}
+
 /* bits through SET / RES / BIT and the carry, where A and the flags are not needed after:
  *   LD A,r / OR 2^n / LD r,a       -> SET n,r      (and AND ~2^n: RES n,r)
  *   LD A,r / AND 2^n / JR Z|NZ,L   -> BIT n,r / JR
@@ -316,24 +394,7 @@ void z51_bits_pass(Z51 *r)
     int at_ret = LV_A | LV_F; /* what the current function's RET needs (its result) */
     for (int i = 0; i < L.n; i++) {
         char *a = L.text[i];
-        char fname[300];
-        if (a && z51_label_name(a, fname, sizeof fname) &&
-            !strchr(fname, '.')) { /* a routine's start */
-            at_ret = LV_A | LV_F;
-            for (int q = 0; q < r->nfns; q++) {
-                if (!strcmp(r->fns[q]->s->label, fname) && !r->fns[q]->is_asm) {
-                    Z51Fn *f = r->fns[q];
-                    at_ret = f->rtype == Z51_T_VOID || z51_word_like(r, f->rtype) ? 0
-                             : f->rreg == Z51_F_CARRY                             ? LV_FC
-                             : f->rreg == Z51_F_ZERO                              ? LV_FZ
-                             : f->rreg == Z51_R_A                                 ? LV_A
-                                                                                  : 0;
-                    if (f->interrupt) {
-                        at_ret = LV_A | LV_F;
-                    }
-                }
-            }
-        }
+        at_ret = ret_needs(r, a, at_ret);
         if (!a || z51_is_comment(a) || z51_is_label(a) || own[i]) {
             continue;
         }
@@ -390,6 +451,31 @@ void z51_bits_pass(Z51 *r)
                 continue;
             }
             used = 0;
+        }
+        /* LD A,m / LD r,A where A is not needed after: LD r,m (m: (HL), (IX+d), (IY+d) or a number;
+         * r one of B C D E H L) */
+        if (!own[j] && !z51_is_label(b) && !strncmp(a, "\tld a,", 6)) {
+            const char *m = a + 6;
+            bool mem = !strcmp(m, "(hl)") || !strncmp(m, "(ix", 3) || !strncmp(m, "(iy", 3);
+            bool num = isdigit((unsigned char)m[0]) && strspn(m, "0123456789") == strlen(m);
+            int u2 = 0;
+            if ((mem || num) && sscanf(b, "\tld %7[a-z],a%n", reg2, &u2) == 1 && !b[u2] &&
+                strlen(reg2) == 1 && strchr("bcdehl", reg2[0]) &&
+                !live_from(&L, j + 1, LV_A, at_ret, 0)) {
+                char buf[64];
+                snprintf(buf, sizeof buf, "\tld %s,%s", reg2, m);
+                core_free(L.text[i]);
+                L.text[i] = core_str_dup(buf);
+                z51_drop(&L, j);
+                continue;
+            }
+        }
+        /* LD A,x whose A nothing reads (written again first, or never): it goes (not LD A,I / R:
+         * they set flags) */
+        if (!strncmp(a, "\tld a,", 6) && strcmp(a + 6, "i") && strcmp(a + 6, "r") &&
+            !live_from(&L, j, LV_A, at_ret, 0)) {
+            z51_drop(&L, i);
+            continue;
         }
         if (z51_is_label(b) || !c || z51_is_label(c) || own[j] || own[k]) {
             continue;
@@ -451,6 +537,20 @@ void z51_bits_pass(Z51 *r)
                 continue;
             }
         }
+        /* ld a,ixh / inc a (dec a) / ld ixh,a: inc ixh / ld a,ixh (IXL the same; the same flags,
+         * A the same value) */
+        char store[16];
+        snprintf(store, sizeof store, "\tld ix%c,a", a[8]);
+        if ((!strcmp(a, "\tld a,ixh") || !strcmp(a, "\tld a,ixl")) &&
+            (!strcmp(b, "\tinc a") || !strcmp(b, "\tdec a")) && !strcmp(c, store)) {
+            char op[16], back[16];
+            snprintf(op, sizeof op, "\t%.3s ix%c", b + 1, a[8]);
+            snprintf(back, sizeof back, "\tld a,ix%c", a[8]);
+            core_free(L.text[i]), core_free(L.text[j]);
+            L.text[i] = core_str_dup(op), L.text[j] = core_str_dup(back);
+            z51_drop(&L, k);
+            continue;
+        }
         /* ld a,r / and 2^n / jr z|nz,L  and  and 1|128 / jr z|nz,L */
         int jz = !strncmp(c, "\tjr z,", 6) || !strncmp(c, "\tjp z,", 6);
         int jnz = !strncmp(c, "\tjr nz,", 7) || !strncmp(c, "\tjp nz,", 7);
@@ -488,6 +588,7 @@ void z51_bits_pass(Z51 *r)
             }
         }
     }
+    pushes_undone(r, &L, own); /* (after: the loads above may have left A alone between them) */
     core_free(own);
     z51_join_out(r, &L);
 }

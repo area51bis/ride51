@@ -174,13 +174,31 @@ A slice can have a `while` too, and ends at whichever comes first: `for c
 in s[0..<20] while c != 0` reads at most 20 characters. A slice goes only
 after `for ... in`: `var t = buf[2..<5]` is an error.
 
-**The index** (`, i`) counts from 0. It is a byte when the loop has at
+**A step**: `by n` after an array or a slice walks it `n` elements at a
+time; below 0, down. A slice going down writes its start first, as a
+range does (`10..1 by -1`); `a..<b` only goes up.
+
+```
+for e in &enemies by -1 { ... }    // from the last to the first
+for b in bytes by 2 { ... }        // bytes[0], bytes[2], ...
+for c in s[9..2] by -1 { ... }     // s[9] down to s[2]
+for c in s[0..<n] by 4 { ... }     // every fourth of n: (n + 3) / 4 of them
+```
+
+A pointer with only `while` has no end to start from, so it cannot go
+down: give it a slice (`p[n..0] by -1`).
+
+**The index** (`, i`) counts the turns from 0, whichever way the loop
+goes. It is a byte when the loop has at
 most 256 elements (an array of up to 256, a slice), and a word when it
 may have more (a larger array, a pointer with `while`): `n += i` with a
 byte `n` is then a `widen` warning.
 
 `repeat` and a descending byte `for` are a `DJNZ` when the body leaves B
-alone.
+alone. A `for i` whose `i` is only the index of one array (or of two, in
+a loop that calls nothing), `t[i]`, walks the array with a pointer
+instead: no address is made from `i` each turn. The debugger then shows
+`i` as "optimized out".
 
 `break` and `continue` act on the innermost loop, or on a named one:
 
@@ -213,3 +231,20 @@ when key {
 - On an enum, a value without a case is a warning (`missing-case`) unless
   there is an `else`.
 - Close values become a jump table.
+
+### x in
+
+What a `when`'s case takes is also a condition: `x in [...]` with values
+and ranges, or `x in a..b` (Pascal's `in`):
+
+```
+if key in ['Q', 'O', 'P'] { ... }
+if x in 8..247 { ... }                 // one compare: SUB 8 / CP 240
+if tile in [WALL, DOOR, 20..29] { ... }
+var solid = tile in [WALL, DOOR]       // a bool
+```
+
+- `x` is read once; the values are numbers the compiler knows, as a
+  case's, and `x` a byte, a word or an enum.
+- Values that touch become one range: `[3, 4, 5, 6]` is `3..6`, and a
+  byte's range is one compare.

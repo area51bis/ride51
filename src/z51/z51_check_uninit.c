@@ -330,7 +330,7 @@ static void stmt(Walk *k, State *s, const Z51Stmt *st)
         return;
     case Z51_ST_FORIN:
         expr(k, s, st->e2);
-        write_sym(k, s, st->var), write_sym(k, s, st->idx);
+        write_sym(k, s, st->var), write_sym(k, s, st->idx), write_sym(k, s, st->var2);
         expr(k, s, st->cond); /* for c in s while ...: after c is read */
         loop_body(k, s, st, 0);
         return;

@@ -334,6 +334,10 @@ void UIApplication::onCloseRequest()
     quit();
 }
 
+void UIApplication::onFocusIn()
+{
+}
+
 void UIApplication::showCursor(PlatWindow *window, UIScreen *screen, PlatCursor *shown)
 {
     if (window && screen && screen->cursor() != *shown) {
@@ -368,15 +372,18 @@ void UIApplication::onLoopEvent(const PlatEvent *ev, void *user)
             app->dock()->hidePanel(x->group->current());   /* closes the window */
         }
         showCursor(x->window, x->screen, &x->cursor);
-        return;
+    } else {
+        if (activates(ev->type) && ev->window) {
+            app->activate(app->_screen);
+        }
+        if (!app->_screen->handleEvent(*ev) && ev->type == PLAT_EVENT_CLOSE) {
+            app->onCloseRequest();
+        }
+        showCursor(app->_window, app->_screen, &app->_cursor);
     }
-    if (activates(ev->type) && ev->window) {
-        app->activate(app->_screen);
+    if (ev->type == PLAT_EVENT_FOCUS_IN) {
+        app->onFocusIn();
     }
-    if (!app->_screen->handleEvent(*ev) && ev->type == PLAT_EVENT_CLOSE) {
-        app->onCloseRequest();
-    }
-    showCursor(app->_window, app->_screen, &app->_cursor);
 }
 
 void UIApplication::onLoopFrame(void *user)

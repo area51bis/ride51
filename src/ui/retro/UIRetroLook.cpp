@@ -792,9 +792,14 @@ void UIRetroLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
     }
     p.put(mark, r.y, expander, fg, bg);
     if (mark + 1 < r.right()) {
-        int x;
+        int x = mark + 2;
         p.fillRect(UIRect(mark + 1, r.y, r.right() - mark - 1, 1), text.bg);
-        x = putText(p, mark + 2, r.y, view.text, view.accentFrom, text, r.right() - mark - 2);
+        if (view.badge && x + 2 < r.right()) {   /* "f name", as a completion row's */
+            Ink kind(view.selected && view.focused ? text.fg : t.color(view.badgeRole), text.bg);
+            putInk(p, x, r.y, view.badge, kind.fg, kind);
+            x += 2;
+        }
+        x = putText(p, x, r.y, view.text, view.accentFrom, text, r.right() - x);
         if (!(view.selected && view.focused)) {
             text.fg = t.color(view.accent);
         }

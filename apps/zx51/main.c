@@ -15,27 +15,31 @@
  *   it is of), or a tape (.tap, .tzx), put in the player: it loads when
  *   the ROM's loader starts it (LOAD "", or the 128K's Tape Loader;
  *   --auto-load types it); standard blocks load at once through the ROM
- *   (fast load), others play as pulses. Or a disk (.trd, .scl, .fdi,
- *   .udi, .td0), put in drive A of the Pentagon's Beta 128 (the Pentagon
- *   is made for it):
- *   --auto-load starts TR-DOS, which runs its "boot"; its changes are
- *   written back to the file. Or a ZIP archive holding them: the first
- *   snapshot, tape or disk in it.
- *   --machine 48k|128k|pentagon|inves  the model (default 48k; a snapshot's own
- *                       wins; the Pentagon 128 runs the 128K's ROMs and
- *                       TR-DOS 5.03; the Inves Spectrum+, D-070)
+ *   (fast load), others play as pulses. Or a disk, put in drive A: a
+ *   TR-DOS one (.trd, .scl, .fdi, .udi, .td0) of the Pentagon's Beta 128,
+ *   a .dsk of the +3 (the model is made for it); --auto-load starts
+ *   TR-DOS, which runs its "boot", or the +3's Loader, which loads its
+ *   DISK program; its changes are written back to the file. Or a ZIP
+ *   archive holding them: the first snapshot, tape or disk in it.
+ *   --machine 48k|128k|plus2a|plus3|pentagon|inves  the model (default
+ *                       48k; a snapshot's own wins; the +2A and +3, D-080;
+ *                       the Pentagon 128 runs the 128K's ROMs and TR-DOS
+ *                       5.03; the Inves Spectrum+, D-070)
  *   --roms ROMS         the ROMs (D-070), of those the model runs (each its
  *                       first by default): sinclair (48K, 128K, Pentagon),
  *                       spanish (48K, 128K), plus2, plus2-spanish,
  *                       plus2-french (128K), pentagon (the Pentagon's own),
- *                       inves (the Inves's)
+ *                       inves (the Inves's), plus3, plus3-41, plus3-spanish
+ *                       (+2A, +3)
  *   --rom-dir DIR       where the models' ROMs are (48.rom, 48es.rom,
  *                       128-0.rom, 128-1.rom, 128s.rom, p2.rom, p2s.rom,
- *                       p2f.rom, pentagon.rom, trdos.rom, inves.rom; default: data/zx
+ *                       p2f.rom, p2a41.rom, p2a40.rom, p2as.rom, pentagon.rom,
+ *                       trdos.rom, inves.rom; default: data/zx
  *                       beside the program)
  *   --auto-load         with a tape: types what loads it when the ROM is
  *                       ready (LOAD "" on the 48K, Enter on the 128K's
- *                       menu); with a disk: starts TR-DOS (its "boot" runs)
+ *                       menu); with a disk: boots it (TR-DOS runs its
+ *                       "boot", the +3's Loader its DISK program)
  *   --late-timings      the ULA one T-state later (machines warmed up
  *                       differ; multicolour programs may be tuned for one;
  *                       nothing on the Pentagon)
@@ -188,7 +192,8 @@ static const EmuOption OPTIONS[] = {
 static void usage(void)
 {
     fputs("usage: zx51 --version\n"
-          "       zx51 [--headless] [--machine 48k|128k|pentagon|inves] [--roms ROMS]\n"
+          "       zx51 [--headless] [--machine 48k|128k|plus2a|plus3|pentagon|inves]\n"
+          "            [--roms ROMS]\n"
           "            [--rom-dir DIR] [--input TEXT]\n"
           "            [--auto-load] [--slow-load] [--issue2] [--late-timings] [--kempston]\n"
           "            [--ay-stereo mono|abc|acb]\n"

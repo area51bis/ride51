@@ -247,8 +247,7 @@ void IDEAssist::named(CoreStr name, int line, int column, CoreArray *out) const
             n = ix.named(name, &first);
             for (k = 0; k < n; k++) {
                 const IDEDefinition &d = ix.at(ix.byName(first + k));
-                if (d.kind != UI_TOKEN_LOCAL && d.kind != UI_TOKEN_PARAMETER && d.parent < 0 &&
-                    !d.scope[0] && d.body == (pass == 0)) {
+                if (!d.isLocal() && d.parent < 0 && !d.scope[0] && d.body == (pass == 0)) {
                     pushRef(out, ix, ix.byName(first + k));
                 }
             }
@@ -528,7 +527,7 @@ void IDEAssist::describe(const IDESymbolRef *refs, int count, UITooltipContent *
     core_strbuf_append_cstr(&where, kindWords(d));
     if ((d.kind == UI_TOKEN_FUNCTION || d.kind == UI_TOKEN_LABEL) && d.scope[0]) {
         core_strbuf_append_cstr(&where, d.scope);
-    } else if (d.parent >= 0 && refs[0].index->at(d.parent).name[0] != '@') {
+    } else if (d.parent >= 0 && !refs[0].index->at(d.parent).unnamed()) {
         core_strbuf_append_fmt(&where, " of %s", refs[0].index->at(d.parent).name);
     } else if (d.kind == UI_TOKEN_CONSTANT && d.detail[0]) {
         core_strbuf_append_fmt(&where, " of %s", d.detail);
@@ -556,7 +555,7 @@ void IDEAssist::addCandidate(const IDESymbolRef &ref, const IDEAssistPoint &at, 
     int        caret = -1;
     bool       parenFollows;
 
-    if (d.name[0] == '@') {
+    if (d.unnamed()) {
         return;   /* a type without a tag */
     }
     while (end < at.text.len && UINameMatch::isNameByte(at.text.ptr[end])) {

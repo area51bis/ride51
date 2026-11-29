@@ -78,7 +78,8 @@ static const char *const DOS51_DEBUG[] = { "--mount", "C=${dir}", "--drive", "C"
 
 /* zx51: a snapshot starts at once (in the model it is of); a tape is in the player and
  * loads as the model's ROM loads one (zx51 --auto-load: LOAD "" on the 48K); a disk is in
- * drive A and boots (--auto-load: TR-DOS starts and runs its "boot") */
+ * drive A and boots (--auto-load: TR-DOS starts and runs its "boot", the +3's Loader loads
+ * its DISK) */
 static const char *const ZX51_RUN[] = { "${file}", NULL };
 static const char *const ZX51_DEBUG[] = { "--debug-port", "0", "--debug-token", "${token}",
                                           "${file}", NULL };
@@ -111,6 +112,8 @@ static const IDEToolchainOption DOS51_SETTINGS[] = {
 static const IDEToolchainOption ZX51_SETTINGS[] = {
     { "zx.machine", "48k", "--machine 48k", NULL },
     { "zx.machine", "128k", "--machine 128k", NULL },
+    { "zx.machine", "plus2a", "--machine plus2a", NULL },
+    { "zx.machine", "plus3", "--machine plus3", NULL },
     { "zx.machine", "pentagon", "--machine pentagon", NULL },
     { "zx.machine", "inves", "--machine inves", NULL },
     { "zx.roms", "default", "", NULL },
@@ -119,6 +122,9 @@ static const IDEToolchainOption ZX51_SETTINGS[] = {
     { "zx.roms", "plus2", "--roms plus2", NULL },
     { "zx.roms", "plus2-spanish", "--roms plus2-spanish", NULL },
     { "zx.roms", "plus2-french", "--roms plus2-french", NULL },
+    { "zx.roms", "plus3", "--roms plus3", NULL },
+    { "zx.roms", "plus3-41", "--roms plus3-41", NULL },
+    { "zx.roms", "plus3-spanish", "--roms plus3-spanish", NULL },
     { "zx.roms", "pentagon", "--roms pentagon", NULL },
     { "zx.roms", "inves", "--roms inves", NULL },
     { NULL, NULL, NULL, NULL },
@@ -136,7 +142,7 @@ static const struct Emulator {
     const IDEToolchainOption *settings;   /* settings and the arguments they give */
 } EMULATORS[] = {
     { "msdos", "dos51", DOS51_RUN, DOS51_DEBUG, "--headless", NULL, NULL, DOS51_SETTINGS },
-    { "zxspectrum", "zx51", ZX51_RUN, ZX51_DEBUG, "--headless", "tap;tzx;trd;scl", ZX51_LOAD,
+    { "zxspectrum", "zx51", ZX51_RUN, ZX51_DEBUG, "--headless", "tap;tzx;trd;scl;dsk", ZX51_LOAD,
       ZX51_SETTINGS },
 };
 

@@ -63,7 +63,7 @@ static void set_timings(ZxUla *ula)
     ula->blank_block = first_block_from(ula, m->frame_tstates);
     memset(ula->contention, 0, m->frame_tstates + ZX_CONTENTION_SLACK);
     for (line = 0; line < SCREEN_LINES; line++) {
-        for (x = 0; x < SCREEN_COLUMNS * 4; x++) {
+        for (x = 0; x < m->contended_tstates; x++) {
             ula->contention[ula->contention_tstate + line * m->line_tstates + x] =
                 m->contention[x & 7u];
         }
@@ -267,6 +267,29 @@ uint8_t zx_ula_floating(const ZxUla *ula, uint32_t t)
     case 1: case 3: return ula->screen[0x1800u + (line >> 3) * SCREEN_COLUMNS + column];
     default: return 0xFF;
     }
+}
+
+#define LAST_FETCH (SCREEN_COLUMNS * 4u - 5u)   /* the last group's second attribute */
+
+uint8_t zx_ula_last_fetch(const ZxUla *ula, uint32_t t, int64_t *when)
+{
+    const ZxModel *m = ula->model;
+    uint32_t line = SCREEN_LINES - 1u, slot = LAST_FETCH, column;
+    int64_t frame = 0;
+    if (t < ula->floating_tstate) {
+        frame = -(int64_t)m->frame_tstates;          /* the previous frame's last */
+    } else {
+        uint32_t rel = t - ula->floating_tstate;
+        if (rel / m->line_tstates < SCREEN_LINES) {
+            line = rel / m->line_tstates;
+            slot = rel % m->line_tstates;
+            slot = slot > LAST_FETCH ? LAST_FETCH : (slot & 7u) > 3u ? (slot | 3u) & ~4u : slot;
+        }
+    }
+    *when = frame + ula->floating_tstate + (int64_t)line * m->line_tstates + slot;
+    column = (slot >> 3) * 2u + ((slot >> 1) & 1u);
+    return (slot & 1u) ? ula->screen[attr_offset(line, column)]
+                       : ula->screen[bitmap_offset(line, column)];
 }
 
 void zx_ula_render(const ZxUla *ula, uint32_t *pixels, int stride)

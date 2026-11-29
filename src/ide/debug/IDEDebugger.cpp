@@ -1,7 +1,6 @@
 #include "ide/debug/IDEDebugger.h"
 
 #include "core/path.h"
-#include "app/config_store.h"
 #include "core/str.h"
 #include "ide/debug/IDEEvaluateDialog.h"
 #include "plat/fs.h"
@@ -184,7 +183,7 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
         _documents->page((int)i)->editor()->setGutterListener(this);
         follow(_documents->page((int)i));
     }
-    _builder->workspace()->setStateClient(this);
+    _builder->workspace()->addStateClient(this);
 }
 
 UIMenu *IDEDebugger::createMenu(const char *title) const
@@ -218,7 +217,7 @@ UIMenu *IDEDebugger::createMenu(const char *title) const
 IDEDebugger::~IDEDebugger()
 {
     int d;
-    _builder->workspace()->setStateClient(NULL);
+    _builder->workspace()->removeStateClient(this);
     _screen->setWorkspace(NULL);
     _documents->removeListener(this);
     for (d = 0; d < _documents->count(); d++) {
@@ -1150,15 +1149,6 @@ void IDEDebugger::gutterClicked(UICodeEditor *editor, int line)
 
 void IDEDebugger::readWorkspaceState(const CoreJsonValue *root, const char *dir)
 {
-    if (dir[0] == '\0') {   /* no project: the loose sources' own */
-        readLooseState();
-        return;
-    }
-    readState(root, dir);
-}
-
-void IDEDebugger::readState(const CoreJsonValue *root, const char *dir)
-{
     const CoreJsonValue *watches = root != NULL ? core_json_object_get(root, "watches") : NULL;
     _breakpoints.read(root != NULL ? core_json_object_get(root, "breakpoints") : NULL, dir);
     _watches->clear();
@@ -1187,50 +1177,9 @@ void IDEDebugger::writeWorkspaceState(CoreJsonWriter *w, const char *dir) const
     core_json_write_end_array(w);
 }
 
-enum { STATE_FORMAT = 1 };
-
-static void writeLoose(CoreJsonWriter *w, void *user)
-{
-    ((const IDEDebugger *)user)->writeWorkspaceState(w, "");
-}
-
-void IDEDebugger::setStateFile(const char *path)
-{
-    _stateFile.set(path);
-    if (_builder->workspace()->project() == NULL) {
-        readLooseState();
-    }
-}
-
-/* The loose sources' breakpoints and watches, from the debugger's own file. */
-void IDEDebugger::readLooseState()
-{
-    AppConfigSpec        spec;
-    CoreArena            arena;
-    const CoreJsonValue *root = NULL;
-    memset(&spec, 0, sizeof spec);
-    spec.path = _stateFile.cStr();
-    spec.current_format = STATE_FORMAT;
-    core_arena_init(&arena, 0);
-    if (_stateFile.empty() || app_config_load(&spec, &arena, &root, NULL) != APP_CONFIG_LOADED) {
-        root = NULL;
-    }
-    readState(root, "");
-    core_arena_fini(&arena);
-}
-
-/* Where the state is: the project's workspace state, else the debugger's own file. */
 void IDEDebugger::saveState() const
 {
-    if (_builder->workspace()->project() != NULL) {
-        _builder->workspace()->saveState();
-    } else if (!_stateFile.empty()) {
-        AppConfigSpec spec;
-        memset(&spec, 0, sizeof spec);
-        spec.path = _stateFile.cStr();
-        spec.current_format = STATE_FORMAT;
-        app_config_save(&spec, writeLoose, (void *)this, NULL);
-    }
+    _builder->workspace()->saveState();
 }
 
 /* ---- The session ------------------------------------------------------------------- */

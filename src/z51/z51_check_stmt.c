@@ -280,21 +280,48 @@ static void push_loop(Z51 *r, const Z51Stmt *s)
     }
 }
 
+bool z51_case_type_ok(Z51 *r, const Z51Node *e, const char *what)
+{
+    int t = e->type;
+    if (t == Z51_T_INT) {
+        z51_err_at(r, e->line, e->col, "%s on a number: always the same", what);
+        return false;
+    }
+    if (t != Z51_T_BYTE && t != Z51_T_WORD && z51_kind_of(r, t) != Z51_TY_ENUM) {
+        z51_err_at(r, e->line, e->col, "%s is on a byte, a word or an enum, not %s", what,
+                   z51_atn(r, t));
+        return false;
+    }
+    return true;
+}
+
+bool z51_check_case_item(Z51 *r, Z51Node *lo, Z51Node *hi, int t)
+{
+    bool ok = z51_check_to(r, lo, t, NULL) && z51_coerce(r, lo, t, NULL);
+    if (hi) {
+        ok = ok && z51_check_to(r, hi, t, NULL) && z51_coerce(r, hi, t, NULL);
+    }
+    if (!ok) {
+        return false;
+    }
+    if (lo->kind != Z51_N_NUM || (hi && hi->kind != Z51_N_NUM)) {
+        z51_err_at(r, lo->line, lo->col, "a case is a value the compiler knows");
+        return false;
+    }
+    if (hi && lo->value > hi->value) {
+        z51_err_at(r, lo->line, lo->col, "%d..%d: the first is the smaller", (int)lo->value,
+                   (int)hi->value);
+        return false;
+    }
+    return true;
+}
+
 static void check_when(Z51 *r, Z51Stmt *s)
 {
-    if (!z51_check_expr(r, s->e)) {
+    if (!z51_check_expr(r, s->e) || !z51_case_type_ok(r, s->e, "when")) {
         return;
     }
     int t = s->e->type;
-    if (t == Z51_T_INT) {
-        z51_err_at(r, s->e->line, s->e->col, "when on a number: always the same case");
-        return;
-    }
-    if (t != Z51_T_BYTE && t != Z51_T_WORD && z51_kind_of(r, t) != Z51_TY_ENUM) {
-        z51_err_at(r, s->e->line, s->e->col, "when is on a byte, a word or an enum, not %s",
-                   z51_atn(r, t));
-        return;
-    }
     for (int i = 0; i < s->ncases; i++) { /* D-5: a fall at a case's end, into the next */
         const Z51Stmt *b = s->cases[i].body, *last = b && b->kind == Z51_ST_BLOCK ? b->first : NULL;
         while (last && last->next) {
@@ -316,23 +343,10 @@ static void check_when(Z51 *r, Z51Stmt *s)
         Z51Case *c = &s->cases[i];
         for (int k = 0; k < c->n; k++) {
             Z51Node *lo = c->lo[k], *hi = c->hi[k];
-            bool ok = z51_check_to(r, lo, t, NULL) && z51_coerce(r, lo, t, NULL);
-            if (hi) {
-                ok = ok && z51_check_to(r, hi, t, NULL) && z51_coerce(r, hi, t, NULL);
-            }
-            if (!ok) {
-                continue;
-            }
-            if (lo->kind != Z51_N_NUM || (hi && hi->kind != Z51_N_NUM)) {
-                z51_err_at(r, lo->line, lo->col, "a case is a value the compiler knows");
+            if (!z51_check_case_item(r, lo, hi, t)) {
                 continue;
             }
             int32_t a = lo->value, b = hi ? hi->value : lo->value;
-            if (a > b) {
-                z51_err_at(r, lo->line, lo->col, "%d..%d: the first is the smaller", (int)a,
-                           (int)b);
-                continue;
-            }
             for (int q = 0; q < nseen; q++) {
                 if (a <= seen[q][1] && b >= seen[q][0]) {
                     z51_err_at(r, lo->line, lo->col, "this value already has a case");
@@ -456,11 +470,21 @@ static bool check_slice(Z51 *r, Z51Stmt *s, Z51Node *sl)
         return false;
     }
     s->e = first;
+    bool down = s->step < 0; /* a..b by -1: from a down to b (D-16) */
+    if (down && upto) {
+        z51_err_at(r, sl->line, sl->col, "a..<b counts up: down is a..b by -1, its end included");
+        return false;
+    }
+    if (down) { /* the count is lo - hi + 1: as going up from hi to lo */
+        Z51Node *t = lo;
+        lo = hi, hi = t;
+    }
     if (lo->kind == Z51_N_NUM && hi->kind == Z51_N_NUM) {
         s->count = hi->value - lo->value + (upto ? 0 : 1);
         if (s->count <= 0) {
             z51_diag_at(r, Z51_D_NEVER_RUNS, s->line, s->col,
                         "this for never runs: its end is not above its start");
+            s->count = 0; /* (none: not a count to make when it runs) */
         }
         return true;
     }
@@ -480,6 +504,175 @@ static bool check_slice(Z51 *r, Z51Stmt *s, Z51Node *sl)
     }
     s->e3 = n, s->count = -1;
     return true;
+}
+
+/* ---- a for over arrays' indexes, walked by pointers ---- */
+
+/* each expression of statements s (and on, and inside them) given to fn; false as soon as fn says
+ * so */
+typedef bool (*ExprFn)(Z51Node *e, void *u);
+static bool each_expr(Z51Stmt *s, ExprFn fn, void *u)
+{
+    for (; s; s = s->next) {
+        Z51Node *roots[] = { s->target, s->e, s->e2, s->e3, s->cond,
+                             s->kind == Z51_ST_VAR && s->var ? s->var->e : NULL };
+        for (size_t i = 0; i < sizeof roots / sizeof *roots; i++) {
+            if (roots[i] && !fn(roots[i], u)) {
+                return false;
+            }
+        }
+        for (int i = 0; i < s->n; i++) {
+            if (!fn(s->targets[i], u) || !fn(s->values[i], u)) {
+                return false;
+            }
+        }
+        for (int c = 0; c < s->ncases; c++) {
+            if (!each_expr(s->cases[c].body, fn, u)) {
+                return false;
+            }
+        }
+        if (!each_expr(s->body, fn, u) || !each_expr(s->els, fn, u) ||
+            !each_expr(s->first, fn, u)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool has_asm(const Z51Stmt *s)
+{
+    for (; s; s = s->next) {
+        if (s->kind == Z51_ST_ASM || has_asm(s->body) || has_asm(s->els) || has_asm(s->first)) {
+            return true;
+        }
+        for (int c = 0; c < s->ncases; c++) {
+            if (has_asm(s->cases[c].body)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    Z51Sym *v;       /* the for's variable */
+    Z51Sym *x[2];    /* the arrays it indexes */
+    Z51Sym *p[2];    /* their pointers */
+    int n;
+    bool call; /* a call somewhere (not a conversion) */
+} IndexUse;
+
+/* every use of v is an array variable's index, x[v], of two arrays at most; the calls seen */
+static bool only_indexes(Z51Node *e, void *u)
+{
+    IndexUse *iu = u;
+    if (!e) {
+        return true;
+    }
+    if (e->kind == Z51_N_NAME && e->sym == iu->v) {
+        return false; /* (any other use) */
+    }
+    iu->call |= e->kind == Z51_N_CALL && !e->cast;
+    if (e->kind == Z51_N_INDEX && e->b && e->b->kind == Z51_N_NAME && e->b->sym == iu->v) {
+        if (e->a->kind != Z51_N_NAME || !e->a->sym) {
+            return false;
+        }
+        int k = 0;
+        while (k < iu->n && iu->x[k] != e->a->sym) {
+            k++;
+        }
+        if (k == iu->n) {
+            if (iu->n == 2) {
+                return false;
+            }
+            iu->x[iu->n++] = e->a->sym;
+        }
+        return true;
+    }
+    if (!only_indexes(e->a, u) || !only_indexes(e->b, u)) {
+        return false;
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        if (!only_indexes(e->args[i], u)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* x[v] made *p (x's pointer), in place */
+static bool to_pointer(Z51Node *e, void *u)
+{
+    IndexUse *iu = u;
+    if (!e) {
+        return true;
+    }
+    if (e->kind == Z51_N_INDEX && e->b && e->b->kind == Z51_N_NAME && e->b->sym == iu->v) {
+        Z51Sym *p = iu->p[iu->x[0] == e->a->sym ? 0 : 1];
+        Z51Node *n = e->b; /* (the index's node becomes the pointer's name) */
+        n->sym = p, n->name = p->name, n->type = p->type;
+        e->kind = Z51_N_DEREF, e->a = n, e->b = NULL;
+        return true;
+    }
+    to_pointer(e->a, u), to_pointer(e->b, u);
+    for (int i = 0; i < e->nargs; i++) {
+        to_pointer(e->args[i], u);
+    }
+    return true;
+}
+
+/* x's element at the place `at` (an index checked) */
+static Z51Node *element_at(Z51 *r, Z51Sym *x, Z51Node *at, const Z51Stmt *s)
+{
+    Z51Node *base = z51_new_node(r, Z51_N_NAME, &r->tok), *first = z51_new_node(r, Z51_N_INDEX,
+                                                                                &r->tok);
+    base->line = first->line = s->line, base->col = first->col = s->col;
+    base->name = x->name, base->sym = x, base->type = x->type, base->checked = true;
+    first->a = base, first->b = at;
+    return z51_check_expr(r, first) ? first : NULL;
+}
+
+/* for i in a..b (a..<b, a..b by n) whose i is only an array's index, x[i]: as for p in
+ * &x[a..b] by n, each x[i] *p (one pointer moved on, no address made from i each time); two arrays,
+ * two pointers, where nothing in the loop calls (so that BC and DE can hold them: in memory they
+ * cost more than the index). The bounds numbers, or 0..<n (n elements: none when n is 0, as the
+ * for). i is gone for the debugger. */
+static void index_to_pointer(Z51 *r, Z51Stmt *s)
+{
+    IndexUse iu = { s->var, { NULL, NULL }, { NULL, NULL }, 0, false };
+    int32_t by = s->e3 ? s->e3->value : 1; /* by k (the check made it positive, s->down) */
+    bool zero_upto = s->upto && s->e->kind == Z51_N_NUM && s->e->value == 0 && by == 1;
+    bool known = !s->upto && s->e->kind == Z51_N_NUM && s->e2->kind == Z51_N_NUM;
+    if ((!zero_upto && !known) || !s->body ||
+        has_asm(s->body) || !each_expr(s->body, only_indexes, &iu) || !iu.n ||
+        (iu.n == 2 && iu.call)) {
+        return;
+    }
+    Z51Node *first[2] = { NULL, NULL };
+    for (int k = 0; k < iu.n; k++) {
+        if (z51_kind_of(r, iu.x[k]->type) != Z51_TY_ARRAY ||
+            !(first[k] = element_at(r, iu.x[k], s->e, s))) {
+            return;
+        }
+    }
+    for (int k = 0; k < iu.n; k++) {
+        iu.p[k] = hidden(r, z51_ptr_to(r, z51_ty(r, iu.x[k]->type)->elem), s->line);
+        iu.p[k]->loop_role = Z51_LOOP_POINTER;
+    }
+    each_expr(s->body, to_pointer, &iu);
+    int32_t count = !known ? -1
+                    : s->down ? (s->e->value - s->e2->value) / by + 1
+                              : (s->e2->value - s->e->value) / by + 1;
+    Z51Node *n = known ? NULL : s->e2; /* 0..<n: n elements */
+    bool big = count > 256 || (n && n->type == Z51_T_WORD);
+    s->kind = Z51_ST_FORIN, s->byaddr = true, s->var = iu.p[0];
+    s->elem = z51_ty(r, iu.x[0]->type)->elem;
+    s->e = first[0], s->e2 = first[0]->a, s->count = count, s->e3 = n;
+    s->var2 = iu.p[1], s->e4 = first[1];
+    s->step = s->down ? -by : by;
+    s->upto = false, s->idx = NULL, s->cond = NULL, s->h2 = NULL, s->by = NULL;
+    s->h1 = hidden(r, big ? Z51_T_WORD : Z51_T_BYTE, s->line);
+    iu.v->gone = true;
 }
 
 /* for e in a, for p in &a, for e, i in a; a an array, a slice of an array or a pointer
@@ -519,8 +712,45 @@ static void check_forin(Z51 *r, Z51Stmt *s)
     }
     s->elem = z51_ty(r, base->type)->elem;
     a->type = base->type, a->checked = true;
+    s->step = 1;
+    if (s->by) { /* by n (D-16): a number, not 0 */
+        if (!z51_check_expr(r, s->by)) {
+            return;
+        }
+        if (s->by->kind != Z51_N_NUM || s->by->type == Z51_T_BOOL || !s->by->value ||
+            s->by->value > 255 || s->by->value < -255) {
+            z51_err_at(r, s->by->line, s->by->col,
+                       "by is a number the compiler knows, not 0 (below 0: down)");
+            return;
+        }
+        s->step = s->by->value;
+    }
     if (a->kind == Z51_N_SLICE && !check_slice(r, s, a)) {
         return;
+    }
+    if (a->kind != Z51_N_SLICE && s->step < 0) { /* the whole array down: from its last */
+        if (kind != Z51_TY_ARRAY || s->count <= 0) {
+            z51_err_at(r, a->line, a->col,
+                       "a pointer has no end to start from: for e in p[n..0] by -1");
+            return;
+        }
+        Z51Node *last = z51_new_node(r, Z51_N_INDEX, &r->tok);
+        last->line = a->line, last->col = a->col, last->a = base,
+        last->b = z51_num(r, s->count - 1, Z51_T_WORD);
+        if (!z51_check_expr(r, last)) {
+            return;
+        }
+        s->e = last;
+    }
+    int32_t k = s->step < 0 ? -s->step : s->step;
+    if (k > 1 && s->count > 0) { /* every k-th: count / k, rounded up */
+        s->count = (s->count + k - 1) / k;
+    } else if (k > 1 && s->e3) {
+        Z51Node *plus = z51_synth(r, Z51_N_BIN, s->e3, s->e3->type), *div;
+        plus->op = '+', plus->b = z51_num(r, k - 1, s->e3->type);
+        div = z51_synth(r, Z51_N_BIN, plus, s->e3->type);
+        div->op = '/', div->b = z51_num(r, k, s->e3->type);
+        s->e3 = div;
     }
     int saved = r->nscope;
     if (s->byaddr) { /* each element's address: a pointer, the element written through it */
@@ -737,6 +967,9 @@ static void check_stmt(Z51 *r, Z51Stmt *s)
         z51_check_block(r, s->body);
         r->nloop_names--;
         r->nscope = saved;
+        if (!r->nerrors) {
+            index_to_pointer(r, s);
+        }
         break;
     }
     case Z51_ST_FORIN: check_forin(r, s); break;

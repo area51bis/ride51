@@ -266,6 +266,9 @@ protected:
     virtual void onStop();
     /* The user asked to close the main window. Default: quit(). */
     virtual void onCloseRequest();
+    /* One of its windows got the focus from the desktop, after it was handled (the user comes
+     * back from another program: an IDE looks at its files then). Default: nothing. */
+    virtual void onFocusIn();
 
 private:
     struct Binding;

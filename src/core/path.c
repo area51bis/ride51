@@ -1,5 +1,7 @@
 #include "core/path.h"
 
+#include <string.h>
+
 bool core_path_is_separator(char c)
 {
 #if defined(CORE_OS_WINDOWS)
@@ -164,6 +166,29 @@ void core_path_normalize(CoreStrBuf *path)
     core_strbuf_clear(path);
     core_strbuf_append(path, out.data, out.len);
     core_strbuf_fini(&out);
+}
+
+void core_path_resolve(CoreStrBuf *out, CoreStr base, CoreStr path)
+{
+    core_strbuf_clear(out);
+    core_strbuf_append(out, base.ptr, base.len);
+    core_path_append(out, path);
+    core_path_normalize(out);
+}
+
+CoreStr core_path_inside(CoreStr path, CoreStr base)
+{
+    size_t n = trimmed_length(base);
+    if (base.len == 0 || path.len <= n || memcmp(path.ptr, base.ptr, n) != 0) {
+        return path;
+    }
+    if (core_path_is_separator(base.ptr[n - 1])) {   /* a root: "/" */
+        return core_str_make(path.ptr + n, path.len - n);
+    }
+    if (!core_path_is_separator(path.ptr[n])) {
+        return path;
+    }
+    return core_str_make(path.ptr + n + 1, path.len - n - 1);
 }
 
 static char fold_ascii(char c)

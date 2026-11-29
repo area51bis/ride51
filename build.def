@@ -26,8 +26,8 @@
 #   data    <source dir or file>[?] <place under <bin>/data>
 #           Data the programs read from <program dir>/data (D-029), copied
 #           beside them. A missing one stops the build, but one ending in '?',
-#           skipped (the Spectrum's ROMs, tests/external/files, are not in git
-#           until they ship, D-020).
+#           skipped (the Spectrum's ROMs, in tests/external/files/zx, are not in
+#           a release's clean source).
 #
 # The clean source of a release has no tests/ (D-074): then everything whose
 # sources are under tests/ is left out.
@@ -114,5 +114,8 @@ data  tests/external/files/zx/128s.rom?     zx/128s.rom
 data  tests/external/files/zx/p2.rom?       zx/p2.rom
 data  tests/external/files/zx/p2s.rom?      zx/p2s.rom
 data  tests/external/files/zx/p2f.rom?      zx/p2f.rom
+data  tests/external/files/zx/p2a40.rom?    zx/p2a40.rom
+data  tests/external/files/zx/p2a41.rom?    zx/p2a41.rom
+data  tests/external/files/zx/p2as.rom?     zx/p2as.rom
 data  tests/external/files/zx/pentagon.rom? zx/pentagon.rom
 data  tests/external/files/zx/inves.rom?    zx/inves.rom

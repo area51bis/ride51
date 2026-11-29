@@ -21,7 +21,7 @@
 #define HEADER      14u
 #define TRACK_HEAD  7u
 #define SECTOR_HEAD 7u
-#define GAP3        60u
+static const ZxDiskLayout LAYOUT = { 60, false };   /* the WD1793's gaps */
 #define FLAG_NO_DATA 0x40u
 #define FLAG_DELETED 0x80u
 
@@ -84,6 +84,7 @@ CoreStatus zx_disk_open_fdi(ZxDisk *d, const uint8_t *data, size_t size, CoreErr
             for (i = 0; i < count; i++, at += SECTOR_HEAD) {
                 ZxDiskSector *x = &sectors[i];
                 size_t from = track + core_get_le16(data + at + 5);
+                memset(x, 0, sizeof *x);
                 x->track = data[at];
                 x->side = data[at + 1];
                 x->sector = data[at + 2];
@@ -97,7 +98,7 @@ CoreStatus zx_disk_open_fdi(ZxDisk *d, const uint8_t *data, size_t size, CoreErr
                                           "file's end", c, s, x->sector);
                 }
             }
-            if (!zx_disk_format_track(d, c, s, sectors, count, GAP3)) {
+            if (!zx_disk_format_track(d, c, s, sectors, count, &LAYOUT)) {
                 return core_error_set(error, CORE_STATUS_UNSUPPORTED,
                                       "FDI: track %u side %u's sectors do not fit in a track",
                                       c, s);

@@ -61,8 +61,8 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
       "}\n" },
     { "sjasmplus", "src/main.asm", "{}",
       "; A Spectrum program in SjASMPlus. It saves itself where RIDE51 says and as\n"
-      "; the settings say (D-064): RIDE51_OUTPUT, RIDE51_SNA, RIDE51_TAP or\n"
-      "; RIDE51_TRD (a TR-DOS disk: the code alone, RIDE51 makes the disk),\n"
+      "; the settings say (D-064): RIDE51_OUTPUT, RIDE51_SNA, RIDE51_TAP, or\n"
+      "; RIDE51_DISK (a TR-DOS or +3DOS disk: the code alone, RIDE51 makes the disk),\n"
       "; RIDE51_ZX48 or RIDE51_ZX128, RIDE51_ORG.\n"
       "        IFDEF RIDE51_ZX128\n"
       "            DEVICE ZXSPECTRUM128\n"
@@ -94,7 +94,7 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
       "        IFDEF RIDE51_TAP\n"
       "            SAVETAP RIDE51_OUTPUT, main\n"
       "        ENDIF\n"
-      "        IFDEF RIDE51_TRD\n"
+      "        IFDEF RIDE51_DISK\n"
       "            SAVETAP RIDE51_OUTPUT, CODE, \"main\", main, $ - main\n"
       "        ENDIF\n" },
     { "z88dk", "src/main.c", "{}",
@@ -110,14 +110,16 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
 IDEWorkspaceListener::~IDEWorkspaceListener() {}
 
 IDEWorkspace::IDEWorkspace(IDEPlatformGlobals *globals)
-    : _globals(globals), _editor(NULL), _open(false), _config(0), _run(0), _stateClient(NULL),
+    : _globals(globals), _editor(NULL), _open(false), _config(0), _run(0),
       _globalPlatform(LOOSE_PLATFORM)
 {
     core_array_init(&_listeners, sizeof(IDEWorkspaceListener *));
+    core_array_init(&_stateClients, sizeof(IDEWorkspaceState *));
 }
 
 IDEWorkspace::~IDEWorkspace()
 {
+    core_array_fini(&_stateClients);
     core_array_fini(&_listeners);
 }
 
@@ -145,16 +147,32 @@ void IDEWorkspace::removeListener(IDEWorkspaceListener *listener)
 
 IDEWorkspaceState::~IDEWorkspaceState() {}
 
-void IDEWorkspace::setStateClient(IDEWorkspaceState *client)
+void IDEWorkspace::addStateClient(IDEWorkspaceState *client)
 {
-    _stateClient = client;
+    core_array_append(&_stateClients, &client);
+}
+
+void IDEWorkspace::removeStateClient(IDEWorkspaceState *client)
+{
+    for (size_t i = 0; i < _stateClients.count; i++) {
+        if (*CORE_ARRAY_AT(&_stateClients, IDEWorkspaceState *, i) == client) {
+            core_array_remove(&_stateClients, i);
+            return;
+        }
+    }
+}
+
+void IDEWorkspace::setLooseStateFile(const char *path)
+{
+    _looseState.set(path);
+    if (!_open) {
+        readState();
+    }
 }
 
 void IDEWorkspace::saveState() const
 {
-    if (_open) {
-        writeState();
-    }
+    writeState();
 }
 
 void IDEWorkspace::changed(unsigned what)
@@ -187,9 +205,7 @@ void IDEWorkspace::close()
     }
     _open = false;
     _project.create("", "");
-    if (_stateClient != NULL) {
-        _stateClient->readWorkspaceState(NULL, "");
-    }
+    readState();   /* the loose files' */
     changed(IDE_WORKSPACE_PROJECT | IDE_WORKSPACE_ACTIVE | IDE_WORKSPACE_CONTENTS);
 }
 
@@ -266,11 +282,16 @@ void IDEWorkspace::setActiveRun(int index)
 
 void IDEWorkspace::statePath(UIString *out) const
 {
-    _project.absolute(STATE_FILE, out);
+    if (_open) {
+        _project.absolute(STATE_FILE, out);
+    } else {
+        *out = _looseState;
+    }
 }
 
 /* The active configurations from the state file (the first ones when it
- * is missing, damaged or names what the project no longer has). */
+ * is missing, damaged or names what the project no longer has), and the
+ * clients' parts. */
 void IDEWorkspace::readState()
 {
     AppConfigSpec        spec;
@@ -285,7 +306,9 @@ void IDEWorkspace::readState()
     spec.path = path.cStr();
     spec.current_format = STATE_FORMAT;
     core_arena_init(&arena, 0);
-    if (app_config_load(&spec, &arena, &root, NULL) == APP_CONFIG_LOADED) {
+    if (path.empty() || app_config_load(&spec, &arena, &root, NULL) != APP_CONFIG_LOADED) {
+        root = NULL;
+    } else if (_open) {
         v = core_json_object_get(root, "config");
         if (v && v->type == CORE_JSON_STRING && _project.findConfig(v->as.string.ptr) >= 0) {
             _config = _project.findConfig(v->as.string.ptr);
@@ -294,11 +317,10 @@ void IDEWorkspace::readState()
         if (v && v->type == CORE_JSON_STRING && _project.findRun(v->as.string.ptr) >= 0) {
             _run = _project.findRun(v->as.string.ptr);
         }
-    } else {
-        root = NULL;
     }
-    if (_stateClient != NULL) {
-        _stateClient->readWorkspaceState(root, _project.dir().cStr());
+    for (size_t i = 0; i < _stateClients.count; i++) {
+        (*CORE_ARRAY_AT(&_stateClients, IDEWorkspaceState *, i))
+            ->readWorkspaceState(root, _open ? _project.dir().cStr() : "");
     }
     core_arena_fini(&arena);
 }
@@ -306,12 +328,15 @@ void IDEWorkspace::readState()
 void IDEWorkspace::writeStateMembers(CoreJsonWriter *w, void *user)
 {
     const IDEWorkspace *ws = (const IDEWorkspace *)user;
-    core_json_write_key(w, CORE_STR_LIT("config"));
-    core_json_write_string(w, core_str_from_cstr(ws->_project.configName(ws->_config)));
-    core_json_write_key(w, CORE_STR_LIT("run"));
-    core_json_write_string(w, core_str_from_cstr(ws->_project.runName(ws->_run)));
-    if (ws->_stateClient != NULL) {
-        ws->_stateClient->writeWorkspaceState(w, ws->_project.dir().cStr());
+    if (ws->_open) {
+        core_json_write_key(w, CORE_STR_LIT("config"));
+        core_json_write_string(w, core_str_from_cstr(ws->_project.configName(ws->_config)));
+        core_json_write_key(w, CORE_STR_LIT("run"));
+        core_json_write_string(w, core_str_from_cstr(ws->_project.runName(ws->_run)));
+    }
+    for (size_t i = 0; i < ws->_stateClients.count; i++) {
+        (*CORE_ARRAY_AT(&ws->_stateClients, IDEWorkspaceState *, i))
+            ->writeWorkspaceState(w, ws->_open ? ws->_project.dir().cStr() : "");
     }
 }
 
@@ -322,6 +347,9 @@ void IDEWorkspace::writeState() const
     AppConfigSpec spec;
     UIString      path;
     statePath(&path);
+    if (path.empty()) {
+        return;   /* no project, no loose state file */
+    }
     memset(&spec, 0, sizeof spec);
     spec.path = path.cStr();
     spec.current_format = STATE_FORMAT;

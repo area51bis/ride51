@@ -193,6 +193,8 @@ struct UITreeRowView {
     const char *text;         /* UTF-8 */
     size_t      len;
     UIIcon      icon;         /* before the text, in looks that draw icons */
+    uint32_t    badge;        /* a letter before the text in `badgeRole`'s colour; 0: none */
+    UIRole      badgeRole;
     size_t      accentFrom;   /* the text from this byte on in `accent`'s colour (unless
                                * selected with the focus); `len`: none */
     UIRole      accent;

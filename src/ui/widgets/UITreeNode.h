@@ -37,6 +37,11 @@ public:
     void            setAccent(int from, UIRole role);
     int             accentFrom() const { return _accentFrom; }
     UIRole          accentRole() const { return _accentRole; }
+    /* A letter before the text in `role`'s colour (a kind of name, as completion's badges:
+     * UITokenStyle); 0: none (the default). */
+    void            setBadge(uint32_t badge, UIRole role);
+    uint32_t        badge() const { return _badge; }
+    UIRole          badgeRole() const { return _badgeRole; }
 
     UITreeNode *parent() const { return _parent; }
     int         childCount() const { return (int)_children.count; }
@@ -49,6 +54,9 @@ public:
     /* Appends `node` (taking ownership) and returns it. */
     UITreeNode *addChild(UITreeNode *node);
     UITreeNode *addChild(const char *text) { return addChild(new UITreeNode(text)); }
+    /* Appends every child of `from` (a node of no tree view), in their order, as one change
+     * of the view's rows (a tree made apart, then shown at once). */
+    void        takeChildren(UITreeNode *from);
     /* Detaches `node` and gives its ownership back to the caller. */
     void        removeChild(UITreeNode *node);
     /* Deletes every child. A lazy node also collapses, and populates again
@@ -82,6 +90,8 @@ private:
     UIIcon      _icon;
     int         _accentFrom;
     UIRole      _accentRole;
+    uint32_t    _badge;
+    UIRole      _badgeRole;
     UITreeNode *_parent;
     CoreArray   _children;   /* UITreeNode* */
     UITreeView *_view;       /* set on the root of a tree view only */

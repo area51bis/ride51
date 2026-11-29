@@ -41,6 +41,14 @@ CoreStr core_path_extension(CoreStr path);
 /* True for "/x" and, on Windows, "C:/x", "C:\\x" and "\\\\server\\share". */
 bool core_path_is_absolute(CoreStr path);
 
+/* `path` resolved against directory `base`: an absolute `path` as it is, a relative one under
+ * `base`; normalized (core_path_normalize). Replaces the contents of `out`. */
+void core_path_resolve(CoreStrBuf *out, CoreStr base, CoreStr path);
+
+/* `path` relative to directory `base` when it is under it ("/p/src/a.c" in "/p": "src/a.c"),
+ * otherwise `path` itself (also with an empty `base`). Both normalized; a view into `path`. */
+CoreStr core_path_inside(CoreStr path, CoreStr base);
+
 /* Rewrites `path` in canonical form: separators become '/', repeated ones
  * collapse, "." components go and "name/.." pairs cancel. A ".." at the
  * start of a relative path stays; above the root it is dropped. There is

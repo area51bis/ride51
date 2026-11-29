@@ -120,6 +120,13 @@ static Z51Stmt *loop_statement(Z51 *r, const Z51Token *t, const char *label)
                            name);
                 return z51_skip_line(r), NULL;
             }
+            if (z51_is_word(&r->tok, "by")) { /* for e in &a by -1 (D-16) */
+                z51_next(r);
+                s->by = z51_expr(r);
+                if (!s->by) {
+                    return z51_skip_line(r), NULL;
+                }
+            }
             if (z51_is_word(&r->tok, "while")) { /* for c in s while c != 0 */
                 z51_next(r);
                 s->cond = z51_expr(r);

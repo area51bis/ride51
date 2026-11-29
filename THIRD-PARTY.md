@@ -20,6 +20,9 @@ messages are unaltered.
 | `p2.rom` | ZX Spectrum +2 | © 1982, 1986 Amstrad |
 | `p2s.rom` | ZX Spectrum +2, Spanish | © 1982, 1986 Amstrad |
 | `p2f.rom` | ZX Spectrum +2, French | © 1982, 1986 Amstrad |
+| `p2a40.rom` | ZX Spectrum +2A/+3, version 4.0 | © 1982, 1986, 1987 Amstrad |
+| `p2a41.rom` | ZX Spectrum +2A/+3, version 4.1 | © 1982, 1986, 1987 Amstrad |
+| `p2as.rom` | ZX Spectrum +2A/+3, Spanish | © 1982, 1986, 1987 Amstrad |
 
 **Amstrad have kindly given their permission for the redistribution of
 their copyrighted material but retain that copyright.**

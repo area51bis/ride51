@@ -601,7 +601,7 @@ UITokenKind IDEZ51Analysis::nameKind(int line, CoreStr name, UITokenKind guess) 
         int                 m = x.named(name, &first);
         for (int k = 0; k < m && kind == UI_TOKEN_TEXT; k++) {
             const IDEDefinition &d = x.at(x.byName(first + k));
-            if (d.kind != UI_TOKEN_PARAMETER && d.kind != UI_TOKEN_LOCAL) {
+            if (!d.isLocal()) {
                 kind = d.kind;
             }
         }

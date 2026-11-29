@@ -6,13 +6,14 @@
  * (and so where contention and the floating bus are), the length of the
  * interrupt, its memory (ROMs, RAM banks, which banks are contended, where
  * they are after a reset, which one the ULA shows), its devices, and what
- * its ROM's tape loader is. The 48K, the 128K and the Pentagon 128 are
- * three entries.
+ * its ROM's tape loader is. The 48K, the 128K, the +2A, the +3, the
+ * Pentagon 128 and the Inves are entries.
  *
  * Memory is counted in 16 KB banks of RAM: the 48K's three banks are 0, 1
  * and 2 (at 4000h, 8000h, C000h); the 128K's eight are paged by port 7FFDh
  * (5 at 4000h, 2 at 8000h, any at C000h; the screen in 5 or, shadowed, 7),
- * and so are the Pentagon's.
+ * and so are the Pentagon's and the +2A's, whose port 1FFDh also chooses
+ * the high bit of its ROM (four) or puts RAM everywhere (bank_at[0]).
  *
  * Thread-safety: constant data.
  */
@@ -23,7 +24,7 @@
 
 CORE_EXTERN_C_BEGIN
 
-#define ZX_MAX_ROMS  3
+#define ZX_MAX_ROMS  4
 #define ZX_MAX_BANKS 8
 
 /* Devices a model has (ZxModel.devices). */
@@ -48,6 +49,18 @@ CORE_EXTERN_C_BEGIN
 #define ZX_DEVICE_INT_WRITE     0x400u   /* each interrupt writes FFh at I x 256 + R */
 #define ZX_DEVICE_KEMPSTON_A5   0x800u   /* the Kempston answers any port with A5 low */
 #define ZX_DEVICE_ISSUE3        0x1000u  /* port FEh as issue 3's, whatever the setting */
+/* The +2A/+3's gate array (D-080): */
+#define ZX_DEVICE_PAGING_1FFD   0x2000u  /* (with ZX_DEVICE_PAGING) port 1FFDh: the ROM's high
+                                          * bit or RAM everywhere, the disk motor, the printer's
+                                          * strobe; 7FFDh decoded with A14 high */
+#define ZX_DEVICE_MREQ_CONTENTION 0x4000u   /* only memory cycles are contended: not the CPU's
+                                             * internal T-states, not I/O */
+#define ZX_DEVICE_LATCHED_BUS   0x8000u  /* an unattached port with A15-A12 and A1 low, A0
+                                          * high reads, while the paging is not locked, the
+                                          * last byte the ULA fetched or the CPU moved to or
+                                          * from a contended bank (bit 0 set); others FFh */
+#define ZX_DEVICE_FDC765        0x10000u /* the +3's µPD765A and drives (zx_upd765): its
+                                          * status at 2FFDh, its data at 3FFDh */
 
 /* What late timings are on a model (as many machines are when cold). */
 typedef enum ZxLate {
@@ -66,8 +79,8 @@ typedef enum ZxLate {
  * the word after it. Their other restarts return as calls do. */
 typedef enum ZxRomKind {
     ZX_ROM_BASIC48,
-    ZX_ROM_EDITOR128,
-    ZX_ROM_TRDOS          /* TR-DOS: its restarts return as calls do */
+    ZX_ROM_EDITOR128,     /* the 128K's editor, and the +2A's ROMs 0 and 1 */
+    ZX_ROM_DOS            /* a disk system's (TR-DOS, +3DOS): its restarts return as calls do */
 } ZxRomKind;
 
 /* The ROMs a model can run (D-070): which a machine of the model has is
@@ -81,6 +94,9 @@ typedef enum ZxRoms {
     ZX_ROMS_PLUS2_FRENCH,
     ZX_ROMS_PENTAGON,       /* the Pentagon's: the 128K's with TR-DOS in its menu */
     ZX_ROMS_INVES,          /* Investronica's, the Inves Spectrum+'s */
+    ZX_ROMS_PLUS3,          /* Amstrad's +2A/+3, version 4.0 (English) */
+    ZX_ROMS_PLUS3_41,       /* version 4.1 (English) */
+    ZX_ROMS_PLUS3_SPANISH,
     ZX_ROMS_COUNT
 } ZxRoms;
 
@@ -105,12 +121,15 @@ typedef struct ZxModel {
     uint32_t    floating_tstate;    /* T-state the ULA puts the first screen byte on the bus */
     uint32_t    int_tstates;        /* length of /INT from the frame's start (32) */
     uint8_t     contention[8];      /* wait states by T-state within an 8 T-state group */
+    uint8_t     contended_tstates;  /* T-states contended in each screen line from
+                                     * contention_tstate (128; the +2A 129: the next
+                                     * group's first wait after the last group) */
     uint8_t     rom_count;          /* 16 KB ROMs */
     uint8_t     bank_count;         /* 16 KB RAM banks */
     uint8_t     contended_banks;    /* bit n: RAM bank n is contended */
     uint8_t     banks[3];           /* the banks at 4000h, 8000h and C000h after a reset */
     uint8_t     screen_banks[2];    /* the bank the ULA shows: normal, shadow (7FFDh bit 3) */
-    uint16_t    devices;            /* ZX_DEVICE_* */
+    uint32_t    devices;            /* ZX_DEVICE_* */
     uint32_t    ay_hz;              /* the AY's clock (0: none) */
     ZxRomSet    rom_sets[ZX_MAX_ROM_SETS];   /* what it runs, the default first */
     uint8_t     rom_set_count;
@@ -127,6 +146,8 @@ typedef struct ZxModel {
 
 extern const ZxModel zx_model_48k;
 extern const ZxModel zx_model_128k;
+extern const ZxModel zx_model_plus2a;
+extern const ZxModel zx_model_plus3;
 extern const ZxModel zx_model_pentagon;
 extern const ZxModel zx_model_inves;
 

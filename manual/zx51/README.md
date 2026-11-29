@@ -1,6 +1,6 @@
 # zx51 manual
 
-This manual describes zx51 0.9.0, the ZX Spectrum emulator. RIDE51 runs
+This manual describes zx51 1.0.0, the ZX Spectrum emulator. RIDE51 runs
 and debugs Spectrum programs in it; it also runs on its own.
 
 ## Starting zx51
@@ -39,6 +39,8 @@ zx51 --machine pentagon demo.trd --auto-load
 |-------|-------------|------------|
 | ZX Spectrum 48K | `48k` (default) | The 48K, issue 3 board (`--issue2` for an issue 2) |
 | ZX Spectrum 128K | `128k` | The 128K: 128 KB in banks, the AY sound chip, the RS232/MIDI socket. With the +2's ROMs it is the grey +2 |
+| ZX Spectrum +2A | `plus2a` | Amstrad's: the 128K's memory with four ROMs, RAM everywhere through port 1FFDh, its own contention and floating bus |
+| ZX Spectrum +3 | `plus3` | The +2A with its 3" disk drive (+3DOS) |
 | Pentagon 128 | `pentagon` | The Russian clone: no contended memory, the Beta 128 disk interface with TR-DOS, Turbo Sound (two AY chips) |
 | Inves Spectrum+ | `inves` | Investrónica's Spanish 48K, with its own quirks |
 
@@ -67,6 +69,9 @@ zx51 reads the ROMs from `data/zx/` beside the program (or the folder
 | `plus2-french` | +2 (French) | `p2f.rom` | 128K | Yes |
 | `pentagon` | Pentagon's (TR-DOS in the menu) | `pentagon.rom` | Pentagon | No |
 | `inves` | Investronica's | `inves.rom` | Inves | No |
+| `plus3` | +3 v4.0 (English) | `p2a40.rom` | +2A, +3 | Yes |
+| `plus3-41` | +3 v4.1 (English) | `p2a41.rom` | +2A, +3 | Yes |
+| `plus3-spanish` | +3 (Spanish) | `p2as.rom` | +2A, +3 | Yes |
 
 The Pentagon also needs TR-DOS 5.03 (`trdos.rom`), which is not included
 either. Each model starts with the first set it can run.
@@ -87,11 +92,17 @@ blocks: loading goes on from the one you pick) and Eject.
 - **Detect loaders**: a program reading the tape as a custom loader starts
   the tape, and two seconds with nobody reading it stop it.
 
-**Disks** (the Pentagon's Beta 128). The Disk menu chooses the drive
-(A to D), and has Insert..., Eject, Save as... and Write protect.
-Inserting a disk on another model switches to the Pentagon. What TR-DOS
-writes goes back to the disk's file. Machine ▸ Reset to TR-DOS starts
-TR-DOS.
+**Disks**: the Pentagon's Beta 128 (TR-DOS: `.trd`, `.scl`, `.fdi`,
+`.udi`, `.td0`, drives A to D) and the +3's drive (+3DOS: `.dsk`, the
+standard and extended formats, drives A and B). The Disk menu chooses
+the drive, and has Insert..., Eject, Save as... and Write protect.
+Inserting a disk on a model without its drives switches to the model of
+its format (the Pentagon, or the +3). What the Spectrum writes goes back
+to the disk's file (a `.dsk` is written in the extended format).
+`--auto-load` boots the disk: TR-DOS runs its "boot", the +3's Loader
+its DISK program. Machine ▸ Reset to TR-DOS starts TR-DOS. The +3 has
+no drive B until a disk is put in it (then a reset finds it, as a real
++3 finds one plugged in).
 
 ## The window
 
@@ -162,10 +173,10 @@ is LOAD in K mode, `"` is SYMBOL SHIFT + P, `\n` is ENTER).
 
 | Option | Meaning |
 |--------|---------|
-| `--machine 48k\|128k\|pentagon\|inves` | The model (default 48k; a snapshot's own wins) |
+| `--machine 48k\|128k\|plus2a\|plus3\|pentagon\|inves` | The model (default 48k; a snapshot's own wins) |
 | `--roms ROMS` | The ROM set (see *ROMs*) |
 | `--rom-dir DIR` | Where the ROMs are (default `data/zx` beside zx51) |
-| `--auto-load` | A tape: type what loads it; a disk: start TR-DOS |
+| `--auto-load` | A tape: type what loads it; a disk: boot it (TR-DOS, or the +3's Loader) |
 | `--slow-load` | Tapes play as pulses only |
 | `--late-timings` | The ULA one T-state later |
 | `--issue2` | An issue 2 board (some programs of 1982-83 need it) |
@@ -185,5 +196,7 @@ cannot run (the reason is printed).
 
 ## Limits
 
-- Models: no +2A, +3 or ZX81; no ZX Printer or Interface 1.
+- Models: no ZX81; no ZX Printer, Interface 1 or printer on the +2A's and +3's printer
+  port (it reads busy).
+- The +3's drives are ready as soon as the motor is on (no spin-up).
 - The Pentagon's and the Inves's ROMs and TR-DOS are not included.

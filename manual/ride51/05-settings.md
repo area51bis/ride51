@@ -39,12 +39,12 @@ In `config/` inside RIDE51's folder:
 | `config/ride51/settings.json` | The IDE's settings, the layout |
 | `config/ride51/platforms/` | Each platform's settings (Tools ▸ Platform settings) |
 | `config/ride51/tools.json` | Where your own tools are (Locate...) |
-| `config/ride51/debugger.json` | Breakpoints and watches of files without a project |
+| `config/ride51/workspace.json` | Breakpoints, watches and recent files of files without a project |
 | `config/zx51/`, `config/dos51/` | The emulators' |
 | `config/themes/` | Your own colour themes, for RIDE51 and the emulators |
 
 A project's settings are in its `ride51.json`, and your state of it
-(active configurations, breakpoints, watches) in its `.ride51/`.
+(active configurations, breakpoints, watches, recent files) in its `.ride51/`.
 
 ## Your own themes
 

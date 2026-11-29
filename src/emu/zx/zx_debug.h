@@ -6,7 +6,8 @@
  * Z80's registers (main and alternate, I, R, IM, IFF1/2, MEMPTR) and the
  * T-state of the frame, its flags, memory as the CPU sees it, I/O ports
  * (read without effects, written as an OUT); on the 128K also port 7FFDh
- * as a register (written: the paging changes, lock and all), every RAM
+ * as a register (written: the paging changes, lock and all; the +2A's
+ * 1FFDh too), every RAM
  * bank whether paged or not (space "bank": the bank as the segment, and
  * addresses translated to and from what the CPU sees) and the AY's 16
  * registers (space "ay"; Turbo Sound's second chip's at 10h-1Fh);
@@ -56,12 +57,14 @@ enum {
 };
 
 /* Registers, in the description's order (the 48K's ZX_REG_COUNT, the
- * 128K's ZX_REG_COUNT_128K: port 7FFDh after them). */
+ * 128K's ZX_REG_COUNT_128K: port 7FFDh after them; the +2A's
+ * ZX_REG_COUNT_PLUS2A: 1FFDh after that). */
 enum {
     ZX_REG_AF, ZX_REG_BC, ZX_REG_DE, ZX_REG_HL, ZX_REG_IX, ZX_REG_IY, ZX_REG_SP, ZX_REG_PC,
     ZX_REG_AF2, ZX_REG_BC2, ZX_REG_DE2, ZX_REG_HL2, ZX_REG_I, ZX_REG_R, ZX_REG_IM,
     ZX_REG_IFF1, ZX_REG_IFF2, ZX_REG_WZ, ZX_REG_T, ZX_REG_COUNT,
-    ZX_REG_7FFD = ZX_REG_COUNT, ZX_REG_COUNT_128K
+    ZX_REG_7FFD = ZX_REG_COUNT, ZX_REG_COUNT_128K,
+    ZX_REG_1FFD = ZX_REG_COUNT_128K, ZX_REG_COUNT_PLUS2A
 };
 
 CORE_EXTERN_C_END

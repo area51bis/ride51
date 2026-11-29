@@ -122,6 +122,8 @@ void UITreeView::paintRow(UIPaintContext &ctx, const UIRect &r, int row)
     v.text = rw.node->text().cStr();
     v.len = rw.node->text().length();
     v.icon = rw.node->icon();
+    v.badge = rw.node->badge();
+    v.badgeRole = rw.node->badgeRole();
     v.accentFrom = (size_t)CORE_MIN(rw.node->accentFrom(), (int)v.len);
     v.accent = rw.node->accentRole();
     v.depth = rw.depth;

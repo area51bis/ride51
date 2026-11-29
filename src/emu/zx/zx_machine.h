@@ -17,7 +17,14 @@
  * address selects (OUT to 7FFCh changes both the border and the paging).
  * The 128K's paging: bits 0-2 the bank at C000h, bit 3 the shadow screen
  * (bank 7), bit 4 the ROM (1: the 48K BASIC), bit 5 locks it until a
- * reset; reading an address 7FFDh answers to writes what was read.
+ * reset; reading an address 7FFDh answers to writes what was read. The
+ * +2A's port 1FFDh (locked with 7FFDh): bit 0 RAM everywhere, in the
+ * configuration bits 1-2 choose (banks 0-3, 4-7, 4-5-6-3, 4-7-6-3), else
+ * bit 2 the ROM's high bit; bit 3 the disk motor, bit 4 the printer's
+ * strobe (no printer is attached: its port reads busy, as the floating
+ * bus there has bit 0 set). The +3's µPD765A (zx_upd765) at 2FFDh (its
+ * status) and 3FFDh (its data), its drives' motor 1FFDh's bit 3, reset
+ * with the machine.
  * Turbo Sound (NedoPC's, as Unreal Speccy and ZEsarUX have it): FFh
  * written to FFFDh makes the first AY the one FFFDh and BFFDh reach, FEh
  * the second, each keeping the register it had chosen; the first after a
@@ -28,7 +35,7 @@
  * T-states of each frame, devices' events (tape pulses) cut the CPU's runs,
  * and each frame's end finishes the picture. Contention is applied per bus
  * access, I/O contention as the 48K's ULA does it (by the port's high byte
- * and bit 0).
+ * and bit 0); the +2A's gate array contends memory cycles only.
  *
  * Ownership: zx_machine_create allocates everything; nothing is allocated
  * while it runs. Thread-safety: none; on its emulation thread.
@@ -48,11 +55,14 @@
 #include "emu/zx/zx_serial.h"
 #include "emu/zx/zx_tape.h"
 #include "emu/zx/zx_ula.h"
+#include "emu/zx/zx_upd765.h"
 
 CORE_EXTERN_C_BEGIN
 
 #define ZX_PAGE_SIZE 16384u
+#define ZX_NO_ROM    0xFFu    /* zx_machine_rom_at0 with RAM everywhere */
 #define ZX_MAX_AYS   2        /* Turbo Sound's */
+#define ZX_MAX_DRIVES 4       /* the Beta 128's; the +3 has 2 */
 
 typedef enum ZxStop {
     ZX_STOP_TIME,        /* the time asked for was reached */
@@ -110,21 +120,29 @@ struct ZxMachine {
                                       * RS232/MIDI socket (zx_machine_attach_serial) */
     ZxBeta         beta;             /* models with ZX_DEVICE_BETA: drives, controller and
                                       * whether TR-DOS's ROM is paged in */
+    ZxUpd765       upd;              /* models with ZX_DEVICE_FDC765: the +3's */
     EmuSched       sched;
     EmuSound       sound;
     uint8_t       *rom;              /* rom_count ROMs, 16 KB each */
     const ZxRomSet *rom_set;         /* the ROMs zx_machine_load_roms loaded (NULL: others) */
     uint8_t       *ram;              /* bank_count banks: bank n at n x 16 KB */
     uint8_t        port_7ffd;        /* the paging (ZX_DEVICE_PAGING) */
+    uint8_t        port_1ffd;        /* ZX_DEVICE_PAGING_1FFD's */
     bool           paging_locked;
-    uint8_t        rom_paged;        /* the ROM at 0000h */
-    uint8_t        bank_at[4];       /* the RAM bank at CPU pages 1-3 */
+    uint8_t        rom_paged;        /* the ROM at 0000h (unless all_ram) */
+    bool           all_ram;          /* 1FFDh's RAM everywhere: bank_at[0] at 0000h */
+    uint8_t        bank_at[4];       /* the RAM bank at CPU pages 1-3 (and 0 if all_ram) */
     uint8_t        screen_bank;      /* the bank the ULA shows */
     uint8_t        contended_now;    /* bit n: CPU page n holds a contended bank */
     uint8_t        screen_now;       /* bit n: CPU page n holds the screen's bank */
     bool           snowing;          /* I points at contended memory: every page hooked,
                                       * each M1's refresh shown to the ULA */
     bool           snow_off;         /* zx_machine_set_snow */
+    struct {                         /* ZX_DEVICE_LATCHED_BUS: the CPU's last transfer
+                                      * with a contended bank */
+        uint8_t    value;
+        EmuTime    time;             /* master time, the cycle's end */
+    } bus;
     EmuTime        frame_start;      /* master time of the current frame's T-state 0 */
     uint64_t       frames;           /* frames completed */
     bool           kempston;         /* a Kempston interface at port 1Fh */
@@ -193,11 +211,17 @@ CORE_INLINE uint8_t *zx_machine_ram_under_rom(const ZxMachine *machine)
     return machine->ram + (size_t)machine->model->bank_count * ZX_PAGE_SIZE;
 }
 
+/* Whether CPU page `page` (0-3) holds RAM: 4000h up, or everywhere with 1FFDh's RAM. */
+CORE_INLINE bool zx_machine_page_is_ram(const ZxMachine *machine, unsigned page)
+{
+    return page > 0 || machine->all_ram;
+}
+
 /* The RAM at CPU address `address` (the RAM under the ROM below 4000h on
  * models that have it, else the ROM's byte). */
 CORE_INLINE uint8_t zx_machine_ram_at(const ZxMachine *machine, uint16_t address)
 {
-    if (address < ZX_PAGE_SIZE) {
+    if (!zx_machine_page_is_ram(machine, address >> 14)) {
         return (machine->model->devices & ZX_DEVICE_RAM_UNDER_ROM)
                    ? zx_machine_ram_under_rom(machine)[address]
                    : machine->z.page[0].read[address];
@@ -219,19 +243,22 @@ CORE_INLINE unsigned zx_machine_ay_count(const ZxMachine *machine)
     return !(devices & ZX_DEVICE_AY) ? 0u : (devices & ZX_DEVICE_TURBO_SOUND) ? 2u : 1u;
 }
 
-/* The ROM at 0000h: the one 7FFDh selects, or TR-DOS's while paged in. */
+/* The ROM at 0000h: the one 7FFDh (and 1FFDh) selects, or TR-DOS's while
+ * paged in; ZX_NO_ROM with RAM everywhere. */
 CORE_INLINE unsigned zx_machine_rom_at0(const ZxMachine *machine)
 {
-    return machine->beta.paged ? machine->model->dos_rom : machine->rom_paged;
+    return machine->all_ram    ? ZX_NO_ROM
+           : machine->beta.paged ? machine->model->dos_rom
+                                 : machine->rom_paged;
 }
 
 /* TR-DOS's ROM paged in or out (a snapshot, a debugger); nothing on
  * models without the Beta 128. */
 void zx_machine_page_dos(ZxMachine *machine, bool in);
 
-/* Port 7FFDh set as a snapshot has it (its lock too), whatever the lock
- * was; nothing on models without paging. */
-void zx_machine_set_paging(ZxMachine *machine, uint8_t port_7ffd);
+/* Ports 7FFDh and 1FFDh set as a snapshot has them (the lock too),
+ * whatever the lock was; nothing on models without them. */
+void zx_machine_set_paging(ZxMachine *machine, uint8_t port_7ffd, uint8_t port_1ffd);
 
 /* Late timings (zx_ula_set_late). */
 void zx_machine_set_late_timings(ZxMachine *machine, bool late);
@@ -308,7 +335,16 @@ void zx_machine_set_breakpoint(ZxMachine *machine, uint16_t address, bool on);
 void zx_machine_clear_breakpoints(ZxMachine *machine);
 bool zx_machine_breakpoint(const ZxMachine *machine, uint16_t address);
 
-/* ---- Disks (models with ZX_DEVICE_BETA) ---------------------------------------- */
+/* ---- Disks (models with ZX_DEVICE_BETA or ZX_DEVICE_FDC765) --------------------- */
+
+/* The model's drives: the Beta 128's 4 (A-D), the +3's 2 (A, B), else 0. */
+CORE_INLINE unsigned zx_machine_drive_count(const ZxMachine *machine)
+{
+    unsigned devices = machine->model->devices;
+    return (devices & ZX_DEVICE_BETA) ? ZX_WD_DRIVES
+           : (devices & ZX_DEVICE_FDC765) ? ZX_UPD_DRIVES
+                                          : 0u;
+}
 
 /* The reset button with TR-DOS started (Fuse's and Unreal's reset to
  * TR-DOS): the machine reset, the 48K BASIC's ROM selected (7FFDh 10h,
@@ -317,15 +353,17 @@ bool zx_machine_breakpoint(const ZxMachine *machine, uint16_t address);
  * drive A holds one. */
 void zx_machine_boot_dos(ZxMachine *machine);
 
-/* Drive `drive` (0-3, A-D) takes `disk` (left empty; the drive's disk
- * before is freed); and empties. */
+/* Drive `drive` (below zx_machine_drive_count) takes `disk` (left empty;
+ * the drive's disk before is freed); and empties. */
 void zx_machine_insert_disk(ZxMachine *machine, unsigned drive, ZxDisk *disk);
 void zx_machine_eject_disk(ZxMachine *machine, unsigned drive);
 
 /* The disk in drive `drive` (no disk: zx_disk_present false). */
 CORE_INLINE ZxDisk *zx_machine_disk(ZxMachine *machine, unsigned drive)
 {
-    return &machine->beta.fdc.drives[drive % ZX_WD_DRIVES].disk;
+    return (machine->model->devices & ZX_DEVICE_FDC765)
+               ? &machine->upd.drives[drive % ZX_UPD_DRIVES].disk
+               : &machine->beta.fdc.drives[drive % ZX_WD_DRIVES].disk;
 }
 
 /* ---- Tape --------------------------------------------------------------------- */

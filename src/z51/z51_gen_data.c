@@ -33,8 +33,15 @@ static const char *const rt_div16 =
     "@div16:\t\t\t; HL / DE: HL = the quotient, DE = the remainder\n"
     "\tld a,h\n\tor d\n\tjr nz,.wide\n\tld a,e\n\tor a\n\tjr z,.wide\n"
     "\tld b,e\n\tld a,l\n\tcall @div8\n\tld l,a\n\tld h,0\n\tld e,c\n\tld d,0\n\tret\n"
-    ".wide:\n\tld a,d\n\tor e\n\tjr z,.long\n\tor a\n\tsbc hl,de\n\tadd hl,de\n\tjr nc,.long\n"
+    ".wide:\n\tld a,d\n\tor e\n\tjr z,.long\n\tld a,d\n\tor a\n\tjr z,.byte\n"
+    "\tor a\n\tsbc hl,de\n\tadd hl,de\n\tjr nc,.long\n"
     "\tex de,hl\n\tld hl,0\n\tret\n"
+    /* by a byte: the dividend's bits into A, the remainder, a byte all through (past 8 bits only
+     * on its way to below the divisor: subtracted at once), the quotient's into HL */
+    ".byte:\n\tld c,e\n\txor a\n\tld b,16\n"
+    ".bl:\n\tadd hl,hl\n\trla\n\tjr c,.bs\n\tcp c\n\tjr c,.bn\n"
+    ".bs:\n\tsub c\n\tinc l\n"
+    ".bn:\n\tdjnz .bl\n\tld e,a\n\tld d,0\n\tret\n"
     ".long:\n"
     "\tld b,d\n\tld c,e\n\tex de,hl\n\tld hl,0\n\tld a,16\n"
     ".loop:\n\tex de,hl\n\tadd hl,hl\n\tex de,hl\n\tadc hl,hl\n\tjr c,.sub\n"
@@ -301,8 +308,12 @@ static void gen_locals(Z51 *r)
     z51_out_line(r, buf);
     for (int i = 0; i < r->nfns; i++) {
         Z51Fn *f = r->fns[i];
-        if (!f->reach) {
+        if (!f->reach || f->is_inline) { /* (an inline fn's locals are its callers' copies) */
             continue;
+        }
+        if (f->recursive) { /* its frame, saved around the calls that can come back */
+            snprintf(buf, sizeof buf, "%s.@frame\tequ @locals+%d", f->s->label, f->frame_off);
+            z51_out_line(r, buf);
         }
         for (int k = 0; k < f->nlocals; k++) {
             snprintf(buf, sizeof buf, "%s\tequ @locals+%d", f->locals[k]->label,

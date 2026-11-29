@@ -3,10 +3,19 @@
 A retro development environment for **MS-DOS** and the **ZX Spectrum**:
 an IDE, two emulators and a compiler, made to work together.
 
+![RIDE51 debugging a C program for MS-DOS (DJGPP) in dos51, stopped at a breakpoint](manual/images/ride51-dos-modern-dark.png)
+
+*Debugging a C program for MS-DOS (DJGPP), stopped at a breakpoint in the
+middle of the fire: the source, the emulator's screen, the call stack,
+the variables and the CPU, side by side. Below, a C program for the ZX
+Spectrum (z88dk) in the retro style:*
+
+![RIDE51 in the retro style debugging a C program for the ZX Spectrum (z88dk)](manual/images/ride51-zx-retro-borland.png)
+
 | Program | What it is | Manual |
 |---------|------------|--------|
 | `ride51` | The IDE: projects, an editor that understands the code, building with the toolchains of each platform, running and debugging in the emulators | [RIDE51 manual](manual/ride51/README.md) |
-| `zx51` | ZX Spectrum emulator: 48K, 128K, +2, Pentagon, Inves | [zx51 manual](manual/zx51/README.md) |
+| `zx51` | ZX Spectrum emulator: 48K, 128K, +2, +2A, +3, Pentagon, Inves | [zx51 manual](manual/zx51/README.md) |
 | `dos51` | MS-DOS PC emulator: a 386/486 with SVGA and Sound Blaster, and a DOS of its own | [dos51 manual](manual/dos51/README.md) |
 | `z51` | Z51, a programming language made for the Z80, and its compiler | [Z51 manual](manual/z51/README.md) |
 

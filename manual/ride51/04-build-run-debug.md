@@ -24,9 +24,13 @@ What each toolchain builds:
 | SjASMPlus | A Spectrum program from one assembler file and what it includes |
 | z88dk | C (sccz80 or zsdcc) and z80asm assembler for the Spectrum |
 
-Spectrum programs are built as a snapshot (`.sna`), a tape (`.tap`) or a
-TR-DOS disk (`.trd`, for the Pentagon), as the project's output format
-says. Each build copies the program and the resources into `dist/`.
+Spectrum programs are built as a snapshot (`.sna`), a tape (`.tap`), a
+TR-DOS disk (`.trd`, for the Pentagon) or a +3DOS disk (`.dsk`, for the
++3), as the project's output format says. A disk is made by RIDE51 of
+the tape the toolchain builds: its files, its BASIC loader's loads made
+the disk system's; the disk boots when the program runs (TR-DOS's
+"boot", the +3's Loader). An assembler's source saves its code alone
+for a disk when `RIDE51_DISK` is defined. Each build copies the program and the resources into `dist/`.
 
 ## Running
 

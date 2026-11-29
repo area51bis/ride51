@@ -17,6 +17,8 @@ public:
     ~UIStringList();
 
     int  add(const char *utf8);   /* returns its index */
+    /* Puts `utf8` at `index` (0..count), those from there on one later. */
+    void insert(int index, const char *utf8);
     void set(int index, const char *utf8);
     void removeAt(int index);
     void clear();

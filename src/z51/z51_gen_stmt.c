@@ -331,6 +331,13 @@ static void gen_for(Z51 *r, Z51Stmt *s)
     if (s->upto && kend) { /* ..<0: never */
         return;
     }
+    /* both ends numbers: the first test known */
+    bool kstart = s->e->kind == Z51_N_NUM && kend && !s->upto &&
+                  (v->type == Z51_T_BYTE || w); /* (unsigned, as the tests below) */
+    int32_t ks = s->e->value & (w ? 0xFFFF : 0xFF);
+    if (kstart && (s->down ? ks < ke : ks > ke)) {
+        return;
+    }
     z51_gen_value(r, s->e);
     z51_emit(r, w ? "ld (%s),hl" : "ld (%s),a", v->label);
     if (!kend) {
@@ -338,7 +345,9 @@ static void gen_for(Z51 *r, Z51Stmt *s)
     }
     /* the first test: to: end >= v; downto: v >= end; ..<: v >= end leaves, then the end is
      * end - 1 */
-    if (s->upto && !w) {
+    if (kstart) {
+        /* (runs at least once) */
+    } else if (s->upto && !w) {
         z51_emit(r, "ld a,(%s)", v->label), z51_emit(r, "ld hl,%s", h), z51_emit(r, "cp (hl)");
         z51_emit(r, "jp nc,%s", end);
         z51_emit(r, "ld a,(%s)", h), z51_emit(r, "dec a"), z51_emit(r, "ld (%s),a", h);
@@ -380,7 +389,7 @@ static void gen_for(Z51 *r, Z51Stmt *s)
         }
         z51_emit(r, "or a"), z51_emit(r, "sbc hl,de");
     }
-    if (!s->upto) {
+    if (!s->upto && !kstart) {
         z51_emit(r, "jp c,%s", end);
     }
     z51_label(r, top);
@@ -511,6 +520,9 @@ static void gen_forin(Z51 *r, Z51Stmt *s)
         z51_gen_addr(r, base);
     }
     z51_emit(r, "ld (%s),hl", ptr->label);
+    if (s->var2) { /* a second array's pointer (index_to_pointer) */
+        z51_gen_addr(r, s->e4), z51_emit(r, "ld (%s),hl", s->var2->label);
+    }
     if (cnt && s->count >= 0) {
         if (s->count == 0) {
             z51_emit(r, "jp %s", end);
@@ -558,8 +570,13 @@ static void gen_forin(Z51 *r, Z51Stmt *s)
     /* the next element (past the last after the last: the pointer is the loop's, unseen), then the
      * count: one jump a turn */
     z51_emit(r, "ld hl,(%s)", ptr->label);
-    z51_add_hl(r, esize);
+    z51_add_hl(r, esize * s->step);
     z51_emit(r, "ld (%s),hl", ptr->label);
+    if (s->var2) {
+        z51_emit(r, "ld hl,(%s)", s->var2->label);
+        z51_add_hl(r, z51_size_of(r, s->e4->type) * s->step);
+        z51_emit(r, "ld (%s),hl", s->var2->label);
+    }
     if (s->idx) {
         if (s->idx->type == Z51_T_BYTE) {
             z51_emit(r, "ld hl,%s", s->idx->label), z51_emit(r, "inc (hl)");
@@ -706,6 +723,49 @@ static void gen_repeat(Z51 *r, Z51Stmt *s)
 }
 
 /* compares in a row (the value stays in A or HL); then the cases */
+void z51_gen_match(Z51 *r, Z51Node **los, Z51Node **his, int n, bool w, const char *to)
+{
+    int32_t max = w ? 0xFFFF : 0xFF;
+    for (int k = 0; k < n; k++) {
+        int32_t lo = los[k]->value & max, hi = his[k] ? his[k]->value & max : lo;
+        const char *next = NULL;
+        if (lo == hi) {
+            if (w) {
+                z51_emit(r, "ld de,%d", (int)lo), z51_emit(r, "or a"), z51_emit(r, "sbc hl,de"),
+                    z51_emit(r, "add hl,de");
+            } else {
+                z51_emit(r, "cp %d", (int)lo);
+            }
+            z51_emit(r, "jp z,%s", to);
+            continue;
+        }
+        if (lo) {
+            next = z51_new_label(r);
+            if (w) {
+                z51_emit(r, "ld de,%d", (int)lo), z51_emit(r, "or a"), z51_emit(r, "sbc hl,de"),
+                    z51_emit(r, "add hl,de");
+            } else {
+                z51_emit(r, "cp %d", (int)lo);
+            }
+            z51_emit(r, "jr c,%s", next);
+        }
+        if (hi == max) {
+            z51_emit(r, "jp %s", to);
+        } else {
+            if (w) {
+                z51_emit(r, "ld de,%d", (int)(hi + 1)), z51_emit(r, "or a"),
+                    z51_emit(r, "sbc hl,de"), z51_emit(r, "add hl,de");
+            } else {
+                z51_emit(r, "cp %d", (int)(hi + 1));
+            }
+            z51_emit(r, "jp c,%s", to);
+        }
+        if (next) {
+            z51_label(r, next);
+        }
+    }
+}
+
 static void gen_when(Z51 *r, Z51Stmt *s)
 {
     bool w = z51_word_like(r, s->e->type);
@@ -769,45 +829,7 @@ static void gen_when(Z51 *r, Z51Stmt *s)
         goto bodies;
     }
     for (int i = 0; i < s->ncases; i++) {
-        Z51Case *c = &s->cases[i];
-        for (int k = 0; k < c->n; k++) {
-            int32_t lo = c->lo[k]->value & max, hi = c->hi[k] ? c->hi[k]->value & max : lo;
-            const char *next = NULL;
-            if (lo == hi) {
-                if (w) {
-                    z51_emit(r, "ld de,%d", (int)lo), z51_emit(r, "or a"), z51_emit(r, "sbc hl,de"),
-                        z51_emit(r, "add hl,de");
-                } else {
-                    z51_emit(r, "cp %d", (int)lo);
-                }
-                z51_emit(r, "jp z,%s", lc[i]);
-                continue;
-            }
-            if (lo) {
-                next = z51_new_label(r);
-                if (w) {
-                    z51_emit(r, "ld de,%d", (int)lo), z51_emit(r, "or a"), z51_emit(r, "sbc hl,de"),
-                        z51_emit(r, "add hl,de");
-                } else {
-                    z51_emit(r, "cp %d", (int)lo);
-                }
-                z51_emit(r, "jr c,%s", next);
-            }
-            if (hi == max) {
-                z51_emit(r, "jp %s", lc[i]);
-            } else {
-                if (w) {
-                    z51_emit(r, "ld de,%d", (int)(hi + 1)), z51_emit(r, "or a"),
-                        z51_emit(r, "sbc hl,de"), z51_emit(r, "add hl,de");
-                } else {
-                    z51_emit(r, "cp %d", (int)(hi + 1));
-                }
-                z51_emit(r, "jp c,%s", lc[i]);
-            }
-            if (next) {
-                z51_label(r, next);
-            }
-        }
+        z51_gen_match(r, s->cases[i].lo, s->cases[i].hi, s->cases[i].n, w, lc[i]);
     }
     z51_emit(r, "jp %s", s->els ? els : end);
 bodies:
@@ -961,12 +983,13 @@ static void gen_stmt(Z51 *r, Z51Stmt *s)
         if (s->e) {
             if (f->rtype == Z51_T_BOOL && f->rreg >= Z51_F_CARRY) {
                 const char *yes = z51_new_label(r);
-                z51_gen_cond(r, s->e, yes, true);
-                z51_emit(r, "%s",
-                         f->rreg == Z51_F_CARRY ? "or a" : "or 1"); /* false: no carry / not zero */
-                fn_exit(r);
-                z51_label(r, yes);
-                z51_emit(r, "%s", f->rreg == Z51_F_CARRY ? "scf" : "cp a");
+                if (!z51_gen_flag_result(r, s->e, f->rreg == Z51_F_CARRY, yes)) {
+                    /* false: no carry / not zero */
+                    z51_emit(r, "%s", f->rreg == Z51_F_CARRY ? "or a" : "or 1");
+                    fn_exit(r);
+                    z51_label(r, yes);
+                    z51_emit(r, "%s", f->rreg == Z51_F_CARRY ? "scf" : "cp a");
+                }
             } else if (z51_word_like(r, f->rtype)) {
                 z51_gen_word(r, s->e);
                 if (f->rreg == Z51_R_DE) {
@@ -1011,7 +1034,7 @@ void z51_gen_block(Z51 *r, Z51Stmt *b)
 
 static const int keep_order[] = { Z51_R_BC, Z51_R_DE, Z51_R_HL, Z51_R_IX };
 
-void z51_gen_fn(Z51 *r, Z51Fn *f)
+static void gen_fn_body(Z51 *r, Z51Fn *f)
 {
     r->cur = f, r->unit = f->unit, r->ctx_bank = z51_fn_bank(f);
     r->last_comment = (Z51SourcePos){ -1, 0, 0 };
@@ -1077,6 +1100,15 @@ void z51_gen_fn(Z51 *r, Z51Fn *f)
     }
     r->at = (Z51SourcePos){ -1, 0, 0 };
     z51_label(r, z51_strf(r, "%s.@end", f->s->label)); /* where its code ends, for the debugger */
+}
+
+/* a function's code in its own mode (D-15: its #optimize, else the program's) */
+void z51_gen_fn(Z51 *r, Z51Fn *f)
+{
+    int program = r->optimize;
+    r->optimize = z51_fn_optimize(r, f);
+    gen_fn_body(r, f);
+    r->optimize = program;
 }
 
 /* a runtime routine (its text starts with "@name:" after any comment lines), then @name.@end */

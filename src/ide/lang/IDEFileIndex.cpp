@@ -102,3 +102,41 @@ void IDEFileIndex::swap(IDEFileIndex &other)
     other._defs = defs;
     other._sorted = sorted;
 }
+
+/* A definition and where it is, to sort by place. */
+struct Placed {
+    int line, column, def;
+};
+
+static int comparePlaces(const void *a, const void *b)
+{
+    const Placed *x = (const Placed *)a, *y = (const Placed *)b;
+    if (x->line != y->line) {
+        return x->line < y->line ? -1 : 1;
+    }
+    if (x->column != y->column) {
+        return x->column < y->column ? -1 : 1;
+    }
+    return x->def < y->def ? -1 : x->def > y->def ? 1 : 0;
+}
+
+void IDEFileIndex::inFileOrder(CoreArray *out) const
+{
+    CoreArray placed;
+    core_array_init(&placed, sizeof(Placed));
+    core_array_resize(&placed, _defs.count);
+    for (size_t i = 0; i < _defs.count; i++) {
+        Placed *p = CORE_ARRAY_AT(&placed, Placed, i);
+        p->line = at((int)i).line;
+        p->column = at((int)i).column;
+        p->def = (int)i;
+    }
+    if (placed.count > 1) {
+        qsort(placed.data, placed.count, sizeof(Placed), comparePlaces);
+    }
+    core_array_clear(out);
+    for (size_t i = 0; i < placed.count; i++) {
+        core_array_append(out, &CORE_ARRAY_AT(&placed, Placed, i)->def);
+    }
+    core_array_fini(&placed);
+}

@@ -1,11 +1,9 @@
 /*
  * emu/zx/zx_wd1793.c - The WD1793 and its drives (see zx_wd1793.h).
  *
- * Time on the disk is counted in bytes: byte g (since the machine
- * started) passes the head from T-state time_of(g); index pulses come at
- * multiples of ZX_DISK_TRACK_BYTES, lasting 10 ms. A command's progress
- * is a state and the time its next step falls due (`next`); zx_wd_sync
- * runs the steps that are due.
+ * Time on the disk is counted in bytes (ZxDiskClock); index pulses last
+ * 10 ms. A command's progress is a state and the time its next step
+ * falls due (`next`); zx_wd_sync runs the steps that are due.
  */
 #include "emu/zx/zx_wd1793.h"
 
@@ -53,29 +51,20 @@ enum {
 
 /* ---- Time on the disk ------------------------------------------------------------- */
 
-typedef uint64_t Byte;   /* a byte's number since time 0 */
+typedef ZxDiskByte Byte;
 
 static EmuTime time_of(const ZxWd1793 *f, Byte g)
 {
-    return (g * f->rev + TRACK - 1u) / TRACK;
+    return zx_disk_time_of(&f->clock, g);
 }
 
-/* The first byte that starts at `t` or later. */
 static Byte byte_from(const ZxWd1793 *f, EmuTime t)
 {
-    return (t * TRACK + f->rev - 1u) / f->rev;
+    return zx_disk_byte_from(&f->clock, t);
 }
 
-/* The first index (a byte number) after byte `g`, and at `g` or after. */
-static Byte index_after(Byte g)
-{
-    return (g / TRACK + 1u) * TRACK;
-}
-
-static Byte index_from(Byte g)
-{
-    return (g + TRACK - 1u) / TRACK * TRACK;
-}
+#define index_after zx_disk_index_after
+#define index_from  zx_disk_index_from
 
 /* Type I's commands by their high bits: Restore 00h and Seek 10h, then
  * Step, Step in, Step out by 20h. */
@@ -96,8 +85,8 @@ static bool has_disk(ZxWd1793 *f)
 
 static uint8_t disk_byte(ZxWd1793 *f, Byte g)
 {
-    const uint8_t *track = zx_disk_track(&current(f)->disk, current(f)->cylinder, f->side);
-    return track != NULL ? track[g % TRACK] : 0x4Eu;
+    ZxDrive *d = current(f);
+    return zx_disk_head_read(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK));
 }
 
 static void disk_put(ZxWd1793 *f, Byte g, uint8_t value, bool clockless)
@@ -110,7 +99,7 @@ static void disk_put(ZxWd1793 *f, Byte g, uint8_t value, bool clockless)
 
 static bool index_pulse(ZxWd1793 *f, EmuTime t)
 {
-    return has_disk(f) && t % f->rev < f->rev / 20u;          /* 10 ms of 200 */
+    return has_disk(f) && t % f->clock.rev < f->clock.rev / 20u;   /* 10 ms of 200 */
 }
 
 static bool protected_disk(ZxWd1793 *f)
@@ -365,7 +354,7 @@ static void write_track_slot(ZxWd1793 *f)
 
 static uint32_t step_time(const ZxWd1793 *f)
 {
-    return STEP_MS[f->command & 3u] * f->ms;
+    return STEP_MS[f->command & 3u] * f->clock.ms;
 }
 
 /* The stepping is over at `t`: verify, or the end. */
@@ -374,7 +363,7 @@ static void type1_done(ZxWd1793 *f, EmuTime t)
     if (f->command & 0x04u) {
         f->hld = true;
         f->state = S_SETTLE;
-        f->next = t + SETTLE_MS * f->ms;
+        f->next = t + SETTLE_MS * f->clock.ms;
         return;
     }
     finish(f, t, 0);
@@ -590,7 +579,7 @@ static void start_type23(ZxWd1793 *f, EmuTime now)
     }
     f->busy = true;
     f->state = S_DELAY;
-    f->next = (f->command & 0x04u) ? now + SETTLE_MS * f->ms : now;
+    f->next = (f->command & 0x04u) ? now + SETTLE_MS * f->clock.ms : now;
     zx_wd_sync(f, now);
 }
 
@@ -728,8 +717,7 @@ void zx_wd_select(ZxWd1793 *f, unsigned drive, unsigned side, EmuTime now)
 void zx_wd_init(ZxWd1793 *f, uint32_t cpu_hz)
 {
     memset(f, 0, sizeof *f);
-    f->rev = cpu_hz / 5u;                                      /* 300 rpm */
-    f->ms = cpu_hz / 1000u;
+    zx_disk_clock_init(&f->clock, cpu_hz);
     zx_wd_power_on(f);
 }
 

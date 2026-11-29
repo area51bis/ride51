@@ -803,12 +803,56 @@ static int bin_level(const Z51Token *t)
     }
 }
 
+static Z51Node *binary(Z51 *r, int level);
+
+/* x in [v, a..b, ...] or x in a..b (D-17): what a when's case takes */
+static Z51Node *in_items(Z51 *r, Z51Node *x, const Z51Token *t)
+{
+    Z51Node *n = z51_new_node(r, Z51_N_IN, t), **los = NULL, **his = NULL;
+    n->a = x;
+    int ncap = 0, hcap = 0, k = 0;
+    bool list = z51_accept(r, '['), ok = true;
+    do {
+        Z51Node *lo = binary(r, 8), *hi = NULL;
+        ok = lo != NULL;
+        if (ok && z51_accept(r, Z51_OP_RANGE)) {
+            hi = binary(r, 8);
+            ok = hi != NULL;
+        } else if (ok && !list) {
+            z51_err_at(r, lo->line, lo->col, "in takes a range or a list: x in a..b, x in [a, b]");
+            ok = false;
+        }
+        if (ok) {
+            los = z51_grow(los, &ncap, k + 1, sizeof *los);
+            his = z51_grow(his, &hcap, k + 1, sizeof *his);
+            los[k] = lo, his[k] = hi, k++;
+        }
+    } while (ok && list && z51_accept(r, ','));
+    ok = ok && (!list || z51_expect(r, ']'));
+    if (ok) {
+        n->args = z51_node_list(r, los, k), n->his = z51_node_list(r, his, k), n->nargs = k;
+    }
+    core_free(los), core_free(his);
+    return ok ? n : NULL;
+}
+
 static Z51Node *binary(Z51 *r, int level)
 {
     if (level < 3) {
         return unary(r);
     }
     Z51Node *a = binary(r, level - 1);
+    if (a && level == 9 && z51_is_word(&r->tok, "in")) { /* a comparison's place (D-17) */
+        Z51Token t = r->tok;
+        z51_next(r);
+        a = in_items(r, a, &t);
+        if (a && bin_level(&r->tok) == 9) {
+            z51_err_at(r, r->tok.line, r->tok.col,
+                       "comparisons are not chained: use && between them");
+            return NULL;
+        }
+        return a;
+    }
     while (a && bin_level(&r->tok) == level) {
         Z51Token t = r->tok;
         z51_next(r);

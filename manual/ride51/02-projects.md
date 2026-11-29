@@ -60,7 +60,7 @@ ROMs). There can be several, and one is active.
 - **Build**: per configuration, or for all: optimization, debug
   information, defines, include and library folders, warnings, memory
   model or protected mode (MS-DOS), output format (Spectrum: `.sna`,
-  `.tap`, a TR-DOS disk), the platform's libraries, and extra options per
+  `.tap`, a TR-DOS or a +3DOS disk), the platform's libraries, and extra options per
   tool.
 - **Run**: the run configurations.
 - **Code Style**: the project's indentation and line rules (see

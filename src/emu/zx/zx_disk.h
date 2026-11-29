@@ -13,9 +13,14 @@
  * (a format) and protections that bend the format all work on it.
  *
  * Image files become tracks and come back from them in zx_disk_image
- * (TRD, SCL, FDI, UDI, TD0); this is the disk they share: formatting a
- * track from its sectors (zx_disk_format_track) and finding them again
- * (zx_disk_scan).
+ * (TRD, SCL, FDI, UDI, TD0, DSK); this is the disk they share: formatting
+ * a track from its sectors (zx_disk_format_track) and finding them again
+ * (zx_disk_scan). Bytes may be weak (a copy protection's: written so that
+ * each read gives another value), as extended DSK images keep them.
+ *
+ * A drive (ZxDrive) holds a disk and its head's cylinder; the disk turns
+ * at 300 rpm, its time counted in bytes (ZxDiskClock), for the
+ * controllers (zx_wd1793, zx_upd765).
  *
  * Ownership: a disk owns its tracks (zx_disk_free). Thread-safety: none.
  */
@@ -41,6 +46,8 @@ typedef struct ZxDisk {
                                   * by 2 sides: (c, s) at (c * 2 + s) * ZX_DISK_TRACK_BYTES;
                                   * NULL: no disk */
     uint8_t *clockless;          /* a bit per byte: written with a missing clock */
+    uint8_t *weak;               /* a bit per byte: weak (NULL: none on the disk) */
+    uint32_t weak_reads;         /* varies what weak bytes read */
     bool     write_protected;
     bool     modified;           /* written since opened or saved */
 } ZxDisk;
@@ -59,11 +66,15 @@ CORE_INLINE size_t zx_disk_sector_length(uint8_t size_code)
 }
 
 /* A sector to format (zx_disk_format_track): its ID field's values, its
- * conditions and its data (zx_disk_sector_length bytes, unless NO_DATA). */
+ * conditions and its data (`length` bytes, 0: zx_disk_sector_length's;
+ * none with NO_DATA), and which of them are weak (NULL: none; else a
+ * byte per data byte, not 0: weak). */
 typedef struct ZxDiskSector {
     uint8_t        track, side, sector, size_code;
     uint8_t        flags;        /* ZX_SECTOR_* */
+    uint16_t       length;
     const uint8_t *data;
+    const uint8_t *weak;
 } ZxDiskSector;
 
 /* A sector found on a track (zx_disk_scan): its ID, its conditions and
@@ -100,15 +111,24 @@ void zx_disk_write(ZxDisk *disk, unsigned cylinder, unsigned side, unsigned at, 
 uint16_t zx_disk_crc(uint16_t crc, uint8_t byte);
 #define ZX_DISK_CRC_AFTER_SYNC 0xCDB4u   /* the CRC of A1 A1 A1 */
 
-/* Formats track (cylinder, side) as the WD1793 and TR-DOS write one: a
- * gap of 10 bytes 4Eh after the index, then each sector (12 bytes 00h,
- * A1 A1 A1 FE, its ID, CRC, 22 bytes 4Eh, 12 bytes 00h, A1 A1 A1 FB or
- * F8, the data, CRC, `gap3` bytes 4Eh), then 4Eh to the end of the track;
- * a wrong CRC where the sector's flags say so, no data field with
- * NO_DATA. When they do not fit, gap 3 is made shorter (down to a byte);
- * false if they still do not fit in the track. */
+/* How a track is laid out: gap 3's 4Eh bytes after each sector's data;
+ * after the index the IBM format's index mark (80 bytes 4Eh, 12 00h,
+ * C2 C2 C2 FC, 50 4Eh, as the µPD765 formats) or not (10 bytes 4Eh, as
+ * the WD1793 and TR-DOS do). */
+typedef struct ZxDiskLayout {
+    unsigned gap3;
+    bool     index_mark;
+} ZxDiskLayout;
+
+/* Formats track (cylinder, side) as `layout` says: the index's gap, then
+ * each sector (12 bytes 00h, A1 A1 A1 FE, its ID, CRC, 22 bytes 4Eh, 12
+ * bytes 00h, A1 A1 A1 FB or F8, the data, CRC, gap 3), then 4Eh to the
+ * end of the track; a wrong CRC where the sector's flags say so, no data
+ * field with NO_DATA. When they do not fit, gap 3 is made shorter (down
+ * to a byte); false if they still do not fit in the track. */
 bool zx_disk_format_track(ZxDisk *disk, unsigned cylinder, unsigned side,
-                          const ZxDiskSector *sectors, unsigned count, unsigned gap3);
+                          const ZxDiskSector *sectors, unsigned count,
+                          const ZxDiskLayout *layout);
 
 /* Searches track (cylinder, side) from byte `from` for an address mark
  * (A1 A1 A1 and a byte), up to `within` bytes on (wrapping round the
@@ -126,9 +146,63 @@ unsigned zx_disk_scan(const ZxDisk *disk, unsigned cylinder, unsigned side, ZxDi
                       unsigned most);
 
 /* `length` bytes of track (cylinder, side) from byte `at` (round the
- * index if they go past it). */
+ * index if they go past it), weak bytes as they were written. */
 void zx_disk_read(const ZxDisk *disk, unsigned cylinder, unsigned side, unsigned at,
                   uint8_t *out, size_t length);
+
+/* Whether byte `at` of track (cylinder, side) is weak; and makes it so. */
+bool zx_disk_weak(const ZxDisk *disk, unsigned cylinder, unsigned side, unsigned at);
+void zx_disk_set_weak(ZxDisk *disk, unsigned cylinder, unsigned side, unsigned at);
+
+/* Byte `at` of track (cylinder, side) as a controller's head reads it: a
+ * weak byte differs from read to read (4Eh past the tracks or with no
+ * disk). */
+uint8_t zx_disk_head_read(ZxDisk *disk, unsigned cylinder, unsigned side, unsigned at);
+
+/* ---- Drives and the disk's time ---------------------------------------------------- */
+
+typedef struct ZxDrive {
+    ZxDisk   disk;
+    unsigned cylinder;            /* where the head is, 0 to ZX_DISK_MAX_CYLINDERS - 1 */
+} ZxDrive;
+
+/* Time on a disk turning at 300 rpm, counted in bytes: byte g (since the
+ * machine started) passes the head from T-state zx_disk_time_of(g);
+ * index pulses come at multiples of ZX_DISK_TRACK_BYTES. */
+typedef uint64_t ZxDiskByte;
+
+typedef struct ZxDiskClock {
+    uint32_t rev;                 /* T-states a revolution takes (200 ms) */
+    uint32_t ms;                  /* T-states a millisecond */
+} ZxDiskClock;
+
+CORE_INLINE void zx_disk_clock_init(ZxDiskClock *clock, uint32_t cpu_hz)
+{
+    clock->rev = cpu_hz / 5u;
+    clock->ms = cpu_hz / 1000u;
+}
+
+CORE_INLINE uint64_t zx_disk_time_of(const ZxDiskClock *clock, ZxDiskByte g)
+{
+    return (g * clock->rev + ZX_DISK_TRACK_BYTES - 1u) / ZX_DISK_TRACK_BYTES;
+}
+
+/* The first byte that starts at `t` or later. */
+CORE_INLINE ZxDiskByte zx_disk_byte_from(const ZxDiskClock *clock, uint64_t t)
+{
+    return (t * ZX_DISK_TRACK_BYTES + clock->rev - 1u) / clock->rev;
+}
+
+/* The first index (a byte number) after byte `g`, and at `g` or after. */
+CORE_INLINE ZxDiskByte zx_disk_index_after(ZxDiskByte g)
+{
+    return (g / ZX_DISK_TRACK_BYTES + 1u) * ZX_DISK_TRACK_BYTES;
+}
+
+CORE_INLINE ZxDiskByte zx_disk_index_from(ZxDiskByte g)
+{
+    return (g + ZX_DISK_TRACK_BYTES - 1u) / ZX_DISK_TRACK_BYTES * ZX_DISK_TRACK_BYTES;
+}
 
 CORE_EXTERN_C_END
 

@@ -444,6 +444,10 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                 }
             } else if (IS("allow")) { /* D-11: diagnostics turned off on the next line */
                 z51_allow(r, file, ln, col, rest, ul);
+            } else if (IS("optimize")) { /* D-15: the mode of the function on the next line */
+                z51_optimize_directive(r, u, ul, col, rest);
+            } else if (IS("assert")) { /* D-18: checked once the program's names are known */
+                z51_assert_directive(r, u, ul, col + (int)(rest - line), rest);
             } else if (IS("error") || IS("warning")) {
                 char m[200];
                 pp_quoted(rest, m, sizeof m);

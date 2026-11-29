@@ -40,6 +40,8 @@ const IDEDocuments::Command IDEDocuments::COMMANDS[] = {
       &IDEDocuments::runSaveAs, &IDEDocuments::hasCurrent, NO_EOL, NULL },
     { "file.saveAll", "Save a&ll", 0, 0, &IDEDocuments::runSaveAll, &IDEDocuments::hasCurrent,
       NO_EOL, NULL },
+    { "file.reloadAll", "&Reload all from disk", 'y', PLAT_MOD_CTRL | PLAT_MOD_ALT,
+      &IDEDocuments::runReloadAll, &IDEDocuments::hasCurrent, NO_EOL, NULL },
     { "file.encoding", "&Encoding...", 0, 0, &IDEDocuments::runEncoding,
       &IDEDocuments::hasCurrent, NO_EOL, NULL },
     { "file.eol.lf", "&LF (Unix)", 0, 0, &IDEDocuments::runEolLf, &IDEDocuments::hasCurrent,
@@ -75,10 +77,11 @@ void IDEDocumentsListener::documentOpened(IDEEditorPage *page) { CORE_UNUSED(pag
 void IDEDocumentsListener::documentClosing(IDEEditorPage *page) { CORE_UNUSED(page); }
 void IDEDocumentsListener::aboutToJump() {}
 void IDEDocumentsListener::documentShown(IDEEditorPage *page) { CORE_UNUSED(page); }
+void IDEDocumentsListener::documentAnalyzed(IDEEditorPage *page) { CORE_UNUSED(page); }
 
 IDEDocuments::IDEDocuments(UIDocumentTabs *tabs, UICommandTable &commands, UIWidget *dialogsOver)
     : _tabs(tabs), _dialogsOver(dialogsOver), _settings(NULL), _ideSettings(NULL),
-      _toggling(NULL), _untitled(0)
+      _toggling(NULL), _untitled(0), _checking(false), _closingAll(false)
 {
     int i;
     core_array_init(&_listeners, sizeof(IDEDocumentsListener *));
@@ -178,6 +181,7 @@ void IDEDocuments::applySettings()
 IDEEditorPage *IDEDocuments::addPage(IDEEditorPage *page, bool focus)
 {
     page->setSettingsSource(_settings);
+    page->setAnalysisListener(this);
     _tabs->addDocument(page, page->title().cStr(), focus);
     notify(OPENED, page);
     page->editor()->addContextCommands(GUTTER_COMMANDS, (int)CORE_ARRAY_COUNT(GUTTER_COMMANDS),
@@ -211,6 +215,7 @@ void IDEDocuments::notify(Event event, IDEEditorPage *page)
         case CLOSING: l->documentClosing(page); break;
         case JUMPING: l->aboutToJump(); break;
         case SHOWN: l->documentShown(page); break;
+        case ANALYZED: l->documentAnalyzed(page); break;
         }
     }
 }
@@ -279,6 +284,14 @@ bool IDEDocuments::write(IDEEditorPage *page, const char *path)
                                                    page->format().encoding);
     CoreError       err;
 
+    if (page->path().equals(path) && page->diskState() == IDEEditorPage::DISK_CHANGED) {
+        char ask[512];
+        snprintf(ask, sizeof ask, "%s has changed on the disk. Save it anyway, replacing it?",
+                 page->title().cStr());
+        if (UIMessageBox::show(_dialogsOver, "Save", ask, UI_MESSAGE_YES_NO) != UI_COMMAND_YES) {
+            return false;
+        }
+    }
     if (lost > 0) {
         char ask[256];
         snprintf(ask, sizeof ask,
@@ -329,14 +342,18 @@ bool IDEDocuments::saveAll()
     return all;
 }
 
+/* The tabs left show one after another as each closes: only the last is told (the recent
+ * files would take every one). */
 bool IDEDocuments::closeAll()
 {
-    while (count() > 0) {
-        if (!_tabs->close(count() - 1)) {
-            return false;
-        }
+    bool all = true;
+    _closingAll = true;
+    while (count() > 0 && all) {
+        all = _tabs->close(count() - 1);
     }
-    return true;
+    _closingAll = false;
+    notify(SHOWN, current());
+    return all;
 }
 
 size_t IDEDocuments::under(const char *path, const char *dir)
@@ -388,6 +405,60 @@ bool IDEDocuments::hasChangesUnder(const char *path) const
         }
     }
     return false;
+}
+
+/* ---- Files changed outside (D-081) --------------------------------------------- */
+
+bool IDEDocuments::checkFile(IDEEditorPage *page, bool mayClose)
+{
+    char      text[512];
+    CoreError err;
+    switch (page->diskState()) {
+    case IDEEditorPage::DISK_SAME:
+        break;
+    case IDEEditorPage::DISK_GONE:
+        if (!page->isModified() && mayClose) {   /* IntelliJ's: its editor closes */
+            notify(CLOSING, page);
+            _tabs->remove(indexOf(page));
+            return false;
+        }
+        page->keepDisk();   /* kept with its changes: saving writes it again */
+        break;
+    case IDEEditorPage::DISK_CHANGED:
+        if (page->isModified()) {
+            _tabs->setCurrent(indexOf(page));
+            snprintf(text, sizeof text,
+                     "%s has changed on the disk and has changes here. Load the file's "
+                     "(the changes here are lost)?",
+                     page->title().cStr());
+            if (UIMessageBox::show(_dialogsOver, "File changed", text, UI_MESSAGE_YES_NO) !=
+                UI_COMMAND_YES) {
+                page->keepDisk();
+                break;
+            }
+        }
+        if (page->reload(&err) != CORE_STATUS_OK) {
+            page->keepDisk();
+            tell("Cannot reload", page->path().cStr(), err);
+        }
+        refreshTab(page);
+        break;
+    }
+    return true;
+}
+
+void IDEDocuments::checkFiles()
+{
+    if (_checking) {
+        return;
+    }
+    _checking = true;
+    for (int i = count() - 1; i >= 0; i--) {   /* from the end: a page may close */
+        if (i < count()) {
+            checkFile(page(i), true);
+        }
+    }
+    _checking = false;
 }
 
 bool IDEDocuments::choosePath(bool forSaving, const char *suggested, UIString *out)
@@ -446,10 +517,21 @@ void IDEDocuments::documentChanged(UIDocumentTabs *tabs, UIWidget *page)
     refreshTab(static_cast<IDEEditorPage *>(page));
 }
 
+/* IntelliJ's synchronization on a tab's activation; a removed file's document stays while
+ * the tabs are changing (checkFiles closes it). */
 void IDEDocuments::documentShown(UIDocumentTabs *tabs, UIWidget *page)
 {
+    IDEEditorPage *p = static_cast<IDEEditorPage *>(page);
     CORE_UNUSED(tabs);
-    notify(SHOWN, static_cast<IDEEditorPage *>(page));
+    if (_closingAll) {
+        return;   /* closeAll tells the last one */
+    }
+    if (p != NULL && !_checking) {
+        _checking = true;
+        checkFile(p, false);
+        _checking = false;
+    }
+    notify(SHOWN, p);
 }
 
 /* ---- Commands ------------------------------------------------------------ */

@@ -51,11 +51,12 @@
  * and saves in ride51.json; for a loose file it is kept per source while
  * the IDE runs.
  *
- * Breakpoints (IDEBreakpoints) and watches are kept: a project's in its
- * .ride51/workspace.json (IDEWorkspaceState), the loose sources' in the
- * debugger's own file (setStateFile). Editing a source moves its
- * breakpoints with their lines, and the program's lines (of the text that
- * was built) are shown where they are now (IDESourceEdits); a breakpoint
+ * Breakpoints (IDEBreakpoints) and watches are kept with the user's state
+ * (IDEWorkspaceState): a project's in its .ride51/workspace.json, the loose
+ * sources' in the IDE's loose state file (IDEWorkspace::setLooseStateFile).
+ * Editing a source moves its breakpoints with their lines, and the program's
+ * lines (of the text that was built) are shown where they are now
+ * (IDESourceEdits); a breakpoint
  * set on a line while debugging goes to the code that line was built from.
  * The Breakpoints panel lists them (Enter, Space, Delete).
  *
@@ -127,9 +128,6 @@ public:
     void                 setApplication(UIApplication *app) { _application = app; }
     unsigned             breakpointCount() const { return (unsigned)_breakpoints.count(); }
     const IDEBreakpoints &breakpoints() const { return _breakpoints; }
-    /* The loose sources' breakpoints and watches are kept in `path` (config/ride51/); a
-     * project's in its .ride51/workspace.json. */
-    void                 setStateFile(const char *path);
     /* The line where the program stopped (from 1) and its file, or 0. */
     int                  stopLine(UIString *file) const;
     /* The command line given to the loose program built from `source`
@@ -140,7 +138,7 @@ public:
      * configuration's, or the current document's. */
     void                 programArguments(UIString *out) const;
 
-    /* IDEWorkspaceState: the breakpoints and watches of a project. */
+    /* IDEWorkspaceState: the breakpoints and watches (a project's, or the loose sources'). */
     virtual void readWorkspaceState(const CoreJsonValue *root, const char *dir);
     virtual void writeWorkspaceState(CoreJsonWriter *w, const char *dir) const;
 
@@ -184,7 +182,6 @@ private:
     IDESourceEdits       _edits;         /* since the program debugged was built */
     CoreArray            _followers;     /* Follower *: of each document's edits */
     CoreArray            _sent;          /* uint32_t: the ids last sent, in their order */
-    UIString             _stateFile;
     IDEExtender          _extender;      /* a DOS extender's program being found */
     CoreArray            _extenderCode;  /* uint8_t: the condition of its MODE breakpoint */
     UIStringList         _argumentSources, _argumentTexts;   /* Run ▸ Arguments, by source */
@@ -222,9 +219,7 @@ private:
     void follow(IDEEditorPage *page);
     void unfollow(IDEEditorPage *page);
     void textEdited(IDEEditorPage *page, const UITextChange &change);
-    void readState(const CoreJsonValue *root, const char *dir);
     void readHits();
-    void readLooseState();
     void saveState() const;
     void markEditors();
     void updatePanels();

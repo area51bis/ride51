@@ -11,7 +11,8 @@ formats, so each is written once. C99 (D-017). Prefix (D-030):
 | `zxformat_tap.h/.c` | TAP: writing blocks and headers (the Z51 compiler's .tap, the tests' tapes) |
 | `zxformat_trd.h/.c` | TRD (TR-DOS disks): the geometry from the information sector or the size, a disk as TR-DOS's FORMAT leaves it |
 | `zxformat_scl.h/.c` | SCL (TR-DOS's files): to a TRD (laid from track 1, the catalogue and information sector filled in) and back (the deleted left out) |
-| `zxformat_tap_trd.h/.c` | A tape's program as a TR-DOS disk (the IDE's `zx.output` trd): its files on a blank disk, the first program "boot", its loader's LOADs made TR-DOS's; a "boot" made for a tape of CODE alone |
+| `zxformat_tap_disk.h/.c` | A tape's program as a disk that boots it (the IDE's `zx.output` trd and dsk): its files on a blank TR-DOS or +3DOS disk, the first program "boot" or "DISK", its loader's LOADs made the disk system's; a boot program made for a tape of CODE alone |
+| `zxformat_plus3dos.h/.c` | A +3DOS disk (the +3's format, as FORMAT makes it) with files and their +3DOS headers, as a standard DSK |
 
 Design notes:
 - Only the formats: no machine. A caller fills the registers and the memory;
@@ -19,7 +20,7 @@ Design notes:
 
 Limitations:
 - The Z80 format still lives in `emu/zx` (`zx_snapshot`); reading TAP
-  as pulses in `zx_tape` (`zxformat_tap_trd` reads a tape's files, as
+  as pulses in `zx_tape` (`zxformat_tap_disk` reads a tape's files, as
   bytes, for itself).
 - A tape as a disk: loaders that load in a loop or by GO TO out of the
   tape's order are not followed; headerless blocks, arrays and DATA are

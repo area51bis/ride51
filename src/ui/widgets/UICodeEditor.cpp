@@ -60,7 +60,9 @@ UICodeEditor::UICodeEditor()
     core_array_init(&_highlights, sizeof(LineHighlight));
     core_array_init(&_gutterMarks, sizeof(GutterMark));
     core_array_init(&_contextGroups, sizeof(ContextGroup));
-    core_array_init(&_braceKinds, sizeof(uint8_t));
+    core_array_init(&_extendSteps, sizeof(UITextSelection));
+    core_array_init(&_extendCounts, sizeof(int));
+    core_array_init(&_extended, sizeof(UITextSelection));
     setKeepsTabs(true);
     mutableEditor().setTabWidth(DEFAULT_TAB_WIDTH);
     verticalBar()->setBackground(UI_ROLE_EDITOR_BG);
@@ -78,7 +80,9 @@ UICodeEditor::~UICodeEditor()
     core_array_fini(&_highlights);
     core_array_fini(&_gutterMarks);
     core_array_fini(&_contextGroups);
-    core_array_fini(&_braceKinds);
+    core_array_fini(&_extendSteps);
+    core_array_fini(&_extendCounts);
+    core_array_fini(&_extended);
 }
 
 void UICodeEditor::setLineHighlights(const LineHighlight *lines, int count)
@@ -341,6 +345,8 @@ void UICodeEditor::onTextChanged(const UITextChange &change)
     _states.update(change);
     _changed.update(change);
     _bracesStale = true;
+    core_array_clear(&_extendCounts);   /* Shrink selection's steps are of the old text */
+    core_array_clear(&_extendSteps);
 }
 
 void UICodeEditor::lineTokens(int line, CoreArray *tokens)
@@ -460,35 +466,9 @@ void UICodeEditor::lineGuides(int line, CoreArray *guides, CoreArray *braces, in
     }
 }
 
-bool UICodeEditor::isCode(int byte) const
+void UICodeEditor::codeKinds(int line, CoreArray *out)
 {
-    uint8_t kind = *CORE_ARRAY_AT(&_braceKinds, uint8_t, (size_t)byte);
-    return kind != UI_TOKEN_COMMENT && kind != UI_TOKEN_STRING && kind != UI_TOKEN_ESCAPE;
-}
-
-/* Counts the brackets of `pair` from `from` (excluded) `step` ways, only code. */
-bool UICodeEditor::findMatch(UITextPos from, const char *pair, int step, UITextPos *out)
-{
-    char mine = pair[step > 0 ? 0 : 1], other = pair[step > 0 ? 1 : 0];
-    int  depth = 1, line, last = step > 0 ? CORE_MIN(from.line + MAX_BRACE_LINES, lineCount() - 1)
-                                          : CORE_MAX(from.line - MAX_BRACE_LINES, 0);
-
-    for (line = from.line; step > 0 ? line <= last : line >= last; line += step) {
-        CoreStr text = buffer().line(line);
-        int     b = line == from.line ? from.column + step : step > 0 ? 0 : (int)text.len - 1;
-        lineKinds(line, text, false, &_braceKinds);
-        for (; b >= 0 && b < (int)text.len; b += step) {
-            if ((text.ptr[b] != mine && text.ptr[b] != other) || !isCode(b)) {
-                continue;
-            }
-            depth += text.ptr[b] == mine ? 1 : -1;
-            if (depth == 0) {
-                *out = uiTextPos(line, b);
-                return true;
-            }
-        }
-    }
-    return false;
+    lineKinds(line, buffer().line(line), false, out);
 }
 
 /* The bracket at the cursor, else the one just before it (IntelliJ's). */
@@ -504,22 +484,19 @@ void UICodeEditor::updateBraces()
     _bracesStale = false;
     _braceCursor = at;
     _braceCount = 0;
+    UICodeScan scan(*this);
     for (k = 0; _matchBraces && _braceCount == 0 && k < 2; k++) {
         UITextPos pos = uiTextPos(at.line, at.column - k);
         CoreStr   text = buffer().line(at.line);
         size_t    p;
-        if (pos.column < 0 || pos.column >= (int)text.len) {
-            continue;
-        }
-        lineKinds(at.line, text, false, &_braceKinds);
-        if (!isCode(pos.column)) {
+        if (pos.column < 0 || pos.column >= (int)text.len || !scan.isCode(pos)) {
             continue;
         }
         for (p = 0; p < CORE_ARRAY_COUNT(PAIRS) && _braceCount == 0; p++) {
             int side = text.ptr[pos.column] == PAIRS[p][0]   ? 1
                        : text.ptr[pos.column] == PAIRS[p][1] ? -1
                                                              : 0;
-            if (side != 0 && findMatch(pos, PAIRS[p], side, &_braceAt[1])) {
+            if (side != 0 && scan.findMatch(pos, PAIRS[p], side, &_braceAt[1])) {
                 _braceAt[0] = pos;
                 _braceCount = 2;
             }
@@ -1113,27 +1090,132 @@ void UICodeEditor::hintGone(UITooltipWidget *hint)
     }
 }
 
+/* The code editor's own standard commands: what each does, and when it can. */
+struct UICodeEditor::CodeCommand {
+    const char *id;
+    void (UICodeEditor::*run)();
+    bool (UICodeEditor::*enabled)() const;
+};
+
+const UICodeEditor::CodeCommand UICodeEditor::CODE_COMMANDS[] = {
+    { UI_COMMAND_COMPLETE, &UICodeEditor::complete, &UICodeEditor::canComplete },
+    { UI_COMMAND_DOCUMENTATION, &UICodeEditor::showDocumentation, &UICodeEditor::hasAssist },
+    { UI_COMMAND_PARAMETER_INFO, &UICodeEditor::openParameterInfo, &UICodeEditor::hasAssist },
+    { UI_COMMAND_EXTEND_SELECTION, &UICodeEditor::extendSelection, &UICodeEditor::always },
+    { UI_COMMAND_SHRINK_SELECTION, &UICodeEditor::shrinkSelection, &UICodeEditor::canShrink },
+};
+
+const UICodeEditor::CodeCommand *UICodeEditor::codeCommand(UICommandId id)
+{
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(CODE_COMMANDS); i++) {
+        if (id == CODE_COMMANDS[i].id) {
+            return &CODE_COMMANDS[i];
+        }
+    }
+    return NULL;
+}
+
 bool UICodeEditor::focusCommandState(UICommandId id, bool *enabled) const
 {
-    if (id == UI_COMMAND_COMPLETE || id == UI_COMMAND_DOCUMENTATION ||
-        id == UI_COMMAND_PARAMETER_INFO) {
-        *enabled = _assist != NULL && (id != UI_COMMAND_COMPLETE || !readOnly());
-        return true;
+    const CodeCommand *c = codeCommand(id);
+    if (c == NULL) {
+        return UITextArea::focusCommandState(id, enabled);
     }
-    return UITextArea::focusCommandState(id, enabled);
+    *enabled = (this->*c->enabled)();
+    return true;
 }
 
 void UICodeEditor::runFocusCommand(UICommandId id)
 {
-    if (id == UI_COMMAND_COMPLETE) {
-        complete();
-    } else if (id == UI_COMMAND_DOCUMENTATION) {
-        showDocumentation();
-    } else if (id == UI_COMMAND_PARAMETER_INFO) {
-        updateParameterInfo(true);
-    } else {
+    const CodeCommand *c = codeCommand(id);
+    if (c == NULL) {
         UITextArea::runFocusCommand(id);
+    } else if ((this->*c->enabled)()) {
+        (this->*c->run)();
     }
+}
+
+/* ---- Extend and Shrink selection (D-081) ---------------------------------------------- */
+
+bool UICodeEditor::selectionsAre(const UITextSelection *list, int count) const
+{
+    const UITextEditor &e = editor();
+    if (count != e.selectionCount()) {
+        return false;
+    }
+    for (int i = 0; i < count; i++) {
+        const UITextSelection &s = e.selection((e.primaryIndex() + 1 + i) % count);
+        if (!(s.anchor == list[i].anchor && s.cursor == list[i].cursor)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The others first: the last added is the primary. */
+void UICodeEditor::setSelections(const UITextSelection *list, int count)
+{
+    mutableEditor().select(list[0].anchor, list[0].cursor);
+    for (int i = 1; i < count; i++) {
+        mutableEditor().addSelection(list[i].anchor, list[i].cursor);
+    }
+    updated();
+}
+
+/* The editor's selections, the primary last, into `out` (UITextSelection). */
+static void currentSelections(const UITextEditor &e, CoreArray *out)
+{
+    core_array_clear(out);
+    for (int i = 0; i < e.selectionCount(); i++) {
+        core_array_append(out, &e.selection((e.primaryIndex() + 1 + i) % e.selectionCount()));
+    }
+}
+
+void UICodeEditor::extendSelection()
+{
+    const UITextEditor &e = editor();
+    UICodeScan          scan(*this);
+    CoreArray           grown;
+    bool                any = false;
+
+    if (!selectionsAre(CORE_ARRAY_DATA(&_extended, UITextSelection), (int)_extended.count)) {
+        core_array_clear(&_extendSteps);   /* moved since: a new start */
+        core_array_clear(&_extendCounts);
+    }
+    core_array_init(&grown, sizeof(UITextSelection));
+    currentSelections(e, &grown);
+    for (size_t i = 0; i < grown.count; i++) {
+        UITextSelection *s = CORE_ARRAY_AT(&grown, UITextSelection, i);
+        UITextPos        from = s->anchor < s->cursor ? s->anchor : s->cursor;
+        UITextPos        to = s->anchor < s->cursor ? s->cursor : s->anchor;
+        any = scan.extend(from, to, s) || any;
+    }
+    if (any) {
+        int count = e.selectionCount();
+        for (int i = 0; i < count; i++) {
+            core_array_append(&_extendSteps, &e.selection((e.primaryIndex() + 1 + i) % count));
+        }
+        core_array_append(&_extendCounts, &count);
+        setSelections(CORE_ARRAY_DATA(&grown, UITextSelection), (int)grown.count);
+        currentSelections(e, &_extended);
+    }
+    core_array_fini(&grown);
+}
+
+bool UICodeEditor::canShrink() const
+{
+    return _extendCounts.count > 0 &&
+           selectionsAre(CORE_ARRAY_DATA(&_extended, UITextSelection), (int)_extended.count);
+}
+
+void UICodeEditor::shrinkSelection()
+{
+    int    count = *CORE_ARRAY_AT(&_extendCounts, int, _extendCounts.count - 1);
+    size_t first = _extendSteps.count - (size_t)count;
+    setSelections(CORE_ARRAY_AT(&_extendSteps, UITextSelection, first), count);
+    _extendSteps.count = first;
+    _extendCounts.count--;
+    currentSelections(editor(), &_extended);
 }
 
 /* ---- Events ------------------------------------------------------------ */

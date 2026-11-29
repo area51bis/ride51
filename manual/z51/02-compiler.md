@@ -83,6 +83,19 @@ function called once put in place of its call), the mode chooses:
 manual gives them; a tie goes to the other measure. Everything else is the
 same in the three modes.
 
+`#optimize speed`, `size` or `balanced` on the line before a function gives
+that function its own mode; the rest of the program keeps the `-O` of the
+command line (or of the project). A program can be fast in its two or three
+hot functions and small everywhere else:
+
+```
+#optimize speed
+fn draw_sprites() { ... }
+```
+
+A function called from one place may be put in place of its call: its code
+is then its caller's, in the caller's mode.
+
 ## Diagnostics and #allow
 
 **Errors** stop the build: syntax, types, names. **Warnings** say where
@@ -118,6 +131,20 @@ total = count                 // count is a byte, total a word: no warning here
 
 An unknown name is an error; an `#allow` that turns nothing off is a
 warning. Syntax and type errors cannot be turned off.
+
+## #assert
+
+`#assert condition` stops the build when the condition, one the compiler
+knows (sizes, offsets, constants), does not hold (C's `static_assert`):
+
+```
+#assert sizeof(Enemy) == 6                // the asm below reads (ix+5)
+#assert len(TABLE) <= 256
+```
+
+```
+main.z51:2:9: error: #assert failed: len(TABLE) <= 256
+```
 
 ## Debug information, maps and dependencies
 

@@ -53,6 +53,8 @@ void z51_destroy(Z51 *r)
     core_free(r->units);
     core_free(r->msgs);
     core_free(r->allows);
+    core_free(r->optimizes);
+    core_free(r->asserts);
     core_free(r->defs);
     core_free(r->types);
     core_free(r->tnames);

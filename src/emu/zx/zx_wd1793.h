@@ -61,17 +61,11 @@ CORE_EXTERN_C_BEGIN
 #define ZX_WD_DRQ         0x02u   /* type I: INDEX */
 #define ZX_WD_BUSY        0x01u
 
-typedef struct ZxDrive {
-    ZxDisk   disk;
-    unsigned cylinder;            /* where the head is, 0 to ZX_DISK_MAX_CYLINDERS - 1 */
-} ZxDrive;
-
 typedef struct ZxWd1793 {
     ZxDrive  drives[ZX_WD_DRIVES];
     unsigned drive;               /* the one selected */
     unsigned side;                /* the head selected */
-    uint32_t rev;                 /* T-states a revolution takes (200 ms) */
-    uint32_t ms;                  /* T-states a millisecond */
+    ZxDiskClock clock;
     uint8_t  command, track, sector, data;
     uint8_t  status;              /* the bits a command set (BUSY, DRQ, INTRQ apart) */
     bool     busy, drq, intrq;

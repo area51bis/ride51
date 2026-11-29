@@ -2,6 +2,7 @@
 
 #include "core/path.h"
 #include "ide/editor/IDETextFile.h"
+#include "plat/fs.h"
 #include "ui/UIScreen.h"
 
 #include <stdio.h>
@@ -15,13 +16,17 @@ IDEValueSource::~IDEValueSource()
 {
 }
 
+IDEAnalysisListener::~IDEAnalysisListener()
+{
+}
+
 IDEEditorPage::IDEEditorPage(int number, IDEHeaders *headers)
     : _editor(new UICodeEditor()), _findBar(new UIFindBar(_editor)),
       _language(&IDELanguages::plainText()), _languageChosen(false), _number(number),
       _formatChanged(false), _headers(headers), _analysis(NULL), _analyzeTimer(this),
-      _notesTimer(this),
-      _navigator(NULL), _values(NULL), _settings(NULL), _strip(UICodeEditor::STRIP_NONE),
-      _finalNewline(false), _showNotes(true)
+      _notesTimer(this), _navigator(NULL), _values(NULL), _analysisListener(NULL),
+      _settings(NULL), _strip(UICodeEditor::STRIP_NONE), _finalNewline(false), _showNotes(true),
+      _onDisk(false), _diskSize(0), _diskTime(0)
 {
     _format.encoding = CORE_TEXT_UTF8;
     _format.bom = false;
@@ -170,6 +175,9 @@ void IDEEditorPage::analyzeNow()
     core_array_fini(&text);
     _editor->setNames(_analysis);
     _editor->setProblems(_analysis->problems());
+    if (_analysisListener != NULL) {
+        _analysisListener->analyzed(this);
+    }
 }
 
 void IDEEditorPage::annotateNow()
@@ -367,6 +375,82 @@ CoreStatus IDEEditorPage::load(const char *path, CoreTextEncoding encoding, Core
         _format = format;
         _formatChanged = false;
         _editor->markUnchanged();
+        keepDisk();
+    }
+    core_strbuf_fini(&text);
+    return status;
+}
+
+/* ---- The file on the disk (D-081) ------------------------------------------------ */
+
+void IDEEditorPage::keepDisk()
+{
+    PlatFileInfo info;
+    _onDisk = hasPath() && plat_file_info(_path.cStr(), &info, NULL) == CORE_STATUS_OK;
+    _diskSize = _onDisk ? info.size : 0;
+    _diskTime = _onDisk ? info.mtime_ns : 0;
+}
+
+IDEEditorPage::DiskState IDEEditorPage::diskState() const
+{
+    PlatFileInfo info;
+    if (!_onDisk) {
+        return DISK_SAME;   /* new, or already gone when last seen */
+    }
+    if (plat_file_info(_path.cStr(), &info, NULL) != CORE_STATUS_OK || info.is_dir) {
+        return DISK_GONE;
+    }
+    return info.size != _diskSize || info.mtime_ns != _diskTime ? DISK_CHANGED : DISK_SAME;
+}
+
+/* The position of byte `offset` of `text` (lines broken by '\n'). */
+static UITextPos positionOf(const UIString &text, size_t offset)
+{
+    const char *s = text.cStr();
+    int         line = 0;
+    size_t      start = 0;
+    for (size_t i = 0; i < offset; i++) {
+        if (s[i] == '\n') {
+            line++;
+            start = i + 1;
+        }
+    }
+    return uiTextPos(line, (int)(offset - start));
+}
+
+void IDEEditorPage::replaceDiffering(CoreStr text)
+{
+    const UIString &old = _editor->text();
+    const char     *o = old.cStr();
+    size_t          oldLen = old.length(), a = 0, b = 0;
+    while (a < oldLen && a < text.len && o[a] == text.ptr[a]) {
+        a++;
+    }
+    if (a == oldLen && a == text.len) {
+        return;   /* the same text */
+    }
+    while (b < oldLen - a && b < text.len - a && o[oldLen - 1 - b] == text.ptr[text.len - 1 - b]) {
+        b++;
+    }
+    _editor->replaceRange(positionOf(old, a), positionOf(old, oldLen - b), text.ptr + a,
+                          text.len - a - b);
+}
+
+CoreStatus IDEEditorPage::reload(CoreError *err)
+{
+    CoreStrBuf     text;
+    CoreTextFormat format;
+    CoreStatus     status;
+
+    core_strbuf_init(&text);
+    status = IDETextFile::read(_path.cStr(), _format.encoding, &text, &format, err);
+    if (status == CORE_STATUS_OK) {
+        replaceDiffering(core_strbuf_view(&text));
+        _format = format;
+        _formatChanged = false;
+        _editor->markSaved();
+        _editor->markUnchanged();
+        keepDisk();
     }
     core_strbuf_fini(&text);
     return status;
@@ -380,6 +464,7 @@ void IDEEditorPage::moved(const char *path)
         setLanguage(IDELanguages::forFile(_path.cStr()), false);   /* not `path`: _path's old */
     }
     reanalyze(before);
+    keepDisk();
 }
 
 CoreStatus IDEEditorPage::saveAs(const char *path, CoreError *err)
@@ -403,6 +488,7 @@ CoreStatus IDEEditorPage::saveAs(const char *path, CoreError *err)
         _formatChanged = false;
         _editor->markSaved();
         _editor->markUnchanged();
+        keepDisk();
     }
     return status;
 }

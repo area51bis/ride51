@@ -52,7 +52,7 @@ typedef struct Front {
                                  * its own first */
     uint8_t       *tape;        /* the tape in the player (a copy), NULL: none */
     size_t         tape_size;
-    char          *disk_path[ZX_WD_DRIVES];   /* the file each drive's disk is written back
+    char          *disk_path[ZX_MAX_DRIVES];   /* the file each drive's disk is written back
                                                * to (NULL: none, or from an archive) */
     EmuAudio      *audio;       /* NULL headless, muted, or without a device */
     RdpServer     *server;      /* NULL unless debugging */

@@ -53,8 +53,16 @@
  * the right margin's guide, and the matched brace: the bracket at the
  * cursor (or just before it) and the one that matches it, of the same
  * kind, outside the lexer's comments and strings, are marked; they are
- * looked for when the cursor or the text changed, up to MAX_BRACE_LINES
- * lines away.
+ * looked for when the cursor or the text changed, up to
+ * UICodeScan::MAX_LINES lines away.
+ *
+ * Extend selection (UI_COMMAND_EXTEND_SELECTION, Ctrl+W, IntelliJ's; D-081)
+ * grows every selection to the smallest range of code around it
+ * (UICodeScan::extend: the word, the string, the statement, the lines, what
+ * the brackets hold, the brackets...); Shrink selection
+ * (UI_COMMAND_SHRINK_SELECTION, Ctrl+Shift+W) goes back the same steps,
+ * while the selections are still those it left (a move or an edit forgets
+ * them).
  *
  * Limits: one font; no wrapping. Sized for source code (D-040): tens of
  * thousands of lines.
@@ -66,6 +74,7 @@
 #include "ui/UITooltips.h"
 #include "ui/text/UIChangedLines.h"
 #include "ui/text/UICodeAssist.h"
+#include "ui/text/UICodeScan.h"
 #include "ui/text/UILineStates.h"
 #include "ui/text/UITextLexer.h"
 #include "ui/text/UITextNames.h"
@@ -76,7 +85,7 @@ class UIMenu;
 
 class UICompletionPopup;
 
-class UICodeEditor : public UITextArea {
+class UICodeEditor : public UITextArea, private UICodeKinds {
 public:
     UICodeEditor();
     virtual ~UICodeEditor();
@@ -84,7 +93,6 @@ public:
     enum {
         DEFAULT_TAB_WIDTH = 4,
         MAX_TAB_WIDTH = 16,
-        MAX_BRACE_LINES = 5000,    /* how far a matched brace is looked for */
         GUIDE_SEARCH_LINES = 100   /* how far a blank line looks for its neighbours */
     };
 
@@ -319,18 +327,36 @@ private:
     UITextPos _braceCursor;
     UITextPos _braceAt[2];
     int       _braceCount;
-    CoreArray _braceKinds;   /* uint8_t per byte: of a line being searched */
     UIChangedLines _changed;
+    /* Extend selection's steps: the selections before each (UITextSelection, `_extendCounts`
+     * of them per step: int), and those the last step left. */
+    CoreArray _extendSteps;
+    CoreArray _extendCounts;
+    CoreArray _extended;
 
     /* The kind of every byte of `line` (`text`) into `out` (none without a lexer); with
      * `names`, a name's as its meaning colours it. */
     void lineKinds(int line, CoreStr text, bool names, CoreArray *out);
     /* Finds the matched braces again if the cursor or the text changed. */
     void updateBraces();
-    /* The bracket of the pair `pair` ("()") at `from`, looked for `step` ways; false: none. */
-    bool findMatch(UITextPos from, const char *pair, int step, UITextPos *out);
-    /* Whether byte `byte` of a line whose kinds are in _braceKinds is code. */
-    bool isCode(int byte) const;
+    /* UICodeKinds: the lexer's kinds, for UICodeScan. */
+    virtual const UITextBuffer &codeText() const { return buffer(); }
+    virtual void                codeKinds(int line, CoreArray *out);
+    /* Extend and Shrink selection. */
+    void extendSelection();
+    void shrinkSelection();
+    bool canShrink() const;
+    /* Whether the selections are those of `list` (UITextSelection), `count` of them. */
+    bool selectionsAre(const UITextSelection *list, int count) const;
+    /* The selections become `count` of `list`, its last the primary. */
+    void setSelections(const UITextSelection *list, int count);
+    bool hasAssist() const { return _assist != NULL; }
+    bool canComplete() const { return _assist != NULL && !readOnly(); }
+    bool always() const { return true; }
+    void openParameterInfo() { updateParameterInfo(true); }
+    struct CodeCommand;
+    static const CodeCommand CODE_COMMANDS[];
+    static const CodeCommand *codeCommand(UICommandId id);
     /* The display columns of `line`'s indentation, or -1 if the line is blank. */
     int  indentColumns(int line) const;
 

@@ -47,6 +47,8 @@
 #define UI_COMMAND_COMPLETE      "ui.complete"
 #define UI_COMMAND_DOCUMENTATION "ui.documentation"
 #define UI_COMMAND_PARAMETER_INFO "ui.parameterInfo"
+#define UI_COMMAND_EXTEND_SELECTION "ui.extendSelection"
+#define UI_COMMAND_SHRINK_SELECTION "ui.shrinkSelection"
 
 /* Standard document commands, run by the document tabs that hold the
  * focus (UIDocumentTabs, UIFocusCommands). */

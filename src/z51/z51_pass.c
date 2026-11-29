@@ -108,14 +108,83 @@ static int hv_bit(char r)
                                   : 1 << Z51_HV_HL;
 }
 
+/* a byte register as one letter: a b c d e h l, X for IXH, Y for IXL; 0 none */
+static char reg_letter(const char *n)
+{
+    return strlen(n) == 1 && strchr("abcdehl", n[0]) ? n[0]
+           : !strcmp(n, "ixh")                       ? 'X'
+           : !strcmp(n, "ixl")                       ? 'Y'
+                                                     : 0;
+}
+
+static const char *reg_of_letter(char c)
+{
+    static const char *const ix[] = { "ixh", "ixl" };
+    static const char letters[] = "abcdehl";
+    static const char one[7][2] = { "a", "b", "c", "d", "e", "h", "l" };
+    if (c == 'X' || c == 'Y') {
+        return ix[c == 'Y'];
+    }
+    /* (one array: two equal literals need not be the same object) */
+    const char *at = c ? strchr(letters, c) : NULL;
+    return at ? one[at - letters] : "";
+}
+
+/* LD x,y between two of A B C D E H L IXH IXL: x and y as letters (reg_letter) */
+static bool byte_copy(const char *l, char *x, char *y)
+{
+    char rx[8], ry[8];
+    int used = 0;
+    if (sscanf(l, "\tld %7[a-z],%7[a-z]%n", rx, ry, &used) != 2 || l[used]) {
+        return false;
+    }
+    *x = reg_letter(rx), *y = reg_letter(ry);
+    return *x && *y;
+}
+
+/* is register r (one of B C D E) written, along straight code from line j, before anything reads
+ * it? (a label, a jump, a call, a return, an asm { }: it may be read there) */
+static bool written_first(Z51Lines *L, const bool *own, int j, char r)
+{
+    int bit = r == 'b' ? Z51_RG_B : r == 'c' ? Z51_RG_C : r == 'd' ? Z51_RG_D : Z51_RG_E;
+    const char *pair = r == 'b' || r == 'c' ? "bc" : "de";
+    char whole[8], popped[8], mine[8];
+    snprintf(whole, sizeof whole, "\tld %s,", pair);
+    snprintf(popped, sizeof popped, "\tpop %s", pair);
+    snprintf(mine, sizeof mine, "\tld %c,", r);
+    for (int steps = 0; j >= 0 && steps < 32; j = z51_next_line(L, j), steps++) {
+        const char *l = L->text[j];
+        char mn[16];
+        const char *ops;
+        if (own[j] || z51_is_label(l) || !z51_split_insn(l, mn, sizeof mn, &ops)) {
+            return false;
+        }
+        if (!strncmp(l, whole, strlen(whole)) || !strcmp(l, popped)) {
+            return true;
+        }
+        if (!strncmp(l, mine, strlen(mine))) {
+            char src[104];
+            snprintf(src, sizeof src, "\tld a,%s", l + strlen(mine)); /* (what its source reads) */
+            return !(z51_line_regs(src, NULL, 0) & bit);
+        }
+        if (!strcmp(mn, "jp") || !strcmp(mn, "jr") || !strcmp(mn, "djnz") || !strcmp(mn, "call") ||
+            !strcmp(mn, "ret") || !strcmp(mn, "reti") || !strcmp(mn, "retn") ||
+            !strcmp(mn, "rst") || z51_line_regs(l, NULL, 0) & bit) {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* after LD x,y: the same copy, or the one back (LD y,x), further on along straight code (from line
  * j) with x and y unchanged there (the compiler's lines or an asm { }'s), -1 none */
 static int copy_again(Z51Lines *L, const bool *own, int j, char x, char y)
 {
-    int regs = hv_bit(x) | hv_bit(y);
-    char same[8], back[8];
-    snprintf(same, sizeof same, "\tld %c,%c", x, y);
-    snprintf(back, sizeof back, "\tld %c,%c", y, x);
+    bool ix = x == 'X' || x == 'Y' || y == 'X' || y == 'Y';
+    int regs = (x == 'X' || x == 'Y' ? 0 : hv_bit(x)) | (y == 'X' || y == 'Y' ? 0 : hv_bit(y));
+    char same[16], back[16];
+    snprintf(same, sizeof same, "\tld %s,%s", reg_of_letter(x), reg_of_letter(y));
+    snprintf(back, sizeof back, "\tld %s,%s", reg_of_letter(y), reg_of_letter(x));
     for (int steps = 0; j >= 0 && steps < 64; j = z51_next_line(L, j), steps++) {
         const char *l = L->text[j];
         if (z51_is_label(l)) {
@@ -132,6 +201,13 @@ static int copy_again(Z51Lines *L, const bool *own, int j, char x, char y)
         if (!strcmp(q, same) || !strcmp(q, back)) {
             continue; /* (an asm's own: they stay equal) */
         }
+        char d, sr;
+        if (byte_copy(q, &d, &sr)) { /* one register written: the pair's other half stays */
+            if (d == x || d == y) {
+                return -1;
+            }
+            continue;
+        }
         char mn[16];
         const char *ops;
         if (!z51_split_insn(q, mn, sizeof mn, &ops)) {
@@ -143,8 +219,8 @@ static int copy_again(Z51Lines *L, const bool *own, int j, char x, char y)
             return -1;
         }
         int ch = z51_insn_changes(q);
-        if (ch < 0 || ch & regs) {
-            return -1;
+        if (ch < 0 || ch & regs || (ix && z51_line_regs(q, NULL, 0) & (Z51_RG_IXH | Z51_RG_IXL))) {
+            return -1; /* (IXH / IXL: any instruction that names IX may change them) */
         }
     }
     return -1;
@@ -155,6 +231,9 @@ static int copy_again(Z51Lines *L, const bool *own, int j, char x, char y)
  * still finds the variable at the start of the line that used it last */
 static void live_on(Z51Lines *L, const bool *own, int k, char r)
 {
+    if (r == 'X' || r == 'Y') {
+        return; /* (what changes IXH / IXL: not told by z51_insn_changes) */
+    }
     int m = k + 1;
     while (m < L->n && (!L->text[m] || !strncmp(L->text[m], ";@end live ", 11))) {
         m++;
@@ -279,12 +358,102 @@ bool z51_label_named(Z51Lines *L, const char *name, int def)
     return false;
 }
 
+/* ---- jumps to jumps ---- */
+
+typedef struct {
+    char *name;
+    int line;
+} LabelLine;
+
+static int by_label(const void *a, const void *b)
+{
+    return strcmp(((const LabelLine *)a)->name, ((const LabelLine *)b)->name);
+}
+
+/* JP / JR [cc,]x: its condition ("" none) and its target; false for another line or JP (HL) */
+static bool plain_jump(const char *l, char *cc, size_t ccn, char *to, size_t ton)
+{
+    if (strncmp(l, "\tjp ", 4) && strncmp(l, "\tjr ", 4)) {
+        return false;
+    }
+    const char *op = l + 4, *comma = strchr(op, ',');
+    cc[0] = 0;
+    if (comma) {
+        snprintf(cc, ccn, "%.*s", (int)(comma - op), op);
+        if (!z51_cond_word(cc)) {
+            return false;
+        }
+        op = comma + 1;
+    }
+    snprintf(to, ton, "%s", op);
+    return to[0] && to[0] != '(' && !strchr(to, ';');
+}
+
+/* a jump to a jump goes to the last one's target; one to a RET is that RET (RET cc for a
+ * conditional one: a byte less, and faster both ways). The compiler's lines only, on both ends */
+static void thread_jumps(Z51Lines *L, const bool *own)
+{
+    LabelLine *labels = NULL;
+    int n = 0, cap = 0;
+    for (int i = 0; i < L->n; i++) {
+        char name[300];
+        if (L->text[i] && !own[i] && z51_label_name(L->text[i], name, sizeof name)) {
+            labels = z51_grow(labels, &cap, n + 1, sizeof *labels);
+            labels[n++] = (LabelLine){ core_str_dup(name), i };
+        }
+    }
+    qsort(labels, (size_t)n, sizeof *labels, by_label);
+    for (int i = 0; i < L->n; i++) {
+        char cc[8], to[300], next[300], cc2[8];
+        if (!L->text[i] || own[i] || !plain_jump(L->text[i], cc, sizeof cc, to, sizeof to)) {
+            continue;
+        }
+        bool ret = false, moved = false;
+        for (int hops = 0; hops < 8; hops++) {
+            LabelLine key = { to, 0 }, *at = n ? bsearch(&key, labels, (size_t)n, sizeof *labels,
+                                                          by_label)
+                                                : NULL;
+            int q = at ? at->line : -1;
+            while (q >= 0 && L->text[q] && z51_is_label(L->text[q])) {
+                q = z51_next_line(L, q);
+            }
+            if (q < 0 || own[q] || q == i) {
+                break;
+            }
+            if (!strcmp(L->text[q], "\tret")) {
+                ret = true;
+                break;
+            }
+            if (!plain_jump(L->text[q], cc2, sizeof cc2, next, sizeof next) || cc2[0] ||
+                !strcmp(next, to)) {
+                break;
+            }
+            snprintf(to, sizeof to, "%s", next), moved = true;
+        }
+        if (ret || moved) {
+            char buf[320];
+            if (ret) {
+                snprintf(buf, sizeof buf, "\tret%s%s", cc[0] ? " " : "", cc);
+            } else {
+                snprintf(buf, sizeof buf, "\tjp %s%s%s", cc, cc[0] ? "," : "", to);
+            }
+            core_free(L->text[i]);
+            L->text[i] = core_str_dup(buf);
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        core_free(labels[k].name);
+    }
+    core_free(labels);
+}
+
 /* small, sure things: a value read back just after it was written, a push undone at once, a jump
- * to the next line, OR A after AND */
+ * to the next line, OR A after AND; jumps to jumps */
 void z51_peephole(Z51 *r)
 {
     Z51Lines L = z51_split_out(r);
     bool *own = z51_lines_of_asm(&L);
+    thread_jumps(&L, own);
     for (bool more = true; more;) {
         more = false;
         for (int i = 0; i < L.n; i++) {
@@ -296,18 +465,23 @@ void z51_peephole(Z51 *r)
             if (j < 0) {
                 break;
             }
-            char rx[8], ry[8];
             int used = 0; /* (sscanf counts the address even when the rest of the line differs) */
-            if (sscanf(a, "\tld %7[a-z],%7[a-z]%n", rx, ry, &used) == 2 && !a[used] &&
-                strlen(rx) == 1 && strlen(ry) == 1 && strchr("abcdehl", rx[0]) &&
-                strchr("abcdehl", ry[0]) && rx[0] != ry[0]) {
-                int k = copy_again(&L, own, j, rx[0], ry[0]);
-                if (k >= 0) { /* ld b,a / ... / ld a,b (or ld b,a again) */
-                    char read = L.text[k][4] == rx[0] ? ry[0] : rx[0];
+            char cx, cy;
+            if (byte_copy(a, &cx, &cy) && cx != cy) {
+                int k = copy_again(&L, own, j, cx, cy);
+                char kx, ky;
+                if (k >= 0 && byte_copy(L.text[k], &kx, &ky)) { /* ld b,a / ... / ld a,b */
+                    char read = ky;
                     z51_drop(&L, k), more = true;
                     live_on(&L, own, k, read);
                     continue;
                 }
+            }
+            /* LD r,x (r of B C D E) written again before it is read: it goes */
+            if (!strncmp(a, "\tld ", 4) && strchr("bcde", a[4]) && a[4] && a[5] == ',' &&
+                written_first(&L, own, j, a[4])) {
+                z51_drop(&L, i), more = true;
+                continue;
             }
             /* after RET / JP / JR (unconditional): instructions no jump reaches, and the compiler's
              * own labels (fn.@n) nothing names, go; not data (a when's table), not asm, not the
@@ -444,6 +618,118 @@ void z51_peephole(Z51 *r)
                     }
                     z51_drop(&L, i), z51_drop(&L, j), z51_drop(&L, q), z51_drop(&L, p2),
                         more = true;
+                    continue;
+                }
+            }
+            /* PUSH HL / INC HL (up to 3) or LD DE,n / ADD HL,DE / LD D,H / LD E,L / POP HL: DE made
+             * from HL, HL kept: LD D,H / LD E,L / INC DE..., or LD DE,n / EX DE,HL / ADD HL,DE /
+             * EX DE,HL (the same flags) */
+            if (!strcmp(a, "\tpush hl")) {
+                int ln[8], n = 0, incs = 0, q = j;
+                const char *add = NULL;
+                if (!strncmp(L.text[q], "\tld de,", 7) && z51_next_line(&L, q) >= 0 &&
+                    !own[z51_next_line(&L, q)] &&
+                    !strcmp(L.text[z51_next_line(&L, q)], "\tadd hl,de")) {
+                    add = L.text[q] + 7, ln[n++] = q, q = z51_next_line(&L, q), ln[n++] = q;
+                    q = z51_next_line(&L, q);
+                } else {
+                    while (q >= 0 && !own[q] && incs < 3 && !strcmp(L.text[q], "\tinc hl")) {
+                        ln[n++] = q, incs++, q = z51_next_line(&L, q);
+                    }
+                }
+                int q2 = q >= 0 ? z51_next_line(&L, q) : -1;
+                int q3 = q2 >= 0 ? z51_next_line(&L, q2) : -1;
+                if (n && q3 >= 0 && !own[q] && !own[q2] && !own[q3] &&
+                    !strcmp(L.text[q], "\tld d,h") && !strcmp(L.text[q2], "\tld e,l") &&
+                    !strcmp(L.text[q3], "\tpop hl")) {
+                    char ld[160];
+                    const char *put[8];
+                    int np = 0;
+                    if (add) {
+                        snprintf(ld, sizeof ld, "\tld de,%s", add);
+                        put[np++] = ld, put[np++] = "\tex de,hl", put[np++] = "\tadd hl,de",
+                        put[np++] = "\tex de,hl";
+                    } else {
+                        put[np++] = "\tld d,h", put[np++] = "\tld e,l";
+                        for (int u = 0; u < incs; u++) {
+                            put[np++] = "\tinc de";
+                        }
+                    }
+                    int slot[12], ns = 0; /* the lines in order, their places in the source kept */
+                    slot[ns++] = i;
+                    for (int u = 0; u < n; u++) {
+                        slot[ns++] = ln[u];
+                    }
+                    slot[ns++] = q, slot[ns++] = q2, slot[ns++] = q3;
+                    for (int u = 0; u < ns; u++) {
+                        core_free(L.text[slot[u]]);
+                        L.text[slot[u]] = u < np ? core_str_dup(put[u]) : NULL;
+                    }
+                    more = true;
+                    continue;
+                }
+            }
+            /* LD H,B / LD L,C (or D, E) then LD A,(HL), LD (HL),A, or INC HL / DEC HL / LD B,H / LD
+             * C,L: through the pair itself (LD A,(BC), INC BC...) where HL is not read after */
+            char ph, pl;
+            if (byte_copy(a, &ph, &pl) && ph == 'h' && (pl == 'b' || pl == 'd')) {
+                int q1 = j, q2 = z51_next_line(&L, q1), q3 = q2 >= 0 ? z51_next_line(&L, q2) : -1;
+                char lo[8], pair[4];
+                snprintf(lo, sizeof lo, "\tld l,%c", pl == 'b' ? 'c' : 'e');
+                snprintf(pair, sizeof pair, "%s", pl == 'b' ? "bc" : "de");
+                if (q2 >= 0 && !own[q2] && !strcmp(L.text[q1], lo)) {
+                    const char *t2 = L.text[q2];
+                    char buf[32];
+                    buf[0] = 0;
+                    int last = q2;
+                    if (!strcmp(t2, "\tld a,(hl)") || !strcmp(t2, "\tld (hl),a")) {
+                        snprintf(buf, sizeof buf, t2[4] == 'a' ? "\tld a,(%s)" : "\tld (%s),a",
+                                 pair);
+                    } else if ((!strcmp(t2, "\tinc hl") || !strcmp(t2, "\tdec hl")) && q3 >= 0) {
+                        int q4 = z51_next_line(&L, q3);
+                        char back1[8], back2[8];
+                        snprintf(back1, sizeof back1, "\tld %c,h", pl);
+                        snprintf(back2, sizeof back2, "\tld %c,l", pl == 'b' ? 'c' : 'e');
+                        if (q4 >= 0 && !own[q3] && !own[q4] && !strcmp(L.text[q3], back1) &&
+                            !strcmp(L.text[q4], back2)) {
+                            snprintf(buf, sizeof buf, "\t%.3s %s", t2 + 1, pair);
+                            last = q4;
+                        }
+                    }
+                    int after = buf[0] ? z51_next_line(&L, last) : -1;
+                    if (after >= 0 && z51_hl_dead_from_ret(&L, after, 0)) {
+                        core_free(L.text[i]);
+                        L.text[i] = core_str_dup(buf);
+                        for (int q = q1; q >= 0 && q <= last; q = z51_next_line(&L, q)) {
+                            z51_drop(&L, q);
+                        }
+                        more = true;
+                        continue;
+                    }
+                }
+            }
+            /* EX DE,HL / LD H,B / LD L,C / ADD HL,DE, or LD D,B / LD E,C / ADD HL,DE: ADD HL,BC
+             * (the same sum and flags) where DE is not read after */
+            if (!strcmp(a, "\tld d,b")) {
+                int q1 = j, q2 = z51_next_line(&L, q1), q3 = q2 >= 0 ? z51_next_line(&L, q2) : -1;
+                if (q3 >= 0 && !own[q2] && !strcmp(L.text[q1], "\tld e,c") &&
+                    !strcmp(L.text[q2], "\tadd hl,de") &&
+                    z51_regs_dead_from(&L, q3, Z51_RG_D | Z51_RG_E)) {
+                    core_free(L.text[i]);
+                    L.text[i] = core_str_dup("\tadd hl,bc");
+                    z51_drop(&L, q1), z51_drop(&L, q2), more = true;
+                    continue;
+                }
+            }
+            if (!strcmp(a, "\tex de,hl")) {
+                int q1 = j, q2 = z51_next_line(&L, q1), q3 = q2 >= 0 ? z51_next_line(&L, q2) : -1;
+                int q4 = q3 >= 0 ? z51_next_line(&L, q3) : -1;
+                if (q4 >= 0 && !own[q2] && !own[q3] && !strcmp(L.text[q1], "\tld h,b") &&
+                    !strcmp(L.text[q2], "\tld l,c") && !strcmp(L.text[q3], "\tadd hl,de") &&
+                    z51_regs_dead_from(&L, q4, Z51_RG_D | Z51_RG_E)) {
+                    core_free(L.text[i]);
+                    L.text[i] = core_str_dup("\tadd hl,bc");
+                    z51_drop(&L, q1), z51_drop(&L, q2), z51_drop(&L, q3), more = true;
                     continue;
                 }
             }
@@ -598,6 +884,42 @@ bool z51_relax(Z51 *r)
     return changed;
 }
 
+/* ---------------------------------------------------------------- calls last
+ *
+ * CALL f / RET: JP f (f's RET returns to our caller): 17 T-states and a byte less. Last of the
+ * passes, which take a JP for a jump inside the function. Not through a bank's trampoline (it
+ * reads its caller's return), nor a CALL whose address is written at run time (a pointer's). */
+static void tail_calls(Z51 *r)
+{
+    Z51Lines L = z51_split_out(r);
+    bool *own = z51_lines_of_asm(&L);
+    for (int i = 0; i < L.n; i++) {
+        const char *l = L.text[i];
+        if (!l || own[i] || strncmp(l, "\tcall ", 6) || strchr(l, ',') ||
+            !strncmp(l + 6, "@far", 4) ||
+            !(isalpha((unsigned char)l[6]) || l[6] == '_' || l[6] == '@')) {
+            continue; /* (CALL 0: a pointer's, its address written there) */
+        }
+        int j = z51_next_line(&L, i);
+        bool label = false;
+        while (j >= 0 && z51_is_label(L.text[j])) {
+            label = true, j = z51_next_line(&L, j);
+        }
+        if (j < 0 || own[j] || strcmp(L.text[j], "\tret")) {
+            continue;
+        }
+        char buf[300];
+        snprintf(buf, sizeof buf, "\tjp %s", l + 6);
+        core_free(L.text[i]);
+        L.text[i] = core_str_dup(buf);
+        if (!label) {
+            z51_drop(&L, j); /* (no way to it but the call's) */
+        }
+    }
+    core_free(own);
+    z51_join_out(r, &L);
+}
+
 /* ---------------------------------------------------------------- assembling */
 
 void z51_assemble(Z51 *r)
@@ -611,6 +933,10 @@ void z51_assemble(Z51 *r)
     z51_loads_pass(r);
     z51_hl_offset_pass(r);
     z51_unread_pass(r); /* (what loads_pass left unread) */
+    z51_peephole(r);    /* (what the loads gone left side by side) */
+    z51_bits_pass(r);
+    z51_locals_pass(r); /* (last of the passes on the locals: what is left names them) */
+    tail_calls(r);
     z51_imm_expand(r);  /* (last: the passes leave its uses alone, D-071) */
     r->as = z51_asm_create(r->reader, r->reader_user);
     bool ok = z51_asm_assemble_text(r->as, "<z51>", r->out);

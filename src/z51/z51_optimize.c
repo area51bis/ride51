@@ -14,6 +14,7 @@
 
 #include "core/alloc.h"
 
+#include <ctype.h>
 #include <string.h>
 
 #define SPEED_MAX_BYTES 64
@@ -294,12 +295,9 @@ static bool inline_candidate(Z51 *r, const Z51Fn *f)
  * (no CALL, no RET); before the signatures are placed */
 void z51_inline_once_called(Z51 *r)
 {
-    if (r->optimize == Z51_OPTIMIZE_BALANCED) {
-        return;
-    }
     for (int i = 0; i < r->nfns; i++) {
         Z51Fn *f = r->fns[i];
-        if (!inline_candidate(r, f)) {
+        if (z51_fn_optimize(r, f) == Z51_OPTIMIZE_BALANCED || !inline_candidate(r, f)) {
             continue;
         }
         InlineScan sc = { f->s->name, 0, 0, NULL, NULL, NULL, 0, 0, false, false, r };
@@ -315,4 +313,97 @@ void z51_inline_once_called(Z51 *r)
             f->is_inline = true;
         }
     }
+}
+
+/* ---- A byte divided by a number ------------------------------------------------------------ */
+
+bool z51_div8_reciprocal_any(int d, int *m, int *s)
+{
+    if (d < 3 || d > 255) {
+        return false;
+    }
+    for (int sh = 8; sh <= 16; sh++) {
+        long mul = ((1L << sh) + d - 1) / d; /* rounded up */
+        if (mul > 511 || (mul > 255 && sh < 9)) {
+            return false;
+        }
+        bool all = true;
+        for (long x = 0; x < 256 && all; x++) {
+            all = (x * mul) >> sh == x / d;
+        }
+        if (all) {
+            *m = (int)mul, *s = sh;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool z51_div8_reciprocal(const Z51 *r, int d, int *m, int *s)
+{
+    /* (size: LD B,d / CALL is 5 bytes, this 15 or more) */
+    return r->optimize != Z51_OPTIMIZE_SIZE && z51_div8_reciprocal_any(d, m, s);
+}
+
+bool z51_signed_div_inline(const Z51 *r)
+{
+    return r->optimize != Z51_OPTIMIZE_SIZE; /* (size: the routine's call, 5 bytes) */
+}
+
+/* ---- #optimize (D-15) ---------------------------------------------------------------------- */
+
+bool z51_optimize_directive(Z51 *r, int unit, int line, int col, const char *rest)
+{
+    static const char *const names[] = { [Z51_OPTIMIZE_BALANCED] = "balanced",
+                                         [Z51_OPTIMIZE_SPEED] = "speed",
+                                         [Z51_OPTIMIZE_SIZE] = "size" };
+    while (*rest == ' ' || *rest == '\t') {
+        rest++;
+    }
+    size_t n = 0;
+    while (isalpha((unsigned char)rest[n])) {
+        n++;
+    }
+    const char *after = rest + n;
+    while (*after == ' ' || *after == '\t' || *after == '\r') {
+        after++;
+    }
+    for (int m = 0; m < 3; m++) {
+        if (strlen(names[m]) == n && !strncmp(names[m], rest, n) &&
+            (!*after || (after[0] == '/' && after[1] == '/'))) {
+            r->optimizes = z51_grow(r->optimizes, &r->capoptimizes, r->noptimizes + 1,
+                                    sizeof *r->optimizes);
+            r->optimizes[r->noptimizes++] = (Z51OptimizeAt){ unit, line + 1, col, m };
+            return true;
+        }
+    }
+    z51_err_at(r, line, col, "#optimize speed, size or balanced");
+    return false;
+}
+
+void z51_optimize_place(Z51 *r)
+{
+    for (int i = 0; i < r->noptimizes; i++) {
+        const Z51OptimizeAt *o = &r->optimizes[i];
+        Z51Fn *f = NULL;
+        for (int k = 0; k < r->nfns && !f; k++) {
+            if (r->fns[k]->s && r->fns[k]->unit == o->unit && r->fns[k]->s->line == o->line) {
+                f = r->fns[k];
+            }
+        }
+        if (!f || f->is_sig) {
+            int unit = r->unit;
+            r->unit = o->unit;
+            z51_err_at(r, o->line - 1, o->col,
+                       "#optimize goes on the line before a function (fn ...)");
+            r->unit = unit;
+            continue;
+        }
+        f->optimize = o->mode + 1;
+    }
+}
+
+int z51_fn_optimize(const Z51 *r, const Z51Fn *f)
+{
+    return f && f->optimize ? f->optimize - 1 : r->optimize;
 }

@@ -127,16 +127,19 @@ static void serial_attach(Front *f, ZxMachine *m)
 static bool flush_disk(Front *f, unsigned drive, CoreError *err);
 static void set_disk_path(Front *f, unsigned drive, const char *path);
 
-/* The disks of the machine there is go to `m`, or, a model without disks,
- * are written back and taken out. */
+/* The disk systems: a model's drives are the Beta 128's or the +3's. */
+#define DISK_SYSTEMS (ZX_DEVICE_BETA | ZX_DEVICE_FDC765)
+
+/* The disks of the machine there is go to `m` (a model with the same
+ * drives), or are written back and taken out. */
 static bool carry_disks(Front *f, ZxMachine *m, CoreError *err)
 {
     unsigned i;
-    if (!(f->m->model->devices & ZX_DEVICE_BETA)) {
+    if (zx_machine_drive_count(f->m) == 0) {
         return true;
     }
-    if (m->model->devices & ZX_DEVICE_BETA) {
-        for (i = 0; i < ZX_WD_DRIVES; i++) {
+    if ((m->model->devices & DISK_SYSTEMS) == (f->m->model->devices & DISK_SYSTEMS)) {
+        for (i = 0; i < zx_machine_drive_count(m); i++) {
             zx_machine_insert_disk(m, i, zx_machine_disk(f->m, i));
         }
         return true;
@@ -144,9 +147,7 @@ static bool carry_disks(Front *f, ZxMachine *m, CoreError *err)
     if (!front_flush_disks(f, err)) {
         return false;
     }
-    for (i = 0; i < ZX_WD_DRIVES; i++) {
-        set_disk_path(f, i, NULL);
-    }
+    front_close_disks(f);
     return true;
 }
 
@@ -335,7 +336,34 @@ static CoreStatus open_tape(Front *f, const uint8_t *data, size_t size, CoreErro
 
 static bool has_disks(const Front *f)
 {
-    return (f->m->model->devices & ZX_DEVICE_BETA) != 0;
+    return zx_machine_drive_count(f->m) > 0;
+}
+
+/* The model a disk image's format is made for: DSK the +3's (+3DOS), the
+ * others TR-DOS's, the Pentagon's. */
+static const ZxModel *disk_model(ZxDiskFormat format)
+{
+    return format == ZX_DISK_DSK ? &zx_model_plus3 : &zx_model_pentagon;
+}
+
+/* Boots drive A's disk, then `type` typed: TR-DOS runs its "boot"; the
+ * +3's Loader (the menu's first item, what loads a tape too) loads its
+ * DISK program. */
+static void boot_disk(Front *f, const char *type)
+{
+    CoreStrBuf text;
+    core_strbuf_init(&text);
+    if (f->m->model->devices & ZX_DEVICE_BETA) {
+        zx_machine_boot_dos(f->m);
+    } else {
+        zx_machine_reset(f->m);
+        core_strbuf_append_cstr(&text, zx_machine_tape_keys(f->m));
+    }
+    core_strbuf_append_cstr(&text, type);
+    if (core_strbuf_view(&text).len > 0) {
+        front_type_at_boot(f, core_strbuf_cstr(&text));
+    }
+    core_strbuf_fini(&text);
 }
 
 static void set_disk_path(Front *f, unsigned drive, const char *path)
@@ -355,7 +383,7 @@ static bool write_disk(Front *f, unsigned drive, const char *path, CoreError *er
     bool ok;
     if (!zx_disk_format_of(path, &format)) {
         core_error_set(err, CORE_STATUS_INVALID_ARGUMENT,
-                       "not a disk image (.trd, .scl, .fdi, .udi, .td0)");
+                       "not a disk image (.trd, .scl, .fdi, .udi, .td0, .dsk)");
         format = ZX_DISK_TRD;
         ok = false;
     } else {
@@ -391,7 +419,7 @@ bool front_flush_disks(Front *f, CoreError *err)
 {
     bool ok = true;
     unsigned i;
-    for (i = 0; i < ZX_WD_DRIVES; i++) {
+    for (i = 0; i < zx_machine_drive_count(f->m); i++) {
         CoreError why;
         if (!flush_disk(f, i, &why) && ok) {
             *err = why;
@@ -404,22 +432,29 @@ bool front_flush_disks(Front *f, CoreError *err)
 void front_close_disks(Front *f)
 {
     unsigned i;
-    for (i = 0; i < ZX_WD_DRIVES; i++) {
+    for (i = 0; i < ZX_MAX_DRIVES; i++) {
         set_disk_path(f, i, NULL);
     }
 }
 
 /* A disk image's bytes (of `format`) into drive `drive`, written back to
- * `path` (NULL: not written back). */
+ * `path` (NULL: not written back); a model without the format's disk
+ * system becomes the format's model. */
 static bool insert_disk(Front *f, unsigned drive, ZxDiskFormat format, const uint8_t *data,
                         size_t size, const char *path, CoreError *err)
 {
+    const ZxModel *model = disk_model(format);
     ZxDisk disk;
     if (zx_disk_open(&disk, format, data, size, err) != CORE_STATUS_OK) {
         return false;
     }
-    if ((!has_disks(f) && !front_make_machine(f, &zx_model_pentagon, err)) ||
-        !flush_disk(f, drive, err)) {
+    if ((!(f->m->model->devices & model->devices & DISK_SYSTEMS) &&
+         !front_make_machine(f, model, err)) ||
+        drive >= zx_machine_drive_count(f->m) || !flush_disk(f, drive, err)) {
+        if (drive >= zx_machine_drive_count(f->m)) {
+            core_error_set(err, CORE_STATUS_INVALID_ARGUMENT, "the %s has no drive %c",
+                           f->m->model->name, 'A' + drive);
+        }
         zx_disk_free(&disk);
         return false;
     }
@@ -469,8 +504,8 @@ static bool open_bytes(Front *f, CoreStr name, const uint8_t *data, size_t size,
     if (kind == FILE_UNKNOWN) {
         core_error_set(err, CORE_STATUS_INVALID_ARGUMENT,
                        "%.*s: not a snapshot (.sna, .z80, .szx), a tape (.tap, .tzx), a disk "
-                       "(.trd, .scl, .fdi, .udi, .td0) or a ZIP archive of them", (int)name.len,
-                       name.ptr);
+                       "(.trd, .scl, .fdi, .udi, .td0, .dsk) or a ZIP archive of them",
+                       (int)name.len, name.ptr);
         return false;
     }
     if (kind == FILE_SNAPSHOT) {
@@ -481,9 +516,8 @@ static bool open_bytes(Front *f, CoreStr name, const uint8_t *data, size_t size,
     } else if (kind == FILE_DISK) {
         status = insert_disk(f, 0, disk, data, size, path, err) ? CORE_STATUS_OK : err->code;
         if (status == CORE_STATUS_OK && auto_load) {
-            zx_machine_boot_dos(f->m);
-        }
-        if (status == CORE_STATUS_OK && typing) {
+            boot_disk(f, typing ? type : "");
+        } else if (status == CORE_STATUS_OK && typing) {
             front_type_at_boot(f, type);
         }
     } else {
@@ -608,10 +642,10 @@ bool front_insert_disk(Front *f, unsigned drive, const char *path, const char *e
     if (ok && kind_of(core_strbuf_view(&name), &format, &disk) != FILE_DISK) {
         ok = false;
         core_error_set(err, CORE_STATUS_INVALID_ARGUMENT,
-                       "%s: not a disk image (.trd, .scl, .fdi, .udi, .td0)",
+                       "%s: not a disk image (.trd, .scl, .fdi, .udi, .td0, .dsk)",
                        core_strbuf_cstr(&name));
     }
-    ok = ok && insert_disk(f, drive % ZX_WD_DRIVES, disk, bytes, size, archived ? NULL : path,
+    ok = ok && insert_disk(f, drive % ZX_MAX_DRIVES, disk, bytes, size, archived ? NULL : path,
                            err);
     core_free(bytes);
     core_strbuf_fini(&name);

@@ -174,6 +174,20 @@ void UITextEdit::replaceSelection(const char *utf8, size_t length)
     insertText(utf8, length, UITextHistory::OTHER);
 }
 
+void UITextEdit::replaceRange(UITextPos from, UITextPos to, const char *utf8, size_t length)
+{
+    UITextSelection range;
+    size_t          offsets[2] = { 0, length };
+    range.anchor = from;
+    range.cursor = to;
+    _editor.replaceEach(&range, 1, utf8, offsets);
+    invalidate();
+    if (_changed) {
+        _changed = false;
+        notify(UI_NOTIFY_CHANGED);
+    }
+}
+
 void UITextEdit::deleteTo(UITextEditor::Move how)
 {
     if (_readOnly) {

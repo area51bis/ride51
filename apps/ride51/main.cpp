@@ -22,6 +22,7 @@
 #include "ide/editor/IDEDocuments.h"
 #include "ide/editor/IDEFindInFiles.h"
 #include "ide/editor/IDENavigator.h"
+#include "ide/editor/IDEStructurePanel.h"
 #include "ide/tools/IDEPlatformsDialog.h"
 #include "ide/workspace/IDEProjectManager.h"
 #include "plat/fs.h"
@@ -40,8 +41,7 @@ public:
     Ride51()
         : UIApplication("ride51", "RIDE51"), _documents(NULL), _navigator(NULL), _tools(NULL),
           _globals(NULL), _workspace(NULL), _projects(NULL), _builder(NULL), _debugger(NULL),
-          _finder(NULL),
-          _status(NULL)
+          _finder(NULL), _structure(NULL), _status(NULL)
     {
         setIcon("ride51");   /* a monitor (D-078) */
     }
@@ -63,15 +63,18 @@ protected:
         _navigator->setWorkspace(_workspace);
         _projects = new IDEProjectManager(_workspace, _documents, dock(), commands());
         _finder = new IDEFindInFiles(_documents, _workspace, dock(), commands());
+        _structure = new IDEStructurePanel(_documents, _navigator);
+        dock()->addPanel(_structure);
         _builder = new IDEBuilder(_documents, _workspace, dock(), commands(), loop(), *_tools);
         _debugger = new IDEDebugger(_documents, _builder, dock(), commands(), loop());
         _debugger->setApplication(this);
-        {   /* the loose sources' breakpoints and watches: config/ride51/ (D-029) */
+        {   /* the loose files' state (breakpoints, watches, recent files): config/ride51/
+             * (D-029, D-081), read once every part of it is there */
             CoreStrBuf state;
             core_strbuf_init(&state);
             app_dir(APP_DIR_CONFIG, name(), &state, NULL);
-            core_path_append(&state, CORE_STR_LIT("debugger.json"));
-            _debugger->setStateFile(core_strbuf_cstr(&state));
+            core_path_append(&state, CORE_STR_LIT("workspace.json"));
+            _workspace->setLooseStateFile(core_strbuf_cstr(&state));
             core_strbuf_fini(&state);
         }
         addCommands();
@@ -86,6 +89,10 @@ protected:
 
     virtual void onStop()
     {
+        if (_structure != NULL) {
+            _structure->detach();   /* the dock destroys it, after the documents are gone */
+            _structure = NULL;
+        }
         delete _debugger;
         _debugger = NULL;
         delete _builder;
@@ -93,6 +100,9 @@ protected:
         _finder = NULL;
         delete _projects;
         _projects = NULL;
+        if (_navigator != NULL) {
+            _navigator->setWorkspace(NULL);   /* its recent files leave the workspace */
+        }
         delete _workspace;
         delete _globals;
         delete _tools;
@@ -108,6 +118,13 @@ protected:
 
     /* Closing the window asks about unsaved changes, as File > Exit does. */
     virtual void onCloseRequest() { exitIde(); }
+    /* Back from another program: the files changed outside (IntelliJ's synchronization). */
+    virtual void onFocusIn()
+    {
+        if (_documents != NULL) {
+            _documents->checkFiles();
+        }
+    }
 
 private:
     IDEDocuments *_documents;
@@ -119,6 +136,7 @@ private:
     IDEBuilder   *_builder;
     IDEDebugger  *_debugger;
     IDEFindInFiles *_finder;
+    IDEStructurePanel *_structure;
     UIStatusBar  *_status;
     IDEKeymap     _keymap;
     IDEEditorLayers _editor;   /* the IDE's editor settings (04 §2) */
@@ -298,6 +316,7 @@ private:
         file->addCommand("file.save");
         file->addCommand("file.saveAs");
         file->addCommand("file.saveAll");
+        file->addCommand("file.reloadAll");
         file->addSeparator();
         eol->addCommand("file.eol.lf");
         eol->addCommand("file.eol.crlf");
@@ -319,6 +338,8 @@ private:
         edit->addCommand(UI_COMMAND_PASTE);
         edit->addSeparator();
         edit->addCommand(UI_COMMAND_SELECT_ALL);
+        edit->addCommand(UI_COMMAND_EXTEND_SELECTION);
+        edit->addCommand(UI_COMMAND_SHRINK_SELECTION);
         edit->addSeparator();
         edit->addCommand(UI_COMMAND_DUPLICATE);
         edit->addCommand(UI_COMMAND_DELETE_LINE);
@@ -346,6 +367,7 @@ private:
         search->addCommand("search.goToLine");
         search->addCommand("search.declaration");
         search->addCommand("search.file");
+        search->addCommand("search.recentFiles");
         search->addCommand("search.symbol");
         search->addCommand("search.fileStructure");
         search->addCommand("project.selectIn");

@@ -3,8 +3,11 @@
  */
 #include "z51/z51_internal.h"
 
+#include "core/alloc.h"
+
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool sym_visible(const Z51 *r, const Z51Sym *s)
@@ -1613,6 +1616,40 @@ static bool check_cast(Z51 *r, Z51Node *e)
     return true;
 }
 
+/* x in [...]'s items in order, those that touch or overlap made one range: [3, 4, 5, 6] is 3..6,
+ * one compare */
+static int by_low(const void *a, const void *b)
+{
+    const int32_t *x = a, *y = b;
+    return (x[0] > y[0]) - (x[0] < y[0]);
+}
+
+static void in_merge(Z51 *r, Z51Node *e)
+{
+    int32_t(*it)[2] = core_alloc(sizeof *it * (size_t)e->nargs);
+    for (int i = 0; i < e->nargs; i++) {
+        it[i][0] = e->args[i]->value, it[i][1] = e->his[i] ? e->his[i]->value : it[i][0];
+    }
+    qsort(it, (size_t)e->nargs, sizeof *it, by_low);
+    int n = 0;
+    for (int i = 0; i < e->nargs; i++) {
+        if (n && it[i][0] <= it[n - 1][1] + 1) {
+            if (it[i][1] > it[n - 1][1]) {
+                it[n - 1][1] = it[i][1];
+            }
+        } else {
+            it[n][0] = it[i][0], it[n][1] = it[i][1], n++;
+        }
+    }
+    int t = e->a->type;
+    for (int i = 0; i < n; i++) {
+        e->args[i] = z51_num(r, it[i][0], t);
+        e->his[i] = it[i][1] != it[i][0] ? z51_num(r, it[i][1], t) : NULL;
+    }
+    e->nargs = n;
+    core_free(it);
+}
+
 bool z51_check_expr(Z51 *r, Z51Node *e)
 {
     if (e->checked) {
@@ -1639,6 +1676,20 @@ bool z51_check_expr(Z51 *r, Z51Node *e)
     case Z51_N_SLICE:
         z51_err_at(r, e->line, e->col, "a slice p[a..<b] goes only after for ... in");
         return false;
+    case Z51_N_IN: { /* D-17: a when's case as a condition */
+        if (!z51_check_expr(r, e->a) || !z51_case_type_ok(r, e->a, "in")) {
+            return false;
+        }
+        bool ok = true;
+        for (int i = 0; i < e->nargs; i++) {
+            ok = z51_check_case_item(r, e->args[i], e->his[i], e->a->type) && ok;
+        }
+        e->type = Z51_T_BOOL;
+        if (ok) {
+            in_merge(r, e);
+        }
+        return ok;
+    }
     case Z51_N_UN: {
         if (!z51_check_expr(r, e->a)) {
             return false;

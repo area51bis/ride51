@@ -211,6 +211,9 @@ private:
     int separatorHeight() const { return 9; }
     /* y of one line of text centred in `r`. */
     int textY(const UIRect &r) const;
+    /* A kind's letter in a circle of `role`'s colour at `x`, centred in row `r`. */
+    void drawBadge(UIPixelPainter &p, const UITheme &t, int x, const UIRect &r, uint32_t badge,
+                   UIRole role) const;
     /* A tab's width with `chars` characters. */
     int tabWidthFor(size_t chars) const;
     /* A filled box with a border `borderWidth` thick (the focus ring is a

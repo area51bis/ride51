@@ -25,6 +25,7 @@ static const struct Format {
     { "FDI", "*.fdi", zx_disk_open_fdi, zx_disk_save_fdi },
     { "UDI", "*.udi", zx_disk_open_udi, zx_disk_save_udi },
     { "TD0", "*.td0", zx_disk_open_td0, zx_disk_save_td0 },
+    { "DSK", "*.dsk", zx_disk_open_dsk, zx_disk_save_dsk },
 };
 
 bool zx_disk_format_of(const char *name, ZxDiskFormat *format)
@@ -67,7 +68,7 @@ CoreStatus zx_disk_save(const ZxDisk *disk, ZxDiskFormat format, uint8_t **out, 
 
 /* ---- TRD ---------------------------------------------------------------------------- */
 
-#define TRDOS_GAP3 60u     /* 4Eh after a sector's data */
+static const ZxDiskLayout TRDOS_LAYOUT = { 60, false };   /* as TR-DOS formats */
 #define TRDOS_SIZE 1u      /* size code: 256 bytes */
 
 /* TR-DOS's order of sectors around a track: 1, 9, 2, 10 ... 8, 16. */
@@ -95,6 +96,7 @@ CoreStatus zx_disk_open_trd(ZxDisk *d, const uint8_t *data, size_t size, CoreErr
                 unsigned number = trdos_sector_at(slot);
                 size_t at = track + (number - 1u) * ZXFORMAT_TRD_SECTOR_SIZE;
                 ZxDiskSector *x = &sectors[slot];
+                memset(x, 0, sizeof *x);
                 x->track = (uint8_t)c;
                 x->side = (uint8_t)s;
                 x->sector = (uint8_t)number;
@@ -102,7 +104,7 @@ CoreStatus zx_disk_open_trd(ZxDisk *d, const uint8_t *data, size_t size, CoreErr
                 x->flags = 0;
                 x->data = at + ZXFORMAT_TRD_SECTOR_SIZE <= size ? data + at : ZEROS;
             }
-            zx_disk_format_track(d, c, s, sectors, ZXFORMAT_TRD_SECTORS, TRDOS_GAP3);
+            zx_disk_format_track(d, c, s, sectors, ZXFORMAT_TRD_SECTORS, &TRDOS_LAYOUT);
         }
     }
     d->modified = false;

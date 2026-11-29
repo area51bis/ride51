@@ -20,7 +20,7 @@ The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
 | `z51_check_type.c`, `_expr.c`, `_asm.c`, `_stmt.c`, `_fn.c` | Checking: names, expressions and constants, asm blocks, statements, functions (call graph, frames, overlays) |
 | `z51_check_uninit.c` | A local read before it is written (D-10): every path through a function followed |
 | `z51_gen.c`, `_expr.c`, `_stmt.c`, `_data.c` | Code generation: places, expressions, statements and functions, data and the runtime's routines |
-| `z51_pass.c` | The passes' lines, the peephole, relaxing jumps, assembling and the line table |
+| `z51_pass.c` | The passes' lines, the peephole (with jumps to jumps threaded), relaxing jumps, assembling and the line table |
 | `z51_pass_regs.c`, `_flags.c`, `_known.c`, `_ix.c`, `_unread.c`, `_hl.c` | One pass each: byte locals in registers, A and the flags still needed, values already in a register, a record's pointer in IX, locals never read, HL plus a little |
 | `z51_imm_cost.c` | What `imm` costs (D-071): the program compiled again without it in Z51 functions, each function's calls and loops compared as assembled: a warning when it is slower, information otherwise |
 | `z51_pass_imm.c` | `imm` parameters (D-071): their checks, their places made just before assembling (each use a label and its value's address, each call's store one store per place), each place checked once assembled (z80isa) |

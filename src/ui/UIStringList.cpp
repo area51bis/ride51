@@ -21,6 +21,12 @@ int UIStringList::add(const char *utf8)
     return count() - 1;
 }
 
+void UIStringList::insert(int index, const char *utf8)
+{
+    UIString *s = new UIString(utf8);
+    core_array_insert(&_items, (size_t)index, &s);
+}
+
 void UIStringList::set(int index, const char *utf8)
 {
     (*CORE_ARRAY_AT(&_items, UIString *, index))->set(utf8);

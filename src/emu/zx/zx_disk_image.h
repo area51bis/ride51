@@ -20,6 +20,10 @@
  *   track's sectors (data CRC errors, deleted marks, ID-only sectors;
  *   sectors without an ID are left out); its CRCs checked; saved
  *   uncompressed ("TD", data stored raw).
+ * - DSK (standard and extended, the +3's and the Amstrad CPC's;
+ *   zx_disk_dsk.c): each track's sectors with the µPD765's status bytes,
+ *   weak sectors, sectors shorter than their size; laid out with the
+ *   µPD765's IBM layout and the track's gap 3; saved as extended.
  * Sector-level formats are laid out with the gaps the WD1793 writes,
  * gap 3 shortened when a track's sectors need it; a track whose sectors
  * cannot fit in 6250 bytes is refused.
@@ -39,6 +43,7 @@ typedef enum ZxDiskFormat {
     ZX_DISK_FDI,
     ZX_DISK_UDI,
     ZX_DISK_TD0,
+    ZX_DISK_DSK,
     ZX_DISK_FORMAT_COUNT
 } ZxDiskFormat;
 
@@ -68,6 +73,8 @@ CoreStatus zx_disk_open_udi(ZxDisk *disk, const uint8_t *data, size_t size, Core
 CoreStatus zx_disk_save_udi(const ZxDisk *disk, uint8_t **out, size_t *size, CoreError *error);
 CoreStatus zx_disk_open_td0(ZxDisk *disk, const uint8_t *data, size_t size, CoreError *error);
 CoreStatus zx_disk_save_td0(const ZxDisk *disk, uint8_t **out, size_t *size, CoreError *error);
+CoreStatus zx_disk_open_dsk(ZxDisk *disk, const uint8_t *data, size_t size, CoreError *error);
+CoreStatus zx_disk_save_dsk(const ZxDisk *disk, uint8_t **out, size_t *size, CoreError *error);
 
 CORE_EXTERN_C_END
 

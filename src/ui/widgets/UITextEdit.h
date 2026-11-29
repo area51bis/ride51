@@ -86,6 +86,10 @@ public:
     /* Replaces the selection with `utf8` as the user would (filtered, one
      * undo step, notified). */
     void replaceSelection(const char *utf8, size_t length);
+    /* Replaces [from, to) with `utf8` as it is (the program's text, not filtered nor limited),
+     * one undo step; the cursors keep their place in the text (UITextEditor::replaceEach) and
+     * the view does not move. Notified as a change. */
+    void replaceRange(UITextPos from, UITextPos to, const char *utf8, size_t length);
     void undo();
     void redo();
     bool canUndo() const;

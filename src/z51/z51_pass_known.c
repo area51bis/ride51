@@ -7,15 +7,70 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---------------------------------------------------------------- values already in a register
  *
- * Along straight code, which local each of A, HL, DE, BC holds (after LD (x),r or LD r,(x)); a load
- * of the value a register already holds goes. Only locals (fn.name): a global may change behind the
- * code's back (the interrupt, the hardware), and Z51 has no volatile. What is forgotten: everything
- * at a label, a call, a write through a pointer; a register when an instruction may change it.
- * Memory is written as before: the debugger sees the same values. */
+ * Along straight code, which variable each of A, HL, DE, BC holds (after LD (x),r or LD r,(x)); a
+ * load of the value a register already holds goes. Locals (fn.name), and the globals nothing can
+ * change behind the code's back (quiet_globals): not at a fixed address (the hardware's, maybe),
+ * not named by the interrupt's code, their address never taken. What is forgotten: everything at
+ * a label, a call, a write through a pointer or to a number's address; a register when an
+ * instruction may change it. Memory is written as before: the debugger sees the same values. */
+
+static int by_name(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* the globals the loads may keep (sorted labels, *n of them) */
+static const char **quiet_globals(Z51 *r, Z51Lines *L, int *n)
+{
+    Z51Routines RT = z51_scan_routines(r, L);
+    Z51NameIndex names = z51_name_index(L);
+    const char **out = core_alloc(sizeof(char *) * (size_t)(r->nsyms ? r->nsyms : 1));
+    *n = 0;
+    for (int i = 0; i < r->nsyms; i++) {
+        const Z51Sym *v = r->syms[i];
+        if (v->kind != Z51_S_VAR || v->at || !v->label) {
+            continue;
+        }
+        int first, count = z51_name_lines(&names, v->label, &first);
+        bool quiet = true;
+        for (int c = 0; c < count && quiet; c++) {
+            int j = z51_name_line(&names, first + c);
+            const char *l = L->text[j], *at = l ? z51_find_name(l, v->label) : NULL;
+            if (!at || z51_is_comment(l) || (z51_is_label(l) && at == l)) {
+                continue; /* (its own label, its data) */
+            }
+            quiet = at > l && at[-1] == '('; /* read or written there: not its address */
+            for (int q = 0; q < RT.n && quiet; q++) {
+                quiet = !(j >= RT.rs[q].from && j < RT.rs[q].to && RT.rs[q].f &&
+                          (RT.rs[q].f->reach & 2));
+            }
+        }
+        if (quiet) {
+            out[(*n)++] = v->label;
+        }
+    }
+    qsort(out, (size_t)*n, sizeof *out, by_name);
+    z51_name_index_free(&names);
+    z51_free_routines(&RT);
+    return out;
+}
+
+/* may the loads keep x: a local's place (fn.name), or a quiet global */
+static bool kept_name(const char *x, const char **quiet, int nquiet)
+{
+    if (strchr(x, '+')) {
+        return false;
+    }
+    if (strchr(x, '.') && x[0] != '@') {
+        return true;
+    }
+    return nquiet && bsearch(&x, quiet, (size_t)nquiet, sizeof *quiet, by_name);
+}
 
 /* which of A, HL, DE, BC an instruction may change (a bit each); -1: everything */
 int z51_insn_changes(const char *l)
@@ -178,188 +233,208 @@ bool z51_plain_asm(const char *l, char *t, char *lt, size_t cap)
     return true;
 }
 
-/* an asm { } line for loads_pass: the registers it changes no longer hold their locals; it may
+/* what a register holds: up to two variables' values (the one it was loaded from, the one it was
+ * stored into) */
+typedef struct {
+    char name[2][128];
+} Held;
+
+static const char *const HELD_REGS[Z51_HV_N] = { "a", "hl", "de", "bc" };
+
+static int held_reg(const char *rg)
+{
+    for (int k = 0; k < Z51_HV_N; k++) {
+        if (!strcmp(rg, HELD_REGS[k])) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+static void held_clear(Held *h)
+{
+    h->name[0][0] = h->name[1][0] = 0;
+}
+
+static void held_clear_all(Held *hs)
+{
+    for (int k = 0; k < Z51_HV_N; k++) {
+        held_clear(&hs[k]);
+    }
+}
+
+/* the registers an instruction may change hold nothing */
+static void held_changed(Held *hs, const char *insn)
+{
+    int ch = z51_insn_changes(insn);
+    for (int k = 0; k < Z51_HV_N; k++) {
+        if (ch < 0 || ch & 1 << k) {
+            held_clear(&hs[k]);
+        }
+    }
+}
+
+static bool held_has(const Held *h, const char *x)
+{
+    return !strcmp(h->name[0], x) || !strcmp(h->name[1], x);
+}
+
+/* LD r,(x): r holds x only */
+static void held_load(Held *h, const char *x)
+{
+    snprintf(h->name[0], sizeof h->name[0], "%s", x), h->name[1][0] = 0;
+}
+
+/* LD (x),r: r holds x too */
+static void held_store(Held *h, const char *x)
+{
+    if (!held_has(h, x)) {
+        snprintf(h->name[h->name[0][0] ? 1 : 0], sizeof h->name[0], "%s", x);
+    }
+}
+
+/* x written (its name `base`, maybe a part of it): what held it (any name starting so, any case:
+ * the assembler may read it as this one) is stale; base not a name (a number's address): all */
+static void held_written(Held *hs, const char *base)
+{
+    bool name = isalpha((unsigned char)base[0]) || base[0] == '_' || base[0] == '@';
+    for (const char *c = base; *c && name; c++) {
+        name = z51_ident_char(*c) || *c == '.' || *c == '@';
+    }
+    size_t bn = strlen(base);
+    for (int k = 0; k < Z51_HV_N; k++) {
+        for (int s = 0; s < 2; s++) {
+            const char *v = hs[k].name[s];
+            bool same = v[0] && strlen(v) >= bn;
+            for (size_t c = 0; same && c < bn; c++) {
+                same = z51_lower(v[c]) == z51_lower(base[c]);
+            }
+            if (v[0] && (!name || same)) {
+                held_clear(&hs[k]);
+            }
+        }
+    }
+}
+
+/* LD (x),r with x a variable (not (HL), (IX+d)...): its name, base without +n, true */
+static bool store_to(const char *l, char *x, size_t xn, char *base, size_t bn, char *rg, size_t rn,
+                     bool *part)
+{
+    char fx[128], frg[8];
+    int used = 0;
+    if (sscanf(l, "\tld (%127[^)]),%7[a-z]%n", fx, frg, &used) != 2 || l[used] ||
+        !strcmp(fx, "hl") || !strcmp(fx, "de") || !strcmp(fx, "bc") || !strncmp(fx, "ix", 2) ||
+        !strncmp(fx, "iy", 2) || !strcmp(fx, "sp")) {
+        return false;
+    }
+    snprintf(x, xn, "%s", fx), snprintf(base, bn, "%s", fx), snprintf(rg, rn, "%s", frg);
+    char *plus = strchr(base, '+');
+    *part = plus != NULL;
+    if (plus) {
+        *plus = 0;
+    }
+    return true;
+}
+
+/* an asm { } line for loads_pass: the registers it changes no longer hold their variables; it may
  * load one (LD r,(x)) or store one (LD (x),r). Anything not plainly a Z80 instruction (db, an
  * address the compiler cannot name), a write through a pointer, a jump away: nothing is held */
-static void asm_held(const char *l, char held[][128])
+static void asm_held(const char *l, Held *hs, const char **quiet, int nquiet)
 {
-    static const char *const RN[Z51_HV_N] = { "a", "hl", "de", "bc" };
     char t[300], lt[300], mn[16];
     bool plain = z51_plain_asm(l, t, lt, sizeof t);
     const char *ops = lt;
     if (plain) {
         z51_split_insn(lt, mn, sizeof mn, &ops);
     }
-    char x[128], rg[8];
-    int used = 0, q = -1;
+    char x[128], rg[8], base[128];
+    int used = 0;
+    bool part;
     if (plain && sscanf(lt, "\tld %7[a-z],(%127[^)])%n", rg, x, &used) == 2 && !lt[used]) {
-        for (int k = 0; k < Z51_HV_N; k++) {
-            if (!strcmp(rg, RN[k])) {
-                q = k;
-            }
-        }
-        int ch = z51_insn_changes(lt);
-        for (int k = 0; k < Z51_HV_N; k++) {
-            if (ch < 0 || ch & 1 << k) {
-                held[k][0] = 0;
-            }
-        }
+        int q = held_reg(rg);
+        held_changed(hs, lt);
         snprintf(x, sizeof x, "%.*s", (int)strlen(x),
                  t + 4 + strlen(rg) + 2); /* the name as written */
-        if (q >= 0 && strchr(x, '+') == NULL && strchr(x, '.') && x[0] != '@') {
-            snprintf(held[q], 128, "%s", x); /* a local: fn.name */
+        if (q >= 0 && kept_name(x, quiet, nquiet)) {
+            held_load(&hs[q], x);
         }
         return;
     }
-    used = 0;
-    if (plain && sscanf(lt, "\tld (%127[^)]),%7[a-z]%n", x, rg, &used) == 2 && !lt[used]) {
-        bool reg = !strcmp(x, "hl") || !strcmp(x, "de") || !strcmp(x, "bc") ||
-                   !strncmp(x, "ix", 2) || !strncmp(x, "iy", 2) || !strcmp(x, "sp");
-        if (!reg) {
-            char base[128];
-            snprintf(base, sizeof base, "%.*s", (int)strlen(x), t + 5); /* the name as written */
-            char *plus = strchr(base, '+');
-            if (plus) {
-                *plus = 0;
-            }
-            bool name = (isalpha((unsigned char)base[0]) || base[0] == '_') && !strstr(base, ".@");
-            for (const char *c = base; *c && name; c++) {
-                name = z51_ident_char(*c) || *c == '.' || *c == '@';
-            }
-            if (!name) {
-                plain = false; /* an address: it may be any variable */
-            } else {
-                size_t bn = strlen(base);
-                for (int k = 0; k < Z51_HV_N;
-                     k++) { /* (any case: a name the assembler may read as this one) */
-                    bool same = held[k][0] && strlen(held[k]) >= bn;
-                    for (size_t c = 0; same && c < bn; c++) {
-                        same = z51_lower(held[k][c]) == z51_lower(base[c]);
-                    }
-                    if (same) {
-                        held[k][0] = 0;
-                    }
-                }
-                for (int k = 0; k < Z51_HV_N; k++) {
-                    if (!strcmp(rg, RN[k])) {
-                        q = k;
-                    }
-                }
-                if (q >= 0 && !plus) {
-                    snprintf(held[q], 128, "%s", base);
-                }
-                return;
-            }
+    if (plain && store_to(lt, x, sizeof x, base, sizeof base, rg, sizeof rg, &part)) {
+        snprintf(base, sizeof base, "%.*s", (int)strcspn(t + 5, "+)"), t + 5); /* as written */
+        held_written(hs, base);
+        int q = held_reg(rg);
+        if (q >= 0 && !part) {
+            held_store(&hs[q], base);
         }
+        return;
     }
     bool away = plain && (!strcmp(mn, "ret") || !strcmp(mn, "reti") || !strcmp(mn, "retn") ||
                           ((!strcmp(mn, "jp") || !strcmp(mn, "jr")) && !strchr(lt, ',')));
     if (!plain || away || insn_writes_through(lt)) {
-        for (int k = 0; k < Z51_HV_N; k++) {
-            held[k][0] = 0;
-        }
+        held_clear_all(hs);
         return;
     }
-    int ch = z51_insn_changes(lt);
-    for (int k = 0; k < Z51_HV_N; k++) {
-        if (ch < 0 || ch & 1 << k) {
-            held[k][0] = 0;
-        }
-    }
+    held_changed(hs, lt);
 }
 
 void z51_loads_pass(Z51 *r)
 {
     Z51Lines L = z51_split_out(r);
     bool *own = z51_lines_of_asm(&L);
-    static const char *const RN[Z51_HV_N] = { "a", "hl", "de", "bc" };
-    char held[Z51_HV_N][128];
-    for (int q = 0; q < Z51_HV_N; q++) {
-        held[q][0] = 0;
-    }
+    Held hs[Z51_HV_N];
+    held_clear_all(hs);
+    int nquiet;
+    const char **quiet = quiet_globals(r, &L, &nquiet);
     for (int i = 0; i < L.n; i++) {
         char *l = L.text[i];
         if (!l || z51_is_comment(l)) {
             continue;
         }
         if (z51_is_label(l)) {
-            for (int q = 0; q < Z51_HV_N; q++) {
-                held[q][0] = 0;
-            }
+            held_clear_all(hs);
             continue;
         }
         if (own[i]) { /* an asm { } line: what it changes, it is never changed */
-            asm_held(l, held);
+            asm_held(l, hs, quiet, nquiet);
             continue;
         }
-        char x[128], rg[8];
+        char x[128], rg[8], base[128];
         int used = 0;
+        bool part;
         /* LD r,(x): already there? */
         if (sscanf(l, "\tld %7[a-z],(%127[^)])%n", rg, x, &used) == 2 && !l[used] &&
-            strchr(x, '+') == NULL && strchr(x, '.') && x[0] != '@') { /* a local: fn.name */
-            int q = -1;
-            for (int k = 0; k < Z51_HV_N; k++) {
-                if (!strcmp(rg, RN[k])) {
-                    q = k;
-                }
-            }
-            if (q >= 0) {
-                if (!strcmp(held[q], x)) {
-                    z51_drop(&L, i);
-                    continue;
-                }
-                snprintf(held[q], sizeof held[q], "%s", x);
+            kept_name(x, quiet, nquiet) && held_reg(rg) >= 0) {
+            int q = held_reg(rg);
+            if (held_has(&hs[q], x)) {
+                z51_drop(&L, i);
                 continue;
             }
+            held_load(&hs[q], x);
+            continue;
         }
-        /* LD (x),r: r holds x; others that held x (or a part of it) are stale */
-        used = 0;
-        if (sscanf(l, "\tld (%127[^)]),%7[a-z]%n", x, rg, &used) == 2 && !l[used] &&
-            strcmp(x, "hl") && strcmp(x, "de") && strcmp(x, "bc") && strncmp(x, "ix", 2) &&
-            strncmp(x, "iy", 2)) {
-            char base[128];
-            snprintf(base, sizeof base, "%s", x);
-            char *plus = strchr(base, '+');
-            if (plus) {
-                *plus = 0;
-            }
-            for (int k = 0; k < Z51_HV_N; k++) {
-                if (held[k][0] && !strncmp(held[k], base, strlen(base))) {
-                    held[k][0] = 0;
-                }
-            }
-            int q = -1;
-            for (int k = 0; k < Z51_HV_N; k++) {
-                if (!strcmp(rg, RN[k])) {
-                    q = k;
-                }
-            }
-            if (q >= 0 && !plus) {
-                snprintf(held[q], sizeof held[q], "%s", x);
+        /* LD (x),r: r holds x too; others that held x (or a part of it) are stale */
+        if (store_to(l, x, sizeof x, base, sizeof base, rg, sizeof rg, &part)) {
+            held_written(hs, base);
+            int q = held_reg(rg);
+            if (q >= 0 && !part) {
+                held_store(&hs[q], x);
             }
             continue;
         }
         if (insn_writes_through(l)) {
-            for (int q = 0; q < Z51_HV_N; q++) {
-                held[q][0] = 0;
-            }
+            held_clear_all(hs);
             continue;
         }
-        int ch = z51_insn_changes(l);
-        for (int q = 0; q < Z51_HV_N; q++) {
-            if (ch < 0 || ch & 1 << q) {
-                held[q][0] = 0;
-            }
-        }
+        held_changed(hs, l);
         /* a jump that leaves: what follows is reached from elsewhere (a label clears it anyway) */
         char mn[16];
         const char *ops;
         if (z51_split_insn(l, mn, sizeof mn, &ops) && (!strcmp(mn, "ret") || !strcmp(mn, "reti"))) {
-            for (int q = 0; q < Z51_HV_N; q++) {
-                held[q][0] = 0;
-            }
+            held_clear_all(hs);
         }
     }
+    core_free(quiet);
     core_free(own);
     z51_join_out(r, &L);
 }

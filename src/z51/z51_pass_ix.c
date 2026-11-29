@@ -63,36 +63,60 @@ static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn);
  * in, found by the label its code starts with, is known to give back nothing there (with no program
  * to look at, it may) */
 
-static bool ret_reads_hl(Z51Lines *L, int i)
+/* the Z51 function a line is in, found by the label its code starts with; NULL when unknown (no
+ * program, or not a function's) */
+static const Z51Fn *fn_at(Z51Lines *L, int i)
 {
     Z51 *r = L->r;
-    if (!r) {
-        return true;
-    }
-    for (int j = i; j >= 0; j--) {
+    for (int j = i; r && j >= 0; j--) {
         char name[300];
         if (!L->text[j] || !z51_label_name(L->text[j], name, sizeof name) || strchr(name, '.')) {
             continue;
         }
         for (int q = 0; q < r->nfns; q++) {
-            Z51Fn *f = r->fns[q];
-            if (strcmp(f->s->label, name)) {
-                continue;
+            if (!strcmp(r->fns[q]->s->label, name)) {
+                return r->fns[q];
             }
-            if (f->is_asm || f->interrupt || f->keeps) {
-                return true;
-            }
-            if (f->rtype == Z51_T_VOID) {
-                return false;
-            }
-            if (z51_word_like(r, f->rtype)) {
-                return f->rreg == Z51_R_NONE || f->rreg == Z51_R_HL;
-            }
-            return f->rreg == Z51_R_H || f->rreg == Z51_R_L;
         }
+        return NULL;
+    }
+    return NULL;
+}
+
+/* may a RET at line i hand its function's result back in one of `mask`'s registers (Z51_RG_*)? */
+static bool ret_reads(Z51Lines *L, int i, int mask)
+{
+    const Z51Fn *f = fn_at(L, i);
+    if (!f || f->is_asm || f->interrupt || f->keeps) {
         return true;
     }
-    return true;
+    if (f->rtype == Z51_T_VOID) {
+        return false;
+    }
+    int rreg = f->rreg;
+    if (z51_word_like(L->r, f->rtype)) {
+        int m = rreg == Z51_R_NONE || rreg == Z51_R_HL ? Z51_RG_H | Z51_RG_L
+                : rreg == Z51_R_DE                     ? Z51_RG_D | Z51_RG_E
+                : rreg == Z51_R_BC                     ? Z51_RG_B | Z51_RG_C
+                : rreg == Z51_R_IX                     ? Z51_RG_IXH | Z51_RG_IXL
+                                                       : Z51_RG_ALL;
+        return (m & mask) != 0;
+    }
+    static const struct {
+        int reg, bit;
+    } bytes[] = { { Z51_R_B, Z51_RG_B }, { Z51_R_C, Z51_RG_C }, { Z51_R_D, Z51_RG_D },
+                  { Z51_R_E, Z51_RG_E }, { Z51_R_H, Z51_RG_H }, { Z51_R_L, Z51_RG_L } };
+    for (int k = 0; k < 6; k++) {
+        if (rreg == bytes[k].reg) {
+            return (bytes[k].bit & mask) != 0;
+        }
+    }
+    return false; /* in A or a flag */
+}
+
+static bool ret_reads_hl(Z51Lines *L, int i)
+{
+    return ret_reads(L, i, Z51_RG_H | Z51_RG_L);
 }
 
 bool z51_hl_dead_from(Z51Lines *L, int i, int depth)
@@ -193,16 +217,27 @@ static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
     return false;
 }
 
-/* is B's value never read from line i on (along the code, both ways of a jump)? */
-static bool b_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn);
+/* are the registers of `mask` (Z51_RG_B, _C, _D, _E) never read from line i on, along the code
+ * (both ways of a jump), each written before it is read? A call, a return: they may be read */
+static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask);
+bool z51_regs_dead_from(Z51Lines *L, int i, int mask)
+{
+    seen_t sn = { { 0 }, 0 };
+    return regs_dead_rec(L, i, 0, &sn, mask);
+}
+
 bool z51_b_dead_from(Z51Lines *L, int i, int depth)
 {
     seen_t sn = { { 0 }, 0 };
-    return b_dead_rec(L, i, depth, &sn);
+    return regs_dead_rec(L, i, depth, &sn, Z51_RG_B);
 }
 
-static bool b_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
+static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
 {
+    static const struct {
+        char name;
+        int bit;
+    } one[] = { { 'b', Z51_RG_B }, { 'c', Z51_RG_C }, { 'd', Z51_RG_D }, { 'e', Z51_RG_E } };
     if (depth > 6) {
         return false;
     }
@@ -225,34 +260,67 @@ static bool b_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
         if (semi) {
             *semi = 0;
         }
-        if ((!strcmp(mn, "ld") && !strncmp(o, "bc,", 3)) ||
-            (!strcmp(mn, "pop") && !strncmp(o, "bc", 2))) {
-            return true;
-        }
-        if (!strcmp(mn, "ld") && !strncmp(o, "b,", 2)) {
+        int whole = (!strncmp(o, "bc", 2) ? Z51_RG_B | Z51_RG_C : 0) |
+                    (!strncmp(o, "de", 2) ? Z51_RG_D | Z51_RG_E : 0);
+        if (whole && (o[2] == ',' || !o[2]) &&
+            ((!strcmp(mn, "ld") && o[2] == ',') || !strcmp(mn, "pop"))) {
             char src[104];
-            snprintf(src, sizeof src, "\tld a,%s", o + 2); /* (what its source reads) */
-            if (!(z51_line_regs(src, NULL, 0) & Z51_RG_B)) {
+            snprintf(src, sizeof src, "\tld a,%s", o[2] ? o + 3 : "0");
+            if (!strcmp(mn, "pop") || !(z51_line_regs(src, NULL, 0) & mask)) {
+                mask &= ~whole; /* written whole, its value not read */
+                if (!mask) {
+                    return true;
+                }
+                continue;
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            if (!strcmp(mn, "ld") && o[0] == one[k].name && o[1] == ',' && (mask & one[k].bit)) {
+                char src[104];
+                snprintf(src, sizeof src, "\tld a,%s", o + 2); /* (what its source reads) */
+                if (z51_line_regs(src, NULL, 0) & mask) {
+                    return false;
+                }
+                mask &= ~one[k].bit;
+                if (!mask) {
+                    return true;
+                }
+                goto next;
+            }
+        }
+        if (!strcmp(mn, "ex") && !strcmp(o, "de,hl") && (mask & (Z51_RG_D | Z51_RG_E))) {
+            /* DE's value goes to HL: dead there, it is dead; DE now holds HL's */
+            if (!z51_hl_dead_from(L, i + 1, depth + 1)) {
+                return false;
+            }
+            mask &= ~(Z51_RG_D | Z51_RG_E);
+            if (!mask) {
                 return true;
             }
-            return false;
+            continue;
+        }
+        if (!strcmp(mn, "ret") && !ret_reads(L, i, mask)) {
+            if (!o[0]) {
+                return true; /* the function's result is not there */
+            }
+            continue; /* RET cc: dead that way; on otherwise */
         }
         if (!strcmp(mn, "call") || !strcmp(mn, "ret") || !strcmp(mn, "rst") ||
-            !strcmp(mn, "reti") || !strcmp(mn, "djnz")) {
+            !strcmp(mn, "reti") || (!strcmp(mn, "djnz") && (mask & Z51_RG_B))) {
             return false;
         }
-        if (!strcmp(mn, "jr") || !strcmp(mn, "jp")) {
+        if (!strcmp(mn, "jr") || !strcmp(mn, "jp") || !strcmp(mn, "djnz")) {
             if (o[0] == '(') {
                 return false;
             }
             const char *comma = strchr(o, ',');
-            bool cond = comma && (comma - o) <= 2;
-            const char *t = cond ? comma + 1 : o;
+            bool cond = (comma && (comma - o) <= 2) || !strcmp(mn, "djnz");
+            const char *t = comma && (comma - o) <= 2 ? comma + 1 : o;
             int to = z51_find_label_line(L, t);
             if (to < 0) {
                 return false;
             }
-            if (seen_label(sn, to)) { /* gone through already */
+            if (seen_label(sn, to * 16 + mask)) { /* gone through with these */
                 if (!cond) {
                     return true;
                 }
@@ -262,14 +330,15 @@ static bool b_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
                 i = to;
                 continue;
             }
-            if (!b_dead_rec(L, to + 1, depth + 1, sn)) {
+            if (!regs_dead_rec(L, to + 1, depth + 1, sn, mask)) {
                 return false;
             }
             continue;
         }
-        if (z51_line_regs(l, NULL, 0) & Z51_RG_B) {
+        if (z51_line_regs(l, NULL, 0) & mask) {
             return false;
         }
+    next:;
     }
     return false;
 }

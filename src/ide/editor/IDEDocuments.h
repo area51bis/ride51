@@ -15,11 +15,22 @@
  * line endings; characters the encoding cannot hold are told before, and
  * the user may cancel.
  *
+ * Files changed outside (D-081, IntelliJ's synchronization): checkFiles()
+ * looks at every document's file (the application calls it when its window
+ * gets the focus; file.reloadAll, Ctrl+Alt+Y, IntelliJ's Reload All from
+ * Disk, too) and showing a document looks at its own: a document without
+ * changes is read again (IDEEditorPage::reload: one step to undo), one
+ * with changes asks whether to load the file's (IntelliJ's Load File
+ * System Changes or Keep Memory Changes); a document without changes whose
+ * file was removed closes, one with changes stays. Saving over a file
+ * changed outside since it was read asks first.
+ *
  * Commands (in the command table given; one definition each, ui-map.md):
  * file.new (Ctrl+N), file.open (Ctrl+O), file.save (Ctrl+S), file.saveAs
- * (Ctrl+Shift+S), file.saveAll, file.encoding, file.eol.lf, file.eol.crlf,
- * file.eol.cr (checked: the current document's), file.language.<id> (one
- * per language, checked: the current document's); search.find (Ctrl+F),
+ * (Ctrl+Shift+S), file.saveAll, file.reloadAll (Ctrl+Alt+Y), file.encoding,
+ * file.eol.lf, file.eol.crlf, file.eol.cr (checked: the current
+ * document's), file.language.<id> (one per language, checked: the current
+ * document's); search.find (Ctrl+F),
  * search.replace (Ctrl+R), search.findNext (F3), search.findPrevious
  * (Shift+F3) on the current document's find bar, search.goToLine (Ctrl+G).
  * Closing is the standard ui.document.close (UIDocumentTabs).
@@ -33,8 +44,8 @@
  * again to all (the IDE's or the project's changed).
  *
  * Dialogs (file chooser, questions) show centred over `dialogsOver`.
- * Limits: no recent files, no reload when a file changes outside, no
- * autosave or recovery yet (04 §1); a new document is UTF-8 with LF.
+ * Limits: no autosave or recovery yet (04 §1); a new document is UTF-8 with
+ * LF.
  * Ownership: owns nothing but its state; the tabs own the pages.
  * Thread-safety: UI thread only.
  */
@@ -46,8 +57,9 @@
 #include "ui/UIMenu.h"
 #include "ui/dock/UIDocumentTabs.h"
 
-/* Told when a document comes and goes (IDENavigator, IDEDebugger); each
- * does nothing unless overridden. */
+/* Told when a document comes and goes (IDENavigator, IDEDebugger), and when
+ * one is analysed again (the Structure panel); each does nothing unless
+ * overridden. */
 class IDEDocumentsListener {
 public:
     virtual ~IDEDocumentsListener();
@@ -60,9 +72,12 @@ public:
     /* `page` became the current document (NULL: none), or the current
      * one was saved under another name. */
     virtual void documentShown(IDEEditorPage *page);
+    /* `page`'s text was analysed again (its declarations may have changed). */
+    virtual void documentAnalyzed(IDEEditorPage *page);
 };
 
-class IDEDocuments : public UIDocumentTabsOwner, public UICommandHandler {
+class IDEDocuments : public UIDocumentTabsOwner, public UICommandHandler,
+                     private IDEAnalysisListener {
 public:
     IDEDocuments(UIDocumentTabs *tabs, UICommandTable &commands, UIWidget *dialogsOver);
     virtual ~IDEDocuments();
@@ -94,6 +109,8 @@ public:
     void           filesRemoved(const char *path);
     /* Whether a document of `path` (or of a file under it) has changes. */
     bool           hasChangesUnder(const char *path) const;
+    /* Every document's file changed or removed outside (see above). */
+    void           checkFiles();
 
     /* Who hears of documents coming and going (not owned), in the order
      * added; removed before it goes. */
@@ -148,8 +165,11 @@ private:
     const char                    *_toggling;   /* the setting of the option running */
     CoreArray       _languageCommands;   /* const char *: the table's ids, per language */
     int             _untitled;   /* number of the last new document */
+    bool            _checking;   /* checkFiles running (its questions may show documents) */
+    bool            _closingAll;   /* closeAll running: the documents shown are not told */
 
-    enum Event { OPENED, CLOSING, JUMPING, SHOWN };
+    enum Event { OPENED, CLOSING, JUMPING, SHOWN, ANALYZED };
+    virtual void analyzed(IDEEditorPage *page) { notify(ANALYZED, page); }
     void notify(Event event, IDEEditorPage *page);
     /* Shows `page` in a new tab and tells the listeners. */
     IDEEditorPage *addPage(IDEEditorPage *page, bool focus = true);
@@ -160,6 +180,8 @@ private:
     void tell(const char *what, const char *path, const CoreError &err);
     bool write(IDEEditorPage *page, const char *path);
     void changeEncoding();
+    /* `page`'s file changed or removed outside (see above): false when the page closed. */
+    bool checkFile(IDEEditorPage *page, bool mayClose);
     static const Command *find(UICommandId id);
     /* The language a "file.language.*" command chooses, or -1. */
     int                   languageOf(UICommandId id) const;
@@ -170,6 +192,7 @@ private:
     void runSave() { save(current()); }
     void runSaveAs() { saveAs(current()); }
     void runSaveAll() { saveAll(); }
+    void runReloadAll() { checkFiles(); }
     void runEncoding() { changeEncoding(); }
     void runEolLf();
     void runEolCrlf();

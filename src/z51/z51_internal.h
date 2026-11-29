@@ -177,8 +177,10 @@ enum {
     Z51_N_CAST,
     Z51_N_DECAY, /* an array as a pointer to its first element */
     Z51_N_IMM,   /* an imm parameter read: its value is in the instruction (sym its var) */
-    Z51_N_SLICE  /* for e in p[a..<b]: a the array or pointer, b the first index, args[0] the
+    Z51_N_SLICE, /* for e in p[a..<b]: a the array or pointer, b the first index, args[0] the
                     end, op Z51_OP_RANGE or Z51_OP_UPTO (only there) */
+    Z51_N_IN     /* x in [v, a..b] (D-17): a the value, args the items' values or low ends, his
+                    their high ends (NULL: a single value) */
 };
 struct Z51Node {
     int kind, op, type;
@@ -189,7 +191,8 @@ struct Z51Node {
     Z51Sym *sym;      /* N_NAME: the variable (or constant data); N_CALL: the function */
     int builtin;
     Z51Node *a, *b; /* N_ARRAY of { v } or { i => v }: a the value (D-8) */
-    Z51Node **args; /* calls; N_LIT's values; N_ARRAY's elements */
+    Z51Node **args; /* calls; N_LIT's values; N_ARRAY's elements; N_IN's items */
+    Z51Node **his;  /* N_IN: each item's high end, NULL for a value */
     int nargs;
     const char **names; /* N_LIT's fields; N_ARRAY of { i => ... }: the index's name */
     int to;             /* N_LIT / N_CAST: the type written */
@@ -260,6 +263,10 @@ struct Z51Stmt {
     int end_line;    /* ST_BLOCK: its } */
     Z51Sym *var;     /* ST_VAR; for: the variable; for in: the element */
     Z51Sym *idx;     /* for e, i in */
+    Z51Node *by;     /* for in ... by n (D-16): n as written */
+    int32_t step;    /* for in: the elements it moves by (D-16; 1 without by; below 0: down) */
+    Z51Sym *var2;    /* for in made from a for over two arrays' indexes: the second's pointer */
+    Z51Node *e4;     /*   and the second's first element (index_to_pointer) */
     Z51Sym *h1, *h2; /* hidden statics: the end, the count, the pointer */
     int vtype;       /* for i: T */
     Z51Case *cases;
@@ -292,6 +299,7 @@ struct Z51Sym {
     int loop_role; /* a for's own, never written in it: LOOP_COUNTER, LOOP_VALUE, LOOP_POINTER,
                       LOOP_INDEX */
     bool gone;     /* a local whose writes all went (unread_pass): nowhere for the debugger */
+    bool nomem;    /* a local no code names after the passes: no place in the locals' area */
     int32_t addr, align;
     Z51Node *at_e, *align_e;
     Z51Fn *owner; /* a local's function */
@@ -328,6 +336,7 @@ typedef struct {
 struct Z51Fn {
     Z51Sym *s;
     int unit;
+    int optimize; /* #optimize's mode + 1 (D-15); 0: the program's */
     Z51Param params[Z51_MAX_PARAMS];
     int nparams;
     int rtype, rreg;
@@ -402,6 +411,16 @@ typedef struct {
     int col;             /* #allow's, for the warning when it turns nothing off */
     unsigned mask, used; /* 1 << Z51Diag */
 } Z51Allow;
+
+typedef struct {
+    int unit, line, col; /* where its condition is (its unit's line) */
+    char *text;          /* the condition as written */
+} Z51AssertAt;
+
+typedef struct {
+    int unit, line, col; /* the function's line: the one after #optimize's (its unit's) */
+    int mode;            /* Z51Optimize */
+} Z51OptimizeAt;
 
 typedef struct {
     int file; /* its .z51 */
@@ -482,6 +501,10 @@ struct Z51 {
     int nmsgs, capmsgs, nerrors;
     Z51Allow *allows; /* D-11 */
     int nallows, capallows;
+    Z51OptimizeAt *optimizes; /* D-15: #optimize, for the function on the line after */
+    int noptimizes, capoptimizes;
+    Z51AssertAt *asserts; /* D-18: #assert, checked once the program's names are known */
+    int nasserts, capasserts;
     Z51Define *defs;
     int ndefs, capdefs;
 
@@ -665,6 +688,20 @@ extern const char *const z51_rg_names[Z51_RG_N];
 /* z51_optimize.c: B-10's choices */
 typedef enum Z51CopyWay { Z51_COPY_THROUGH_A, Z51_COPY_LDI, Z51_COPY_LDIR } Z51CopyWay;
 Z51CopyWay z51_copy_way(const Z51 *r, int n, Z51CopyWay balanced);
+/* a byte divided by the number d (not a power of two) as (x * m) >> s, every x right; m up to 9
+ * bits (past 255: (((x * (m - 256)) >> 8) + x) >> (s - 8), the sum's ninth bit through the carry):
+ * true and m, s when the mode takes it (not size: a call is smaller) */
+bool z51_div8_reciprocal(const Z51 *r, int d, int *m, int *s);
+/* #optimize MODE (D-15) at a unit's line: kept for the function on the next one */
+bool z51_optimize_directive(Z51 *r, int unit, int line, int col, const char *rest);
+/* each #optimize given to its function (an error where none is on the next line) */
+void z51_optimize_place(Z51 *r);
+/* f's mode: its #optimize's, or the program's */
+int z51_fn_optimize(const Z51 *r, const Z51Fn *f);
+/* the same whatever the mode */
+bool z51_div8_reciprocal_any(int d, int *m, int *s);
+/* a signed byte divided by a number from 1 inline (|x| divided, the sign put back): not in size */
+bool z51_signed_div_inline(const Z51 *r);
 void z51_emit_copy(Z51 *r, int n, Z51CopyWay way);
 bool z51_when_by_table(const Z51 *r, int values, int ranges, int32_t covered, int32_t span);
 int z51_repeat_unroll(const Z51 *r, const Z51Stmt *s);
@@ -725,6 +762,10 @@ void z51_imm_verify(Z51 *r);
 void z51_imm_weigh(Z51 *r, int file);
 bool z51_init_ok(Z51 *r, const Z51Node *e);
 void z51_check_program(Z51 *r);
+/* #assert condition (D-18): kept, its text, to check with the program's names */
+void z51_assert_directive(Z51 *r, int unit, int line, int col, const char *text);
+/* each #assert's condition: a value the compiler knows, not 0 (else an error at it) */
+void z51_check_asserts(Z51 *r);
 
 /* z51_check_stmt.c */
 bool z51_ends_flow(const Z51Stmt *s);
@@ -780,6 +821,20 @@ void z51_gen_byte(Z51 *r, Z51Node *e);
 void z51_gen_word(Z51 *r, Z51Node *e);
 void z51_gen_cond(Z51 *r, Z51Node *e, const char *to, bool when);
 void z51_gen_bool(Z51 *r, Z51Node *e);
+/* the functions' frames in the locals' area (r->overlay), their locals' offsets */
+void z51_place_frames(Z51 *r);
+/* after the passes: locals no code names lose their place, the frames placed again */
+void z51_locals_pass(Z51 *r);
+/* the bool e in the flag a function returns it in (true: the carry, or zero): true when done;
+ * false when it jumps to `yes` when true and falls through when false, no flag set */
+bool z51_gen_flag_result(Z51 *r, Z51Node *e, bool carry, const char *yes);
+/* the value in A (a byte) or HL (a word, kept) matched with values and ranges (a when's case,
+ * x in [...]): a jump to `to` when one holds, on otherwise */
+void z51_gen_match(Z51 *r, Z51Node **lo, Z51Node **hi, int n, bool word, const char *to);
+/* what a when or an in goes on: a byte, a word or an enum (else an error at e) */
+bool z51_case_type_ok(Z51 *r, const Z51Node *e, const char *what);
+/* a case's value or range lo..hi checked as type t: numbers the compiler knows, lo <= hi */
+bool z51_check_case_item(Z51 *r, Z51Node *lo, Z51Node *hi, int t);
 void z51_gen_call(Z51 *r, Z51Node *e);
 bool z51_same_place(const Z51Node *a, const Z51Node *b);
 bool z51_gen_swap2(Z51 *r, const Z51Stmt *s);
@@ -860,6 +915,8 @@ bool z51_ops_mention_hl(const char *ops);
 bool z51_hl_dead_from(Z51Lines *L, int i, int depth);
 bool z51_hl_dead_from_ret(Z51Lines *L, int i, int depth);
 bool z51_b_dead_from(Z51Lines *L, int i, int depth);
+/* the registers of mask (Z51_RG_B C D E) never read from line i on before written */
+bool z51_regs_dead_from(Z51Lines *L, int i, int mask);
 bool z51_ix_plan(Z51Lines *L, const bool *own, const Z51Routines *RT, int k, int (*loops)[2],
                  int nloops, const int *depth, const Z51Sym *s, Z51IxUse *us, int *nu, int *lo,
                  int *hi, long *gain);

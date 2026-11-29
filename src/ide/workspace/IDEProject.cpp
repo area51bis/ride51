@@ -641,11 +641,7 @@ void IDEProject::absolute(const char *path, UIString *out) const
 {
     CoreStrBuf full;
     core_strbuf_init(&full);
-    if (!core_path_is_absolute(core_str_from_cstr(path))) {
-        core_strbuf_append_cstr(&full, _dir.cStr());
-    }
-    core_path_append(&full, core_str_from_cstr(path));
-    core_path_normalize(&full);
+    core_path_resolve(&full, core_str_make(_dir.cStr(), _dir.length()), core_str_from_cstr(path));
     out->set(core_strbuf_cstr(&full));
     core_strbuf_fini(&full);
 }

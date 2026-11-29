@@ -9,7 +9,11 @@
 
 #define GAP_BYTE      0x4Eu
 #define SYNC_BYTE     0xA1u
+#define INDEX_SYNC    0xC2u   /* the index mark's sync, with a missing clock */
+#define INDEX_MARK    0xFCu
 #define POST_INDEX    10u     /* 4Eh after the index (TR-DOS's format) */
+#define GAP4A         80u     /* the IBM format's: 4Eh before the index mark */
+#define GAP1          50u     /*                   4Eh after it */
 #define GAP2          22u     /* 4Eh between an ID and its data */
 #define SYNC_ZEROS    12u     /* 00h before each A1 A1 A1 */
 #define DATA_WITHIN   43u     /* the WD1793 finds a data mark this close to its ID */
@@ -38,6 +42,7 @@ void zx_disk_free(ZxDisk *d)
 {
     core_free(d->bytes);
     core_free(d->clockless);
+    core_free(d->weak);
     memset(d, 0, sizeof *d);
 }
 
@@ -67,7 +72,41 @@ void zx_disk_write(ZxDisk *d, unsigned cylinder, unsigned side, unsigned at, uin
     } else {
         d->clockless[bit >> 3] &= (uint8_t)~(1u << (bit & 7u));
     }
+    if (d->weak != NULL) {
+        d->weak[bit >> 3] &= (uint8_t)~(1u << (bit & 7u));     /* written anew: firm */
+    }
     d->modified = true;
+}
+
+bool zx_disk_weak(const ZxDisk *d, unsigned cylinder, unsigned side, unsigned at)
+{
+    size_t bit = track_offset(cylinder, side) + at;
+    return d->weak != NULL && ((d->weak[bit >> 3] >> (bit & 7u)) & 1u);
+}
+
+void zx_disk_set_weak(ZxDisk *d, unsigned cylinder, unsigned side, unsigned at)
+{
+    size_t bit = track_offset(cylinder, side) + at;
+    if (d->weak == NULL) {
+        d->weak = (uint8_t *)core_alloc_zero((ALL_TRACKS * ZX_DISK_TRACK_BYTES + 7u) / 8u);
+    }
+    d->weak[bit >> 3] |= (uint8_t)(1u << (bit & 7u));
+}
+
+uint8_t zx_disk_head_read(ZxDisk *d, unsigned cylinder, unsigned side, unsigned at)
+{
+    const uint8_t *track = zx_disk_track(d, cylinder, side);
+    uint8_t value;
+    if (track == NULL) {
+        return GAP_BYTE;
+    }
+    value = track[at];
+    if (zx_disk_weak(d, cylinder, side, at)) {
+        /* a weak cell reads as the flux happens to fall: another value each time */
+        d->weak_reads = d->weak_reads * 1103515245u + 12345u;
+        value ^= (uint8_t)(d->weak_reads >> 16);
+    }
+    return value;
 }
 
 uint16_t zx_disk_crc(uint16_t crc, uint8_t byte)
@@ -116,15 +155,28 @@ static void put_crc(TrackWriter *w)
     put(w, (uint8_t)crc, 1, false);
 }
 
-/* The bytes a track of `count` sectors takes with gap 3 `gap3`. */
-static size_t track_bytes(const ZxDiskSector *sectors, unsigned count, unsigned gap3)
+/* A sector's data bytes as formatted. */
+static size_t data_length(const ZxDiskSector *s)
 {
-    size_t total = POST_INDEX;
+    return s->length != 0 ? s->length : zx_disk_sector_length(s->size_code);
+}
+
+/* The bytes after the index before the first sector. */
+static size_t preamble_bytes(bool index_mark)
+{
+    return index_mark ? GAP4A + SYNC_ZEROS + 4u + GAP1 : POST_INDEX;
+}
+
+/* The bytes a track of `count` sectors takes with gap 3 `gap3`. */
+static size_t track_bytes(const ZxDiskSector *sectors, unsigned count, unsigned gap3,
+                          bool index_mark)
+{
+    size_t total = preamble_bytes(index_mark);
     unsigned i;
     for (i = 0; i < count; i++) {
         total += SYNC_ZEROS + 4u + 4u + 2u + GAP2;
         if (!(sectors[i].flags & ZX_SECTOR_NO_DATA)) {
-            total += SYNC_ZEROS + 4u + zx_disk_sector_length(sectors[i].size_code) + 2u;
+            total += SYNC_ZEROS + 4u + data_length(&sectors[i]) + 2u;
         }
         total += gap3;
     }
@@ -141,24 +193,33 @@ static void put_crc_as(TrackWriter *w, bool bad)
 }
 
 bool zx_disk_format_track(ZxDisk *d, unsigned cylinder, unsigned side,
-                          const ZxDiskSector *sectors, unsigned count, unsigned gap3)
+                          const ZxDiskSector *sectors, unsigned count, const ZxDiskLayout *layout)
 {
     TrackWriter w;
-    unsigned i;
-    while (gap3 > 1u && track_bytes(sectors, count, gap3) > ZX_DISK_TRACK_BYTES) {
+    unsigned i, gap3 = layout->gap3;
+    bool index_mark = layout->index_mark;
+    while (gap3 > 1u && track_bytes(sectors, count, gap3, index_mark) > ZX_DISK_TRACK_BYTES) {
         gap3--;
     }
-    if (track_bytes(sectors, count, gap3) > ZX_DISK_TRACK_BYTES) {
+    if (track_bytes(sectors, count, gap3, index_mark) > ZX_DISK_TRACK_BYTES) {
         return false;
     }
     memset(&w, 0, sizeof w);
     w.disk = d;
     w.cylinder = cylinder;
     w.side = side;
-    put(&w, GAP_BYTE, POST_INDEX, false);
+    if (index_mark) {
+        put(&w, GAP_BYTE, GAP4A, false);
+        put(&w, 0x00, SYNC_ZEROS, false);
+        put(&w, INDEX_SYNC, 3, true);
+        put(&w, INDEX_MARK, 1, false);
+        put(&w, GAP_BYTE, GAP1, false);
+    } else {
+        put(&w, GAP_BYTE, POST_INDEX, false);
+    }
     for (i = 0; i < count; i++) {
         const ZxDiskSector *s = &sectors[i];
-        size_t size = zx_disk_sector_length(s->size_code), b;
+        size_t size = data_length(s), b;
         put_mark(&w, ZX_DISK_MARK_ID);
         put(&w, s->track, 1, false);
         put(&w, s->side, 1, false);
@@ -171,6 +232,9 @@ bool zx_disk_format_track(ZxDisk *d, unsigned cylinder, unsigned side,
                                                          : ZX_DISK_MARK_DATA);
             for (b = 0; b < size; b++) {
                 put(&w, s->data[b], 1, false);
+                if (s->weak != NULL && s->weak[b] && !w.full) {
+                    zx_disk_set_weak(d, cylinder, side, w.at - 1u);   /* written: then weak */
+                }
             }
             put_crc_as(&w, (s->flags & ZX_SECTOR_BAD_DATA) != 0);
         }

@@ -31,6 +31,12 @@
  * end: UICodeEditor::cleanUpForSave), as one step to undo; the lines
  * changed are counted from when the file was read or last saved.
  *
+ * The file on the disk (D-081): its size and time are kept when it is read
+ * or saved, so diskState() tells whether something else changed or removed
+ * it since; reload() reads it again in the document's encoding, replacing
+ * only the text that differs, as one step to undo (the cursors, the
+ * breakpoints and the history stay).
+ *
  * Ownership: owns its editor and find bar (children). Thread-safety: UI
  * thread only.
  */
@@ -54,6 +60,13 @@ class IDEValueSource {
 public:
     virtual ~IDEValueSource();
     virtual UIWidget *valueView(const char *expression) = 0;
+};
+
+/* Told when a page's text was analysed again (IDEDocuments, which tells its listeners). */
+class IDEAnalysisListener {
+public:
+    virtual ~IDEAnalysisListener();
+    virtual void analyzed(IDEEditorPage *page) = 0;
 };
 
 /* Where Ctrl+click on a name goes (IDENavigator). */
@@ -108,6 +121,8 @@ public:
     void setNavigator(IDEDeclarationNavigator *navigator) { _navigator = navigator; }
     /* Where the tooltip's values come from while debugging (not owned; NULL: none). */
     void setValueSource(IDEValueSource *values) { _values = values; }
+    /* Who hears that the text was analysed again (not owned; NULL: nobody). */
+    void setAnalysisListener(IDEAnalysisListener *listener) { _analysisListener = listener; }
     /* Where its editor's settings come from (not owned; NULL: the built-in
      * defaults); they apply at once. */
     void setSettingsSource(const IDEEditorSettingsSource *source);
@@ -124,6 +139,15 @@ public:
 
     /* Text changed since the last save, or its format. */
     bool isModified() const;
+
+    /* Its file since it was read or saved (or since keepDisk). */
+    enum DiskState { DISK_SAME, DISK_CHANGED, DISK_GONE };
+    DiskState  diskState() const;
+    /* Reads its file again in its encoding (see above); it becomes the save point. On failure
+     * nothing changes. */
+    CoreStatus reload(CoreError *err);
+    /* The file as it is now counts as read (the user keeps the document's text). */
+    void       keepDisk();
 
     /* Reads `path` as `encoding`; on failure nothing changes. */
     CoreStatus load(const char *path, CoreTextEncoding encoding, CoreError *err);
@@ -155,10 +179,14 @@ private:
     UITimer                  _notesTimer;
     IDEDeclarationNavigator *_navigator;
     IDEValueSource          *_values;
+    IDEAnalysisListener     *_analysisListener;
     const IDEEditorSettingsSource *_settings;
     UICodeEditor::StripSpaces      _strip;          /* the save actions */
     bool                           _finalNewline;
     bool                           _showNotes;   /* editor.tstates */
+    bool                           _onDisk;      /* its file, when read or saved: */
+    uint64_t                       _diskSize;
+    int64_t                        _diskTime;
 
     virtual void onTimer(UITimer &timer);
     /* The text's lines (CoreStr) into `out`. */
@@ -177,6 +205,8 @@ private:
     /* After the text or its name changed under `before` (its language
      * then): analyses it, unless choosing the language already did. */
     void         reanalyze(const IDELanguageService *before);
+    /* The text becomes `text` by replacing only what differs, as one step to undo. */
+    void         replaceDiffering(CoreStr text);
 };
 
 #endif /* IDE_EDITOR_EDITOR_PAGE_H */

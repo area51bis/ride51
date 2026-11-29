@@ -21,6 +21,7 @@
 #define Z80_V3_EXTRA 54u
 #define Z80_RAW_PAGE 0xFFFFu
 #define Z80_MODIFIED 0x80u   /* byte 37: a modified type (the 128K's is the +2) */
+#define Z80_1FFD     86u     /* version 3 with 55 extra bytes: the last OUT to 1FFDh */
 
 typedef struct State {
     const ZxModel *model;
@@ -28,6 +29,7 @@ typedef struct State {
     uint8_t  ram[ZX_MAX_BANKS * ZX_PAGE_SIZE];   /* bank n at n x 16 KB */
     uint8_t  border;
     uint8_t  port_7ffd;
+    uint8_t  port_1ffd;
     uint8_t  ay_selected;
     uint8_t  ay[16];
     bool     has_tstate;
@@ -40,6 +42,8 @@ typedef struct State {
     uint16_t memptr;
     bool     dos_paged;    /* TR-DOS's ROM paged in (SNA, SZX's B128) */
     bool     has_beta;     /* SZX's B128: the interface's registers */
+    bool     has_plus3;    /* SZX's +3: its motor */
+    bool     motor;
     bool     beta_step_in;
     uint8_t  beta[6];      /* system, track, sector, data, status (BETA_*) */
 } State;
@@ -87,11 +91,14 @@ static const struct Z80Hardware {
 } Z80_HARDWARE[] = {
     { 0, true, &zx_model_48k },  { 1, true, &zx_model_48k },     /* 48K, with Interface 1 */
     { 3, true, &zx_model_128k }, { 4, true, &zx_model_128k },    /* 128K, with Interface 1 */
+    { 7, true, &zx_model_plus3 }, { 8, true, &zx_model_plus3 },  /* +3 (8: as some wrote it) */
     { 0, false, &zx_model_48k }, { 1, false, &zx_model_48k },    /* 48K, with Interface 1 */
     { 3, false, &zx_model_48k },                                 /* 48K with MGT */
     { 4, false, &zx_model_128k }, { 5, false, &zx_model_128k },  /* 128K, with Interface 1 */
     { 6, false, &zx_model_128k }, { 12, false, &zx_model_128k }, /* 128K with MGT, +2 */
     { 9, false, &zx_model_pentagon },                            /* Pentagon 128 */
+    { 7, false, &zx_model_plus3 }, { 8, false, &zx_model_plus3 },
+    { 13, false, &zx_model_plus2a },                             /* +2A */
 };
 
 /* The bank a Z80 page holds for `model` (-1: not one of its banks): the
@@ -245,6 +252,10 @@ static CoreStatus load_sna(const ZxMachine *m, const uint8_t *d, size_t size, St
     zxformat_sna_read_header(d, &h);
     regs_from_sna(&h, s);
     if (s->model->bank_count == 8) {
+        /* on a +2A, the 128K's ROMs are its ROM 0 (the editor) and 3 (the 48K BASIC) */
+        if ((m->model->devices & ZX_DEVICE_PAGING_1FFD) && (d[ZXFORMAT_SNA48_SIZE + 2] & 0x10u)) {
+            s->port_1ffd = 0x04u;
+        }
         return load_sna128(d, size, s, error);
     }
     memcpy(s->ram, d + SNA_HEADER, RAM_48K);
@@ -404,12 +415,16 @@ static CoreStatus load_z80(const uint8_t *d, size_t size, State *s, CoreError *e
         s->model = z80_model(hardware, v2, (d[37] & Z80_MODIFIED) != 0);
         if (s->model == NULL) {
             return core_error_set(error, CORE_STATUS_UNSUPPORTED,
-                                  "Z80: hardware type %u%s is not a 48K, a 128K or a Pentagon",
+                                  "Z80: hardware type %u%s is not a 48K, a 128K, a +2A, a +3 or "
+                                  "a Pentagon",
                                   hardware, (d[37] & Z80_MODIFIED) ? " (modified)" : "");
         }
         r->pc.w = core_get_le16(d + 32);
         if (s->model->devices & ZX_DEVICE_PAGING) {
             s->port_7ffd = d[35];
+        }
+        if ((s->model->devices & ZX_DEVICE_PAGING_1FFD) && extra == Z80_V3_EXTRA + 1) {
+            s->port_1ffd = d[Z80_1FFD];
         }
         if (s->model->devices & ZX_DEVICE_AY) {
             s->ay_selected = d[38];
@@ -434,18 +449,19 @@ static CoreStatus load_z80(const uint8_t *d, size_t size, State *s, CoreError *e
 #define SZX_HALTED     0x02u   /* Z80R */
 #define SZX_AY_128     0x02u   /* AY: the 128K's */
 #define SZX_B128       10u     /* B128: flags, drives, the five registers */
+#define SZX_PLUS3      2u      /* +3: the drives, the motor */
 #define SZX_BETA_CONNECTED 0x01u
 #define SZX_BETA_PAGED     0x04u
 #define SZX_BETA_SEEKLOWER 0x10u
 
-/* SZX's machine ids and our models (the +2 runs as a 128K; 7: the
- * Pentagon 128). */
+/* SZX's machine ids and our models (the +2 runs as a 128K; 4: the +2A,
+ * 5: the +3; 7: the Pentagon 128). */
 static const struct SzxMachine {
     uint8_t        id;
     const ZxModel *model;
 } SZX_MACHINES[] = {
     { 1, &zx_model_48k }, { 2, &zx_model_128k }, { 3, &zx_model_128k },
-    { 7, &zx_model_pentagon },
+    { 4, &zx_model_plus2a }, { 5, &zx_model_plus3 }, { 7, &zx_model_pentagon },
 };
 
 static const ZxModel *szx_model(const uint8_t *d, size_t size)
@@ -553,6 +569,7 @@ static CoreStatus szx_spcr(const uint8_t *b, uint32_t length, State *s, unsigned
     CORE_UNUSED(error);
     s->border = b[0] & 7u;
     s->port_7ffd = b[1];
+    s->port_1ffd = (s->model->devices & ZX_DEVICE_PAGING_1FFD) ? b[2] : 0u;
     return CORE_STATUS_OK;
 }
 
@@ -589,6 +606,18 @@ static CoreStatus szx_b128(const uint8_t *b, uint32_t length, State *s, unsigned
     return CORE_STATUS_OK;
 }
 
+/* The +3's drives: its motor on (1FFDh's bit 3 says it too). */
+static CoreStatus szx_plus3(const uint8_t *b, uint32_t length, State *s, unsigned *loaded,
+                            CoreError *error)
+{
+    CORE_UNUSED(length);
+    CORE_UNUSED(loaded);
+    CORE_UNUSED(error);
+    s->has_plus3 = true;
+    s->motor = b[1] != 0;
+    return CORE_STATUS_OK;
+}
+
 static const struct SzxBlock {
     char       id[4];
     uint32_t   least;          /* its shortest length */
@@ -599,6 +628,7 @@ static const struct SzxBlock {
     { { 'R', 'A', 'M', 'P' }, 3, szx_ramp },
     { { 'A', 'Y', 0, 0 }, SZX_AY, szx_ay },
     { { 'B', '1', '2', '8' }, SZX_B128, szx_b128 },
+    { { '+', '3', 0, 0 }, SZX_PLUS3, szx_plus3 },
 };
 
 static CoreStatus load_szx(const uint8_t *d, size_t size, State *s, CoreError *error)
@@ -611,7 +641,8 @@ static CoreStatus load_szx(const uint8_t *d, size_t size, State *s, CoreError *e
     if (s->model == NULL) {
         return core_error_set(error, CORE_STATUS_UNSUPPORTED,
                               size >= SZX_HEADER && memcmp(d, "ZXST", 4) == 0 ?
-                                  "SZX: machine %u is not a 48K, a 128K, a +2 or a Pentagon" :
+                                  "SZX: machine %u is not a 48K, a 128K, a +2, a +2A, a +3 or a "
+                                  "Pentagon" :
                                   "SZX: not a zx-state file", size >= SZX_HEADER ? d[6] : 0);
     }
     s->has_szx = true;
@@ -658,7 +689,8 @@ static CoreStatus save_szx(const ZxMachine *m, uint8_t **out, size_t *size)
     const ZxModel *model = m->model;
     const Z80Regs *r = &m->z.r;
     size_t i, total = SZX_HEADER + 8 + SZX_Z80R + 8 + SZX_SPCR +
-                      model->bank_count * (8 + 3 + ZX_PAGE_SIZE) + 8 + SZX_AY + 8 + SZX_B128;
+                      model->bank_count * (8 + 3 + ZX_PAGE_SIZE) + 8 + SZX_AY + 8 + SZX_B128 +
+                      8 + SZX_PLUS3;
     uint8_t *d = (uint8_t *)core_alloc_zero(total), *b, *at;
     unsigned bank;
     memcpy(d, "ZXST", 4);
@@ -696,6 +728,7 @@ static CoreStatus save_szx(const ZxMachine *m, uint8_t **out, size_t *size)
     b = szx_block(b + SZX_Z80R, "SPCR", SZX_SPCR);
     b[0] = m->ula.border;
     b[1] = m->port_7ffd;
+    b[2] = m->port_1ffd;
     b[3] = m->ula.out;
     at = b + SZX_SPCR;
     for (bank = 0; bank < model->bank_count; bank++) {
@@ -723,6 +756,12 @@ static CoreStatus save_szx(const ZxMachine *m, uint8_t **out, size_t *size)
         b[5 + BETA_DATA] = f->data;
         b[5 + BETA_STATUS] = (uint8_t)(f->status | (f->busy ? ZX_WD_BUSY : 0u));
         at = b + SZX_B128;
+    }
+    if (model->devices & ZX_DEVICE_FDC765) {
+        b = szx_block(at, "+3\0\0", SZX_PLUS3);
+        b[0] = ZX_UPD_DRIVES;
+        b[1] = m->upd.motor ? 1u : 0u;
+        at = b + SZX_PLUS3;
     }
     *out = d;
     *size = (size_t)(at - d);
@@ -789,7 +828,10 @@ CoreStatus zx_snapshot_load(ZxMachine *m, ZxSnapshotFormat format, const uint8_t
         if (s->has_tstate) {
             m->z.t = s->tstate;
         }
-        zx_machine_set_paging(m, s->port_7ffd);
+        zx_machine_set_paging(m, s->port_7ffd, s->port_1ffd);
+        if (s->has_plus3 && (m->model->devices & ZX_DEVICE_FDC765)) {
+            zx_upd_set_motor(&m->upd, s->motor, zx_machine_now(m));
+        }
         zx_machine_page_dos(m, s->dos_paged);
         if (s->has_beta && (m->model->devices & ZX_DEVICE_BETA)) {
             ZxWd1793 *f = &m->beta.fdc;
@@ -867,6 +909,13 @@ static CoreStatus save_sna(const ZxMachine *m, uint8_t **out, size_t *size, Core
     uint16_t sp = (uint16_t)(r->sp.w - 2u);
     ZxFormatSnaRegs h;
     uint8_t *d;
+    if (m->port_1ffd != ((m->port_7ffd & 0x10u) ? 0x04u : 0x00u) &&
+        (m->model->devices & ZX_DEVICE_PAGING_1FFD)) {
+        /* the 128K's: ROM 0 or 3, as loading takes them */
+        return core_error_set(error, CORE_STATUS_UNSUPPORTED,
+                              "SNA: no room for port 1FFDh (%02Xh); Z80 or SZX keep it",
+                              m->port_1ffd);
+    }
     if (m->model->bank_count == 8) {
         return save_sna128(m, out, size);
     }
@@ -900,7 +949,8 @@ static CoreStatus save_z80(const ZxMachine *m, uint8_t **out, size_t *size)
 {
     const ZxModel *model = m->model;
     const Z80Regs *r = &m->z.r;
-    size_t header = Z80_V1 + 2 + Z80_V3_EXTRA, at;
+    size_t extra = Z80_V3_EXTRA + ((model->devices & ZX_DEVICE_PAGING_1FFD) ? 1u : 0u);
+    size_t header = Z80_V1 + 2 + extra, at;
     unsigned bank, i;
     uint8_t *d = (uint8_t *)core_alloc_zero(
         header + model->bank_count * (3 + zx_snapshot_compress_bound(ZX_PAGE_SIZE)));
@@ -923,10 +973,13 @@ static CoreStatus save_z80(const ZxMachine *m, uint8_t **out, size_t *size)
     d[27] = r->iff1;
     d[28] = r->iff2;
     d[29] = (uint8_t)(r->im | (m->ula.issue2 ? 0x04u : 0u) | (m->kempston ? 0x40u : 0u));
-    core_put_le16(d + 30, Z80_V3_EXTRA);
+    core_put_le16(d + 30, (uint16_t)extra);
     core_put_le16(d + 32, r->pc.w);
     d[34] = z80_type(model);
     d[35] = m->port_7ffd;
+    if (extra > Z80_V3_EXTRA) {
+        d[Z80_1FFD] = m->port_1ffd;
+    }
     if (model->devices & ZX_DEVICE_AY) {
         d[38] = m->ay[0].selected;
         for (i = 0; i < 16; i++) {

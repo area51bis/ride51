@@ -121,6 +121,8 @@ static const IDESettingValue RUN_SCREEN[] = {
 static const IDESettingValue ZX_MACHINE[] = {
     { "48k", "ZX Spectrum 48K" },
     { "128k", "ZX Spectrum 128K" },
+    { "plus2a", "ZX Spectrum +2A" },
+    { "plus3", "ZX Spectrum +3" },
     { "pentagon", "Pentagon 128" },
     { "inves", "Inves Spectrum+" },
     { NULL, NULL },
@@ -133,6 +135,9 @@ static const IDESettingValue ZX_ROMS[] = {
     { "plus2", "+2 (English)" },
     { "plus2-spanish", "+2 (Spanish)" },
     { "plus2-french", "+2 (French)" },
+    { "plus3", "+3 v4.0 (English)" },
+    { "plus3-41", "+3 v4.1 (English)" },
+    { "plus3-spanish", "+3 (Spanish)" },
     { "pentagon", "Pentagon" },
     { "inves", "Inves" },
     { NULL, NULL },
@@ -142,6 +147,7 @@ static const IDESettingValue ZX_OUTPUT[] = {
     { "sna", ".SNA (a snapshot: the program in memory, started)" },
     { "tap", ".TAP (a tape BASIC loads with LOAD \"\")" },
     { "trd", ".TRD (a TR-DOS disk the Pentagon boots: the tape's files, its loader TR-DOS's)" },
+    { "dsk", ".DSK (a +3DOS disk the +3's Loader boots: the tape's files, its loader +3DOS's)" },
     { NULL, NULL },
 };
 
@@ -224,15 +230,17 @@ static const IDESettingInfo SETTINGS[] = {
     /* ZX Spectrum */
     { "zx.machine", IDE_SETTING_CHOICE, "\"48k\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
       "Model", "The Spectrum the program is built for (its memory and banks) and runs on: "
-      "the Pentagon 128 has the 128K's memory, TR-DOS disks and Turbo Sound; the Inves "
-      "Spectrum+ the 48K's memory", FIXED(ZX_MACHINE) },
+      "the +2A and the +3 have the 128K's memory (and RAM everywhere through 1FFDh), the +3 "
+      "+3DOS disks; the Pentagon 128 the 128K's memory, TR-DOS disks and Turbo Sound; the "
+      "Inves Spectrum+ the 48K's memory", FIXED(ZX_MACHINE) },
     { "zx.roms", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
       "ROMs", "The ROMs the model runs in zx51 (D-070). Default: the model's own (Sinclair's "
-      "for the 48K and the 128K, the 128K's with TR-DOS for the Pentagon, Investronica's for "
-      "the Inves); Sinclair's English ROMs run on the 48K, the 128K and the Pentagon, the "
-      "Spanish ones on the 48K and the 128K, the +2's on the 128K, the Pentagon's (TR-DOS "
-      "in the 128K's menu) on the Pentagon; the emulator refuses ROMs the model does not "
-      "run", FIXED(ZX_ROMS) },
+      "for the 48K and the 128K, the +3's 4.1 for the +2A and 4.0 for the +3, the 128K's "
+      "with TR-DOS for the Pentagon, Investronica's for the Inves); Sinclair's English ROMs "
+      "run on the 48K, the 128K and the Pentagon, the Spanish ones on the 48K and the 128K, "
+      "the +2's on the 128K, the +3's on the +2A and the +3, the Pentagon's (TR-DOS in the "
+      "128K's menu) on the Pentagon; the emulator refuses ROMs the model does not run",
+      FIXED(ZX_ROMS) },
     { "zx.output", IDE_SETTING_CHOICE, "\"sna\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
       "Program file", "The kind of Spectrum program built", FIXED(ZX_OUTPUT) },
     { "zx.org", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_PLATFORM, "zxspectrum",

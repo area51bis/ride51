@@ -803,6 +803,18 @@ void UIModernLook::paintComboArrow(UIPaintContext &ctx, const UIRect &r,
  * a gap of COMPLETION_GAP characters, the detail, a margin. */
 enum { BADGE_W = 16, ROW_PAD = 6, COMPLETION_GAP = 3 };
 
+/* A kind's letter in a circle of its colour, at `x` in row `r` (completion's, a tree's). */
+void UIModernLook::drawBadge(UIPixelPainter &p, const UITheme &t, int x, const UIRect &r,
+                             uint32_t badge, UIRole role) const
+{
+    char   letter[4];
+    size_t n = core_utf8_encode(badge, letter);
+    UIRect b(x, r.y + (r.h - BADGE_W) / 2, BADGE_W, BADGE_W);
+    p.fillRounded(b, BADGE_W / 2, t.color(role));
+    p.drawTextOver(b.x + (BADGE_W - _glyphW) / 2, textY(r), letter, n, t.color(UI_ROLE_LIST_BG),
+                   1);
+}
+
 int UIModernLook::completionRowWidth(int textChars, int detailChars) const
 {
     return 3 * ROW_PAD + BADGE_W + textChars * _glyphW +
@@ -828,11 +840,7 @@ void UIModernLook::paintCompletionRow(UIPaintContext &ctx, const UIRect &r,
         p.fillRounded(inset(r, 2, 0), _control, bg);
     }
     if (view.badge) {
-        char   letter[4];
-        size_t n = core_utf8_encode(view.badge, letter);
-        UIRect b(x, r.y + (r.h - BADGE_W) / 2, BADGE_W, BADGE_W);
-        p.fillRounded(b, BADGE_W / 2, t.color(view.role));
-        p.drawTextOver(b.x + (BADGE_W - _glyphW) / 2, y, letter, n, t.color(UI_ROLE_LIST_BG), 1);
+        drawBadge(p, t, x, r, view.badge, view.role);
     }
     x += BADGE_W + ROW_PAD;
     x = p.drawTextOver(x, y, view.label, view.labelLen, kind, CORE_MAX(textEnd - x, 0) / _glyphW);
@@ -869,6 +877,10 @@ void UIModernLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
     if (view.icon != UI_ICON_NONE) {
         drawIcon(p, t, icon, view.icon, fg, view.selected && view.focused);
         x = icon.right() + 6;
+    }
+    if (view.badge && x + BADGE_W < r.right()) {
+        drawBadge(p, t, x, r, view.badge, view.badgeRole);
+        x += BADGE_W + ROW_PAD;
     }
     if (x < r.right()) {
         x = p.drawTextOver(x, textY(r), view.text, view.accentFrom, fg, (r.right() - x) / _glyphW);

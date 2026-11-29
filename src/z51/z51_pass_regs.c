@@ -665,25 +665,37 @@ void z51_regs_pass(Z51 *r)
         int marks[192][2]; /* line, +range (its start) or -range (its end) */
         int nmarks = 0;
         for (int a = 0; a < nc; a++) {
-            int busy = 0;
+            int busy = 0, de_busy = 0; /* de_busy: D and E, not counting what reads its own DE */
+            bool de_own = false;       /* DE holds it just now (LD DE,(x)), nothing written since */
+            char own_de[320];
+            snprintf(own_de, sizeof own_de, "\tld de,(%s)", cs[a].s->label);
             for (int i = cs[a].lo; i <= cs[a].hi; i++) {
                 char t[300];
                 if (L.text[i] && !z51_is_comment(L.text[i]) &&
                     z51_find_name(L.text[i], cs[a].s->label)) {
+                    de_own = cs[a].word && !strcmp(L.text[i], own_de);
                     continue; /* its own loads and stores: they become the register's */
                 }
-                busy |= z51_line_regs(L.text[i], t, sizeof t);
+                int used = z51_line_regs(L.text[i], t, sizeof t);
+                if (L.text[i] && !z51_is_comment(L.text[i])) {
+                    int ch = z51_is_label(L.text[i]) ? -1 : z51_insn_changes(L.text[i]);
+                    bool writes_de = ch < 0 || (ch & 1 << Z51_HV_DE);
+                    de_busy |= used & (de_own && !writes_de ? ~(Z51_RG_D | Z51_RG_E) : ~0);
+                    de_own = de_own && !writes_de;
+                }
+                busy |= used;
                 char mn[16];
                 const char *ops;
                 if (t[0] && L.text[i] && z51_split_insn(L.text[i], mn, sizeof mn, &ops) &&
                     !strcmp(mn, "call")) {
                     int c = z51_routine_of(rs, nrs, t);
                     busy |= c < 0 ? Z51_RG_ALL : rs[c].clob;
+                    de_busy |= c < 0 ? Z51_RG_ALL : rs[c].clob;
                 }
             }
             for (int q = 0; q < ngv; q++) {
                 if (gv[q].lo <= cs[a].hi && gv[q].hi >= cs[a].lo) {
-                    busy |= gv[q].bits;
+                    busy |= gv[q].bits, de_busy |= gv[q].bits;
                 }
             }
             /* a loop around its range counted in B (DJNZ, or DEC B / JP NZ made one later): B holds
@@ -708,7 +720,7 @@ void z51_regs_pass(Z51 *r)
             if (cs[a].word) {
                 if (!(busy & (Z51_RG_B | Z51_RG_C))) {
                     g = 6, bits = Z51_RG_B | Z51_RG_C;
-                } else if (!(busy & (Z51_RG_D | Z51_RG_E))) {
+                } else if (!(de_busy & (Z51_RG_D | Z51_RG_E))) {
                     g = 7, bits = Z51_RG_D | Z51_RG_E;
                 }
             } else {

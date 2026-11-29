@@ -1,6 +1,7 @@
 #include "ide/editor/IDENavigator.h"
 
 #include "core/path.h"
+#include "plat/fs.h"
 #include "ide/lang/IDELanguages.h"
 #include "ui/text/UINameMatch.h"
 #include "ui/widgets/UIPickDialog.h"
@@ -34,6 +35,8 @@ const IDENavigator::Command IDENavigator::COMMANDS[] = {
       &IDENavigator::runDeclaration, &IDENavigator::hasAnalysis },
     { "search.file", "Go to &file...", 'n', PLAT_MOD_CTRL | PLAT_MOD_SHIFT,
       &IDENavigator::runFile, &IDENavigator::always },
+    { "search.recentFiles", "&Recent files...", 'e', PLAT_MOD_CTRL,
+      &IDENavigator::runRecentFiles, &IDENavigator::always },
     { "search.symbol", "Go to s&ymbol...", 'n', PLAT_MOD_CTRL | PLAT_MOD_ALT | PLAT_MOD_SHIFT,
       &IDENavigator::runSymbol, &IDENavigator::canSearchSymbols },
     { "search.fileStructure", "File s&tructure...", SC(F12), PLAT_MOD_CTRL,
@@ -48,7 +51,8 @@ const IDENavigator::Command IDENavigator::COMMANDS[] = {
 
 IDENavigator::IDENavigator(IDEDocuments *documents, UICommandTable &commands,
                            UIWidget *dialogsOver)
-    : _documents(documents), _workspace(NULL), _dialogsOver(dialogsOver), _at(-1)
+    : _documents(documents), _workspace(NULL), _recent(documents), _dialogsOver(dialogsOver),
+      _at(-1)
 {
     size_t i;
     int    k;
@@ -61,6 +65,12 @@ IDENavigator::IDENavigator(IDEDocuments *documents, UICommandTable &commands,
     for (k = 0; k < _documents->count(); k++) {
         _documents->page(k)->setNavigator(this);
     }
+}
+
+void IDENavigator::setWorkspace(IDEWorkspace *workspace)
+{
+    _workspace = workspace;
+    _recent.setWorkspace(workspace);
 }
 
 IDENavigator::~IDENavigator()
@@ -154,6 +164,16 @@ void IDENavigator::remember()
     if (p) {
         push(p);
     }
+}
+
+void IDENavigator::goTo(IDEEditorPage *page, UITextPos at)
+{
+    Place place;
+    place.page = page;
+    place.path = page->path();
+    place.at = at;
+    remember();
+    show(place);
 }
 
 bool IDENavigator::canGoBack() const
@@ -274,7 +294,7 @@ static void inOtherDocuments(IDEDocuments *documents, IDEEditorPage *page, CoreS
         n = ix.named(name, &first);
         for (i = 0; i < n; i++) {
             const IDEDefinition &d = ix.at(ix.byName(first + i));
-            if (d.kind != UI_TOKEN_LOCAL && d.kind != UI_TOKEN_PARAMETER) {
+            if (!d.isLocal()) {
                 IDESymbolRef r;
                 r.index = &ix;
                 r.def = ix.byName(first + i);
@@ -472,24 +492,10 @@ void IDENavigator::runDeclaration()
     goToDeclaration(page, page->editor()->cursor());
 }
 
-/* A declaration and where it is, to sort by place. */
-struct Symbol {
-    int line, column, def;
-};
-
-static int compareSymbols(const void *a, const void *b)
-{
-    const Symbol *x = (const Symbol *)a, *y = (const Symbol *)b;
-    if (x->line != y->line) {
-        return x->line < y->line ? -1 : 1;
-    }
-    return x->column < y->column ? -1 : x->column > y->column ? 1 : 0;
-}
-
 /* Whether a declaration is one to go to (not a parameter, a local or an unnamed part). */
 static bool listed(const IDEDefinition &d)
 {
-    return d.kind != UI_TOKEN_LOCAL && d.kind != UI_TOKEN_PARAMETER && d.name[0] != '@';
+    return !d.isLocal() && !d.unnamed();
 }
 
 /* Adds declaration `def` of `ix` as an item ("Type.member", its parameters, `detail` or its
@@ -500,7 +506,7 @@ static void addSymbol(const IDEFileIndex &ix, int def, const char *detail, UICom
     const IDEDefinition &d = ix.at(def);
     CoreStrBuf           label;
     core_strbuf_init(&label);
-    if (d.parent >= 0 && ix.at(d.parent).name[0] != '@') {
+    if (d.parent >= 0 && !ix.at(d.parent).unnamed()) {
         core_strbuf_append_cstr(&label, ix.at(d.parent).name);
         core_strbuf_append_char(&label, '.');
     } else if (d.scope[0]) {
@@ -540,31 +546,26 @@ void IDENavigator::runFileStructure()
 {
     IDEEditorPage *page = _documents->current();
     UICompletions  items;
-    CoreArray      symbols, places;
+    CoreArray      order, places;
     if (page->analysisPending()) {
         page->analyzeNow();
     }
     const IDEFileIndex &ix = page->analysis()->index();
-    core_array_init(&symbols, sizeof(Symbol));
+    core_array_init(&order, sizeof(int));
     core_array_init(&places, sizeof(IDESymbolRef));
-    for (int i = 0; i < ix.count(); i++) {
-        if (listed(ix.at(i))) {
-            Symbol *s = (Symbol *)core_array_push(&symbols);
-            s->line = ix.at(i).line;
-            s->column = ix.at(i).column;
-            s->def = i;
+    ix.inFileOrder(&order);
+    for (size_t i = 0; i < order.count; i++) {
+        int def = *CORE_ARRAY_AT(&order, int, i);
+        if (listed(ix.at(def))) {
+            addSymbol(ix, def, NULL, &items, &places);
         }
-    }
-    qsort(symbols.data, symbols.count, sizeof(Symbol), compareSymbols);
-    for (size_t i = 0; i < symbols.count; i++) {
-        addSymbol(ix, CORE_ARRAY_AT(&symbols, Symbol, i)->def, NULL, &items, &places);
     }
     if (items.count() == 0) {
         tell(page, "No symbols in this file");
     } else {
         pick("File structure", items, places);
     }
-    core_array_fini(&symbols);
+    core_array_fini(&order);
     core_array_fini(&places);
 }
 
@@ -650,8 +651,7 @@ void IDENavigator::runSymbol()
  * their directory beside them. */
 void IDENavigator::runFile()
 {
-    UIStringList  files;
-    UICompletions items;
+    UIStringList      files;
     const IDEProject *project = _workspace != NULL ? _workspace->project() : NULL;
     if (project != NULL) {
         project->files("", MAX_FILES, &files);
@@ -665,18 +665,42 @@ void IDENavigator::runFile()
             files.add(p->path().cStr());
         }
     }
+    pickFile("Go to file", files);
+}
+
+/* IntelliJ's Recent Files: those shown last, the most recent first, but the current one (Enter
+ * goes back to the one before); those gone from the disk are left out. */
+void IDENavigator::runRecentFiles()
+{
+    UIStringList   files;
+    IDEEditorPage *page = _documents->current();
+    for (int i = 0; i < _recent.count(); i++) {
+        const UIString &path = _recent.at(i);
+        PlatFileInfo    info;
+        if ((page == NULL || !page->path().equals(path.cStr())) &&
+            plat_file_info(path.cStr(), &info, NULL) == CORE_STATUS_OK && !info.is_dir) {
+            files.add(path.cStr());
+        }
+    }
+    pickFile("Recent files", files);
+}
+
+/* Each file by its name, its directory beside it (relative to the project's when inside it). */
+void IDENavigator::pickFile(const char *title, const UIStringList &files)
+{
+    UICompletions     items;
+    const IDEProject *project = _workspace != NULL ? _workspace->project() : NULL;
+    CoreStr           base = project != NULL ? core_str_make(project->dir().cStr(),
+                                                             project->dir().length())
+                                             : core_str_make(NULL, 0);
     for (int i = 0; i < files.count(); i++) {
         CoreStr path = core_str_from_cstr(files.at(i).cStr());
         CoreStr dir = core_path_parent(path);
-        UIString where;
-        if (project != NULL && dir.len >= project->dir().length() &&
-            strncmp(dir.ptr, project->dir().cStr(), project->dir().length()) == 0) {
-            dir.ptr += project->dir().length();   /* relative to the project's */
-            dir.len -= project->dir().length();
-            while (dir.len > 0 && dir.ptr[0] == '/') {
-                dir.ptr++;
-                dir.len--;
-            }
+        CoreStr inside = core_path_inside(dir, base);
+        if (inside.ptr != dir.ptr) {
+            dir = inside;
+        } else if (base.len > 0 && core_str_eq(dir, base)) {
+            dir = core_str_make(NULL, 0);   /* the project's own directory */
         }
         items.add(core_path_filename(path), core_str_make(NULL, 0), dir, core_str_make(NULL, 0),
                   -1, UI_TOKEN_TEXT, 0);
@@ -684,7 +708,7 @@ void IDENavigator::runFile()
     if (items.count() == 0) {
         return;
     }
-    UIPickDialog dialog("Go to file", items);
+    UIPickDialog dialog(title, items);
     if (dialog.exec(_dialogsOver) == UI_COMMAND_OK) {
         remember();
         _documents->open(files.at(dialog.picked()).cStr());

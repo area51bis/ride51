@@ -11,6 +11,18 @@
  *   contended from 14361, the floating bus from 14364; /INT for 36
  *   T-states; banks 1, 3, 5 and 7 contended; the AY at half the CPU's
  *   clock (1773400 Hz).
+ * - +2A (Amstrad, 1987; D-080), as Fuse (libspectrum's Amstrad ASIC
+ *   timings) has it: 228 T-states a line and 311 lines, the first pixel
+ *   at 14365, contended from 14361 (1,0,7,6,5,4,3,2 per 8 T-states, for 129
+ *   T-states of each line: the next group's 1 after the last), only
+ *   memory cycles contended (the gate array sees MREQ: not the CPU's
+ *   internal T-states, not I/O), /INT for 32 T-states; banks 4-7
+ *   contended; four ROMs (the editor, the syntax checker, +3DOS, the 48K
+ *   BASIC); port 1FFDh; no snow, no 7FFDh read bug; the floating bus
+ *   latched (the last byte of the screen's fetches or of the CPU's
+ *   transfers with banks 4-7, read only at ports 0xxx xxxx xxxx xx01).
+ * - +3 (Amstrad, 1987; D-080): the +2A with the µPD765A and its drives,
+ *   version 4.0 of the ROMs by default (the first +3s').
  * - Pentagon 128 (the Russian clone, as its 1991 boards are): 224
  *   T-states a line and 320 lines (71680 a frame), the first pixel at
  *   17988 (80 lines and 68 T-states after /INT), /INT for 36 T-states, as
@@ -50,7 +62,7 @@ const ZxModel zx_model_48k = {
     "48k", "ZX Spectrum 48K",
     3500000, 69888, 224,
     14336, 14335, 14338, 32,
-    { 6, 5, 4, 3, 2, 1, 0, 0 },
+    { 6, 5, 4, 3, 2, 1, 0, 0 }, 128,
     1, 3, 0x01,              /* bank 0, at 4000h */
     { 0, 1, 2 }, { 0, 0 },
     ZX_DEVICE_SNOW | ZX_DEVICE_FLOATING_BUS, 0,
@@ -68,7 +80,7 @@ const ZxModel zx_model_128k = {
     "128k", "ZX Spectrum 128K",
     3546900, 70908, 228,
     14362, 14361, 14364, 36,
-    { 6, 5, 4, 3, 2, 1, 0, 0 },
+    { 6, 5, 4, 3, 2, 1, 0, 0 }, 128,
     2, 8, 0xAA,              /* banks 1, 3, 5, 7 */
     { 5, 2, 0 }, { 5, 7 },
     ZX_DEVICE_PAGING | ZX_DEVICE_AY | ZX_DEVICE_7FFD_READ_WRITES | ZX_DEVICE_SNOW |
@@ -86,11 +98,51 @@ const ZxModel zx_model_128k = {
     NULL
 };
 
+const ZxModel zx_model_plus2a = {
+    "plus2a", "ZX Spectrum +2A",
+    3546900, 70908, 228,
+    14365, 14361, 14367, 32,
+    { 1, 0, 7, 6, 5, 4, 3, 2 }, 129,  /* Rak's Timing Test on a +3: 1 at 14489 */
+    4, 8, 0xF0,              /* banks 4-7 */
+    { 5, 2, 0 }, { 5, 7 },
+    ZX_DEVICE_PAGING | ZX_DEVICE_PAGING_1FFD | ZX_DEVICE_AY | ZX_DEVICE_SERIAL |
+        ZX_DEVICE_MREQ_CONTENTION | ZX_DEVICE_LATCHED_BUS, 1773400,
+    { { ZX_ROMS_PLUS3_41, { "p2a41.rom" }, TAPE_LOADER },        /* as the +2A was sold */
+      { ZX_ROMS_PLUS3, { "p2a40.rom" }, TAPE_LOADER },
+      { ZX_ROMS_PLUS3_SPANISH, { "p2as.rom" }, TAPE_LOADER } }, 3,
+    3, 0x056C, 0x05E2,       /* ROM 3 is the 48K BASIC's */
+    150,
+    ZX_LATE_NONE,
+    { ZX_ROM_EDITOR128, ZX_ROM_EDITOR128, ZX_ROM_DOS, ZX_ROM_BASIC48 },
+    0,
+    NULL
+};
+
+const ZxModel zx_model_plus3 = {
+    "plus3", "ZX Spectrum +3",
+    3546900, 70908, 228,
+    14365, 14361, 14367, 32,
+    { 1, 0, 7, 6, 5, 4, 3, 2 }, 129,
+    4, 8, 0xF0,
+    { 5, 2, 0 }, { 5, 7 },
+    ZX_DEVICE_PAGING | ZX_DEVICE_PAGING_1FFD | ZX_DEVICE_AY | ZX_DEVICE_SERIAL |
+        ZX_DEVICE_MREQ_CONTENTION | ZX_DEVICE_LATCHED_BUS | ZX_DEVICE_FDC765, 1773400,
+    { { ZX_ROMS_PLUS3, { "p2a40.rom" }, TAPE_LOADER },
+      { ZX_ROMS_PLUS3_41, { "p2a41.rom" }, TAPE_LOADER },
+      { ZX_ROMS_PLUS3_SPANISH, { "p2as.rom" }, TAPE_LOADER } }, 3,
+    3, 0x056C, 0x05E2,
+    150,
+    ZX_LATE_NONE,
+    { ZX_ROM_EDITOR128, ZX_ROM_EDITOR128, ZX_ROM_DOS, ZX_ROM_BASIC48 },
+    0,
+    NULL
+};
+
 const ZxModel zx_model_pentagon = {
     "pentagon", "Pentagon 128",
     3500000, 71680, 224,
     17988, 17988, 17988, 36, /* nothing is contended and the bus never floats */
-    { 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 0, 0, 0, 0, 0, 0, 0, 0 }, 0,
     3, 8, 0x00,
     { 5, 2, 0 }, { 5, 7 },
     ZX_DEVICE_PAGING | ZX_DEVICE_AY | ZX_DEVICE_BETA | ZX_DEVICE_TURBO_SOUND, 1750000,
@@ -99,7 +151,7 @@ const ZxModel zx_model_pentagon = {
     1, 0x056C, 0x05E2,
     150,
     ZX_LATE_NONE,
-    { ZX_ROM_EDITOR128, ZX_ROM_BASIC48, ZX_ROM_TRDOS },
+    { ZX_ROM_EDITOR128, ZX_ROM_BASIC48, ZX_ROM_DOS },
     2,                       /* TR-DOS's ROM */
     NULL
 };
@@ -108,7 +160,7 @@ const ZxModel zx_model_inves = {
     "inves", "Inves Spectrum+",
     3500000, 70908, 228,
     0, 0, 0, 32,             /* /INT as the top border ends: the first pixel at once */
-    { 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 0, 0, 0, 0, 0, 0, 0, 0 }, 0,
     1, 3, 0x00,              /* nothing contended */
     { 0, 1, 2 }, { 0, 0 },
     ZX_DEVICE_RAM_UNDER_ROM | ZX_DEVICE_ULA_AND_RAM | ZX_DEVICE_INT_WRITE |
@@ -122,8 +174,8 @@ const ZxModel zx_model_inves = {
     &zx_model_48k            /* snapshots know it as a 48K */
 };
 
-static const ZxModel *const MODELS[] = { &zx_model_48k, &zx_model_128k, &zx_model_pentagon,
-                                         &zx_model_inves };
+static const ZxModel *const MODELS[] = { &zx_model_48k, &zx_model_128k, &zx_model_plus2a,
+                                         &zx_model_plus3, &zx_model_pentagon, &zx_model_inves };
 
 static const struct {
     const char *id;
@@ -136,6 +188,9 @@ static const struct {
     { "plus2-french", "+2 (French)" },
     { "pentagon", "Pentagon's (TR-DOS in the menu)" },
     { "inves", "Investronica's (the Inves)" },
+    { "plus3", "+3 v4.0 (English)" },
+    { "plus3-41", "+3 v4.1 (English)" },
+    { "plus3-spanish", "+3 (Spanish)" },
 };
 
 const char *zx_roms_id(ZxRoms roms)

@@ -41,7 +41,7 @@
 #include <string.h>
 
 /* The disk images zx51 opens and saves (zx_disk_image). */
-#define DISK_PATTERNS "*.trd;*.scl;*.fdi;*.udi;*.td0"
+#define DISK_PATTERNS "*.trd;*.scl;*.fdi;*.udi;*.td0;*.dsk"
 
 class Zx51Window : public EmuWindow {
 public:
@@ -73,7 +73,7 @@ public:
             return _f->m->kempston;
         }
         if (id == UICommandId("disk.writeProtect")) {
-            return hasDisk() && zx_machine_disk(_f->m, _drive)->write_protected;
+            return hasDisk() && zx_machine_disk(_f->m, drive())->write_protected;
         }
         if (id == UICommandId("tape.detectLoaders")) {
             return _f->m->loader.on;
@@ -86,7 +86,7 @@ public:
             return front_rom_set(_f, _f->m->model)->roms == (ZxRoms)c->value;
         }
         if ((c = findChoice(id, DRIVES, CORE_ARRAY_COUNT(DRIVES))) != NULL) {
-            return _drive == (unsigned)c->value;
+            return drive() == (unsigned)c->value;
         }
         if ((c = findChoice(id, STEREO, CORE_ARRAY_COUNT(STEREO))) != NULL) {
             return _f->stereo == (ZxAyStereo)c->value;
@@ -100,6 +100,9 @@ public:
         const Choice *c = findChoice(id, ROMS, CORE_ARRAY_COUNT(ROMS));
         if (c != NULL) {
             return notDebugging() && zx_model_rom_set(_f->m->model, (ZxRoms)c->value) != NULL;
+        }
+        if ((c = findChoice(id, DRIVES, CORE_ARRAY_COUNT(DRIVES))) != NULL) {
+            return (unsigned)c->value < zx_machine_drive_count(_f->m);   /* the model's */
         }
         return EmuWindow::commandEnabled(id);
     }
@@ -153,7 +156,7 @@ protected:
         addCommand("machine.kempston", "&Kempston joystick", UIShortcut(),
                    UI_ACTION(Zx51Window, kempston));
         addCommand("machine.resetDos", "Reset to &TR-DOS", UIShortcut(),
-                   UI_ACTION(Zx51Window, resetDos), UI_CONDITION(Zx51Window, hasDisks));
+                   UI_ACTION(Zx51Window, resetDos), UI_CONDITION(Zx51Window, hasBeta));
         addCommand("disk.insert", "&Insert...", UIShortcut(), UI_ACTION(Zx51Window, insertDisk),
                    UI_CONDITION(Zx51Window, canInsert));
         addCommand("disk.eject", "&Eject", UIShortcut(), UI_ACTION(Zx51Window, ejectDisk),
@@ -230,19 +233,23 @@ protected:
     }
 
 private:
-    static const Choice MODELS[4];
+    static const Choice MODELS[6];
     static const Choice ROMS[ZX_ROMS_COUNT];
     static const Choice STEREO[ZX_AY_STEREO_COUNT];
-    static const Choice DRIVES[ZX_WD_DRIVES];
+    static const Choice DRIVES[ZX_MAX_DRIVES];
 
     Front   *_f;
     unsigned _drive;      /* the drive Disk's commands act on */
     uint32_t _picture[ZX_PICTURE_WIDTH * ZX_PICTURE_HEIGHT];
     bool notDebugging() { return _f->server == NULL; }
     bool hasTape() { return zx_tape_loaded(&_f->m->tape); }
-    /* the Beta 128's drives (the Pentagon; a disk inserted on another model makes one) */
-    bool hasDisks() { return (_f->m->model->devices & ZX_DEVICE_BETA) != 0; }
-    bool hasDisk() { return hasDisks() && zx_disk_present(zx_machine_disk(_f->m, _drive)); }
+    /* the Beta 128's drives (the Pentagon) or the +3's; a disk inserted on another model
+     * makes the model of its format */
+    bool hasDisks() { return zx_machine_drive_count(_f->m) > 0; }
+    bool hasBeta() { return (_f->m->model->devices & ZX_DEVICE_BETA) != 0; }
+    /* the drive chosen, the first if the model has not that one */
+    unsigned drive() { return _drive < zx_machine_drive_count(_f->m) ? _drive : 0u; }
+    bool hasDisk() { return hasDisks() && zx_disk_present(zx_machine_disk(_f->m, drive())); }
     bool canInsert() { return notDebugging(); }
     /* the Pentagon's timings do not drift */
     bool hasLateTimings() { return _f->m->model->late != ZX_LATE_NONE; }
@@ -355,7 +362,8 @@ private:
     void driveD() { _drive = 3; }
 
     /* Disk > Insert...: a disk (or an archive's) into the drive chosen; a
-     * model without disks becomes the Pentagon. */
+     * model without the format's drives becomes its model (TR-DOS's formats the Pentagon,
+     * DSK the +3). */
     void insertDisk()
     {
         UIFileDialog dialog(UIFileDialog::MODE_OPEN, "Insert disk");
@@ -369,7 +377,7 @@ private:
             bool zip = core_path_match(CORE_STR_LIT("*.zip"), core_str_from_cstr(path), true);
             if (!zip || pickInZip(path, &entry)) {
                 bool audio = releaseAudio();
-                bool ok = front_insert_disk(_f, _drive, path, zip ? entry.cStr() : NULL, &err);
+                bool ok = front_insert_disk(_f, drive(), path, zip ? entry.cStr() : NULL, &err);
                 machineMade(audio);
                 if (!ok) {
                     showError("Insert disk", err);
@@ -382,7 +390,7 @@ private:
     void ejectDisk()
     {
         CoreError err;
-        if (!front_eject_disk(_f, _drive, &err)) {
+        if (!front_eject_disk(_f, drive(), &err)) {
             showError("Eject disk", err);
         }
     }
@@ -391,11 +399,11 @@ private:
     {
         UIFileDialog dialog(UIFileDialog::MODE_SAVE, "Save disk as");
         CoreError err;
-        dialog.addFilter("Disks (TRD, SCL, FDI, UDI, TD0)", DISK_PATTERNS);
-        dialog.setFileName("disk.trd");
+        dialog.addFilter("Disks (TRD, SCL, FDI, UDI, TD0, DSK)", DISK_PATTERNS);
+        dialog.setFileName(hasBeta() ? "disk.trd" : "disk.dsk");
         hold(true);
         if (dialog.exec(root()) == UI_COMMAND_OK &&
-            !front_save_disk(_f, _drive, dialog.path().cStr(), &err)) {
+            !front_save_disk(_f, drive(), dialog.path().cStr(), &err)) {
             showError("Save disk as", err);
         }
         hold(false);
@@ -403,7 +411,7 @@ private:
 
     void writeProtect()
     {
-        ZxDisk *disk = zx_machine_disk(_f->m, _drive);
+        ZxDisk *disk = zx_machine_disk(_f->m, drive());
         disk->write_protected = !disk->write_protected;
     }
 
@@ -411,8 +419,10 @@ private:
 
     void model48k() { chooseModel(0); }
     void model128k() { chooseModel(1); }
-    void modelPentagon() { chooseModel(2); }
-    void modelInves() { chooseModel(3); }
+    void modelPlus2a() { chooseModel(2); }
+    void modelPlus3() { chooseModel(3); }
+    void modelPentagon() { chooseModel(4); }
+    void modelInves() { chooseModel(5); }
 
     void chooseRoms(ZxRoms roms)
     {
@@ -436,6 +446,9 @@ private:
     void romsPlus2French() { chooseRoms(ZX_ROMS_PLUS2_FRENCH); }
     void romsPentagon() { chooseRoms(ZX_ROMS_PENTAGON); }
     void romsInves() { chooseRoms(ZX_ROMS_INVES); }
+    void romsPlus3() { chooseRoms(ZX_ROMS_PLUS3); }
+    void romsPlus3v41() { chooseRoms(ZX_ROMS_PLUS3_41); }
+    void romsPlus3Spanish() { chooseRoms(ZX_ROMS_PLUS3_SPANISH); }
 
     void stereo(ZxAyStereo stereo) { front_set_stereo(_f, stereo); }
     void mono() { stereo(ZX_AY_MONO); }
@@ -516,11 +529,13 @@ private:
     }
 };
 
-const EmuWindow::Choice Zx51Window::MODELS[4] = {
+const EmuWindow::Choice Zx51Window::MODELS[6] = {
     { "machine.model48k", "ZX Spectrum &48K", 0, UI_ACTION(Zx51Window, model48k) },
     { "machine.model128k", "ZX Spectrum &128K", 1, UI_ACTION(Zx51Window, model128k) },
-    { "machine.modelPentagon", "&Pentagon 128", 2, UI_ACTION(Zx51Window, modelPentagon) },
-    { "machine.modelInves", "&Inves Spectrum+", 3, UI_ACTION(Zx51Window, modelInves) },
+    { "machine.modelPlus2a", "ZX Spectrum +2&A", 2, UI_ACTION(Zx51Window, modelPlus2a) },
+    { "machine.modelPlus3", "ZX Spectrum +&3", 3, UI_ACTION(Zx51Window, modelPlus3) },
+    { "machine.modelPentagon", "&Pentagon 128", 4, UI_ACTION(Zx51Window, modelPentagon) },
+    { "machine.modelInves", "&Inves Spectrum+", 5, UI_ACTION(Zx51Window, modelInves) },
 };
 
 const EmuWindow::Choice Zx51Window::ROMS[ZX_ROMS_COUNT] = {
@@ -537,9 +552,14 @@ const EmuWindow::Choice Zx51Window::ROMS[ZX_ROMS_COUNT] = {
       UI_ACTION(Zx51Window, romsPentagon) },
     { "machine.romsInves", "In&vestronica's (the Inves)", ZX_ROMS_INVES,
       UI_ACTION(Zx51Window, romsInves) },
+    { "machine.romsPlus3", "+&3 v4.0 (English)", ZX_ROMS_PLUS3, UI_ACTION(Zx51Window, romsPlus3) },
+    { "machine.romsPlus3v41", "+3 v4.&1 (English)", ZX_ROMS_PLUS3_41,
+      UI_ACTION(Zx51Window, romsPlus3v41) },
+    { "machine.romsPlus3Spanish", "+3 (Spanis&h)", ZX_ROMS_PLUS3_SPANISH,
+      UI_ACTION(Zx51Window, romsPlus3Spanish) },
 };
 
-const EmuWindow::Choice Zx51Window::DRIVES[ZX_WD_DRIVES] = {
+const EmuWindow::Choice Zx51Window::DRIVES[ZX_MAX_DRIVES] = {
     { "disk.driveA", "Drive &A", 0, UI_ACTION(Zx51Window, driveA) },
     { "disk.driveB", "Drive &B", 1, UI_ACTION(Zx51Window, driveB) },
     { "disk.driveC", "Drive &C", 2, UI_ACTION(Zx51Window, driveC) },

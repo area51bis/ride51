@@ -22,9 +22,11 @@
  *
  * Which configurations are active is the user's state, not the project's:
  * `<project>/.ride51/workspace.json` (D-072, D-075), {"format": 1, "config": "debug",
- * "run": "Default"} and the parts of a state client (the debugger's
- * "breakpoints" and "watches"), written when it changes; a name the
- * project no longer has falls back to its first configuration.
+ * "run": "Default"} and the parts of the state clients (the debugger's
+ * "breakpoints" and "watches", the recent files), written when it changes; a name the
+ * project no longer has falls back to its first configuration. Without a project the
+ * clients' parts are kept in the IDE's own state file (setLooseStateFile:
+ * config/ride51/workspace.json, D-081), the loose files' state.
  *
  * create() makes a new project: `<location>/<name>/` with ride51.json,
  * src/ and res/, and, if asked, a first source that builds with the
@@ -61,13 +63,15 @@ public:
     virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what) = 0;
 };
 
-/* A part of the user's state of a project kept with it in .ride51/workspace.json (the
- * debugger's breakpoints and watches): read when the project opens (NULL: it has none; also
- * when it closes, with no project), written whenever saveState() is called. */
+/* A part of the user's state kept with the project in .ride51/workspace.json, or without one in
+ * the loose state file (the debugger's breakpoints and watches, the recent files): read when a
+ * project opens or closes and when the loose state file is set (NULL: there is none), written
+ * whenever saveState() is called. */
 class IDEWorkspaceState {
 public:
     virtual ~IDEWorkspaceState();
-    /* `root`: the state file's object, or NULL; `dir`: the project's directory ("" for none). */
+    /* `root`: the state file's object, or NULL; `dir`: the project's directory ("" for none:
+     * the loose state). */
     virtual void readWorkspaceState(const CoreJsonValue *root, const char *dir) = 0;
     /* Its members of the state file's object. */
     virtual void writeWorkspaceState(CoreJsonWriter *w, const char *dir) const = 0;
@@ -100,9 +104,13 @@ public:
 
     void addListener(IDEWorkspaceListener *listener);
     void removeListener(IDEWorkspaceListener *listener);
-    /* Parts of the user's state (not owned); one at a time is enough for now. */
-    void setStateClient(IDEWorkspaceState *client);
-    /* Writes the state file (with the client's part) when a project is open. */
+    /* Parts of the user's state (not owned), in the order added; removed before they go. */
+    void addStateClient(IDEWorkspaceState *client);
+    void removeStateClient(IDEWorkspaceState *client);
+    /* The state file without a project (absolute; "": none, nothing kept), read now for the
+     * clients when no project is open. */
+    void setLooseStateFile(const char *path);
+    /* Writes the state file with the clients' parts: the open project's, else the loose one. */
     void saveState() const;
     /* Tells the listeners (IDEWorkspaceChange bits). */
     void changed(unsigned what);
@@ -169,11 +177,12 @@ private:
     bool                _open;
     int                 _config, _run;
     CoreArray           _listeners;   /* IDEWorkspaceListener* */
-    IDEWorkspaceState  *_stateClient;
+    CoreArray           _stateClients;   /* IDEWorkspaceState* */
+    UIString            _looseState;     /* the state file without a project */
     const char         *_globalPlatform;   /* the global selector's */
     UIString            _looseFile;
 
-    void statePath(UIString *out) const;   /* the state file */
+    void statePath(UIString *out) const;   /* the state file: the project's, else the loose */
     void readState();
     void writeState() const;
     static void writeStateMembers(CoreJsonWriter *w, void *user);

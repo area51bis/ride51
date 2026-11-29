@@ -8,7 +8,7 @@ macros `IDE_`.
 
 | Directory | Contents |
 |-----------|----------|
-| `editor/` | Text files for the editor (encodings and line endings, 04 §1, A-11), the editor page of a document, the documents of the IDE (new, open, save, close), and going to declarations and back (IDENavigator, D-047) |
+| `editor/` | Text files for the editor (encodings and line endings, 04 §1, A-11), the editor page of a document, the documents of the IDE (new, open, save, close, files changed outside), going to declarations and back (IDENavigator, D-047), the recent files (IDERecentFiles) and the Structure panel (IDEStructurePanel, D-081) |
 | `lang/` | Language services (D-041, D-046, D-047): languages by file name, the lexer driven by descriptors, the analysis of what names mean in C and C++ and of the headers they include, the index of declarations, and completion, documentation and declarations of names (IDEAssist) |
 | `tools/` | External tools (D-042): what each one is, where it is and the catalog the IDE installs it from (IDETools), running a program in the background (IDEProcessRun); the tools manager (D-054): unpacking an archive (IDEToolArchive), installing and uninstalling (IDEToolInstall), what was installed (IDEToolManifest), the Platforms and tools dialog (IDEPlatformsDialog) |
 | `build/` | Building (D-043, D-044, D-055): toolchain profiles (steps, options from the settings), what a build runs (IDEBuildPlan, from a project or a loose file), what the last builds made (IDEBuildRecord), diagnostics and their formats, the build engine (IDEBuild), the Output and Problems panels and the Build commands of the open project or the current document (IDEBuilder) |

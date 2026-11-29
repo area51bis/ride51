@@ -43,6 +43,11 @@ struct IDEDefinition {
     int         parent;      /* members: their type's definition; -1 */
     int         function;    /* parameters and locals: their function's; -1 */
     bool        body;        /* a function or a type with its body here */
+
+    /* A parameter or a local variable (not seen outside its function). */
+    bool isLocal() const { return kind == UI_TOKEN_LOCAL || kind == UI_TOKEN_PARAMETER; }
+    /* A type without a name ("@1": "struct { ... }"). */
+    bool unnamed() const { return name[0] == '@'; }
 };
 
 class IDEFileIndex {
@@ -69,6 +74,8 @@ public:
 
     /* Sorts the names; needed before named(). */
     void seal();
+    /* The indexes of every definition (int) in the order of the file: by line and column. */
+    void inFileOrder(CoreArray *out) const;
     /* The definitions named `name`, in the order of the file: their
      * indexes are byName(first) .. byName(first + count - 1). */
     int  named(CoreStr name, int *first) const;

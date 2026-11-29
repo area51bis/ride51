@@ -215,12 +215,17 @@ static void mark_reach(Z51Fn *f, int bit)
     }
 }
 
-/* the frames of the functions the program uses; the interrupt's (and what it calls) above all
- * the others: it can come at any moment */
-static void place_frames(Z51 *r)
+/* the frames of the functions the program uses (their locals with a place: not nomem); the
+ * interrupt's (and what it calls) above all the others: it can come at any moment */
+void z51_place_frames(Z51 *r)
 {
     Z51Fn **order = core_alloc(sizeof(Z51Fn *) * (size_t)(r->nfns ? r->nfns : 1));
     int n = 0;
+    for (int i = 0; i < r->nfns; i++) {
+        if (r->fns[i]->mark == 3) {
+            r->fns[i]->mark = 0; /* (placed again after the passes: z51_locals_pass) */
+        }
+    }
     for (int i = 0; i < r->nfns; i++) {
         if (r->fns[i]->reach) {
             topo(r->fns[i], order, &n);
@@ -233,7 +238,7 @@ static void place_frames(Z51 *r)
              k++) { /* (an inline fn's are its callers') */
             Z51Sym *v = f->locals[k];
             v->off = f->frame;
-            f->frame += z51_size_of(r, v->type);
+            f->frame += v->nomem ? 0 : z51_size_of(r, v->type);
         }
         if (f->recursive) {
             f->frame = (f->frame + 1) & ~1; /* saved and restored word by word */
@@ -345,8 +350,59 @@ static void inline_copies(Z51 *r)
     r->cur = NULL;
 }
 
+/* ---- #assert (D-18) ---- */
+
+void z51_assert_directive(Z51 *r, int unit, int line, int col, const char *text)
+{
+    size_t n = strlen(text);
+    const char *cut = strstr(text, "//"); /* (a comment after it) */
+    if (cut) {
+        n = (size_t)(cut - text);
+    }
+    while (n && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\r')) {
+        n--;
+    }
+    if (!n) {
+        z51_err_at(r, line, col, "#assert needs a condition: #assert sizeof(Ship) == 6");
+        return;
+    }
+    r->asserts = z51_grow(r->asserts, &r->capasserts, r->nasserts + 1, sizeof *r->asserts);
+    r->asserts[r->nasserts++] = (Z51AssertAt){ unit, line, col, z51_str_n(r, text, n) };
+}
+
+void z51_check_asserts(Z51 *r)
+{
+    for (int i = 0; i < r->nasserts; i++) {
+        const Z51AssertAt *a = &r->asserts[i];
+        /* its text read where it was: spaces up to its column, so that messages point there */
+        size_t n = strlen(a->text), pad = a->col > 1 ? (size_t)(a->col - 1) : 0;
+        char *src = z51_alloc(r, pad + n + 1);
+        memset(src, ' ', pad), memcpy(src + pad, a->text, n);
+        r->unit = a->unit, r->cur = NULL, r->nscope = 0, r->ctx_bank = -1;
+        r->lx = (Z51LexState){ src, 0, pad + n, a->line, 0, false };
+        z51_next(r);
+        Z51Node *e = z51_expr(r);
+        if (!e) {
+            continue;
+        }
+        if (r->tok.kind != Z51_TK_EOF && r->tok.kind != Z51_TK_NL) {
+            z51_err_at(r, r->tok.line, r->tok.col, "#assert takes one condition");
+            continue;
+        }
+        if (!z51_check_expr(r, e)) {
+            continue;
+        }
+        if (e->kind != Z51_N_NUM || e->type == Z51_T_REAL) {
+            z51_err_at(r, a->line, a->col, "#assert's condition is one the compiler knows");
+        } else if (!e->value) {
+            z51_err_at(r, a->line, a->col, "#assert failed: %s", a->text);
+        }
+    }
+}
+
 void z51_check_program(Z51 *r)
 {
+    z51_optimize_place(r);
     z51_inline_once_called(r);
     for (int t = Z51_T_FIRST; t < r->ntypes; t++) {
         z51_layout(r, t);
@@ -656,10 +712,11 @@ void z51_check_program(Z51 *r)
         }
     }
     z51_imm_check(r);
+    z51_check_asserts(r);
     if (!r->nerrors) {
         inline_copies(r);
     }
     if (!r->nerrors) {
-        place_frames(r);
+        z51_place_frames(r);
     }
 }

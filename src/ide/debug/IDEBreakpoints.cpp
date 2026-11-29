@@ -361,7 +361,6 @@ static void writeNumber(CoreJsonWriter *w, const char *key, int64_t n)
 
 void IDEBreakpoints::write(CoreJsonWriter *w, const char *base) const
 {
-    size_t baseLength = strlen(base);
     core_json_write_begin_array(w);
     for (int i = 0; i < count(); i++) {
         const IDEBreakpoint &b = at(i);
@@ -370,13 +369,11 @@ void IDEBreakpoints::write(CoreJsonWriter *w, const char *base) const
         }
         core_json_write_begin_object(w);
         switch (b.kind) {
-        case IDE_BREAK_LINE: {
-            const char *file = b.file.cStr();
-            if (baseLength > 0 && strncmp(file, base, baseLength) == 0 &&
-                file[baseLength] == '/') {
-                file += baseLength + 1;   /* inside the project: relative to it */
-            }
-            writeText(w, "file", file);
+        case IDE_BREAK_LINE: {   /* inside the project: relative to it */
+            CoreStr file = core_path_inside(core_str_make(b.file.cStr(), b.file.length()),
+                                            core_str_from_cstr(base));
+            core_json_write_key(w, CORE_STR_LIT("file"));
+            core_json_write_string(w, file);
             writeNumber(w, "line", b.line);
             break;
         }
@@ -449,13 +446,9 @@ void IDEBreakpoints::read(const CoreJsonValue *list, const char *base)
         IDEBreakpoint       *b = NULL;
         if (file != NULL && line != NULL && line->as.number.integer > 0) {
             CoreStrBuf path;
-            CoreStr    name = core_str_make(file->as.string.ptr, file->as.string.len);
             core_strbuf_init(&path);
-            if (!core_path_is_absolute(name)) {
-                core_strbuf_append_cstr(&path, base);
-            }
-            core_path_append(&path, name);
-            core_path_normalize(&path);
+            core_path_resolve(&path, core_str_from_cstr(base),
+                              core_str_make(file->as.string.ptr, file->as.string.len));
             b = make(IDE_BREAK_LINE);
             b->file.set(core_strbuf_cstr(&path));
             b->line = (int)line->as.number.integer;

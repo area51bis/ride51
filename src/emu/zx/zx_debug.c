@@ -21,7 +21,7 @@ struct ZxDebug {
 
 /* ---- Description ---------------------------------------------------------- */
 
-static const RdpRegister REGISTERS[ZX_REG_COUNT_128K] = {
+static const RdpRegister REGISTERS[ZX_REG_COUNT_PLUS2A] = {
     { "AF", 16, RDP_REG_GENERAL },   { "BC", 16, RDP_REG_GENERAL },
     { "DE", 16, RDP_REG_GENERAL },   { "HL", 16, RDP_REG_GENERAL },
     { "IX", 16, RDP_REG_GENERAL },   { "IY", 16, RDP_REG_GENERAL },
@@ -32,6 +32,7 @@ static const RdpRegister REGISTERS[ZX_REG_COUNT_128K] = {
     { "IM", 8, RDP_REG_CONTROL },    { "IFF1", 1, RDP_REG_CONTROL },
     { "IFF2", 1, RDP_REG_CONTROL },  { "MEMPTR", 16, RDP_REG_CONTROL },
     { "T", 32, RDP_REG_CONTROL },    { "7FFD", 8, RDP_REG_CONTROL },
+    { "1FFD", 8, RDP_REG_CONTROL },
 };
 
 /* Where each register is in Z80Regs (the T-state of the frame is the CPU's
@@ -53,12 +54,13 @@ static const RdpFlag FLAGS[] = {
 
 #define HALVES(hi, lo, reg) { hi, reg, 8, 8, 1 }, { lo, reg, 0, 8, 1 }
 
-/* The 128K's last (the 48K has the others). */
+/* The 128K's and the +2A's last (the 48K has the others). */
 static const RdpField FIELDS[] = {
     HALVES("A", "F", ZX_REG_AF),     HALVES("B", "C", ZX_REG_BC),
     HALVES("D", "E", ZX_REG_DE),     HALVES("H", "L", ZX_REG_HL),
     HALVES("IXH", "IXL", ZX_REG_IX), HALVES("IYH", "IYL", ZX_REG_IY),
     { "7FFD", ZX_REG_7FFD, 0, 8, 1 },
+    { "1FFD", ZX_REG_1FFD, 0, 8, 1 },
 };
 
 static const RdpView VIEWS[] = {
@@ -101,13 +103,17 @@ static const RdpPointer POINTERS[] = {
         POINTERS, (unsigned)CORE_ARRAY_COUNT(POINTERS),                                   \
     }
 
+#define FIELDS_128K ((unsigned)CORE_ARRAY_COUNT(FIELDS) - 1u)
+
 static const RdpDescription DESCRIPTION_48K =
-    DESCRIBE(ZX_REG_COUNT, (unsigned)CORE_ARRAY_COUNT(FIELDS) - 1u, SPACES, ZX_SPACE_IO + 1u);
+    DESCRIBE(ZX_REG_COUNT, FIELDS_128K - 1u, SPACES, ZX_SPACE_IO + 1u);
 static const RdpDescription DESCRIPTION_128K =
-    DESCRIBE(ZX_REG_COUNT_128K, (unsigned)CORE_ARRAY_COUNT(FIELDS), SPACES,
+    DESCRIBE(ZX_REG_COUNT_128K, FIELDS_128K, SPACES, (unsigned)CORE_ARRAY_COUNT(SPACES));
+static const RdpDescription DESCRIPTION_PLUS2A =
+    DESCRIBE(ZX_REG_COUNT_PLUS2A, (unsigned)CORE_ARRAY_COUNT(FIELDS), SPACES,
              (unsigned)CORE_ARRAY_COUNT(SPACES));
 static const RdpDescription DESCRIPTION_TURBO_SOUND =
-    DESCRIBE(ZX_REG_COUNT_128K, (unsigned)CORE_ARRAY_COUNT(FIELDS), SPACES_TURBO_SOUND,
+    DESCRIBE(ZX_REG_COUNT_128K, FIELDS_128K, SPACES_TURBO_SOUND,
              (unsigned)CORE_ARRAY_COUNT(SPACES_TURBO_SOUND));
 
 /* Whether the machine has paging (its banks, 7FFDh, the AY). */
@@ -116,10 +122,17 @@ static bool paged(const ZxDebug *d)
     return (d->m->model->devices & ZX_DEVICE_PAGING) != 0;
 }
 
+/* Whether it has the +2A's 1FFDh. */
+static bool paged_1ffd(const ZxDebug *d)
+{
+    return (d->m->model->devices & ZX_DEVICE_PAGING_1FFD) != 0;
+}
+
 static const RdpDescription *describe(void *user)
 {
     const ZxDebug *d = (const ZxDebug *)user;
     return zx_machine_ay_count(d->m) > 1u ? &DESCRIPTION_TURBO_SOUND
+           : paged_1ffd(d)                ? &DESCRIPTION_PLUS2A
            : paged(d)                     ? &DESCRIPTION_128K
                                           : &DESCRIPTION_48K;
 }
@@ -144,6 +157,9 @@ static void read_registers(void *user, RdpValue *values)
     if (paged(d)) {
         values[ZX_REG_7FFD] = rdp_value_of(d->m->port_7ffd);
     }
+    if (paged_1ffd(d)) {
+        values[ZX_REG_1FFD] = rdp_value_of(d->m->port_1ffd);
+    }
 }
 
 static bool write_register(void *user, unsigned index, const RdpValue *v)
@@ -153,7 +169,11 @@ static bool write_register(void *user, unsigned index, const RdpValue *v)
     uint8_t *regs = (uint8_t *)r;
     uint64_t value = rdp_value_u64(v);
     if (index == ZX_REG_7FFD && paged(d) && value <= 0xFFu) {
-        zx_machine_set_paging(d->m, (uint8_t)value);   /* the paging, its lock too */
+        zx_machine_set_paging(d->m, (uint8_t)value, d->m->port_1ffd);   /* its lock too */
+        return true;
+    }
+    if (index == ZX_REG_1FFD && paged_1ffd(d) && value <= 0xFFu) {
+        zx_machine_set_paging(d->m, d->m->port_7ffd, (uint8_t)value);
         return true;
     }
     if (index >= ZX_REG_T || value >> REGISTERS[index].bits != 0 ||
@@ -242,7 +262,8 @@ static bool write_memory(void *user, const RdpAddress *at, const uint8_t *data, 
 
 /* Between what the CPU sees and the banks: a RAM address is in the bank
  * paged there; a bank's byte is where that bank is paged in (on the 128K,
- * bank 5 at 4000h, 2 at 8000h, the chosen one at C000h), if it is. */
+ * bank 5 at 4000h, 2 at 8000h, the chosen one at C000h; on the +2A
+ * anywhere with RAM everywhere), if it is. */
 static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAddress *out)
 {
     ZxDebug *d = (ZxDebug *)user;
@@ -254,16 +275,16 @@ static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAdd
     if (!paged(d)) {
         return false;
     }
-    if (from->space == ZX_SPACE_MEMORY && space == ZX_SPACE_BANK && from->offset >= ZX_PAGE_SIZE &&
-        from->offset <= 0xFFFFu) {
+    if (from->space == ZX_SPACE_MEMORY && space == ZX_SPACE_BANK && from->offset <= 0xFFFFu &&
+        zx_machine_page_is_ram(d->m, (unsigned)(from->offset >> 14))) {
         out->space = ZX_SPACE_BANK;
         out->segment = d->m->bank_at[from->offset >> 14];
         out->offset = from->offset & (ZX_PAGE_SIZE - 1u);
         return true;
     }
     if (from->space == ZX_SPACE_BANK && space == ZX_SPACE_MEMORY) {
-        for (page = 1; page < 4; page++) {
-            if (d->m->bank_at[page] == from->segment) {
+        for (page = 0; page < 4; page++) {
+            if (zx_machine_page_is_ram(d->m, page) && d->m->bank_at[page] == from->segment) {
                 out->space = ZX_SPACE_MEMORY;
                 out->segment = 0;
                 out->offset = (page << 14) | (from->offset & (ZX_PAGE_SIZE - 1u));
@@ -392,12 +413,12 @@ static unsigned calc_length(const ZxMachine *m, uint16_t at)
  * false if it never does. */
 static bool rom_restart(const ZxMachine *m, uint8_t address, unsigned *length)
 {
-    ZxRomKind kind = (ZxRomKind)m->model->rom_kinds[zx_machine_rom_at0(m)];
+    unsigned rom = zx_machine_rom_at0(m), calc;
+    ZxRomKind kind = rom == ZX_NO_ROM ? ZX_ROM_DOS : (ZxRomKind)m->model->rom_kinds[rom];
     uint16_t pc = m->z.r.pc.w;
-    unsigned calc;
     *length = 1;
-    if (kind == ZX_ROM_TRDOS) {
-        return true;                                   /* TR-DOS's come back */
+    if (kind == ZX_ROM_DOS) {
+        return true;                    /* a disk system's (or RAM's) come back as calls do */
     }
     if (address == 0x08) {
         return false;                                  /* an error report */

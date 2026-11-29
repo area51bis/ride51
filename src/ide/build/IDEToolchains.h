@@ -26,9 +26,10 @@
  * A link step's runtime is the files that go with the program (DOS/4GW's
  * DOS4GW.EXE): copied beside it, and into the dist directory with it.
  * A program may be made by the IDE from the toolchain's (a conversion,
- * D-060): the Spectrum's .trd (zx.output) from the .tap the toolchain
- * builds (zxformat_tap_trd: a TR-DOS disk the Pentagon boots); ${output}
- * is then the toolchain's file.
+ * D-060, D-080): the Spectrum's .trd or .dsk (zx.output) from the .tap
+ * the toolchain builds (zxformat_tap_disk: a TR-DOS disk the Pentagon
+ * boots, a +3DOS disk the +3's Loader boots); ${output} is then the
+ * toolchain's file.
  *
  * Variables of the templates (core/template.h): ${bin}, ${root} and
  * ${exe} (the step's tool, as found); ${source}, ${sourceDir},

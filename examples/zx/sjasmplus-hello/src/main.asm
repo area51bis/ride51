@@ -2,7 +2,7 @@
 ;  sjasmplus-hello — a Spectrum program in SjASMPlus
 ;  Prints some text with the ROM's font and animates the border.
 ;  It saves itself where RIDE51 says and as the project's settings
-;  say: RIDE51_OUTPUT, RIDE51_SNA / RIDE51_TAP / RIDE51_TRD,
+;  say: RIDE51_OUTPUT, RIDE51_SNA / RIDE51_TAP / RIDE51_DISK,
 ;  RIDE51_ZX48 / RIDE51_ZX128, RIDE51_ORG.
 ; ---------------------------------------------------------------
         IFDEF RIDE51_ZX128
@@ -56,6 +56,6 @@ signature:
         IFDEF RIDE51_TAP
             SAVETAP RIDE51_OUTPUT, start
         ENDIF
-        IFDEF RIDE51_TRD
+        IFDEF RIDE51_DISK
             SAVETAP RIDE51_OUTPUT, CODE, "hello", start, $ - start
         ENDIF

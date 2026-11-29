@@ -144,9 +144,9 @@ void z51_add_hl(Z51 *r, int32_t k)
     if (!k) {
         return;
     }
-    if (k <= 3) {
-        while (k--) {
-            z51_emit(r, "inc hl");
+    if (k <= 3 || k >= 0xFFFD) {
+        for (int32_t n = k <= 3 ? k : 0x10000 - k; n > 0; n--) {
+            z51_emit(r, k <= 3 ? "inc hl" : "dec hl");
         }
         return;
     }

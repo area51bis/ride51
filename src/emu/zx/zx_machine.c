@@ -33,8 +33,9 @@ static void watch_met(ZxMachine *m, unsigned i)
 static void watch_memory(ZxMachine *m, uint16_t address, uint8_t access)
 {
     unsigned page = address >> Z80_PAGE_SHIFT, i;
-    uint32_t ram = page > 0 ? m->bank_at[page] * ZX_PAGE_SIZE + (address & Z80_PAGE_MASK)
-                            : UINT32_MAX;
+    uint32_t ram = zx_machine_page_is_ram(m, page)
+                       ? m->bank_at[page] * ZX_PAGE_SIZE + (address & Z80_PAGE_MASK)
+                       : UINT32_MAX;
     for (i = 0; i < m->watch.count; i++) {
         const ZxWatch *w = &m->watch.list[i];
         uint32_t at = w->kind == ZX_WATCH_MEMORY ? address : w->kind == ZX_WATCH_BANK ? ram
@@ -77,7 +78,7 @@ static uint8_t watched_pages(const ZxMachine *m)
         const ZxWatch *w = &m->watch.list[i];
         for (page = 0; page < Z80_PAGE_COUNT; page++) {
             uint32_t start = page * ZX_PAGE_SIZE, end = start + ZX_PAGE_SIZE - 1u;
-            if (w->kind == ZX_WATCH_BANK && page > 0) {
+            if (w->kind == ZX_WATCH_BANK && zx_machine_page_is_ram(m, page)) {
                 start = m->bank_at[page] * ZX_PAGE_SIZE;
                 end = start + ZX_PAGE_SIZE - 1u;
             } else if (w->kind != ZX_WATCH_MEMORY) {
@@ -93,12 +94,29 @@ static uint8_t watched_pages(const ZxMachine *m)
 
 /* ---- Bus ------------------------------------------------------------------- */
 
+/* Whether a CPU cycle of this kind at a contended address waits: every
+ * one, or the memory cycles only (the +2A's gate array sees MREQ). */
+CORE_INLINE bool cycle_contended(const ZxMachine *m, Z80Access kind)
+{
+    return kind != Z80_ACCESS_INTERNAL || !(m->model->devices & ZX_DEVICE_MREQ_CONTENTION);
+}
+
+/* A memory cycle with a contended bank ends at frame T-state `end`: the
+ * +2A's latched bus holds its byte (`value` written, else the one read). */
+static void latch_transfer(ZxMachine *m, Z80Access kind, uint16_t address, uint8_t value,
+                           uint32_t end)
+{
+    m->bus.value = kind == Z80_ACCESS_WRITE ? value
+                                            : m->z.page[address >> Z80_PAGE_SHIFT]
+                                                  .read[address & Z80_PAGE_MASK];
+    m->bus.time = m->frame_start + end;
+}
+
 /* Every access to a hooked page: contention, then the picture drawn up to
- * a write to the screen; watched memory. */
+ * a write to the screen; watched memory; the +2A's latched bus. */
 static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint8_t value)
 {
     ZxMachine *m = (ZxMachine *)user;
-    CORE_UNUSED(value);
     if (CORE_UNLIKELY(m->beta.paged) && kind == Z80_ACCESS_FETCH && address >= 0x4000u) {
         zx_machine_page_dos(m, false);                 /* an opcode from RAM: TR-DOS out */
     }
@@ -106,8 +124,11 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
         (kind == Z80_ACCESS_READ || kind == Z80_ACCESS_WRITE)) {
         watch_memory(m, address, kind == Z80_ACCESS_READ ? ZX_WATCH_READ : ZX_WATCH_WRITE);
     }
-    if (page_contended(m, address)) {
+    if (page_contended(m, address) && cycle_contended(m, kind)) {
         z->t += zx_ula_delay(&m->ula, z->t);
+        if ((m->model->devices & ZX_DEVICE_LATCHED_BUS) && kind != Z80_ACCESS_INTERNAL) {
+            latch_transfer(m, kind, address, value, z->t + 3u);
+        }
     }
     if (kind == Z80_ACCESS_WRITE && ((m->screen_now >> (address >> Z80_PAGE_SHIFT)) & 1u) &&
         (address & Z80_PAGE_MASK) < ZX_SCREEN_BYTES) {
@@ -122,11 +143,17 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
     }
 }
 
+/* Whether I/O cycles are contended (not by the +2A's gate array). */
+CORE_INLINE bool io_contended(const ZxMachine *m)
+{
+    return !(m->model->devices & ZX_DEVICE_MREQ_CONTENTION);
+}
+
 /* The first T-state of an I/O cycle: contended with a contended high byte.
  * Returns the T-state the port is read or written at. */
 static uint32_t io_early(ZxMachine *m, uint16_t port, uint32_t t)
 {
-    if (page_contended(m, port)) {
+    if (page_contended(m, port) && io_contended(m)) {
         t += zx_ula_delay(&m->ula, t);
     }
     return t + 1u;
@@ -137,6 +164,9 @@ static uint32_t io_early(ZxMachine *m, uint16_t port, uint32_t t)
 static uint32_t io_late(ZxMachine *m, uint16_t port, uint32_t t)
 {
     unsigned i;
+    if (!io_contended(m)) {
+        return t + 3u;
+    }
     if (!(port & 1u)) {
         return t + zx_ula_delay(&m->ula, t) + 3u;
     }
@@ -179,20 +209,23 @@ static bool snow_due(const ZxMachine *m)
  * opcode fetched there pages it out). */
 static void map_memory(ZxMachine *m)
 {
-    unsigned page;
+    unsigned page, first_ram = m->all_ram ? 0u : 1u;
     m->contended_now = 0;
     m->screen_now = 0;
-    for (page = 1; page < Z80_PAGE_COUNT; page++) {
+    for (page = first_ram; page < Z80_PAGE_COUNT; page++) {
         unsigned bank = m->bank_at[page];
         m->contended_now |= (uint8_t)(((m->model->contended_banks >> bank) & 1u) << page);
         m->screen_now |= (uint8_t)((bank == m->screen_bank) << page);
     }
     m->snowing = snow_due(m);
     m->watch.pages = watched_pages(m);
-    z80_map(&m->z, 0, m->rom + (size_t)zx_machine_rom_at0(m) * ZX_PAGE_SIZE,
-            (m->model->devices & ZX_DEVICE_RAM_UNDER_ROM) ? zx_machine_ram_under_rom(m) : NULL,
-            m->snowing || (m->watch.pages & 1u));
-    for (page = 1; page < Z80_PAGE_COUNT; page++) {
+    if (!m->all_ram) {
+        z80_map(&m->z, 0, m->rom + (size_t)zx_machine_rom_at0(m) * ZX_PAGE_SIZE,
+                (m->model->devices & ZX_DEVICE_RAM_UNDER_ROM) ? zx_machine_ram_under_rom(m)
+                                                              : NULL,
+                m->snowing || (m->watch.pages & 1u));
+    }
+    for (page = first_ram; page < Z80_PAGE_COUNT; page++) {
         uint8_t *ram = zx_machine_bank(m, m->bank_at[page]);
         bool hooked = (((m->contended_now | m->screen_now | m->watch.pages) >> page) & 1u) ||
                       m->snowing || m->beta.paged;
@@ -215,21 +248,33 @@ static void on_i_written(void *user, Z80 *z)
 static void update_tape_mode(ZxMachine *m)
 {
     m->tape.mode_48k = !(m->model->devices & ZX_DEVICE_PAGING) ||
-                       (m->paging_locked && m->rom_paged == m->model->tape_rom);
+                       (m->paging_locked && zx_machine_rom_at0(m) == m->model->tape_rom);
 }
 
-/* The banks, ROM and screen port 7FFDh selects, from frame T-state `t`. */
+/* 1FFDh's configurations of RAM everywhere (bits 1-2): the banks at 0000h-C000h. */
+static const uint8_t ALL_RAM[4][4] = { { 0, 1, 2, 3 }, { 4, 5, 6, 7 }, { 4, 5, 6, 3 },
+                                       { 4, 7, 6, 3 } };
+
+#define P1FFD_ALL_RAM  0x01u
+#define P1FFD_ROM_HIGH 0x04u
+
+/* The banks, ROM and screen ports 7FFDh and 1FFDh select, from frame T-state `t`. */
 static void apply_paging(ZxMachine *m, uint32_t t)
 {
     const ZxModel *model = m->model;
-    uint8_t p = m->port_7ffd;
+    uint8_t p = m->port_7ffd, p2 = m->port_1ffd;
     memcpy(m->bank_at + 1, model->banks, sizeof model->banks);
     m->rom_paged = 0;
+    m->all_ram = false;
     m->screen_bank = model->screen_banks[0];
     if (model->devices & ZX_DEVICE_PAGING) {
         m->bank_at[3] = p & 7u;
-        m->rom_paged = (p >> 4) & 1u;
+        m->rom_paged = (uint8_t)(((p >> 4) & 1u) | ((p2 & P1FFD_ROM_HIGH) >> 1));
         m->screen_bank = model->screen_banks[(p >> 3) & 1u];
+    }
+    if (p2 & P1FFD_ALL_RAM) {
+        m->all_ram = true;
+        memcpy(m->bank_at, ALL_RAM[(p2 >> 1) & 3u], sizeof m->bank_at);
     }
     map_memory(m);
     zx_ula_set_screen(&m->ula, t, zx_machine_bank(m, m->screen_bank));
@@ -303,6 +348,27 @@ static void paging_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
     }
 }
 
+#define P1FFD_MOTOR 0x08u
+
+/* What 1FFDh drives besides the memory: the +3's disk motor. */
+static void apply_1ffd_devices(ZxMachine *m, uint32_t t)
+{
+    if (m->model->devices & ZX_DEVICE_FDC765) {
+        zx_upd_set_motor(&m->upd, (m->port_1ffd & P1FFD_MOTOR) != 0, m->frame_start + t);
+    }
+}
+
+/* The +2A's 1FFDh, locked with 7FFDh. */
+static void paging_1ffd_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
+{
+    CORE_UNUSED(port);
+    if (!m->paging_locked) {
+        m->port_1ffd = value;
+        apply_paging(m, t);
+        apply_1ffd_devices(m, t);
+    }
+}
+
 /* The AY's port A is wired to the sockets: what it drives and what they
  * drive, ANDed (open collector). */
 static uint8_t ay_read(ZxMachine *m, uint16_t port, uint32_t t)
@@ -349,6 +415,24 @@ static void ay_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
     ay_port_changed(m, m->ay_chip, ay->selected, m->frame_start + t);
 }
 
+static uint8_t upd_status_read(ZxMachine *m, uint16_t port, uint32_t t)
+{
+    CORE_UNUSED(port);
+    return zx_upd_read_status(&m->upd, m->frame_start + t);
+}
+
+static uint8_t upd_data_read(ZxMachine *m, uint16_t port, uint32_t t)
+{
+    CORE_UNUSED(port);
+    return zx_upd_read_data(&m->upd, m->frame_start + t);
+}
+
+static void upd_data_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
+{
+    CORE_UNUSED(port);
+    zx_upd_write_data(&m->upd, value, m->frame_start + t);
+}
+
 static uint8_t beta_read(ZxMachine *m, uint16_t port, uint32_t t)
 {
     return zx_beta_read(&m->beta, port, m->frame_start + t);
@@ -360,13 +444,15 @@ static void beta_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
 }
 
 /* The devices and the address lines each decodes (port & mask == value). */
-#define DEVICE_KEMPSTON    0x2000u   /* a Kempston interface (A0 high, A5 low), while there */
-#define DEVICE_KEMPSTON_A5 0x4000u   /* the Inves's: A5 low alone, while there */
-#define DEVICE_DOS         0x8000u   /* (with ZX_DEVICE_BETA) while TR-DOS is paged in */
+#define DEVICE_KEMPSTON    0x1000000u   /* a Kempston interface (A0 high, A5 low), while there */
+#define DEVICE_KEMPSTON_A5 0x2000000u   /* the Inves's: A5 low alone, while there */
+#define DEVICE_DOS         0x4000000u   /* (with ZX_DEVICE_BETA) while TR-DOS is paged in */
+#define DEVICE_7FFD_A15    0x8000000u   /* (with ZX_DEVICE_PAGING) 7FFDh by A15 and A1 alone:
+                                         * not on the +2A */
 
 static const struct PortDevice {
     uint16_t    mask, value;
-    uint16_t    device;          /* ZX_DEVICE_*, DEVICE_* needed; 0: always */
+    uint32_t    device;          /* ZX_DEVICE_*, DEVICE_* needed; 0: always */
     PortReadFn  read;            /* NULL: it does not drive the bus */
     PortWriteFn write;
 } PORTS[] = {
@@ -375,18 +461,42 @@ static const struct PortDevice {
     { ZX_BETA_PORT_MASK, ZX_BETA_PORT_VALUE, ZX_DEVICE_BETA | DEVICE_DOS,
       beta_read, beta_write },                                          /* 1Fh-FFh */
     { 0x0021, 0x0001, DEVICE_KEMPSTON, kempston_read, NULL },           /* 1Fh */
-    { 0x8002, 0x0000, ZX_DEVICE_PAGING, NULL, paging_write },           /* 7FFDh */
+    { 0x8002, 0x0000, ZX_DEVICE_PAGING | DEVICE_7FFD_A15, NULL, paging_write },   /* 7FFDh */
+    { 0xC002, 0x4000, ZX_DEVICE_PAGING | ZX_DEVICE_PAGING_1FFD, NULL, paging_write },
+    { 0xF002, 0x1000, ZX_DEVICE_PAGING_1FFD, NULL, paging_1ffd_write },  /* 1FFDh */
+    { 0xF002, 0x2000, ZX_DEVICE_FDC765, upd_status_read, NULL },        /* 2FFDh */
+    { 0xF002, 0x3000, ZX_DEVICE_FDC765, upd_data_read, upd_data_write },/* 3FFDh */
     { 0xC002, 0xC000, ZX_DEVICE_AY, ay_read, ay_select },               /* FFFDh */
     { 0xC002, 0x8000, ZX_DEVICE_AY, NULL, ay_write },                   /* BFFDh */
 };
 
-static bool device_present(const ZxMachine *m, uint16_t device)
+static bool device_present(const ZxMachine *m, uint32_t device)
 {
-    uint16_t kempston = (m->model->devices & ZX_DEVICE_KEMPSTON_A5) ? DEVICE_KEMPSTON_A5
-                                                                     : DEVICE_KEMPSTON;
-    uint16_t have = (uint16_t)(m->model->devices | (m->kempston ? kempston : 0u) |
-                               (m->beta.paged ? DEVICE_DOS : 0u));
+    uint32_t devices = m->model->devices;
+    uint32_t kempston = (devices & ZX_DEVICE_KEMPSTON_A5) ? DEVICE_KEMPSTON_A5 : DEVICE_KEMPSTON;
+    uint32_t have = devices | (m->kempston ? kempston : 0u) | (m->beta.paged ? DEVICE_DOS : 0u) |
+                    ((devices & ZX_DEVICE_PAGING_1FFD) ? 0u : DEVICE_7FFD_A15);
     return (device & have) == device;
+}
+
+/* The +2A's latched bus at frame T-state `t`: the ULA's last fetch or the
+ * CPU's last transfer with a contended bank, whichever came later, bit 0
+ * set; only at ports 0xxx xxxx xxxx xx01 while the paging is not locked. */
+#define LATCHED_PORT_MASK  0xF003u
+#define LATCHED_PORT_VALUE 0x0001u
+
+static uint8_t latched_bus(const ZxMachine *m, uint16_t port, uint32_t t)
+{
+    int64_t fetched;
+    uint8_t value;
+    if ((port & LATCHED_PORT_MASK) != LATCHED_PORT_VALUE || m->paging_locked) {
+        return 0xFF;
+    }
+    value = zx_ula_last_fetch(&m->ula, t, &fetched);
+    if ((int64_t)m->frame_start + fetched <= (int64_t)m->bus.time) {
+        value = m->bus.value;
+    }
+    return (uint8_t)(value | 1u);
 }
 
 /* A port's value at T-state `t` of the frame: the first device that
@@ -400,6 +510,9 @@ static uint8_t port_read(ZxMachine *m, uint16_t port, uint32_t t)
         if (d->read != NULL && (port & d->mask) == d->value && device_present(m, d->device)) {
             return d->read(m, port, t);
         }
+    }
+    if (m->model->devices & ZX_DEVICE_LATCHED_BUS) {
+        return latched_bus(m, port, t);
     }
     return (m->model->devices & ZX_DEVICE_FLOATING_BUS) ? zx_ula_floating(&m->ula, t) : 0xFFu;
 }
@@ -446,7 +559,7 @@ static void on_out(void *user, Z80 *z, uint16_t port, uint8_t value)
 {
     ZxMachine *m = (ZxMachine *)user;
     uint32_t t = io_early(m, port, z->t);
-    port_write(m, port, value, (port & 1u) ? t : t + zx_ula_delay(&m->ula, t));
+    port_write(m, port, value, (port & 1u) || !io_contended(m) ? t : t + zx_ula_delay(&m->ula, t));
     z->t = io_late(m, port, t) - 4u;
     if (CORE_UNLIKELY(m->watch.ports)) {
         watch_port(m, port, ZX_WATCH_WRITE);
@@ -550,7 +663,7 @@ static bool dos_entry(const ZxMachine *m, uint16_t address)
 static Z80MarkResult on_mark(void *user, Z80 *z)
 {
     ZxMachine *m = (ZxMachine *)user;
-    if (dos_entry(m, z->r.pc.w) && !m->beta.paged &&
+    if (dos_entry(m, z->r.pc.w) && !m->beta.paged && !m->all_ram &&
         m->model->rom_kinds[m->rom_paged] == ZX_ROM_BASIC48) {
         zx_machine_page_dos(m, true);
     }
@@ -684,6 +797,9 @@ ZxMachine *zx_machine_create(const ZxModel *model)
         zx_beta_init(&m->beta, model->cpu_hz);
         restore_marks(m);
     }
+    if (model->devices & ZX_DEVICE_FDC765) {
+        zx_upd_init(&m->upd, model->cpu_hz);
+    }
     m->typing.event = emu_sched_add(&m->sched, "typing", type_step, m);
     m->typing.keys[0] = m->typing.keys[1] = ZX_KEY_COUNT;
     m->tape_traps = true;
@@ -701,6 +817,7 @@ void zx_machine_destroy(ZxMachine *m)
     zx_tape_close(&m->tape);
     zx_serial_fini(&m->serial);
     zx_beta_fini(&m->beta);
+    zx_upd_fini(&m->upd);
     core_free(m->watch.list);
     emu_sound_fini(&m->sound);
     zx_ula_fini(&m->ula);
@@ -772,7 +889,12 @@ void zx_machine_reset(ZxMachine *m)
         m->beta.paged = false;
         zx_beta_reset(&m->beta, zx_machine_now(m));
     }
-    zx_machine_set_paging(m, 0);
+    if (m->model->devices & ZX_DEVICE_FDC765) {
+        zx_upd_reset(&m->upd, zx_machine_now(m));
+    }
+    zx_machine_set_paging(m, 0, 0);
+    m->bus.value = 0xFF;
+    m->bus.time = zx_machine_now(m);
     for (i = 0; i < zx_machine_ay_count(m); i++) {
         zx_ay_reset(&m->ay[i], zx_machine_now(m));
     }
@@ -783,13 +905,17 @@ void zx_machine_reset(ZxMachine *m)
     zx_beeper_set(&m->beeper, zx_machine_now(m), m->ula.out);
 }
 
-void zx_machine_set_paging(ZxMachine *m, uint8_t port_7ffd)
+void zx_machine_set_paging(ZxMachine *m, uint8_t port_7ffd, uint8_t port_1ffd)
 {
     if (m->model->devices & ZX_DEVICE_PAGING) {
         m->port_7ffd = port_7ffd;
         m->paging_locked = (port_7ffd & 0x20u) != 0;
     }
+    if (m->model->devices & ZX_DEVICE_PAGING_1FFD) {
+        m->port_1ffd = port_1ffd;
+    }
     apply_paging(m, m->z.t);
+    apply_1ffd_devices(m, m->z.t);
 }
 
 void zx_machine_page_dos(ZxMachine *m, bool in)
@@ -803,20 +929,30 @@ void zx_machine_page_dos(ZxMachine *m, bool in)
 void zx_machine_boot_dos(ZxMachine *m)
 {
     zx_machine_reset(m);
-    zx_machine_set_paging(m, 0x10);
+    zx_machine_set_paging(m, 0x10, 0);
     zx_machine_page_dos(m, true);
 }
 
 void zx_machine_insert_disk(ZxMachine *m, unsigned drive, ZxDisk *disk)
 {
-    zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
-    zx_wd_insert(&m->beta.fdc, drive, disk);
+    if (m->model->devices & ZX_DEVICE_FDC765) {
+        zx_upd_sync(&m->upd, zx_machine_now(m));
+        zx_upd_insert(&m->upd, drive, disk);
+    } else {
+        zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
+        zx_wd_insert(&m->beta.fdc, drive, disk);
+    }
 }
 
 void zx_machine_eject_disk(ZxMachine *m, unsigned drive)
 {
-    zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
-    zx_wd_eject(&m->beta.fdc, drive);
+    if (m->model->devices & ZX_DEVICE_FDC765) {
+        zx_upd_sync(&m->upd, zx_machine_now(m));
+        zx_upd_eject(&m->upd, drive);
+    } else {
+        zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
+        zx_wd_eject(&m->beta.fdc, drive);
+    }
 }
 
 void zx_machine_set_late_timings(ZxMachine *m, bool late)

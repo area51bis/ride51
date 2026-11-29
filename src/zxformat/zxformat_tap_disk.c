@@ -1,11 +1,13 @@
 /*
- * zxformat/zxformat_tap_trd.c - A tape's program as a TR-DOS disk (see
- * zxformat_tap_trd.h).
+ * zxformat/zxformat_tap_disk.c - A tape's program as a disk that boots it
+ * (see zxformat_tap_disk.h): the tape's files and loaders, then TR-DOS's
+ * or +3DOS's disk of them.
  */
-#include "zxformat/zxformat_tap_trd.h"
+#include "zxformat/zxformat_tap_disk.h"
 
 #include "core/alloc.h"
 #include "core/bytes.h"
+#include "zxformat/zxformat_plus3dos.h"
 #include "zxformat/zxformat_scl.h"
 #include "zxformat/zxformat_tap.h"
 #include "zxformat/zxformat_trd.h"
@@ -18,7 +20,7 @@
 #define DISK_NAME    8u
 #define NO_LINE      32768u   /* a program's LINE when it has none */
 #define LAST_LINE    9999u
-#define BOOT_LINE    10u      /* a "boot" made for CODE alone: its lines 10, 20... */
+#define BOOT_LINE    10u      /* a boot program made for CODE alone: its lines 10, 20... */
 #define CLEAR_FLOOR  0x6000u  /* its CLEAR, below a first file above this */
 #define MOST_SECTORS 255u     /* a catalogue entry's count is a byte */
 #define DISK_SECTORS ((80u * 2u - 1u) * ZXFORMAT_TRD_SECTORS)   /* zxformat_scl's disk */
@@ -130,25 +132,52 @@ static bool same_name(const Tape *tape, unsigned i, const char *name)
     return false;
 }
 
-/* File i's: the first program "boot", the others their tape names (printable, trailing
- * blanks taken away, 8 characters), a number at the end of one already taken. */
-static void name_file(Tape *tape, unsigned i, bool boot)
+/* ---- The disk systems ---------------------------------------------------------- */
+
+typedef struct Writer Writer;
+
+/* What the disk system wants of the files and their loaders. */
+typedef struct Dos {
+    const char *boot;             /* the program it starts: its name */
+    bool        capitals;         /* names in capitals, "_" for what they cannot hold */
+    bool        load_ends_line;   /* its load statement takes the rest of the line */
+    void      (*put_load)(Writer *w, const char *name, bool code);
+} Dos;
+
+/* A tape name's character `c` in a name of the disk system's. */
+static char name_char(const Dos *dos, uint8_t c)
+{
+    static const char PLUS3DOS_CANNOT[] = " <>.,;:=?*[]\"|/";
+    if (c < SPACE || c >= 0x7Fu) {
+        return '_';
+    }
+    if (dos->capitals) {
+        return strchr(PLUS3DOS_CANNOT, c) != NULL ? '_'
+               : (c >= 'a' && c <= 'z')                       ? (char)(c - 'a' + 'A')
+                                                               : (char)c;
+    }
+    return (char)c;
+}
+
+/* File i's: the first program the disk system's boot program, the others their tape names
+ * (trailing blanks taken away, 8 characters, as the disk system's names take them), a
+ * number at the end of one already taken. */
+static void name_file(Tape *tape, unsigned i, bool boot, const Dos *dos)
 {
     File *f = &tape->files[i];
     char base[DISK_NAME + 1];
     unsigned n, k = 0;
     if (boot) {
-        strcpy(base, "boot");
+        strcpy(base, dos->boot);
     } else {
         for (n = 0; n < DISK_NAME; n++) {
-            uint8_t c = f->tape_name[n];
-            base[n] = c >= SPACE && c < 0x7Fu ? (char)c : '_';
+            base[n] = name_char(dos, f->tape_name[n]);
         }
-        for (k = DISK_NAME; k > 0 && base[k - 1] == ' '; k--) {
+        for (k = DISK_NAME; k > 0 && f->tape_name[k - 1] == SPACE; k--) {
         }
         base[k] = '\0';
         if (k == 0) {
-            strcpy(base, "file");
+            strcpy(base, dos->capitals ? "FILE" : "file");
         }
     }
     strcpy(f->name, base);
@@ -163,7 +192,8 @@ static void name_file(Tape *tape, unsigned i, bool boot)
 
 /* ---- The loaders ------------------------------------------------------------------ */
 
-typedef struct Writer {
+struct Writer {
+    const Dos *dos;
     uint8_t *out;
     size_t   at;
     size_t   line_at;     /* the current line's header */
@@ -172,7 +202,7 @@ typedef struct Writer {
     bool     open;        /* a line is being written */
     bool     statements;  /* it has a statement already */
     bool     reopen;      /* a TR-DOS load came last: the next line opens channel S first */
-} Writer;
+};
 
 static void put(Writer *w, const uint8_t *bytes, size_t n)
 {
@@ -252,6 +282,21 @@ static void put_trdos_load(Writer *w, const char *name, bool code)
     w->reopen = true;
 }
 
+/* LOAD "name" [CODE]: +3 BASIC's, from the default drive. */
+static void put_plus3dos_load(Writer *w, const char *name, bool code)
+{
+    put_byte(w, LOAD);
+    put_byte(w, QUOTE);
+    put(w, (const uint8_t *)name, strlen(name));
+    put_byte(w, QUOTE);
+    if (code) {
+        put_byte(w, CODE);
+    }
+}
+
+static const Dos TRDOS = { "boot", false, true, put_trdos_load };
+static const Dos PLUS3DOS = { "DISK", true, false, put_plus3dos_load };
+
 /* VAL "n": a number as its text, BASIC's way that needs no hidden value. */
 static void put_val(Writer *w, unsigned n)
 {
@@ -263,26 +308,27 @@ static void put_val(Writer *w, unsigned n)
     put_byte(w, QUOTE);
 }
 
-/* A tape of CODE alone: a "boot" first that loads each file and starts the first. */
-static CoreStatus make_boot(Tape *tape, CoreError *error)
+/* A tape of CODE alone: a boot program first that loads each file and starts the first. */
+static CoreStatus make_boot(Tape *tape, const Dos *dos, CoreError *error)
 {
     File    *boot;
     Writer   w;
     unsigned i, start, line = BOOT_LINE;
     if (tape->count == ZXFORMAT_SCL_MOST) {
         return core_error_set(error, CORE_STATUS_UNSUPPORTED,
-                              "TAP: %u files and a \"boot\" (a disk's catalogue has %u)",
-                              tape->count, ZXFORMAT_SCL_MOST);
+                              "TAP: %u files and a \"%s\" (a disk's catalogue has %u)",
+                              tape->count, dos->boot, ZXFORMAT_SCL_MOST);
     }
     memmove(&tape->files[1], &tape->files[0], tape->count * sizeof tape->files[0]);
     tape->count++;
     boot = &tape->files[0];
     memset(boot, 0, sizeof *boot);
     boot->type = ZXFORMAT_TAP_PROGRAM;
-    strcpy(boot->name, "boot");
+    strcpy(boot->name, dos->boot);
     boot->param1 = BOOT_LINE;
     start = tape->files[1].param1;
     memset(&w, 0, sizeof w);
+    w.dos = dos;
     w.out = (uint8_t *)core_alloc((size_t)tape->count * LOAD_GROWTH + LOAD_GROWTH);
     w.next = LAST_LINE + 1u;
     boot->basic = w.out;
@@ -294,7 +340,7 @@ static CoreStatus make_boot(Tape *tape, CoreError *error)
             put_val(&w, start - 1u);
         }
         next_statement(&w);
-        put_trdos_load(&w, tape->files[i].name, true);
+        dos->put_load(&w, tape->files[i].name, true);
         close_line(&w);
     }
     open_line(&w, line, error);
@@ -358,7 +404,7 @@ static int find_file(const Tape *tape, unsigned *cursor, uint8_t kind, const uin
     return -1;
 }
 
-/* Statement [from, end) of line `base` written, its LOAD as TR-DOS's. */
+/* Statement [from, end) of line `base` written, its LOAD as the disk system's. */
 static CoreStatus put_statement(Writer *w, const Tape *tape, unsigned *cursor,
                                 const uint8_t *body, size_t from, size_t end, unsigned base,
                                 unsigned *lines, CoreError *error)
@@ -396,14 +442,16 @@ static CoreStatus put_statement(Writer *w, const Tape *tape, unsigned *cursor,
                               "TAP: line %u loads \"%.*s\", which is not after it on the tape",
                               base, (int)(name_end - name_from), (const char *)body + name_from);
     }
-    put_trdos_load(w, tape->files[file].name, kind == ZXFORMAT_TAP_CODE);
+    w->dos->put_load(w, tape->files[file].name, kind == ZXFORMAT_TAP_CODE);
     put(w, body + i, end - i);                                    /* CODE's address... */
-    close_line(w);
+    if (w->dos->load_ends_line) {
+        close_line(w);
+    }
     return CORE_STATUS_OK;
 }
 
-/* File i (a program) as the disk has it: its loads TR-DOS's, its variables after. */
-static CoreStatus rewrite_program(Tape *tape, unsigned i, CoreError *error)
+/* File i (a program) as the disk has it: its loads the disk system's, its variables after. */
+static CoreStatus rewrite_program(Tape *tape, unsigned i, const Dos *dos, CoreError *error)
 {
     File *f = &tape->files[i];
     const uint8_t *p = f->data;
@@ -414,6 +462,7 @@ static CoreStatus rewrite_program(Tape *tape, unsigned i, CoreError *error)
         loads += p[k] == LOAD;
     }
     memset(&w, 0, sizeof w);
+    w.dos = dos;
     w.out = (uint8_t *)core_alloc(f->length + loads * LOAD_GROWTH + 1u);
     f->basic = w.out;
     while (at < f->param2) {
@@ -444,14 +493,10 @@ static CoreStatus rewrite_program(Tape *tape, unsigned i, CoreError *error)
     f->basic_length = w.at;
     put(&w, p + f->param2, f->length - f->param2);                /* the variables */
     f->basic_total = w.at;
-    if (f->basic_total + TAIL_BYTES > MOST_SECTORS * ZXFORMAT_TRD_SECTOR_SIZE) {
-        return core_error_set(error, CORE_STATUS_UNSUPPORTED,
-                              "TAP: \"%s\" is too long for a TR-DOS file", f->name);
-    }
     return CORE_STATUS_OK;
 }
 
-/* ---- The disk ------------------------------------------------------------------------ */
+/* ---- TR-DOS's disk ------------------------------------------------------------------ */
 
 static size_t sectors_of(size_t bytes)
 {
@@ -517,41 +562,89 @@ static CoreStatus make_scl(const Tape *tape, uint8_t **scl, size_t *size, CoreEr
     return CORE_STATUS_OK;
 }
 
-CoreStatus zxformat_tap_to_trd(const uint8_t *tap, size_t size, uint8_t **trd, size_t *trd_size,
-                               CoreError *error)
+/* ---- +3DOS's disk -------------------------------------------------------------------- */
+
+static CoreStatus make_plus3dos(const Tape *tape, uint8_t **dsk, size_t *size, CoreError *error)
 {
-    Tape *tape = (Tape *)core_alloc_zero(sizeof *tape);
+    ZxFormatPlus3File files[ZXFORMAT_SCL_MOST];
+    unsigned i;
+    for (i = 0; i < tape->count; i++) {
+        const File *f = &tape->files[i];
+        ZxFormatPlus3File *p = &files[i];
+        bool program = f->type == ZXFORMAT_TAP_PROGRAM;
+        strcpy(p->name, f->name);
+        p->type = f->type;
+        p->param1 = f->param1;
+        p->param2 = program ? (uint16_t)f->basic_length : f->param2;
+        p->data = program ? f->basic : f->data;
+        p->length = program ? f->basic_total : f->length;
+    }
+    return zxformat_plus3dos_dsk(files, tape->count, dsk, size, error);
+}
+
+/* ---- The tape as a disk ------------------------------------------------------------- */
+
+/* The tape's files named and their loaders rewritten for `dos`. */
+static CoreStatus prepare(const uint8_t *tap, size_t size, const Dos *dos, Tape *tape,
+                          CoreError *error)
+{
     CoreStatus status = read_tape(tap, size, tape, error);
-    uint8_t *scl = NULL;
-    size_t scl_size = 0;
     bool boot = true;
     unsigned i;
     for (i = 0; status == CORE_STATUS_OK && i < tape->count; i++) {
         bool program = tape->files[i].type == ZXFORMAT_TAP_PROGRAM;
-        name_file(tape, i, program && boot);
+        name_file(tape, i, program && boot, dos);
         boot = boot && !program;
     }
     if (status == CORE_STATUS_OK && tape->count == 0) {
         status = core_error_set(error, CORE_STATUS_PARSE_ERROR, "TAP: the tape is empty");
     }
     if (status == CORE_STATUS_OK && boot) {
-        status = make_boot(tape, error);                       /* CODE alone */
+        status = make_boot(tape, dos, error);                  /* CODE alone */
     }
     for (i = 0; status == CORE_STATUS_OK && i < tape->count; i++) {
         if (tape->files[i].type == ZXFORMAT_TAP_PROGRAM && tape->files[i].basic == NULL) {
-            status = rewrite_program(tape, i, error);
+            status = rewrite_program(tape, i, dos, error);
         }
     }
+    return status;
+}
+
+static void free_tape(Tape *tape)
+{
+    unsigned i;
+    for (i = 0; i < tape->count; i++) {
+        core_free(tape->files[i].basic);
+    }
+    core_free(tape);
+}
+
+CoreStatus zxformat_tap_to_trd(const uint8_t *tap, size_t size, uint8_t **trd, size_t *trd_size,
+                               CoreError *error)
+{
+    Tape *tape = (Tape *)core_alloc_zero(sizeof *tape);
+    uint8_t *scl = NULL;
+    size_t scl_size = 0;
+    CoreStatus status = prepare(tap, size, &TRDOS, tape, error);
     if (status == CORE_STATUS_OK) {
         status = make_scl(tape, &scl, &scl_size, error);
     }
     if (status == CORE_STATUS_OK) {
         status = zxformat_scl_to_trd(scl, scl_size, trd, trd_size, error);
     }
-    for (i = 0; i < tape->count; i++) {
-        core_free(tape->files[i].basic);
-    }
     core_free(scl);
-    core_free(tape);
+    free_tape(tape);
+    return status;
+}
+
+CoreStatus zxformat_tap_to_dsk(const uint8_t *tap, size_t size, uint8_t **dsk, size_t *dsk_size,
+                               CoreError *error)
+{
+    Tape *tape = (Tape *)core_alloc_zero(sizeof *tape);
+    CoreStatus status = prepare(tap, size, &PLUS3DOS, tape, error);
+    if (status == CORE_STATUS_OK) {
+        status = make_plus3dos(tape, dsk, dsk_size, error);
+    }
+    free_tape(tape);
     return status;
 }

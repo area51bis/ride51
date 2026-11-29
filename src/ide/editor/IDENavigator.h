@@ -23,6 +23,9 @@
  *   search.file (Ctrl+Shift+N, IntelliJ's Go to File): picks a file of the
  *     project (IDEProject::files; without one, of the open documents) by
  *     typing part of its name, and opens it.
+ *   search.recentFiles (Ctrl+E, IntelliJ's Recent Files, D-081): the same
+ *     over the files shown last (IDERecentFiles), the most recent first,
+ *     but the current one; those no longer on the disk are left out.
  *   search.back (Ctrl+Alt+Left), search.forward (Ctrl+Alt+Right): the
  *     places left by those jumps, by Go to line and by going to a
  *     diagnostic, as a browser's history (MAX_HISTORY places).
@@ -40,6 +43,7 @@
 #define IDE_EDITOR_NAVIGATOR_H
 
 #include "ide/editor/IDEDocuments.h"
+#include "ide/editor/IDERecentFiles.h"
 #include "ide/workspace/IDEWorkspace.h"
 
 class IDENavigator : public UICommandHandler, public IDEDeclarationNavigator,
@@ -49,11 +53,16 @@ public:
 
     IDENavigator(IDEDocuments *documents, UICommandTable &commands, UIWidget *dialogsOver);
     virtual ~IDENavigator();
-    /* Whose project's files Go to file offers (not owned; NULL: the open documents'). */
-    void setWorkspace(IDEWorkspace *workspace) { _workspace = workspace; }
+    /* Whose project's files Go to file offers and where the recent files are kept (not
+     * owned; NULL: the open documents', kept nowhere). */
+    void setWorkspace(IDEWorkspace *workspace);
+    const IDERecentFiles &recentFiles() const { return _recent; }
 
     /* Remembers where the current document's cursor is, before a jump. */
     void remember();
+    /* Goes to `at` in `page` (an open document), the place left remembered (the Structure
+     * panel's jumps). */
+    void goTo(IDEEditorPage *page, UITextPos at);
     bool canGoBack() const;
     bool canGoForward() const;
     void goBack();
@@ -80,6 +89,7 @@ private:
 
     IDEDocuments *_documents;
     IDEWorkspace *_workspace;
+    IDERecentFiles _recent;
     UIWidget     *_dialogsOver;
     CoreArray     _history;   /* Place* */
     int           _at;        /* the place shown while going back and forth; -1: none */
@@ -100,6 +110,9 @@ private:
         return hasAnalysis() || (_workspace != NULL && _workspace->project() != NULL);
     }
     void runFile();
+    void runRecentFiles();
+    /* Picks one of `files` (absolute) and opens it. */
+    void pickFile(const char *title, const UIStringList &files);
     /* Picks one of `items` (each at its place: `places`) and goes there. */
     void pick(const char *title, const UICompletions &items, const CoreArray &places);
     void runBack() { goBack(); }

@@ -34,7 +34,7 @@
 
 #define HEADER       12u
 #define COMMENT_HEAD 10u
-#define GAP3         60u
+static const ZxDiskLayout LAYOUT = { 60, false };   /* the WD1793's gaps */
 #define FLAG_BAD_DATA 0x02u
 #define FLAG_DELETED  0x04u
 #define FLAG_NOT_KEPT 0x10u
@@ -353,6 +353,7 @@ static CoreStatus read_tracks(ZxDisk *d, const uint8_t *p, size_t size, unsigned
                 break;
             }
             at += 6;
+            memset(x, 0, sizeof *x);
             x->track = h[0];
             x->side = h[1];
             x->sector = h[2];
@@ -382,7 +383,7 @@ static CoreStatus read_tracks(ZxDisk *d, const uint8_t *p, size_t size, unsigned
             }
         }
         if (status == CORE_STATUS_OK &&
-            !zx_disk_format_track(d, cylinder, side, sectors, n, GAP3)) {
+            !zx_disk_format_track(d, cylinder, side, sectors, n, &LAYOUT)) {
             status = core_error_set(error, CORE_STATUS_UNSUPPORTED,
                                     "TD0: track %u side %u's sectors do not fit in a track",
                                     cylinder, side);

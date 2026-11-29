@@ -1,7 +1,7 @@
 #include "ide/build/IDEToolchains.h"
 
 #include "core/path.h"
-#include "zxformat/zxformat_tap_trd.h"
+#include "zxformat/zxformat_tap_disk.h"
 
 #include <string.h>
 
@@ -352,11 +352,14 @@ static const IDEToolchainOption Z51[] = {
     { "build.includeDirs", NULL, "-I ${item}", NULL },
     { "zx.machine", "48k", "--machine zx48", NULL },
     { "zx.machine", "128k", "--machine zx128", NULL },
-    { "zx.machine", "pentagon", "--machine zx128", NULL },   /* its memory is the 128K's */
+    { "zx.machine", "plus2a", "--machine zx128", NULL },     /* its memory is the 128K's */
+    { "zx.machine", "plus3", "--machine zx128", NULL },
+    { "zx.machine", "pentagon", "--machine zx128", NULL },
     { "zx.machine", "inves", "--machine zx48", NULL },       /* the 48K's */
     { "zx.output", "sna", "", NULL },
     { "zx.output", "tap", "", NULL },
     { "zx.output", "trd", "", NULL },                        /* a .tap, the IDE's disk of it */
+    { "zx.output", "dsk", "", NULL },
     { "zx.org", NULL, "--org ${item}", NULL },
     { "tool.z51.flags", NULL, "${item}", NULL },
     END_OPTIONS,
@@ -369,11 +372,11 @@ static const IDEToolchainStep Z51_STEPS[] = {
 
 /* SjASMPlus (D-064): the whole program from its main file and what it INCLUDEs. The source
  * saves the program itself (SAVESNA, SAVETAP): the IDE says where and what in defines it
- * reads, RIDE51_OUTPUT (the file, in quotes), RIDE51_SNA, RIDE51_TAP or RIDE51_TRD (zx.output;
- * a disk: the source saves its code alone as a tape of CODE, the IDE makes the disk), RIDE51_ZX48
- * or RIDE51_ZX128 (zx.machine, for its DEVICE) and RIDE51_ORG (zx.org, when given); the new
- * project's main.asm does so. Its names and lines are in its SLD file (--sld). It has no
- * warnings as errors. */
+ * reads, RIDE51_OUTPUT (the file, in quotes), RIDE51_SNA, RIDE51_TAP, RIDE51_TRD or RIDE51_DSK
+ * (zx.output; a disk, RIDE51_DISK with either: the source saves its code alone as a tape of
+ * CODE, the IDE makes the disk), RIDE51_ZX48 or RIDE51_ZX128 (zx.machine, for its DEVICE) and
+ * RIDE51_ORG (zx.org, when given); the new project's main.asm does so. Its names and lines
+ * are in its SLD file (--sld). It has no warnings as errors. */
 static const IDEToolchainOption SJASMPLUS[] = {
     { "build.debugInfo", "none", "", NULL },
     { "build.debugInfo", "lines", "--sld=${symbols}", NULL },
@@ -386,11 +389,14 @@ static const IDEToolchainOption SJASMPLUS[] = {
     { "build.warningsAsErrors", "false", "", NULL },
     { "zx.machine", "48k", "-DRIDE51_ZX48", NULL },
     { "zx.machine", "128k", "-DRIDE51_ZX128", NULL },
+    { "zx.machine", "plus2a", "-DRIDE51_ZX128", NULL },
+    { "zx.machine", "plus3", "-DRIDE51_ZX128", NULL },
     { "zx.machine", "pentagon", "-DRIDE51_ZX128", NULL },
     { "zx.machine", "inves", "-DRIDE51_ZX48", NULL },
     { "zx.output", "sna", "-DRIDE51_SNA", NULL },
     { "zx.output", "tap", "-DRIDE51_TAP", NULL },
-    { "zx.output", "trd", "-DRIDE51_TRD", NULL },   /* the code alone: the IDE's disk of it */
+    { "zx.output", "trd", "-DRIDE51_TRD -DRIDE51_DISK", NULL },   /* the code alone: the */
+    { "zx.output", "dsk", "-DRIDE51_DSK -DRIDE51_DISK", NULL },   /* IDE's disk of it */
     { "zx.org", NULL, "-DRIDE51_ORG=${item}", NULL },
     { "tool.sjasmplus.flags", NULL, "${item}", NULL },
     END_OPTIONS,
@@ -498,8 +504,11 @@ static const IDEToolchainOption Z88DK_ASSEMBLER_SDCC[] = {
     { "zx.output", "sna", "-subtype=sna", NULL },                                        \
     { "zx.output", "tap", "", NULL },                                                    \
     { "zx.output", "trd", "", NULL },                                                    \
+    { "zx.output", "dsk", "", NULL },                                                    \
     { "zx.machine", "48k", "", NULL },                                                   \
     { "zx.machine", "128k", "-Cz--128", NULL },                                          \
+    { "zx.machine", "plus2a", "-Cz--128", NULL },                                        \
+    { "zx.machine", "plus3", "-Cz--128", NULL },                                         \
     { "zx.machine", "pentagon", "-Cz--128", NULL },                                      \
     { "zx.machine", "inves", "", NULL },                                                 \
     { "zx.org", NULL, "-zorg=${item}", NULL },                                           \
@@ -558,10 +567,12 @@ static const IDEToolchainRequirement NO_REQUIREMENTS[] = {
     { NULL, NULL, NULL, NULL, NULL },
 };
 
-/* A TR-DOS disk needs TR-DOS: the Pentagon's Beta 128 (D-060). */
+/* A TR-DOS disk needs TR-DOS: the Pentagon's Beta 128 (D-060); a +3DOS disk the +3 (D-080). */
 static const IDEToolchainRequirement SPECTRUM_REQUIREMENTS[] = {
     { "zx.output", "trd", "zx.machine", "pentagon",
       "a TR-DOS disk runs on the Pentagon (its Beta 128 disk interface): choose the Pentagon" },
+    { "zx.output", "dsk", "zx.machine", "plus3",
+      "a +3DOS disk runs on the +3 (its disk drive): choose the +3" },
     { NULL, NULL, NULL, NULL, NULL },
 };
 
@@ -603,9 +614,10 @@ static const IDEToolchain TOOLCHAINS[] = {
       Z88DK_ENVIRONMENT, NULL, NULL },
 };
 
-/* Programs the IDE makes of the toolchain's: the Spectrum's TR-DOS disk of its tape. */
+/* Programs the IDE makes of the toolchain's: the Spectrum's TR-DOS or +3DOS disk of its tape. */
 static const IDEProgramConversion CONVERSIONS[] = {
     { "zxspectrum", "zx.output", "trd", "tap", "Making a TR-DOS disk", zxformat_tap_to_trd },
+    { "zxspectrum", "zx.output", "dsk", "tap", "Making a +3DOS disk", zxformat_tap_to_dsk },
 };
 
 static const struct {

@@ -4,6 +4,7 @@
 
 UITreeNode::UITreeNode(const char *text)
     : _text(text), _icon(UI_ICON_NONE), _accentFrom(NO_ACCENT), _accentRole(UI_ROLE_LIST_FG),
+      _badge(0), _badgeRole(UI_ROLE_LIST_FG),
       _parent(NULL), _view(NULL), _data(NULL),
       _expanded(false), _lazy(false), _populated(false)
 {
@@ -105,6 +106,13 @@ void UITreeNode::setAccent(int from, UIRole role)
     changed(false);
 }
 
+void UITreeNode::setBadge(uint32_t badge, UIRole role)
+{
+    _badge = badge;
+    _badgeRole = role;
+    changed(false);
+}
+
 UITreeNode *UITreeNode::addChild(UITreeNode *node)
 {
     CORE_ASSERT(node && !node->_parent && !node->_view);
@@ -112,6 +120,18 @@ UITreeNode *UITreeNode::addChild(UITreeNode *node)
     core_array_append(&_children, &node);
     changed(true);
     return node;
+}
+
+void UITreeNode::takeChildren(UITreeNode *from)
+{
+    CORE_ASSERT(from->view() == NULL);
+    for (int i = 0; i < from->childCount(); i++) {
+        UITreeNode *c = from->child(i);
+        c->_parent = this;
+        core_array_append(&_children, &c);
+    }
+    core_array_clear(&from->_children);
+    changed(true);
 }
 
 void UITreeNode::removeChild(UITreeNode *node)

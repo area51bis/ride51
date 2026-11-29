@@ -122,6 +122,14 @@ uint8_t zx_ula_read(const ZxUla *ula, uint8_t high);
 /* What the floating bus holds at frame T-state `t` (FFh between fetches). */
 uint8_t zx_ula_floating(const ZxUla *ula, uint32_t t);
 
+/* The last byte the ULA fetched from the screen at or before frame
+ * T-state `t`, and when (`*when`, a frame T-state; below 0: the previous
+ * frame's last fetch): the +2A's latched bus. Its fetches are the four
+ * T-states from floating_tstate of each 8 (bitmap, attribute, bitmap,
+ * attribute) of the 192 screen lines; the byte is read from the screen as
+ * it is now. */
+uint8_t zx_ula_last_fetch(const ZxUla *ula, uint32_t t, int64_t *when);
+
 /* The 16 colours as 0x00RRGGBB. */
 extern const uint32_t zx_ula_palette[16];
 
