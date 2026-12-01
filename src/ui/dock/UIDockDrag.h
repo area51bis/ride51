@@ -5,9 +5,10 @@
  * The panel dragged is a tab (or the row of tabs) of a docked group, or a
  * floating panel by its row of tabs (it moves with the pointer). Places,
  * from a point:
+ *   - a group's row of tabs, first (also where it lies along an edge of
+ *     the tree): a tab, before the tab under the pointer (in its own group,
+ *     this reorders the tabs);
  *   - the band along an edge of the docked tree: docked along that edge;
- *   - a group's row of tabs: a tab, before the tab under the pointer (in
- *     its own group, this reorders the tabs);
  *   - a group's body: its outer quarters split it, its middle adds a tab;
  *   - the documents: their outer quarters dock beside them, their middle
  *     floats the panel there (a floating panel just moves);
@@ -27,6 +28,9 @@ public:
 
     bool begin(UIDockPanel *panel);
     bool active() const { return _panel != NULL; }
+    UIDockPanel *panel() const { return _panel; }
+    /* A floating panel: its group moves with the pointer. */
+    bool floating() const { return _floating; }
     /* `local` is in the area's units. */
     void moveTo(UIPoint local, uint32_t modifiers);
     void finish(UIPoint local, uint32_t modifiers, bool drop);

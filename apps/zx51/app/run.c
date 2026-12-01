@@ -6,7 +6,6 @@
 #include "app/dirs.h"
 #include "core/alloc.h"
 #include "core/path.h"
-#include "core/zip.h"
 #include "emu/zx/zx_disk_image.h"
 #include "emu/zx/zx_snapshot.h"
 #include "emu/zx/zx_text.h"
@@ -238,7 +237,7 @@ void front_set_kempston(Front *f, bool on)
     f->m->kempston_bits = 0;
 }
 
-void front_set_stereo(Front *f, ZxAyStereo stereo)
+void front_set_stereo(Front *f, AyStereo stereo)
 {
     f->stereo = stereo;
     zx_machine_set_ay_stereo(f->m, stereo);
@@ -265,7 +264,7 @@ static const struct {
 };
 
 /* A snapshot (its format), a tape or a disk (its format). */
-static FileKind kind_of(CoreStr name, ZxSnapshotFormat *format, ZxDiskFormat *disk)
+static FileKind kind_of(CoreStr name, ZxSnapshotFormat *format, const DiskFormat **disk)
 {
     char text[256];
     size_t i;
@@ -273,7 +272,8 @@ static FileKind kind_of(CoreStr name, ZxSnapshotFormat *format, ZxDiskFormat *di
     if (zx_snapshot_format_of(text, format)) {
         return FILE_SNAPSHOT;
     }
-    if (zx_disk_format_of(text, disk)) {
+    *disk = zx_disk_format_of(text);
+    if (*disk != NULL) {
         return FILE_DISK;
     }
     for (i = 0; i < CORE_ARRAY_COUNT(KINDS); i++) {
@@ -284,14 +284,11 @@ static FileKind kind_of(CoreStr name, ZxSnapshotFormat *format, ZxDiskFormat *di
     return FILE_UNKNOWN;
 }
 
-/* A file zx51 opens, among those of an archive (not the folders some
- * archivers add, "__MACOSX/"). */
-static bool openable(const CoreZipEntry *e)
+bool front_openable(CoreStr name)
 {
     ZxSnapshotFormat format;
-    ZxDiskFormat disk;
-    return !e->is_dir && !core_str_starts_with(e->name, CORE_STR_LIT("__MACOSX/")) &&
-           kind_of(core_path_filename(e->name), &format, &disk) != FILE_UNKNOWN;
+    const DiskFormat *disk;
+    return kind_of(name, &format, &disk) != FILE_UNKNOWN;
 }
 
 void front_type_at_boot(Front *f, const char *text)
@@ -341,9 +338,9 @@ static bool has_disks(const Front *f)
 
 /* The model a disk image's format is made for: DSK the +3's (+3DOS), the
  * others TR-DOS's, the Pentagon's. */
-static const ZxModel *disk_model(ZxDiskFormat format)
+static const ZxModel *disk_model(const DiskFormat *format)
 {
-    return format == ZX_DISK_DSK ? &zx_model_plus3 : &zx_model_pentagon;
+    return format == &disk_format_dsk ? &zx_model_plus3 : &zx_model_pentagon;
 }
 
 /* Boots drive A's disk, then `type` typed: TR-DOS runs its "boot"; the
@@ -376,24 +373,16 @@ static void set_disk_path(Front *f, unsigned drive, const char *path)
  * gives. */
 static bool write_disk(Front *f, unsigned drive, const char *path, CoreError *err)
 {
-    ZxDisk *disk = zx_machine_disk(f->m, drive);
-    ZxDiskFormat format;
-    uint8_t *image = NULL;
-    size_t size = 0;
+    const DiskFormat *format = zx_disk_format_of(path);
     bool ok;
-    if (!zx_disk_format_of(path, &format)) {
+    if (format == NULL) {
         core_error_set(err, CORE_STATUS_INVALID_ARGUMENT,
                        "not a disk image (.trd, .scl, .fdi, .udi, .td0, .dsk)");
-        format = ZX_DISK_TRD;
         ok = false;
     } else {
-        ok = zx_disk_save(disk, format, &image, &size, err) == CORE_STATUS_OK &&
-             plat_file_write_atomic(path, image, size, err) == CORE_STATUS_OK;
+        ok = emu_disk_save(zx_machine_disk(f->m, drive), format, path, err);
     }
-    core_free(image);
-    if (ok) {
-        disk->modified = false;
-    } else {
+    if (!ok) {
         CoreError why = *err;
         core_error_set(err, why.code, "drive %c's disk, %s: %s", 'A' + drive, path,
                        why.message);
@@ -404,12 +393,12 @@ static bool write_disk(Front *f, unsigned drive, const char *path, CoreError *er
 /* Drive `drive`'s disk written back to its file if it changed. */
 static bool flush_disk(Front *f, unsigned drive, CoreError *err)
 {
-    const ZxDisk *disk;
+    const Disk *disk;
     if (!has_disks(f)) {
         return true;
     }
     disk = zx_machine_disk(f->m, drive);
-    if (!zx_disk_present(disk) || !disk->modified || f->disk_path[drive] == NULL) {
+    if (!disk_present(disk) || !disk->modified || f->disk_path[drive] == NULL) {
         return true;
     }
     return write_disk(f, drive, f->disk_path[drive], err);
@@ -440,12 +429,12 @@ void front_close_disks(Front *f)
 /* A disk image's bytes (of `format`) into drive `drive`, written back to
  * `path` (NULL: not written back); a model without the format's disk
  * system becomes the format's model. */
-static bool insert_disk(Front *f, unsigned drive, ZxDiskFormat format, const uint8_t *data,
+static bool insert_disk(Front *f, unsigned drive, const DiskFormat *format, const uint8_t *data,
                         size_t size, const char *path, CoreError *err)
 {
     const ZxModel *model = disk_model(format);
-    ZxDisk disk;
-    if (zx_disk_open(&disk, format, data, size, err) != CORE_STATUS_OK) {
+    Disk disk;
+    if (disk_open(&disk, format, data, size, err) != CORE_STATUS_OK) {
         return false;
     }
     if ((!(f->m->model->devices & model->devices & DISK_SYSTEMS) &&
@@ -455,7 +444,7 @@ static bool insert_disk(Front *f, unsigned drive, ZxDiskFormat format, const uin
             core_error_set(err, CORE_STATUS_INVALID_ARGUMENT, "the %s has no drive %c",
                            f->m->model->name, 'A' + drive);
         }
-        zx_disk_free(&disk);
+        disk_free(&disk);
         return false;
     }
     zx_machine_insert_disk(f->m, drive, &disk);
@@ -478,7 +467,7 @@ bool front_eject_disk(Front *f, unsigned drive, CoreError *err)
 
 bool front_save_disk(Front *f, unsigned drive, const char *path, CoreError *err)
 {
-    if (!has_disks(f) || !zx_disk_present(zx_machine_disk(f->m, drive))) {
+    if (!has_disks(f) || !disk_present(zx_machine_disk(f->m, drive))) {
         core_error_set(err, CORE_STATUS_INVALID_ARGUMENT, "drive %c has no disk", 'A' + drive);
         return false;
     }
@@ -497,7 +486,7 @@ static bool open_bytes(Front *f, CoreStr name, const uint8_t *data, size_t size,
                        const char *type, bool auto_load, const char *path, CoreError *err)
 {
     ZxSnapshotFormat format;
-    ZxDiskFormat disk;
+    const DiskFormat *disk;
     FileKind kind = kind_of(name, &format, &disk);
     bool typing = type != NULL && type[0] != '\0';
     CoreStatus status;
@@ -538,80 +527,6 @@ static bool open_bytes(Front *f, CoreStr name, const uint8_t *data, size_t size,
     return status == CORE_STATUS_OK;
 }
 
-/* The file of the archive named `entry` (NULL: the first zx51 opens). */
-static bool find_entry(const CoreZip *zip, const char *entry, CoreZipEntry *out, CoreError *err)
-{
-    size_t i;
-    for (i = 0; i < zip->count; i++) {
-        if (core_zip_entry(zip, i, out, err) != CORE_STATUS_OK) {
-            return false;
-        }
-        if (entry != NULL ? core_str_eq_cstr(out->name, entry) : openable(out)) {
-            return true;
-        }
-    }
-    if (entry != NULL) {
-        core_error_set(err, CORE_STATUS_NOT_FOUND, "%s: not in the archive", entry);
-    } else {
-        core_error_set(err, CORE_STATUS_NOT_FOUND, "no snapshot, tape or disk in the archive");
-    }
-    return false;
-}
-
-bool front_zip_files(const char *path, FrontFileFn fn, void *user, CoreError *err)
-{
-    char *data = NULL;
-    size_t size = 0, i, found = 0;
-    CoreZip zip;
-    bool ok = plat_file_read_all(path, &data, &size, err) == CORE_STATUS_OK &&
-              core_zip_open(&zip, (const uint8_t *)data, size, err) == CORE_STATUS_OK;
-    for (i = 0; ok && i < zip.count; i++) {
-        CoreZipEntry e;
-        ok = core_zip_entry(&zip, i, &e, err) == CORE_STATUS_OK;
-        if (ok && openable(&e)) {
-            char name[256];
-            snprintf(name, sizeof name, "%.*s", (int)e.name.len, e.name.ptr);
-            fn(user, name);
-            found++;
-        }
-    }
-    if (ok && found == 0) {
-        ok = false;
-        core_error_set(err, CORE_STATUS_NOT_FOUND,
-                       "%s: no snapshot, tape or disk in the archive", path);
-    }
-    core_free(data);
-    return ok;
-}
-
-/* The bytes of the file at `path`, or of the ZIP archive's file `entry`
- * there (NULL: the first one zx51 opens); its name in `name`, whether it
- * came from an archive in `archived`. */
-static bool read_file(const char *path, const char *entry, uint8_t **bytes, size_t *size,
-                      CoreStrBuf *name, bool *archived, CoreError *err)
-{
-    char *data = NULL;
-    size_t length = 0;
-    bool ok = plat_file_read_all(path, &data, &length, err) == CORE_STATUS_OK;
-    *archived = ok && core_zip_is_zip((const uint8_t *)data, length);
-    if (*archived) {
-        CoreZip zip;
-        CoreZipEntry e;
-        ok = core_zip_open(&zip, (const uint8_t *)data, length, err) == CORE_STATUS_OK &&
-             find_entry(&zip, entry, &e, err) &&
-             core_zip_extract(&zip, &e, bytes, size, err) == CORE_STATUS_OK;
-        if (ok) {
-            core_strbuf_append_str(name, e.name);
-        }
-        core_free(data);
-    } else if (ok) {
-        *bytes = (uint8_t *)data;
-        *size = length;
-        core_strbuf_append_cstr(name, path);
-    }
-    return ok;
-}
-
 bool front_open(Front *f, const char *path, const char *entry, const char *type,
                 bool auto_load, CoreError *err)
 {
@@ -620,7 +535,7 @@ bool front_open(Front *f, const char *path, const char *entry, const char *type,
     CoreStrBuf name;
     bool archived = false, ok;
     core_strbuf_init(&name);
-    ok = read_file(path, entry, &bytes, &size, &name, &archived, err) &&
+    ok = emu_read_file(path, entry, front_openable, &bytes, &size, &name, &archived, err) &&
          open_bytes(f, core_strbuf_view(&name), bytes, size, type, auto_load,
                     archived ? NULL : path, err);
     core_free(bytes);
@@ -635,10 +550,10 @@ bool front_insert_disk(Front *f, unsigned drive, const char *path, const char *e
     size_t size = 0;
     CoreStrBuf name;
     ZxSnapshotFormat format;
-    ZxDiskFormat disk = ZX_DISK_TRD;
+    const DiskFormat *disk = NULL;
     bool archived = false, ok;
     core_strbuf_init(&name);
-    ok = read_file(path, entry, &bytes, &size, &name, &archived, err);
+    ok = emu_read_file(path, entry, front_openable, &bytes, &size, &name, &archived, err);
     if (ok && kind_of(core_strbuf_view(&name), &format, &disk) != FILE_DISK) {
         ok = false;
         core_error_set(err, CORE_STATUS_INVALID_ARGUMENT,
@@ -909,6 +824,7 @@ bool run_integrated(Front *f)
     machine.user = f;
     machine.now = machine_now;
     machine.draw = machine_draw;
+    machine.picture_at = NULL;   /* its pictures end on its frames */
     rdp_server_set_input(f->server, front_input, f);
     emu_pace_init(&pace, f->m->model->cpu_hz, f->m->model->frame_tstates, zx_machine_now(f->m));
     emu_screen_run(screen, f->server, &pace, &machine, f->o->common.unlimited);

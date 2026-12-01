@@ -12,7 +12,7 @@
 #include "z51/z51_asm_internal.h"
 
 #include "core/alloc.h"
-#include "zxformat/zxformat_sna.h"
+#include "fileformat/zx/fmt_zx_sna.h"
 
 #include <string.h>
 
@@ -74,6 +74,13 @@ static const uint8_t ZX_UDG_DATA[168] = {
  * are also the memory at 4000h and 8000h). */
 uint8_t *z51_asm_cell(Z51Asm *a, uint32_t address, uint8_t **used, int *bit)
 {
+    if (a->device == Z51_ASM_CPC6128 && a->bank >= 4 && (address & 0xFFFFu) >= 0x4000u &&
+        (address & 0xFFFFu) < 0x8000u) {   /* the 6128's extra bank at 4000h */
+        uint32_t offset = (address & 0xFFFFu) - 0x4000u;
+        *bit = (int)(offset & 7u);
+        *used = &a->banks_used[a->bank][offset >> 3];
+        return &a->banks[a->bank][offset];
+    }
     bool banked = a->device == 128 && (address & 0xFFFFu) >= 0xC000u;
     address &= 0xFFFFu;
     if (banked && a->bank != 5 && a->bank != 2) {
@@ -92,6 +99,9 @@ uint8_t *z51_asm_cell(Z51Asm *a, uint32_t address, uint8_t **used, int *bit)
 
 int z51_asm_line_bank(const Z51Asm *a, uint32_t address)
 {
+    if (a->device == Z51_ASM_CPC6128) {
+        return a->bank >= 4 && address >= 0x4000u && address < 0x8000u ? a->bank : -1;
+    }
     if (a->device != 128) {
         return -1;
     }
@@ -167,7 +177,7 @@ bool z51_asm_zx_stack_intact(const Z51Asm *a, uint16_t *sp)
 /* The registers as the ROM leaves them where USR enters the program (as the
  * system variables): BC = start, IY = 5C3Ah, HL' for the calculator, IM 1,
  * interrupts on. */
-static void usr_registers(uint16_t start, uint16_t sp, ZxFormatSnaRegs *r)
+static void usr_registers(uint16_t start, uint16_t sp, FmtZxSnaRegs *r)
 {
     memset(r, 0, sizeof *r);
     r->i = 0x3F;
@@ -190,7 +200,7 @@ static void usr_registers(uint16_t start, uint16_t sp, ZxFormatSnaRegs *r)
 
 void z51_asm_make_sna48(const Z51Asm *a, uint16_t start, uint8_t *out)
 {
-    ZxFormatSnaRegs r;
+    FmtZxSnaRegs r;
     uint16_t sp;
     /* the start pushed under the BASIC stack, so that its RET goes back to
      * BASIC; without that stack, at 4000h (the first pixels) */
@@ -200,16 +210,16 @@ void z51_asm_make_sna48(const Z51Asm *a, uint16_t start, uint8_t *out)
         sp = 0x4000;
     }
     usr_registers(start, sp, &r);
-    zxformat_sna_write_header(&r, out);
-    memcpy(out + ZXFORMAT_SNA_HEADER, a->memory + 0x4000, 3u * ZXFORMAT_BANK_SIZE);
-    out[ZXFORMAT_SNA_HEADER + sp - 0x4000u] = (uint8_t)start;
-    out[ZXFORMAT_SNA_HEADER + sp + 1u - 0x4000u] = (uint8_t)(start >> 8);
+    fmt_zx_sna_write_header(&r, out);
+    memcpy(out + FMT_ZX_SNA_HEADER, a->memory + 0x4000, 3u * FMT_ZX_BANK_SIZE);
+    out[FMT_ZX_SNA_HEADER + sp - 0x4000u] = (uint8_t)start;
+    out[FMT_ZX_SNA_HEADER + sp + 1u - 0x4000u] = (uint8_t)(start >> 8);
 }
 
 size_t z51_asm_make_sna128(const Z51Asm *a, uint16_t start, int bank, uint8_t *out)
 {
     const uint8_t *banks[8];
-    ZxFormatSnaRegs r;
+    FmtZxSnaRegs r;
     int i;
     uint16_t sp = (uint16_t)((a->ramtop ? a->ramtop : (uint16_t)Z51_ASM_RAMTOP) + 1u -
                              sizeof ZX_STACK);
@@ -217,7 +227,7 @@ size_t z51_asm_make_sna128(const Z51Asm *a, uint16_t start, int bank, uint8_t *o
         banks[i] = z51_asm_bank(a, i);
     }
     usr_registers(start, sp, &r);           /* PC is in the file: nothing pushed */
-    return zxformat_sna128_write(&r, start, (uint8_t)(0x10 | bank), banks, out);
+    return fmt_zx_sna128_write(&r, start, (uint8_t)(0x10 | bank), banks, out);
 }
 
 /* ---- Outputs --------------------------------------------------------------------------------- */
@@ -237,12 +247,12 @@ uint8_t *z51_asm_output_bytes(const Z51Asm *a, size_t i, size_t *size)
         return data;
     }
     if (o->device == 128) {
-        data = (uint8_t *)core_alloc(ZXFORMAT_SNA128_MAX);
+        data = (uint8_t *)core_alloc(FMT_ZX_SNA128_MAX);
         *size = z51_asm_make_sna128(a, o->start, o->bank, data);
         return data;
     }
-    data = (uint8_t *)core_alloc(ZXFORMAT_SNA48_SIZE);
+    data = (uint8_t *)core_alloc(FMT_ZX_SNA48_SIZE);
     z51_asm_make_sna48(a, o->start, data);
-    *size = ZXFORMAT_SNA48_SIZE;
+    *size = FMT_ZX_SNA48_SIZE;
     return data;
 }

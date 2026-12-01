@@ -8,7 +8,7 @@
  * stack as the format has it: loading pops it, saving pushes it into the
  * file's copy of the memory, never into the running machine) and the
  * 128K's (the same with the bank at C000h, then PC, port 7FFDh, whether
- * TR-DOS is paged in and the other banks; zxformat_sna.h).
+ * TR-DOS is paged in and the other banks; fmt_zx_sna.h).
  * Z80: versions 1 (compressed or not), 2 and 3, for the 48K hardware types
  * (48K, and 48K with Interface 1 or MGT, whose devices are not emulated)
  * and the 128K ones (128K, with Interface 1 or MGT, and the +2, which runs

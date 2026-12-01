@@ -20,76 +20,16 @@ CORE_INLINE bool page_contended(const ZxMachine *m, uint16_t address)
 
 /* ---- Watches ----------------------------------------------------------------- */
 
-/* Met watch `i`: the run stops after this instruction. */
-static void watch_met(ZxMachine *m, unsigned i)
+/* Where the RAM is paged, for the watches. */
+static void map_watches(ZxMachine *m)
 {
-    if (!m->watch.hit) {
-        m->watch.hit = true;
-        m->watch.index = i;
-        z80_request_stop(&m->z);
+    uint32_t ram_at[Z80_PAGE_COUNT];
+    unsigned page;
+    for (page = 0; page < Z80_PAGE_COUNT; page++) {
+        ram_at[page] = zx_machine_page_is_ram(m, page) ? m->bank_at[page] * ZX_PAGE_SIZE
+                                                       : Z80_NO_RAM;
     }
-}
-
-static void watch_memory(ZxMachine *m, uint16_t address, uint8_t access)
-{
-    unsigned page = address >> Z80_PAGE_SHIFT, i;
-    uint32_t ram = zx_machine_page_is_ram(m, page)
-                       ? m->bank_at[page] * ZX_PAGE_SIZE + (address & Z80_PAGE_MASK)
-                       : UINT32_MAX;
-    for (i = 0; i < m->watch.count; i++) {
-        const ZxWatch *w = &m->watch.list[i];
-        uint32_t at = w->kind == ZX_WATCH_MEMORY ? address : w->kind == ZX_WATCH_BANK ? ram
-                                                                                       : UINT32_MAX;
-        if ((w->access & access) && at >= w->first && at <= w->last && at != UINT32_MAX) {
-            watch_met(m, i);
-        }
-    }
-}
-
-static void watch_port(ZxMachine *m, uint16_t port, uint8_t access)
-{
-    unsigned i;
-    for (i = 0; i < m->watch.count; i++) {
-        const ZxWatch *w = &m->watch.list[i];
-        uint32_t at = w->last < 0x100u ? (port & 0xFFu) : port;
-        if (w->kind == ZX_WATCH_PORT && (w->access & access) && at >= w->first && at <= w->last) {
-            watch_met(m, i);
-        }
-    }
-}
-
-static void watch_vector(ZxMachine *m, uint32_t vector)
-{
-    unsigned i;
-    for (i = 0; i < m->watch.count; i++) {
-        const ZxWatch *w = &m->watch.list[i];
-        if (w->kind == ZX_WATCH_INTERRUPT && vector >= w->first && vector <= w->last) {
-            watch_met(m, i);
-        }
-    }
-}
-
-/* The CPU pages holding watched memory, as the paging is now. */
-static uint8_t watched_pages(const ZxMachine *m)
-{
-    uint8_t pages = 0;
-    unsigned i, page;
-    for (i = 0; i < m->watch.count; i++) {
-        const ZxWatch *w = &m->watch.list[i];
-        for (page = 0; page < Z80_PAGE_COUNT; page++) {
-            uint32_t start = page * ZX_PAGE_SIZE, end = start + ZX_PAGE_SIZE - 1u;
-            if (w->kind == ZX_WATCH_BANK && zx_machine_page_is_ram(m, page)) {
-                start = m->bank_at[page] * ZX_PAGE_SIZE;
-                end = start + ZX_PAGE_SIZE - 1u;
-            } else if (w->kind != ZX_WATCH_MEMORY) {
-                continue;
-            }
-            if (w->first <= end && w->last >= start) {
-                pages |= (uint8_t)(1u << page);
-            }
-        }
-    }
-    return pages;
+    z80_watches_map(&m->watch, ram_at);
 }
 
 /* ---- Bus ------------------------------------------------------------------- */
@@ -120,9 +60,10 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
     if (CORE_UNLIKELY(m->beta.paged) && kind == Z80_ACCESS_FETCH && address >= 0x4000u) {
         zx_machine_page_dos(m, false);                 /* an opcode from RAM: TR-DOS out */
     }
-    if (CORE_UNLIKELY((m->watch.pages >> (address >> Z80_PAGE_SHIFT)) & 1u) &&
+    if (CORE_UNLIKELY(z80_watches_page(&m->watch, address)) &&
         (kind == Z80_ACCESS_READ || kind == Z80_ACCESS_WRITE)) {
-        watch_memory(m, address, kind == Z80_ACCESS_READ ? ZX_WATCH_READ : ZX_WATCH_WRITE);
+        z80_watches_memory(&m->watch, z, address,
+                           kind == Z80_ACCESS_READ ? Z80_WATCH_READ : Z80_WATCH_WRITE, false);
     }
     if (page_contended(m, address) && cycle_contended(m, kind)) {
         z->t += zx_ula_delay(&m->ula, z->t);
@@ -188,8 +129,8 @@ static void tape_sound(ZxMachine *m, EmuTime when)
     if (!emu_sound_on(&m->sound)) {
         return;
     }
-    while (m->tape.playing && (edge = zx_tape_next_edge(&m->tape)) <= when) {
-        zx_beeper_set_tape(&m->beeper, edge, zx_tape_level(&m->tape, edge));
+    while (m->tape.playing && (edge = tape_next_edge(&m->tape)) <= when) {
+        zx_beeper_set_tape(&m->beeper, edge, tape_level(&m->tape, edge));
     }
     zx_beeper_set_tape(&m->beeper, when, m->tape.playing && m->tape.level);
 }
@@ -218,7 +159,7 @@ static void map_memory(ZxMachine *m)
         m->screen_now |= (uint8_t)((bank == m->screen_bank) << page);
     }
     m->snowing = snow_due(m);
-    m->watch.pages = watched_pages(m);
+    map_watches(m);
     if (!m->all_ram) {
         z80_map(&m->z, 0, m->rom + (size_t)zx_machine_rom_at0(m) * ZX_PAGE_SIZE,
                 (m->model->devices & ZX_DEVICE_RAM_UNDER_ROM) ? zx_machine_ram_under_rom(m)
@@ -300,20 +241,20 @@ static void detect_loader(ZxMachine *m, EmuTime now)
     }
     m->loader.frame = m->frames;
     if (!m->tape.playing && m->tape.cursor.block < m->tape.block_count) {
-        zx_tape_play(&m->tape, now);
+        tape_play(&m->tape, now);
     }
 }
 
 /* Port FEh (any even port): keyboard, EAR in. */
 static uint8_t ula_read(ZxMachine *m, uint16_t port, uint32_t t)
 {
-    if (m->loader.on && zx_tape_loaded(&m->tape)) {
+    if (m->loader.on && tape_loaded(&m->tape)) {
         detect_loader(m, m->frame_start + t);
     }
     tape_sound(m, m->frame_start + t);
     m->ula.ear_in_connected = m->tape.playing;
     if (m->tape.playing) {
-        m->ula.ear_in = zx_tape_level(&m->tape, m->frame_start + t);
+        m->ula.ear_in = tape_level(&m->tape, m->frame_start + t);
     }
     return zx_ula_read(&m->ula, (uint8_t)(port >> 8));
 }
@@ -354,7 +295,7 @@ static void paging_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
 static void apply_1ffd_devices(ZxMachine *m, uint32_t t)
 {
     if (m->model->devices & ZX_DEVICE_FDC765) {
-        zx_upd_set_motor(&m->upd, (m->port_1ffd & P1FFD_MOTOR) != 0, m->frame_start + t);
+        disk_upd_set_motor(&m->upd, (m->port_1ffd & P1FFD_MOTOR) != 0, m->frame_start + t);
     }
 }
 
@@ -371,12 +312,12 @@ static void paging_1ffd_write(ZxMachine *m, uint16_t port, uint8_t value, uint32
 
 /* The AY's port A is wired to the sockets: what it drives and what they
  * drive, ANDed (open collector). */
-static uint8_t ay_read(ZxMachine *m, uint16_t port, uint32_t t)
+static uint8_t port_ay_read(ZxMachine *m, uint16_t port, uint32_t t)
 {
-    const ZxAy *ay = &m->ay[m->ay_chip];
-    uint8_t value = zx_ay_read(ay);
+    const Ay *ay = &m->ay[m->ay_chip];
+    uint8_t value = ay_read(ay);
     CORE_UNUSED(port);
-    if (m->ay_chip == 0 && ay->selected == ZX_AY_PORT_A &&
+    if (m->ay_chip == 0 && ay->selected == AY_PORT_A &&
         (m->model->devices & ZX_DEVICE_SERIAL)) {
         value &= zx_serial_pins_in(&m->serial, m->frame_start + t);
     }
@@ -387,15 +328,15 @@ static uint8_t ay_read(ZxMachine *m, uint16_t port, uint32_t t)
  * change (the first's register, or its mixer's direction bit). */
 static void ay_port_changed(ZxMachine *m, unsigned chip, unsigned index, EmuTime when)
 {
-    if (chip == 0 && (index == ZX_AY_PORT_A || index == ZX_AY_MIXER) &&
+    if (chip == 0 && (index == AY_PORT_A || index == AY_MIXER) &&
         (m->model->devices & ZX_DEVICE_SERIAL)) {
-        zx_serial_pins_out(&m->serial, when, zx_ay_port_a(&m->ay[0]));
+        zx_serial_pins_out(&m->serial, when, ay_port_a(&m->ay[0]));
     }
 }
 
 #define TURBO_SOUND_CHIP 0xFEu   /* FFFDh's FEh and FFh choose a chip: bit 0 clear, the second */
 
-static void ay_select(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
+static void port_ay_select(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
 {
     CORE_UNUSED(port);
     CORE_UNUSED(t);
@@ -403,34 +344,34 @@ static void ay_select(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
         (value & TURBO_SOUND_CHIP) == TURBO_SOUND_CHIP) {
         m->ay_chip = (uint8_t)(~value & 1u);
     } else {
-        zx_ay_select(&m->ay[m->ay_chip], value);
+        ay_select(&m->ay[m->ay_chip], value);
     }
 }
 
-static void ay_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
+static void port_ay_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
 {
-    ZxAy *ay = &m->ay[m->ay_chip];
+    Ay *ay = &m->ay[m->ay_chip];
     CORE_UNUSED(port);
-    zx_ay_write(ay, m->frame_start + t, value);
+    ay_write(ay, m->frame_start + t, value);
     ay_port_changed(m, m->ay_chip, ay->selected, m->frame_start + t);
 }
 
 static uint8_t upd_status_read(ZxMachine *m, uint16_t port, uint32_t t)
 {
     CORE_UNUSED(port);
-    return zx_upd_read_status(&m->upd, m->frame_start + t);
+    return disk_upd_read_status(&m->upd, m->frame_start + t);
 }
 
 static uint8_t upd_data_read(ZxMachine *m, uint16_t port, uint32_t t)
 {
     CORE_UNUSED(port);
-    return zx_upd_read_data(&m->upd, m->frame_start + t);
+    return disk_upd_read_data(&m->upd, m->frame_start + t);
 }
 
 static void upd_data_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
 {
     CORE_UNUSED(port);
-    zx_upd_write_data(&m->upd, value, m->frame_start + t);
+    disk_upd_write_data(&m->upd, value, m->frame_start + t);
 }
 
 static uint8_t beta_read(ZxMachine *m, uint16_t port, uint32_t t)
@@ -466,8 +407,8 @@ static const struct PortDevice {
     { 0xF002, 0x1000, ZX_DEVICE_PAGING_1FFD, NULL, paging_1ffd_write },  /* 1FFDh */
     { 0xF002, 0x2000, ZX_DEVICE_FDC765, upd_status_read, NULL },        /* 2FFDh */
     { 0xF002, 0x3000, ZX_DEVICE_FDC765, upd_data_read, upd_data_write },/* 3FFDh */
-    { 0xC002, 0xC000, ZX_DEVICE_AY, ay_read, ay_select },               /* FFFDh */
-    { 0xC002, 0x8000, ZX_DEVICE_AY, NULL, ay_write },                   /* BFFDh */
+    { 0xC002, 0xC000, ZX_DEVICE_AY, port_ay_read, port_ay_select },     /* FFFDh */
+    { 0xC002, 0x8000, ZX_DEVICE_AY, NULL, port_ay_write },              /* BFFDh */
 };
 
 static bool device_present(const ZxMachine *m, uint32_t device)
@@ -538,7 +479,7 @@ static uint8_t on_in(void *user, Z80 *z, uint16_t port)
     uint32_t end = io_late(m, port, io_early(m, port, z->t));
     uint8_t value = port_read(m, port, end - 1u);
     if (CORE_UNLIKELY(m->watch.ports)) {
-        watch_port(m, port, ZX_WATCH_READ);
+        z80_watches_port(&m->watch, &m->z, port, Z80_WATCH_READ);
     }
     if (!(port & 1u) && m->tape.playing) {
         m->tape_sampled = m->frames;   /* a program listens: zx_machine_loading */
@@ -562,7 +503,7 @@ static void on_out(void *user, Z80 *z, uint16_t port, uint8_t value)
     port_write(m, port, value, (port & 1u) || !io_contended(m) ? t : t + zx_ula_delay(&m->ula, t));
     z->t = io_late(m, port, t) - 4u;
     if (CORE_UNLIKELY(m->watch.ports)) {
-        watch_port(m, port, ZX_WATCH_WRITE);
+        z80_watches_port(&m->watch, &m->z, port, Z80_WATCH_WRITE);
     }
 }
 
@@ -595,7 +536,7 @@ static uint8_t on_int_ack(void *user, Z80 *z)
         int_write(m, z);
     }
     if (m->watch.interrupts) {
-        watch_vector(m, z->r.im == 2 ? ZX_VECTOR_IM2 + 0xFFu : 0x38u);
+        z80_watches_vector(&m->watch, z, z->r.im == 2 ? Z80_VECTOR_IM2 + 0xFFu : 0x38u);
     }
     return 0xFF;
 }
@@ -603,8 +544,7 @@ static uint8_t on_int_ack(void *user, Z80 *z)
 /* RST n: a software interrupt watched by its address. */
 static void on_rst(void *user, Z80 *z, uint8_t address)
 {
-    CORE_UNUSED(z);
-    watch_vector((ZxMachine *)user, address);
+    z80_watches_vector(&((ZxMachine *)user)->watch, z, address);
 }
 
 /* The ROM's loader at LD-START with a tape in the player. The tape starts
@@ -622,11 +562,11 @@ static void tape_trap(ZxMachine *m)
     uint8_t parity;
     bool load = (r->af2.b.l & Z80_FLAG_C) != 0, ok;
     zx_machine_play_tape(m);
-    if (!m->tape_traps || !zx_tape_standard_block(&m->tape, &bytes, &length)) {
+    if (!m->tape_traps || !tape_standard_block(&m->tape, &bytes, &length)) {
         return;
     }
     tape_sound(m, zx_machine_now(m));
-    zx_tape_next_block(&m->tape, zx_machine_now(m));
+    tape_next_block(&m->tape, zx_machine_now(m));
     ok = length > 0 && bytes[0] == r->af2.b.h;     /* the flag byte the caller wants */
     parity = length > 0 ? bytes[0] : 0;
     while (ok && r->de.w > 0 && i < length) {
@@ -671,7 +611,7 @@ static Z80MarkResult on_mark(void *user, Z80 *z)
         return Z80_MARK_STOP;
     }
     if (z->r.pc.w == m->model->tape_trap && zx_machine_rom_at0(m) == m->model->tape_rom &&
-        zx_tape_loaded(&m->tape)) {
+        tape_loaded(&m->tape)) {
         tape_trap(m);                     /* at the RET, or the loader goes on with the tape */
     }
     return Z80_MARK_RUN;
@@ -695,77 +635,52 @@ static void sched_sooner(void *user, EmuTime when)
 
 #define TYPE_FRAMES 4u   /* held, then released */
 
-static void type_release(ZxMachine *m)
+static bool keys_of(char c, int keys[2])
 {
-    unsigned i;
-    for (i = 0; i < 2; i++) {
-        if (m->typing.keys[i] != ZX_KEY_COUNT) {
-            zx_machine_set_key(m, m->typing.keys[i], false);
-            m->typing.keys[i] = ZX_KEY_COUNT;
-        }
+    ZxKey first, second;
+    if (!zx_keys_of_char(c, &first, &second)) {
+        return false;
     }
+    keys[0] = (int)first;
+    keys[1] = second != ZX_KEY_COUNT ? (int)second : EMU_TYPING_NO_KEY;
+    return true;
 }
 
-static void type_stop(ZxMachine *m)
+static void press_key(void *machine, int key, bool down)
 {
-    type_release(m);
-    emu_sched_cancel(&m->sched, m->typing.event);
-    core_free(m->typing.text);
-    m->typing.text = NULL;
+    zx_machine_set_key((ZxMachine *)machine, (ZxKey)key, down);
 }
 
-/* Presses the next character's keys, or releases them. */
-static void type_step(void *user, EmuTime when)
+static void typed(void *user)
 {
     ZxMachine *m = (ZxMachine *)user;
-    EmuTime later = when + TYPE_FRAMES * m->model->frame_tstates;
-    const char *text = m->typing.text;
-    if (m->typing.keys[0] != ZX_KEY_COUNT) {
-        type_release(m);
-        emu_sched_at(&m->sched, m->typing.event, later);
-        return;
+    if (m->typed != NULL) {
+        m->typed(m->typed_user, m);
     }
-    while (text[m->typing.next] != '\0' &&
-           !zx_keys_of_char(text[m->typing.next], &m->typing.keys[0], &m->typing.keys[1])) {
-        m->typing.next++;
-    }
-    if (text[m->typing.next] == '\0') {
-        ZxTypedFn done = m->typing.done;
-        m->typing.keys[0] = m->typing.keys[1] = ZX_KEY_COUNT;
-        type_stop(m);
-        if (done != NULL) {
-            done(m->typing.user, m);
-        }
-        return;
-    }
-    m->typing.next++;
-    zx_machine_set_key(m, m->typing.keys[0], true);
-    if (m->typing.keys[1] != ZX_KEY_COUNT) {
-        zx_machine_set_key(m, m->typing.keys[1], true);
-    }
-    emu_sched_at(&m->sched, m->typing.event, later);
 }
 
 void zx_machine_type(ZxMachine *m, const char *text, EmuTime start, ZxTypedFn done, void *user)
 {
-    type_stop(m);
-    m->typing.text = core_str_dup(text);
-    m->typing.next = 0;
-    m->typing.done = done;
-    m->typing.user = user;
-    emu_sched_at(&m->sched, m->typing.event, CORE_MAX(start, zx_machine_now(m)));
+    m->typed = done;
+    m->typed_user = user;
+    emu_typing_start(&m->typing, text, start, typed, m);
 }
 
 bool zx_machine_typing(const ZxMachine *m)
 {
-    return m->typing.text != NULL;
+    return emu_typing_active(&m->typing);
 }
 
 /* ---- API ---------------------------------------------------------------- */
 
+/* The +3's drives: its 3" drive, and a second one of two heads (a 3.5"
+ * drive, as most were) once a disk is put in. */
+static const DiskUpdDrive PLUS3_DRIVES[DISK_UPD_DRIVES] = { { 1, 41, true }, { 2, 82, false } };
+
 ZxMachine *zx_machine_create(const ZxModel *model)
 {
     ZxMachine *m = CORE_NEW(ZxMachine);
+    z80_watches_init(&m->watch);
     Z80Bus bus;
     unsigned i;
     CORE_ASSERT(model->rom_count <= ZX_MAX_ROMS && model->bank_count <= ZX_MAX_BANKS);
@@ -790,7 +705,7 @@ ZxMachine *zx_machine_create(const ZxModel *model)
     zx_beeper_init(&m->beeper, &m->sound);
     m->beeper.ear_xor_mic = (model->devices & ZX_DEVICE_ULA_AND_RAM) != 0;
     for (i = 0; i < zx_machine_ay_count(m); i++) {
-        zx_ay_init(&m->ay[i], &m->sound, model->ay_hz, model->cpu_hz, zx_machine_ay_count(m));
+        ay_init(&m->ay[i], &m->sound, model->ay_hz, model->cpu_hz, zx_machine_ay_count(m));
     }
     zx_serial_init(&m->serial, model->cpu_hz);
     if (model->devices & ZX_DEVICE_BETA) {
@@ -798,10 +713,10 @@ ZxMachine *zx_machine_create(const ZxModel *model)
         restore_marks(m);
     }
     if (model->devices & ZX_DEVICE_FDC765) {
-        zx_upd_init(&m->upd, model->cpu_hz);
+        disk_upd_init(&m->upd, model->cpu_hz, PLUS3_DRIVES);
     }
-    m->typing.event = emu_sched_add(&m->sched, "typing", type_step, m);
-    m->typing.keys[0] = m->typing.keys[1] = ZX_KEY_COUNT;
+    emu_typing_init(&m->typing, &m->sched, TYPE_FRAMES * model->frame_tstates, keys_of,
+                    press_key, m);
     m->tape_traps = true;
     m->loader.on = true;
     zx_machine_power_on(m);
@@ -813,12 +728,12 @@ void zx_machine_destroy(ZxMachine *m)
     if (m == NULL) {
         return;
     }
-    type_stop(m);
-    zx_tape_close(&m->tape);
+    emu_typing_fini(&m->typing);
+    tape_close(&m->tape);
     zx_serial_fini(&m->serial);
     zx_beta_fini(&m->beta);
-    zx_upd_fini(&m->upd);
-    core_free(m->watch.list);
+    disk_upd_fini(&m->upd);
+    z80_watches_fini(&m->watch);
     emu_sound_fini(&m->sound);
     zx_ula_fini(&m->ula);
     core_free(m->rom);
@@ -890,17 +805,17 @@ void zx_machine_reset(ZxMachine *m)
         zx_beta_reset(&m->beta, zx_machine_now(m));
     }
     if (m->model->devices & ZX_DEVICE_FDC765) {
-        zx_upd_reset(&m->upd, zx_machine_now(m));
+        disk_upd_reset(&m->upd, zx_machine_now(m));
     }
     zx_machine_set_paging(m, 0, 0);
     m->bus.value = 0xFF;
     m->bus.time = zx_machine_now(m);
     for (i = 0; i < zx_machine_ay_count(m); i++) {
-        zx_ay_reset(&m->ay[i], zx_machine_now(m));
+        ay_reset(&m->ay[i], zx_machine_now(m));
     }
     m->ay_chip = 0;
     if (m->model->devices & ZX_DEVICE_SERIAL) {
-        zx_serial_pins_out(&m->serial, zx_machine_now(m), zx_ay_port_a(&m->ay[0]));
+        zx_serial_pins_out(&m->serial, zx_machine_now(m), ay_port_a(&m->ay[0]));
     }
     zx_beeper_set(&m->beeper, zx_machine_now(m), m->ula.out);
 }
@@ -933,11 +848,11 @@ void zx_machine_boot_dos(ZxMachine *m)
     zx_machine_page_dos(m, true);
 }
 
-void zx_machine_insert_disk(ZxMachine *m, unsigned drive, ZxDisk *disk)
+void zx_machine_insert_disk(ZxMachine *m, unsigned drive, Disk *disk)
 {
     if (m->model->devices & ZX_DEVICE_FDC765) {
-        zx_upd_sync(&m->upd, zx_machine_now(m));
-        zx_upd_insert(&m->upd, drive, disk);
+        disk_upd_sync(&m->upd, zx_machine_now(m));
+        disk_upd_insert(&m->upd, drive, disk);
     } else {
         zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
         zx_wd_insert(&m->beta.fdc, drive, disk);
@@ -947,8 +862,8 @@ void zx_machine_insert_disk(ZxMachine *m, unsigned drive, ZxDisk *disk)
 void zx_machine_eject_disk(ZxMachine *m, unsigned drive)
 {
     if (m->model->devices & ZX_DEVICE_FDC765) {
-        zx_upd_sync(&m->upd, zx_machine_now(m));
-        zx_upd_eject(&m->upd, drive);
+        disk_upd_sync(&m->upd, zx_machine_now(m));
+        disk_upd_eject(&m->upd, drive);
     } else {
         zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
         zx_wd_eject(&m->beta.fdc, drive);
@@ -1001,7 +916,7 @@ ZxStop zx_machine_run(ZxMachine *m, EmuTime until)
     const ZxModel *model = m->model;
     uint32_t last = model->frame_tstates - 1u;
     ZxStop stop = ZX_STOP_TIME;
-    m->watch.hit = false;
+    z80_watches_rearm(&m->watch);
     on_i_written(m, &m->z);           /* I set from outside (a debugger, a snapshot) */
     while (zx_machine_now(m) < until) {
         EmuTime end;
@@ -1064,7 +979,7 @@ void zx_machine_release_keys(ZxMachine *m)
 
 static bool trap_at(const ZxMachine *m, uint16_t address)
 {
-    return address == m->model->tape_trap && zx_tape_loaded(&m->tape);
+    return address == m->model->tape_trap && tape_loaded(&m->tape);
 }
 
 static void update_mark(ZxMachine *m, uint16_t address)
@@ -1113,21 +1028,10 @@ bool zx_machine_breakpoint(const ZxMachine *m, uint16_t address)
 
 /* ---- Watches ------------------------------------------------------------------ */
 
-void zx_machine_set_watches(ZxMachine *m, const ZxWatch *watches, unsigned count)
+void zx_machine_set_watches(ZxMachine *m, const Z80Watch *watches, unsigned count)
 {
-    unsigned i;
     Z80Bus bus = m->z.bus;
-    core_free(m->watch.list);
-    m->watch.list = count ? (ZxWatch *)core_alloc(count * sizeof *watches) : NULL;
-    if (count) {
-        memcpy(m->watch.list, watches, count * sizeof *watches);
-    }
-    m->watch.count = count;
-    m->watch.ports = m->watch.interrupts = false;
-    for (i = 0; i < count; i++) {
-        m->watch.ports = m->watch.ports || watches[i].kind == ZX_WATCH_PORT;
-        m->watch.interrupts = m->watch.interrupts || watches[i].kind == ZX_WATCH_INTERRUPT;
-    }
+    z80_watches_set(&m->watch, watches, count);
     bus.rst = m->watch.interrupts ? on_rst : NULL;    /* nothing per RST without them */
     m->z.bus = bus;
     map_memory(m);
@@ -1135,8 +1039,7 @@ void zx_machine_set_watches(ZxMachine *m, const ZxWatch *watches, unsigned count
 
 bool zx_machine_watch_hit(const ZxMachine *m, unsigned *index)
 {
-    *index = m->watch.index;
-    return m->watch.hit;
+    return z80_watches_hit(&m->watch, index);
 }
 
 /* ---- Serial ------------------------------------------------------------------ */
@@ -1144,16 +1047,16 @@ bool zx_machine_watch_hit(const ZxMachine *m, unsigned *index)
 void zx_machine_set_ay_reg(ZxMachine *m, unsigned chip, unsigned index, uint8_t value)
 {
     if (chip < zx_machine_ay_count(m)) {
-        zx_ay_set_reg(&m->ay[chip], zx_machine_now(m), index, value);
+        ay_set_reg(&m->ay[chip], zx_machine_now(m), index, value);
         ay_port_changed(m, chip, index, zx_machine_now(m));
     }
 }
 
-void zx_machine_set_ay_stereo(ZxMachine *m, ZxAyStereo stereo)
+void zx_machine_set_ay_stereo(ZxMachine *m, AyStereo stereo)
 {
     unsigned i;
     for (i = 0; i < zx_machine_ay_count(m); i++) {
-        zx_ay_set_stereo(&m->ay[i], zx_machine_now(m), stereo);
+        ay_set_stereo(&m->ay[i], zx_machine_now(m), stereo);
     }
 }
 
@@ -1162,7 +1065,7 @@ void zx_machine_attach_serial(ZxMachine *m, bool attached, uint32_t baud,
 {
     if (m->model->devices & ZX_DEVICE_SERIAL) {
         zx_serial_attach(&m->serial, attached, baud, received, user);
-        zx_serial_pins_out(&m->serial, zx_machine_now(m), zx_ay_port_a(&m->ay[0]));
+        zx_serial_pins_out(&m->serial, zx_machine_now(m), ay_port_a(&m->ay[0]));
     }
 }
 
@@ -1172,8 +1075,8 @@ CoreStatus zx_machine_insert_tape(ZxMachine *m, const uint8_t *data, size_t size
                                   CoreError *error)
 {
     CoreStatus status;
-    zx_tape_close(&m->tape);
-    status = zx_tape_open(&m->tape, data, size, m->model->cpu_hz, error);
+    tape_close(&m->tape);
+    status = tape_open(&m->tape, data, size, m->model->cpu_hz, error);
     update_tape_mode(m);
     update_trap_mark(m);
     return status;
@@ -1181,7 +1084,7 @@ CoreStatus zx_machine_insert_tape(ZxMachine *m, const uint8_t *data, size_t size
 
 void zx_machine_eject_tape(ZxMachine *m)
 {
-    zx_tape_close(&m->tape);
+    tape_close(&m->tape);
     tape_sound(m, zx_machine_now(m));
     update_trap_mark(m);
 }
@@ -1189,7 +1092,7 @@ void zx_machine_eject_tape(ZxMachine *m)
 void zx_machine_play_tape(ZxMachine *m)
 {
     m->loader.frame = m->frames;                     /* time for a loader to come */
-    zx_tape_play(&m->tape, zx_machine_now(m));
+    tape_play(&m->tape, zx_machine_now(m));
 }
 
 void zx_machine_set_detect_loaders(ZxMachine *m, bool on)
@@ -1202,7 +1105,7 @@ void zx_machine_set_detect_loaders(ZxMachine *m, bool on)
 void zx_machine_stop_tape(ZxMachine *m)
 {
     tape_sound(m, zx_machine_now(m));
-    zx_tape_stop(&m->tape, zx_machine_now(m));
+    tape_stop(&m->tape, zx_machine_now(m));
     tape_sound(m, zx_machine_now(m));
 }
 

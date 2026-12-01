@@ -16,30 +16,27 @@ static const char LOOSE_PLATFORM[] = "msdos";   /* the global selector, for now 
  * project's settings it needs (JSON) and its text; it is the project's
  * main when the toolchain uses one (IDEToolchains::usesMain). */
 struct IDEWorkspace::Starter {
+    const char *platform;
     const char *toolchain;
     const char *file;
     const char *settings;
     const char *text;
 };
 
+/* The C programs' start: the same on every platform. */
+#define HELLO_C                                                                          \
+    "#include <stdio.h>\n"                                                               \
+    "\n"                                                                                 \
+    "int main(void)\n"                                                                   \
+    "{\n"                                                                                \
+    "    printf(\"Hello, world!\\n\");\n"                                                \
+    "    return 0;\n"                                                                    \
+    "}\n"
+
 const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
-    { "openwatcom", "src/main.c", "{}",
-      "#include <stdio.h>\n"
-      "\n"
-      "int main(void)\n"
-      "{\n"
-      "    printf(\"Hello, world!\\n\");\n"
-      "    return 0;\n"
-      "}\n" },
-    { "djgpp", "src/main.c", "{\"cpu\": \"386\"}",
-      "#include <stdio.h>\n"
-      "\n"
-      "int main(void)\n"
-      "{\n"
-      "    printf(\"Hello, world!\\n\");\n"
-      "    return 0;\n"
-      "}\n" },
-    { "nasm", "src/main.asm", "{\"dos.format\": \"com\"}",
+    { "msdos", "openwatcom", "src/main.c", "{}", HELLO_C },
+    { "msdos", "djgpp", "src/main.c", "{\"cpu\": \"386\"}", HELLO_C },
+    { "msdos", "nasm", "src/main.asm", "{\"dos.format\": \"com\"}",
       "; A .COM program: DOS loads it at offset 100h of its segment.\n"
       "        org     100h\n"
       "\n"
@@ -50,16 +47,18 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
       "        int     21h\n"
       "\n"
       "message db      \"Hello, world!\", 13, 10, \"$\"\n" },
-    { "z51", "src/main.z51", "{}",
+    { "zxspectrum", "z51", "src/main.z51", "{}",
       "// A Z51 program for the Spectrum (14-z51-language.md).\n"
       "\n"
       "import \"screen\"\n"
+      "import \"text\"\n"
       "\n"
       "fn main() {\n"
       "    clear_screen(Attr { ink: BLACK, paper: WHITE })\n"
-      "    print_at(9, 11, \"Hello, world!\\0\")\n"
+      "    set_cursor_pos(9, 11)\n"
+      "    print(\"Hello, world!\\0\")\n"
       "}\n" },
-    { "sjasmplus", "src/main.asm", "{}",
+    { "zxspectrum", "sjasmplus", "src/main.asm", "{}",
       "; A Spectrum program in SjASMPlus. It saves itself where RIDE51 says and as\n"
       "; the settings say (D-064): RIDE51_OUTPUT, RIDE51_SNA, RIDE51_TAP, or\n"
       "; RIDE51_DISK (a TR-DOS or +3DOS disk: the code alone, RIDE51 makes the disk),\n"
@@ -97,14 +96,54 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
       "        IFDEF RIDE51_DISK\n"
       "            SAVETAP RIDE51_OUTPUT, CODE, \"main\", main, $ - main\n"
       "        ENDIF\n" },
-    { "z88dk", "src/main.c", "{}",
-      "#include <stdio.h>\n"
+    { "zxspectrum", "z88dk", "src/main.c", "{}", HELLO_C },
+    { "amstradcpc", "z51", "src/main.z51", "{}",
+      "// A Z51 program for the Amstrad CPC (14-z51-language.md, D-085): it starts in mode 1\n"
+      "// (cpc.mode), the firmware's colours; halt() waits for the next frame.\n"
       "\n"
-      "int main(void)\n"
-      "{\n"
-      "    printf(\"Hello, world!\\n\");\n"
-      "    return 0;\n"
+      "import \"screen\"\n"
+      "import \"text\"\n"
+      "\n"
+      "fn main() {\n"
+      "    clear_screen(0)\n"
+      "    set_cursor_pos(13, 12)\n"
+      "    print(\"Hello, world!\\0\")\n"
+      "    loop { halt() }\n"
       "}\n" },
+    { "amstradcpc", "sjasmplus", "src/main.asm", "{}",
+      "; A CPC program in SjASMPlus. It saves itself where RIDE51 says and as the\n"
+      "; settings say: RIDE51_OUTPUT, RIDE51_CDT (a tape RUN\" loads) or RIDE51_SNA (a\n"
+      "; snapshot: the firmware is not set up in it, so it calls none), RIDE51_CPC464\n"
+      "; or RIDE51_CPC6128, RIDE51_ORG.\n"
+      "        IFDEF RIDE51_CPC464\n"
+      "            DEVICE AMSTRADCPC464\n"
+      "        ELSE\n"
+      "            DEVICE AMSTRADCPC6128\n"
+      "        ENDIF\n"
+      "        IFDEF RIDE51_ORG\n"
+      "            ORG RIDE51_ORG\n"
+      "        ELSE\n"
+      "            ORG 4000h\n"
+      "        ENDIF\n"
+      "\n"
+      "main:   ld hl,message\n"
+      ".next:  ld a,(hl)\n"
+      "        or a\n"
+      "        jr z,.done\n"
+      "        call 0BB5Ah             ; firmware: TXT OUTPUT\n"
+      "        inc hl\n"
+      "        jr .next\n"
+      ".done:  jr .done\n"
+      "\n"
+      "message db \"Hello, world!\", 0\n"
+      "\n"
+      "        IFDEF RIDE51_CDT\n"
+      "            SAVECDT FULL RIDE51_OUTPUT, main\n"
+      "        ENDIF\n"
+      "        IFDEF RIDE51_SNA\n"
+      "            SAVECPCSNA RIDE51_OUTPUT, main\n"
+      "        ENDIF\n" },
+    { "amstradcpc", "z88dk", "src/main.c", "{\"cpc.output\": \"dsk\"}", HELLO_C },
 };
 
 IDEWorkspaceListener::~IDEWorkspaceListener() {}
@@ -405,7 +444,7 @@ bool IDEWorkspace::usesMain() const
     const IDEToolchain *toolchain;
 
     resolve(&config);
-    toolchain = IDEToolchains::find(config.string("toolchain"));
+    toolchain = IDEToolchains::find(config.platform(), config.string("toolchain"));
     return toolchain && IDEToolchains::usesMain(*toolchain, &config);
 }
 
@@ -417,20 +456,21 @@ bool IDEWorkspace::hasToolchains(const char *platformId)
     return IDEToolchains::platformToolchains(platformId, toolchains, 1) > 0;
 }
 
-const IDEWorkspace::Starter *IDEWorkspace::starterOf(const char *toolchain)
+const IDEWorkspace::Starter *IDEWorkspace::starterOf(const char *platform, const char *toolchain)
 {
     size_t i;
     for (i = 0; i < CORE_ARRAY_COUNT(STARTERS); i++) {
-        if (strcmp(STARTERS[i].toolchain, toolchain) == 0) {
+        if (strcmp(STARTERS[i].platform, platform) == 0 &&
+            strcmp(STARTERS[i].toolchain, toolchain) == 0) {
             return &STARTERS[i];
         }
     }
     return NULL;
 }
 
-const char *IDEWorkspace::starterFile(const char *toolchain)
+const char *IDEWorkspace::starterFile(const char *platform, const char *toolchain)
 {
-    const Starter *starter = starterOf(toolchain);
+    const Starter *starter = starterOf(platform, toolchain);
     return starter ? starter->file : NULL;
 }
 
@@ -471,7 +511,7 @@ bool IDEWorkspace::writeStarter(const Starter &starter, UIString *path, CoreErro
     core_arena_fini(&arena);
     core_strbuf_init(&relative);
     core_strbuf_append_fmt(&relative, "./%s", starter.file);
-    const IDEToolchain *toolchain = IDEToolchains::find(starter.toolchain);
+    const IDEToolchain *toolchain = IDEToolchains::find(starter.platform, starter.toolchain);
     if (toolchain && IDEToolchains::usesMain(*toolchain, NULL)) {
         _project.setMain(core_strbuf_cstr(&relative));
     }
@@ -484,7 +524,8 @@ bool IDEWorkspace::writeStarter(const Starter &starter, UIString *path, CoreErro
 bool IDEWorkspace::create(const IDENewProjectSpec &spec, UIString *starter, CoreError *err)
 {
     static const char *const DIRS[] = { "src", "res" };
-    const Starter *first = spec.starter ? starterOf(spec.toolchain.cStr()) : NULL;
+    const Starter *first =
+        spec.starter ? starterOf(spec.platform.cStr(), spec.toolchain.cStr()) : NULL;
     CoreStrBuf     dir, sub;
     UIString       file;
     bool           ok = true;

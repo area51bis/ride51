@@ -94,7 +94,7 @@ public:
     virtual int    pathSegmentWidth(const char *text, size_t len) const;
     virtual int    pathSeparatorWidth() const { return 12; }
     virtual int    pathElisionWidth() const { return 16; }
-    virtual UIRect     dockStripRect(const UIRect &group) const;
+    virtual UIRect     dockStripRect(const UIRect &group, bool list) const;
     virtual int        dockTabWidth(const UIString &title) const;
     virtual UIRect     dockClientRect(const UIRect &group, const UIDockGroupView &view) const;
     virtual UIDockPart dockPartAt(const UIRect &group, const UIDockGroupView &view, int x,
@@ -170,6 +170,9 @@ public:
     virtual void paintDockGroup(UIPaintContext &ctx, const UIRect &r,
                                 const UIDockGroupView &view) const;
     virtual void paintDockDrop(UIPaintContext &ctx, const UIRect &r) const;
+    virtual UISize dockDragTabSize(const UIString &title) const;
+    virtual void   paintDockDragTab(UIPaintContext &ctx, const UIRect &r,
+                                    const UIString &title) const;
     virtual void paintDocumentTabs(UIPaintContext &ctx, const UIRect &r,
                                    const UIDocumentTabsView &view) const;
 

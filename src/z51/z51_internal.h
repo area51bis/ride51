@@ -364,6 +364,9 @@ struct Z51Fn {
     bool far;       /* called from outside its bank: through @far.name, which pages it in */
     bool has_asm;   /* an asm { } inside (not in an inline fn: its labels would be there twice) */
     bool is_inline; /* inline fn: its body expanded where it is called; no code of its own */
+    bool no_code;   /* its body makes no code (z51_find_no_code): a call makes only what its
+                       arguments do, and is no call (the function has code only when its address
+                       is taken or asm calls it) */
     bool is_sig; /* a signature's: what a call through a *(fn(...)) calls; "calls" every function of
                     that signature whose address is taken (the frames, the reach); no code */
     int sig_type;   /* its TY_FN (a signature's; a function's whose address is taken) */
@@ -384,6 +387,7 @@ typedef struct {
     size_t len;
     size_t *line_at;
     int nlines;
+    uint8_t *inactive; /* per line: left out by #if, #else... (first reading); NULL before */
 } Z51SourceFile;
 
 typedef struct {
@@ -525,7 +529,9 @@ struct Z51 {
     int nasm_files;
     Z51Fn *interrupt;
     int optimize;      /* Z51Optimize (z51_set_optimize) */
-    int machine;       /* 48 or 128 (z51_set_machine) */
+    const Z51Profile *profile;   /* z51_set_machine */
+    bool org_set;      /* z51_set_org was called: else the profile's */
+    char name[17];     /* the program's name (z51_set_name): its files' on a tape or a disk */
     Z51BankDecl **bds; /* every bank { } */
     int nbds, capbds;
     Z51BankDecl *cur_bd; /* parsing inside one */
@@ -534,6 +540,7 @@ struct Z51 {
     int far_args; /* making a call to another bank's function: its literals go where every bank sees
                      them */
     int bank_from[8], bank_to[8]; /* the lines of out of each bank's part (for its messages) */
+    int narounds;                 /* the parts placed round the banks' window (AROUND) */
 
     /* parsing (and messages: the unit they are in) */
     int unit;
@@ -571,7 +578,7 @@ struct Z51 {
     Z51LoopContext loops[Z51_MAX_LOOPS];
     int nloops;
     bool use_mul8, use_div8, use_mul16, use_div16, use_div8s, use_div16s, use_mulfix, use_mulsfix,
-        use_divfix, use_divsfix;
+        use_divfix, use_divsfix, use_sincos, use_sqrtfix;
     int overlay; /* the locals' area */
     /* the interrupt's table at the start (org from 8000h): where it and its jump go, and the holes
      * round them, filled with data (place_holes) */
@@ -630,7 +637,11 @@ enum {
     Z51_B_INT,
     Z51_B_FRAC,
     Z51_B_MIN,
-    Z51_B_MAX /* (at run time: not in the table, min and max are the compiler's first) */
+    Z51_B_MAX, /* (at run time: not in the table, the compiler's own functions first) */
+    Z51_B_ABS,
+    Z51_B_SIN,
+    Z51_B_COS,
+    Z51_B_SQRT
 };
 
 enum { Z51_HV_A, Z51_HV_HL, Z51_HV_DE, Z51_HV_BC, Z51_HV_N }; /* the registers insn_changes tells */
@@ -706,6 +717,7 @@ void z51_emit_copy(Z51 *r, int n, Z51CopyWay way);
 bool z51_when_by_table(const Z51 *r, int values, int ranges, int32_t covered, int32_t span);
 int z51_repeat_unroll(const Z51 *r, const Z51Stmt *s);
 void z51_inline_once_called(Z51 *r);
+void z51_find_no_code(Z51 *r);
 
 /* ---- Shared functions ---- */
 
@@ -958,6 +970,16 @@ void z51_regs_pass(Z51 *r);
 void z51_unread_pass(Z51 *r);
 
 /* z51_preprocess.c */
+/* The machine's #defines (ZX or CPC, its name in capitals: ZX48...; the CPC's CPC_MODE, 1 when
+ * not given), before a program is read: z51_profile.c. */
+void z51_predefine(Z51 *r);
+/* Where the program's memory ends (its stack's top): z51_profile.c. */
+int32_t z51_memory_top(const Z51 *r);
+/* With banks, whether their window is in the program's memory (the 6128's at 4000h): the code
+ * and data always there go round it (D-087). */
+bool z51_bank_hole(const Z51 *r);
+/* Whether `address` is in the banks' window (false without banks). */
+bool z51_in_window(const Z51 *r, int32_t address);
 Z51Define *z51_find_define(Z51 *r, const char *name, size_t n, int u, int line);
 void z51_add_define(Z51 *r, const char *name, size_t n, bool has_value, int32_t value, int u,
                     int from);

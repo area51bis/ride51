@@ -23,7 +23,8 @@ void UIDocumentTabsOwner::documentChanged(UIDocumentTabs *tabs, UIWidget *page)
 }
 
 UIDocumentTabs::UIDocumentTabs()
-    : _current(-1), _owner(NULL), _active(false), _pressedClose(-1)
+    : _current(-1), _owner(NULL), _active(false), _pressedClose(-1), _pressedTab(-1),
+      _dragging(false), _dragX(0), _grab(0)
 {
     core_array_init(&_docs, sizeof(Doc));
 }
@@ -174,6 +175,8 @@ void UIDocumentTabs::remove(int index)
     if (_pressedClose >= count()) {
         _pressedClose = -1;
     }
+    _pressedTab = -1;   /* a drag ends with its tab */
+    _dragging = false;
     if (count() == 0) {
         _current = -1;
         _strip.reset();
@@ -193,6 +196,20 @@ void UIDocumentTabs::remove(int index)
         _current = -1;
         setCurrent(shown);
     }
+}
+
+void UIDocumentTabs::moveDocument(int from, int to)
+{
+    UIWidget *shown = currentPage();
+    Doc       d = doc(from);
+    if (from == to) {
+        return;
+    }
+    core_array_remove(&_docs, (size_t)from);
+    core_array_insert(&_docs, (size_t)to, &d);
+    _current = shown ? indexOf(shown) : -1;
+    keepCurrentShown();
+    invalidate();
 }
 
 bool UIDocumentTabs::close(int index)
@@ -272,6 +289,42 @@ int UIDocumentTabs::hiddenTabAt(int x, int y) const
     return index;
 }
 
+int UIDocumentTabs::tabX(int index) const
+{
+    int room, *widths = tabWidths(&room), x = -1, i, left;
+    if (widths && index >= _strip.first() && index <= _strip.lastShown(widths, count(), room)) {
+        left = look()->documentStripRect(localRect()).x;
+        for (i = _strip.first(); i < index; i++) {
+            left += widths[i];
+        }
+        x = left;
+    }
+    delete[] widths;
+    return x;
+}
+
+int UIDocumentTabs::insertionAt(int x, int *gapX) const
+{
+    int room, *widths = tabWidths(&room), at = count(), last, tx, i;
+    if (!widths) {
+        *gapX = 0;
+        return at;
+    }
+    tx = look()->documentStripRect(localRect()).x;
+    last = _strip.lastShown(widths, count(), room);
+    at = last + 1;
+    for (i = _strip.first(); i <= last; i++) {
+        if (x < tx + widths[i] / 2) {
+            at = i;
+            break;
+        }
+        tx += widths[i];
+    }
+    *gapX = tx;
+    delete[] widths;
+    return at;
+}
+
 UIRect UIDocumentTabs::pageRect() const
 {
     const UILook *l = look();
@@ -322,8 +375,41 @@ void UIDocumentTabs::paint(UIPaintContext &ctx)
                                                                       : -1;
     v.enabled = effectivelyEnabled();
     ctx.look->paintDocumentTabs(ctx, localRect(), v);
+    if (_dragging) {   /* where it goes, and the tab at the pointer, along the row */
+        UIRect strip = ctx.look->documentStripRect(localRect());
+        const UIString &label = *doc(_pressedTab).label;
+        int gap, w = ctx.look->dockDragTabSize(label).w;
+        int x = CORE_MAX(strip.x, CORE_MIN(_dragX - _grab, strip.right() - w));
+        insertionAt(_dragX, &gap);
+        ctx.look->paintDockDrop(ctx, UIRect(CORE_MIN(gap, strip.right() - 1), strip.y, 1,
+                                            strip.h));
+        ctx.look->paintDockDragTab(ctx, UIRect(x, strip.y, w, strip.h), label);
+    }
     delete[] titles;
     delete[] widths;
+}
+
+void UIDocumentTabs::endDrag(bool drop)
+{
+    int from = _pressedTab, gap, to = insertionAt(_dragX, &gap);
+    bool was = _dragging;
+    _pressedTab = -1;
+    _dragging = false;
+    if (was) {
+        invalidate();
+        if (drop && from >= 0 && to != from && to != from + 1) {
+            moveDocument(from, to > from ? to - 1 : to);
+        }
+    }
+}
+
+bool UIDocumentTabs::onKey(const UIKeyEvent &e)
+{
+    if (_dragging && e.scancode == PLAT_SCANCODE_ESCAPE) {
+        endDrag(false);
+        return true;
+    }
+    return false;
 }
 
 bool UIDocumentTabs::onMouse(const UIMouseEvent &e)
@@ -347,9 +433,29 @@ bool UIDocumentTabs::onMouse(const UIMouseEvent &e)
             invalidate();
         } else if (e.button == PLAT_MOUSE_LEFT) {
             setCurrent(index);
+            _pressedTab = index;
+            _pressPoint = UIPoint(e.x, e.y);
+            _grab = e.x - tabX(index);
         }
         return true;
+    case UI_MOUSE_MOVE:
+        if (_pressedTab >= 0 && look()) {
+            UISize t = look()->dockDragThreshold();
+            int dx = e.x - _pressPoint.x;
+            _dragging = _dragging || dx >= t.w || -dx >= t.w;
+            _dragX = e.x;
+            if (_dragging) {
+                invalidate();
+            }
+            return true;
+        }
+        return false;
     case UI_MOUSE_UP:
+        if (_pressedTab >= 0) {
+            _dragX = e.x;
+            endDrag(true);
+            return true;
+        }
         if (_pressedClose >= 0) {
             int pressed = _pressedClose;
             _pressedClose = -1;

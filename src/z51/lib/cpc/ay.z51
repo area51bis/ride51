@@ -1,0 +1,50 @@
+/// ay.z51 — the CPC's AY-3-8912 sound chip: three channels (A, B, C) of tone, a noise, an
+/// envelope; tunes (notes.z51's) played on the channels. Its registers are reached through the
+/// PPI (port A the data, port C's bits 6-7 the chip's function).
+///
+/// The functions write what the chip is to get; ay_update() gives it to the chip and moves the
+/// tunes on. It is called 50 times a second: from the program's interrupt fn, or after halt() in
+/// its loop. keys.z51 holds the interrupts while it reads the keyboard through the chip, so the
+/// two never meet halfway. Pitches are the CPC's (a 1 MHz clock).
+import "notes"
+
+/// the chip's period of each note of the octave C1-B1 (1000000 / (16 * its Hz)); an octave up is
+/// half
+const _PERIOD: word[12] = [1911, 1804, 1703, 1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073, 1012]
+
+#include "ay.inc"
+
+/// registers 0-12 to the chip, and 13 after ay_set_envelope: each its number on the PPI's port A
+/// (the chip selects it), then its value (the chip writes it)
+asm fn _out() {
+    ld hl,_regs
+    ld de,13            ; D: the register, E: those left
+reg:
+    call write
+    inc hl
+    inc d
+    dec e
+    jr nz,reg
+    ld a,(_shape)
+    or a
+    ret z
+    xor a
+    ld (_shape),a
+write:
+    ld b,0xF4
+    out (c),d           ; port A: the register
+    ld b,0xF6
+    ld a,0xC0
+    out (c),a           ; select it
+    xor a
+    out (c),a
+    ld b,0xF4
+    ld a,(hl)
+    out (c),a           ; port A: the value
+    ld b,0xF6
+    ld a,0x80
+    out (c),a           ; write it
+    xor a
+    out (c),a
+    ret
+}

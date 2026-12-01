@@ -1,0 +1,117 @@
+/// math.z51 — integer maths: the square root, the sine and cosine of an angle of a byte, and
+/// numbers that look random (a 16-bit xorshift: the same series from the same seed). min, max and
+/// abs are built in, and sin, cos and sqrt in fixed point (sfix radians, fix).
+///
+/// An angle is a byte: a whole turn is 256 (64 a right angle, 128 half a turn), so it goes round
+/// by itself. A sine is -127 to 127 (127 being 1): a point at distance r and angle a is
+///
+///     x = cx + (byte)((sword)int_cos(a) * (sword)r >> 7)
+///     y = cy - (byte)((sword)int_sin(a) * (sword)r >> 7)
+
+/// the sine of the angles 0-255, 127 being 1
+const _SINE: sbyte[256] = { i => (sbyte)(127 * sin(i * 2 * pi / 256)) }
+
+/// the sine of the angle a (a turn is 256): -127 to 127
+inline fn int_sin(a: byte): sbyte {
+    return _SINE[a]
+}
+
+/// the cosine of the angle a (a turn is 256): -127 to 127
+inline fn int_cos(a: byte): sbyte {
+    return _SINE[a + 64]
+}
+
+/// the integer square root: the largest r whose r * r is n or less (0-255)
+asm fn int_sqrt(n: word in HL): byte in A {
+    ex de,hl            ; DE: n, its two top bits taken each turn
+    ld hl,0             ; HL: the remainder
+    ld c,l              ; C: the root so far
+    ld b,8
+turn:
+    sla e
+    rl d
+    adc hl,hl
+    sla e
+    rl d
+    adc hl,hl
+    sla c               ; the root a bit longer; 2 * root + 1 tried
+    push de
+    ld d,0
+    ld e,c
+    sla e
+    rl d
+    inc e
+    or a
+    sbc hl,de
+    jr nc,one
+    add hl,de           ; too big: the bit is 0
+    jr next
+one:
+    inc c
+next:
+    pop de
+    djnz turn
+    ld a,c
+    ret
+}
+
+// ---- random numbers
+
+var _state: word = 0xACE1
+
+/// where the series starts (any number: 0 is taken as 1)
+fn set_random_seed(s: word) {
+    _state = s
+    if _state == 0 { _state = 1 }
+}
+
+/// a series that differs from one run to the next: the seed mixed with the Z80's R register,
+/// which counts while the program runs. Called after something the player does (wait_key), the
+/// time it took makes the difference
+fn randomize() {
+    var r: byte = _refresh()
+    set_random_seed(_state ^ word(r, r ^ 0x5A))
+}
+
+/// the R register
+asm fn _refresh(): byte in A {
+    ld a,r
+    ret
+}
+
+/// the next number of the series: 0 to n - 1, each as likely; 0-65535 without n (or n 0)
+fn get_random_word(n: word = 0): word {
+    if n == 0 { return _next() }
+    var m: word = n - 1         // the bits of the numbers below n
+    m |= m >> 1
+    m |= m >> 2
+    m |= m >> 4
+    m |= m >> 8
+    loop {
+        var v: word = _next() & m
+        if v < n { return v }
+    }
+}
+
+/// a byte of the series: 0 to n - 1, each as likely; 0-255 without n (or n 0)
+fn get_random(n: byte = 0): byte {
+    if n == 0 { return (byte)_next() }
+    var m: byte = n - 1
+    m |= m >> 1
+    m |= m >> 2
+    m |= m >> 4
+    loop {
+        var v: byte = (byte)_next() & m
+        if v < n { return v }
+    }
+}
+
+/// the next number of the series (xorshift)
+fn _next(): word {
+    var x: word = _state
+    x ^= x << 7
+    x ^= x >> 9
+    x ^= x << 8
+    _state = x
+    return x
+}

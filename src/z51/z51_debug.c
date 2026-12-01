@@ -110,8 +110,8 @@ bool z51_is_data_line(const char *text)
 
 const uint8_t *z51_line_code(const Z51 *r, const Z51AsmLine *l)
 {
-    return l->bank >= 0 && l->address >= 0xC000
-               ? z51_asm_bank(r->as, l->bank) + (l->address - 0xC000)
+    return l->bank >= 0 && z51_in_window(r, l->address)
+               ? z51_asm_bank(r->as, l->bank) + (l->address - r->profile->banks->window)
                : z51_asm_memory(r->as) + l->address;
 }
 

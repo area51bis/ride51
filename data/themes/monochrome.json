@@ -102,6 +102,7 @@
         "SYNTAX_PARAMETER": "#AAAAAA",
         "SYNTAX_LOCAL": "#AAAAAA",
         "SYNTAX_GLOBAL": "#FFFFFF",
+        "SYNTAX_INACTIVE": "#555555",
         "DIAG_ERROR": "#FFFFFF",
         "DIAG_WARNING": "#FFFFFF",
         "DIAG_NOTE": "#AAAAAA",

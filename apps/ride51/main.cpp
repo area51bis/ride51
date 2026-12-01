@@ -446,23 +446,15 @@ private:
         dialog.exec(dock());
     }
 
-    /* Help ▸ About RIDE51: the product's version and each program's (D-074). */
+    /* Help ▸ About RIDE51: the product and its version (D-074). */
     void about()
     {
         CoreStrBuf text;
-        int        p;
         core_strbuf_init(&text);
         core_strbuf_append_cstr(&text, APP_PRODUCT_NAME " ");
         core_strbuf_append_cstr(&text, app_version(APP_PROGRAM_RIDE51));
-        core_strbuf_append_cstr(&text, "\nA retro development IDE for MS-DOS and the ZX Spectrum."
-                                       "\n");
-        for (p = APP_PROGRAM_RIDE51 + 1; p < APP_PROGRAM_COUNT; p++) {
-            core_strbuf_append_cstr(&text, "\n");
-            core_strbuf_append_cstr(&text, app_program_name((AppProgram)p));
-            core_strbuf_append_cstr(&text, " ");
-            core_strbuf_append_cstr(&text, app_version((AppProgram)p));
-        }
-        core_strbuf_append_cstr(&text, "\n\nCopyright (c) 2026 area51bis. MIT License.");
+        core_strbuf_append_cstr(&text, "\nA modern retro IDE.\n\nCopyright (c) 2026 area51bis. "
+                                       "MIT License.");
         messageBox("About RIDE51", core_strbuf_cstr(&text), UI_MESSAGE_OK);
         core_strbuf_fini(&text);
     }

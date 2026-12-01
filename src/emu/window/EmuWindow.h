@@ -79,6 +79,9 @@ protected:
     virtual bool machineWantsFullSpeed();
     /* The machine's picture to view(), if it changed. */
     virtual void machineDraw() = 0;
+    /* Where the machine's last picture ended, the turns' phase
+     * (emu_pace_next_frame_ns; default 0: its pictures end on its frames). */
+    virtual EmuTime machinePictureAt();
     /* After the common commands are added: the emulator's commands and
      * its menus and bars (with the helpers below). */
     virtual void buildInterface() = 0;
@@ -130,6 +133,13 @@ protected:
     void hold(bool on);
     /* The title again (after what titleText says changed). */
     void showTitle();
+    /* A message box with `error`'s message. */
+    void showError(const char *title, const CoreError &error);
+    /* Which file of the ZIP archive at `path` to open, among those the emulator opens
+     * (`openable`): the only one, or the one picked in a list (false: none, or the archive
+     * could not be read, said in a message box titled `title`). */
+    bool pickInArchive(const char *title, const char *path, EmuOpenableFn openable,
+                       UIString *entry);
 
 private:
     UIString      _program;

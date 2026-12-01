@@ -199,6 +199,17 @@ char *z51_make_map(const Z51 *r)
 
 /* ---------------------------------------------------------------- the memory's summary */
 
+/* The bytes from `from` to `to`, the banks' window left out when it is between (D-087). */
+static long span(const Z51 *r, int32_t from, int32_t to)
+{
+    long n = to - from;
+    if (z51_bank_hole(r) && from <= r->profile->banks->window &&
+        to >= r->profile->banks->window + 0x4000) {
+        n -= 0x4000;
+    }
+    return n;
+}
+
 size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
 {
     if (!r->as || !cap) {
@@ -210,19 +221,20 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
         !z51_asm_symbol(r->as, "@data.end", &data_end)) {
         return 0;
     }
-    int32_t org = r->org, top = r->banks ? 0xC000 : r->rom ? 0xFF58 : 0x10000, start = z51_start(r);
-    long all = end - org, code = data - (r->im2_table >= 0 ? r->im2_jp : start),
-         vars = data_end - data + r->im2_vars, locals = r->overlay, im2;
+    int32_t org = r->org, top = z51_memory_top(r), start = z51_start(r);
+    long all = span(r, org, end), code = span(r, r->im2_table >= 0 ? r->im2_jp : start, data),
+         vars = span(r, data, data_end) + r->im2_vars, locals = r->overlay, im2;
     if (r->im2_table >= 0) {
         im2 = 257 + r->im2_lost; /* first: the table and the holes left round it */
     } else {
-        im2 = end - data_end - (r->locals_in_hole ? 0 : locals); /* after the data: aligned */
+        im2 = span(r, data_end, end) - (r->locals_in_hole ? 0 : locals); /* after the data */
     }
     size_t k =
         (size_t)snprintf(out, cap, "Memory %04Xh-%04Xh, %ld bytes: code %ld, data %ld, locals %ld",
                          (unsigned)org, (unsigned)(end - 1), all, code, vars, locals);
     if (im2 > 0 && k < cap) {
-        k += (size_t)snprintf(out + k, cap - k, ", interrupt table %ld", im2);
+        k += (size_t)snprintf(out + k, cap - k, ", interrupt %s %ld",
+                              r->profile->family == Z51_CPC ? "handler" : "table", im2);
     }
     if (k < cap) {
         k += (size_t)snprintf(out + k, cap - k, "; %ld free for the stack (up to %04Xh)\n",
@@ -235,10 +247,10 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
         if (!z51_asm_symbol(r->as, ld, &bd) || !z51_asm_symbol(r->as, le, &be) || k >= cap) {
             continue;
         }
-        long used = be - 0xC000;
+        long window = r->profile->banks->window, used = be - window;
         k += (size_t)snprintf(out + k, cap - k,
                               "Bank %d, %ld of 16384 bytes: code %ld, data %ld; %ld free\n", b,
-                              used, (long)(bd - 0xC000), (long)(be - bd), 16384 - used);
+                              used, (long)(bd - window), (long)(be - bd), 16384 - used);
     }
     return k < cap ? k : cap - 1;
 }

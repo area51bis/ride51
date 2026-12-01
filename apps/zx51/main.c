@@ -121,7 +121,7 @@ static bool opt_late(void *o, const char *v)
 
 static bool opt_stereo(void *o, const char *v)
 {
-    return zx_ay_stereo_of(v, &((Options *)o)->stereo);
+    return ay_stereo_of(v, &((Options *)o)->stereo);
 }
 
 static bool opt_slow_load(void *o, const char *v)

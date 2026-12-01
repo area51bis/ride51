@@ -1,0 +1,89 @@
+// lines — a line whose two ends bounce off the screen's edges, with a trail of the last few.
+// The lines are drawn with XOR: drawing the oldest again rubs it out.
+
+import "screen"
+import "graphics"
+import "text"
+import "math"
+
+const TRAIL = 12                        // lines on the screen at once
+const TOP = 16                          // under the title
+
+struct End {
+    x: word
+    y: byte
+    speed_x: byte
+    speed_y: byte
+    right: bool
+    down: bool
+}
+
+var ends: End[2]
+var trail_x1: word[TRAIL]
+var trail_y1: byte[TRAIL]
+var trail_x2: word[TRAIL]
+var trail_y2: byte[TRAIL]
+var next: byte                          // the trail's oldest line, the one drawn next
+
+/// an end one step on, turning at the edges
+fn move(e: *End) {
+    if e->right {
+        if e->x >= SCREEN_W - 1 - (word)e->speed_x {
+            e->right = false
+        } else {
+            e->x += (word)e->speed_x
+        }
+    } else if e->x < (word)e->speed_x {
+        e->right = true
+    } else {
+        e->x -= (word)e->speed_x
+    }
+    if e->down {
+        if e->y >= SCREEN_H - 1 - e->speed_y {
+            e->down = false
+        } else {
+            e->y += e->speed_y
+        }
+    } else if e->y < TOP + e->speed_y {
+        e->down = true
+    } else {
+        e->y -= e->speed_y
+    }
+}
+
+fn main() {
+    set_palette(0, BLUE)
+    set_palette(1, BRIGHT_YELLOW)
+    set_palette(2, BRIGHT_CYAN)
+    set_border(BLUE)
+    clear_screen(0)
+    set_ink(2)
+    set_cursor_pos(11, 0)
+    print("Z51 on the Amstrad CPC\0")
+    set_ink(1)
+    set_draw_mode(DRAW_XOR)
+    for e in &ends {
+        e->x = (word)(get_random() & 127) + 80
+        e->y = (get_random() & 63) + 60
+        e->speed_x = (get_random() & 3) + 2
+        e->speed_y = (get_random() & 1) + 1
+        e->right = get_random() & 1 == 1
+        e->down = get_random() & 1 == 1
+    }
+    loop {
+        halt()
+        if trail_y1[next] != 0 {
+            // the oldest gone
+            draw_line(trail_x1[next], trail_y1[next], trail_x2[next], trail_y2[next])
+        }
+        move(&ends[0])
+        move(&ends[1])
+        trail_x1[next] = ends[0].x
+        trail_y1[next] = ends[0].y
+        trail_x2[next] = ends[1].x
+        trail_y2[next] = ends[1].y
+        draw_line(ends[0].x, ends[0].y, ends[1].x, ends[1].y)
+        next++
+        if next == TRAIL { next = 0 }
+    }
+}

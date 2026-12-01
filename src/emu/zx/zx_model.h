@@ -59,7 +59,7 @@ CORE_EXTERN_C_BEGIN
                                           * high reads, while the paging is not locked, the
                                           * last byte the ULA fetched or the CPU moved to or
                                           * from a contended bank (bit 0 set); others FFh */
-#define ZX_DEVICE_FDC765        0x10000u /* the +3's µPD765A and drives (zx_upd765): its
+#define ZX_DEVICE_FDC765        0x10000u /* the +3's µPD765A and drives (disk_upd765): its
                                           * status at 2FFDh, its data at 3FFDh */
 
 /* What late timings are on a model (as many machines are when cold). */

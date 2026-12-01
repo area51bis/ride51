@@ -38,10 +38,11 @@ C:. `--mount X=DIR` mounts DIR as drive X: (as many as you want),
 current drive.
 
 In the window, **File ▸ Drives...** lists the mounted folders and mounts
-and unmounts them at once. **File ▸ Open program...**, at the shell's
-prompt, runs a program of your computer: its folder is mounted at
-`C:\NAME`, and dos51 types `C:`, `CD \NAME` and its name for you
-(`--open FILE` does the same from the command line).
+and unmounts them at once. **File ▸ Open program...** runs a program of
+your computer at once: its folder is mounted at `C:\NAME`, and the shell
+goes to `C:\NAME` and runs it without showing the commands (a program
+running already, it runs when that one ends; `--open FILE` does the same
+from the command line).
 
 Long names show as DOS's 8.3 names (`LONGFI~1.TXT`), always the same for
 the same file. The DOS cannot reach outside a mounted folder, even

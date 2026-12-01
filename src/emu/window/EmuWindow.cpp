@@ -5,6 +5,7 @@
 
 #include "ui/widgets/UIMenuBar.h"
 #include "ui/widgets/UIMessageBox.h"
+#include "ui/widgets/UIPickDialog.h"
 #include "ui/widgets/UIStatusBar.h"
 
 #include "plat/time.h"
@@ -276,6 +277,11 @@ bool EmuWindow::machineWantsFullSpeed()
     return false;
 }
 
+EmuTime EmuWindow::machinePictureAt()
+{
+    return 0;
+}
+
 /* Up to where the clock is or, at full speed, frames for a slice of host
  * time; the clock then starts again from there (no time is owed). */
 bool EmuWindow::runTurn(int *result)
@@ -322,7 +328,7 @@ void EmuWindow::turn()
             machineNow() >= (EmuTime)(_o->screenshot_at * (double)_pace.hz);
     addTimer(waiting || _unlimited || machineWantsFullSpeed()
                  ? 0
-                 : emu_pace_next_frame_ns(&_pace, machineNow()),
+                 : emu_pace_next_frame_ns(&_pace, machineNow(), machinePictureAt()),
              false, UI_ACTION(EmuWindow, turn));
 }
 
@@ -331,4 +337,39 @@ bool EmuWindow::screenshot()
 {
     UIPixels p;
     return pixels(&p) && emu_write_png(_o->screenshot, p.data, p.stride, p.width, p.height);
+}
+
+/* ---- Files ----------------------------------------------------------------------- */
+
+void EmuWindow::showError(const char *title, const CoreError &error)
+{
+    messageBox(title, error.message, UI_MESSAGE_OK);
+}
+
+static void addFile(void *user, const char *name)
+{
+    CoreStr none = CORE_STR_LIT("");
+    ((UICompletions *)user)->add(core_str_from_cstr(name), none, none, none, -1, UI_TOKEN_TEXT,
+                                 0);
+}
+
+bool EmuWindow::pickInArchive(const char *title, const char *path, EmuOpenableFn openable,
+                              UIString *entry)
+{
+    UICompletions files;
+    CoreError err;
+    if (!emu_archive_files(path, openable, addFile, &files, &err)) {
+        showError(title, err);
+        return false;
+    }
+    if (files.count() > 1) {
+        UIPickDialog pick("Open from the archive", files);
+        if (pick.exec(root()) != UI_COMMAND_OK) {
+            return false;
+        }
+        entry->set(files.at(pick.picked()).label, files.at(pick.picked()).labelLength);
+        return true;
+    }
+    entry->set(files.at(0).label, files.at(0).labelLength);
+    return true;
 }

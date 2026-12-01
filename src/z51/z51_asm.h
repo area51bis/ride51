@@ -115,12 +115,12 @@ const Z51AsmOutput *z51_asm_output_at(const Z51Asm *a, size_t i);
 /* An output's bytes, from core_alloc (the caller frees them). */
 uint8_t *z51_asm_output_bytes(const Z51Asm *a, size_t i, size_t *size);
 
-/* A 48K .sna of the image (ZXFORMAT_SNA48_SIZE bytes), as SjASMPlus's
+/* A 48K .sna of the image (FMT_ZX_SNA48_SIZE bytes), as SjASMPlus's
  * SAVESNA: the registers of USR start (BC = start, IY at the system
  * variables, IM 1), the start pushed under the BASIC stack (at 4000h when
  * the program overwrote that stack). */
 void z51_asm_make_sna48(const Z51Asm *a, uint16_t start, uint8_t *out);
-/* A 128K .sna with `bank` at C000h (ZXFORMAT_SNA128_MAX bytes room);
+/* A 128K .sna with `bank` at C000h (FMT_ZX_SNA128_MAX bytes room);
  * returns its size. */
 size_t z51_asm_make_sna128(const Z51Asm *a, uint16_t start, int bank, uint8_t *out);
 

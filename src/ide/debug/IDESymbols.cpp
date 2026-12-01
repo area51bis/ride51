@@ -103,7 +103,7 @@ static bool readWatcomMap(IDESymbols &s, const uint8_t *data, size_t size, UIStr
 
 typedef bool (*SymbolReader)(IDESymbols &s, const uint8_t *data, size_t size, UIString *why);
 
-/* ---- z51-debug: z51 --debug's JSON ----------------------------------------- */
+/* ---- z51-debug: z51c --debug's JSON ----------------------------------------- */
 
 static const CoreJsonValue *member(const CoreJsonValue *o, const char *key)
 {

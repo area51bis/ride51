@@ -31,7 +31,7 @@ typedef struct Options {
     bool           issue2;      /* an issue 2 board (bit 6 of port FEh) */
     bool           late;        /* late timings */
     bool           kempston;    /* --kempston */
-    ZxAyStereo     stereo;      /* the AY's output */
+    AyStereo       stereo;      /* the AY's output */
     long           entry;       /* debugging: where the program starts (-1: none) */
     const char    *serial_out;  /* --serial-out: the 128K's RS232/MIDI bytes to this file */
     const char    *serial_in;   /* --serial-in: this file's bytes sent to the 128K */
@@ -47,7 +47,7 @@ typedef struct Front {
     bool           tape_traps;
     bool           no_detect_loaders;
     bool           kempston;    /* a Kempston interface, the arrows and Left Alt its joystick */
-    ZxAyStereo     stereo;
+    AyStereo       stereo;
     ZxRoms         roms;        /* the ROMs chosen: each model runs them if it has them, else
                                  * its own first */
     uint8_t       *tape;        /* the tape in the player (a copy), NULL: none */
@@ -89,7 +89,7 @@ void front_close_serial(Front *front);
 void front_set_issue2(Front *front, bool on);
 void front_set_late(Front *front, bool on);
 void front_set_tape_traps(Front *front, bool on);
-void front_set_stereo(Front *front, ZxAyStereo stereo);
+void front_set_stereo(Front *front, AyStereo stereo);
 void front_set_detect_loaders(Front *front, bool on);
 void front_set_kempston(Front *front, bool on);
 void front_eject(Front *front);
@@ -116,12 +116,9 @@ bool front_set_roms(Front *front, ZxRoms roms, CoreError *error);
 bool front_open(Front *front, const char *path, const char *entry, const char *type,
                 bool auto_load, CoreError *error);
 
-/* The files of the ZIP archive at `path` that zx51 opens (snapshots and
- * tapes, by name; not folders), in the archive's order: `fn` is called
- * with each one's name in it. False with why in `error` (not a ZIP
- * archive, damaged, none of them in it). */
-typedef void (*FrontFileFn)(void *user, const char *name);
-bool front_zip_files(const char *path, FrontFileFn fn, void *user, CoreError *error);
+/* Whether zx51 opens a file of this name (a snapshot, a tape, a disk: EmuOpenableFn, for
+ * the ZIP archives' files). */
+bool front_openable(CoreStr name);
 
 /* Types `text` when the ROM is ready after power on. */
 void front_type_at_boot(Front *front, const char *text);

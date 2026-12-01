@@ -1,5 +1,5 @@
 /// keys.z51 — the keyboard, read by half-rows: several keys at once, no system variables.
-/// A key is its half-row's port (the high byte) and its bit (the low byte): key(KEY_O)
+/// A key is its half-row's port (the high byte) and its bit (the low byte): is_key_down(KEY_O)
 
 const KEY_SHIFT = 0xFE01
 const KEY_Z = 0xFE02
@@ -43,17 +43,17 @@ const KEY_N = 0x7F08
 const KEY_B = 0x7F10
 
 /// a key down now
-fn key(k: word): bool {
+fn is_key_down(k: word): bool {
     return in((k & 0xFF00) | 0xFE) & lo(k) == 0
 }
 
 /// any key down now
-fn any_key(): bool {
+fn is_any_key_down(): bool {
     return in(0x00FE) & 0x1F != 0x1F
 }
 
 /// waits for every key up, then for one down
 fn wait_key() {
-    while any_key() { }
-    while !any_key() { }
+    while is_any_key_down() { }
+    while !is_any_key_down() { }
 }

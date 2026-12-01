@@ -483,6 +483,13 @@ void z51_peephole(Z51 *r)
                 z51_drop(&L, i), more = true;
                 continue;
             }
+            /* LD HL,x, INC HL or DEC HL whose HL nothing reads (an argument of an inline fn
+             * that never reads it): it goes (they touch no flag) */
+            if ((!strncmp(a, "\tld hl,", 7) || !strcmp(a, "\tinc hl") || !strcmp(a, "\tdec hl")) &&
+                z51_hl_dead_from_ret(&L, j, 0)) {
+                z51_drop(&L, i), more = true;
+                continue;
+            }
             /* after RET / JP / JR (unconditional): instructions no jump reaches, and the compiler's
              * own labels (fn.@n) nothing names, go; not data (a when's table), not asm, not the
              * other labels */
@@ -975,10 +982,10 @@ void z51_assemble(Z51 *r)
         if (strstr(m->text, "past the end of memory")) { /* the program itself: said once */
             z51_err_file(
                 r, -1, 0, 0, "%s",
-                r->machine == 128
+                r->profile->banks
                     ? "the program does not fit under FFFFh: put functions or data in bank { }"
-                    : "the program does not fit in the 48K's memory: it passes FFFFh (on a "
-                      "128K, functions and data can go in bank { })");
+                    : "the program does not fit in the memory: it passes FFFFh (on a 128K or "
+                      "a 6128, functions and data can go in bank { })");
             break;
         }
         Z51SourcePos at =
@@ -1007,7 +1014,7 @@ void z51_assemble(Z51 *r)
     int32_t end;
     if (!r->banks && z51_asm_symbol(r->as, "@common.end",
                                     &end)) { /* the stack: what is left above the program */
-        int32_t top = r->rom ? 0xFF58 : 0x10000, room = top - end;
+        int32_t top = z51_memory_top(r), room = top - end;
         if (room < 256) {
             r->msgs = z51_grow(r->msgs, &r->capmsgs, r->nmsgs + 1, sizeof *r->msgs);
             Z51Message *w = &r->msgs[r->nmsgs++];
@@ -1017,14 +1024,26 @@ void z51_assemble(Z51 *r)
                      (unsigned)end, (unsigned)(top - 1));
         }
     }
-    if (r->banks && z51_asm_symbol(r->as, "@common.end", &end) && end > 0xBF00) {
-        z51_err_file(
-            r, -1, 0, 0,
-            "with banks, what is outside them must end under BF00h (the stack is under C000h, "
-            "the banks above): "
-            "it reaches %04Xh; move functions or data into a bank { }",
-            (unsigned)end);
+    /* with banks, what is always there leaves 256 bytes for the stack under its top; round a
+     * window (the 6128's), it ends where a tape or disk can load it (the stack above) */
+    int32_t below = z51_bank_hole(r) ? (int32_t)r->profile->loaded : z51_memory_top(r) - 0x100;
+    if (r->banks && z51_asm_symbol(r->as, "@common.end", &end) && end > below) {
+        z51_err_file(r, -1, 0, 0,
+                     "with banks, what is outside them must end under %04Xh: it reaches %04Xh; "
+                     "move functions or data into a bank { }",
+                     (unsigned)below, (unsigned)end);
         return;
+    }
+    for (int b = 0; b < 8 && z51_bank_hole(r); b++) {   /* a bank is 16 KB from its window */
+        char label[16];
+        int32_t bank_end;
+        snprintf(label, sizeof label, "@bank%d.end", b);
+        if (z51_asm_symbol(r->as, label, &bank_end) &&
+            bank_end > r->profile->banks->window + 0x4000) {
+            z51_err_file(r, -1, 0, 0, "bank %d is full: its code and data pass %04Xh", b,
+                         (unsigned)r->profile->banks->window + 0x3FFFu);
+            return;
+        }
     }
     for (size_t i = 0; i < z51_asm_line_count(r->as); i++) {
         const Z51AsmLine *l = z51_asm_line_at(r->as, i);
@@ -1040,7 +1059,7 @@ void z51_assemble(Z51 *r)
         if (at.line <= 0 || at.file < 0) {
             continue;
         }
-        int bank = r->banks && l->address >= 0xC000 ? l->bank : -1;
+        int bank = z51_in_window(r, l->address) && r->banks ? l->bank : -1;
         Z51Line *last = r->nlines ? &r->lines[r->nlines - 1] : NULL;
         if (last && last->file == at.file && last->line == at.line &&
             last->address + last->length == l->address && last->bank == bank &&

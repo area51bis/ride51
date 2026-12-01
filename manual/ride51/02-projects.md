@@ -42,14 +42,15 @@ made from.
 Named sets of settings, `debug` and `release` to start with; more can be
 added. The active one, chosen above the Project panel or in the Project
 menu, is the one Build uses. A configuration only keeps what it changes
-from the project.
+from the project: its optimization, or the program's file (a `tape` and a
+`disk` configuration make both of the same program).
 
 ## Run configurations
 
 How the program runs: its command line, the screen (in the Screen panel
 or in the emulator's own window) and the emulated machine (on MS-DOS the
 CPU, clock, memory, video and sound card; on the Spectrum the model and
-ROMs). There can be several, and one is active.
+ROMs; on the CPC the model and the CRTC type). There can be several, and one is active.
 
 ## Project settings
 
@@ -60,8 +61,8 @@ ROMs). There can be several, and one is active.
 - **Build**: per configuration, or for all: optimization, debug
   information, defines, include and library folders, warnings, memory
   model or protected mode (MS-DOS), output format (Spectrum: `.sna`,
-  `.tap`, a TR-DOS or a +3DOS disk), the platform's libraries, and extra options per
-  tool.
+  `.tap`, a TR-DOS or a +3DOS disk; CPC: `.cdt`, `.sna` or `.dsk`) and
+  start address, the platform's libraries, and extra options per tool.
 - **Run**: the run configurations.
 - **Code Style**: the project's indentation and line rules (see
   [Settings](05-settings.md)).

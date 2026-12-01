@@ -167,6 +167,14 @@ UIDockDrop UIDockDrag::treeDrop(UIPoint p, uint32_t modifiers) const
     if (overFloat(p) || (_floating && (modifiers & PLAT_MOD_CTRL))) {
         return d;   /* a floating panel only moves */
     }
+    node = nodeAt(p);
+    if (node && node->kind() == UI_DOCK_GROUP) {   /* a row of tabs before the edge's band */
+        UIDockGroup *g = static_cast<UIDockGroup *>(node);
+        UIRect at = _area->nodeRect(g);
+        if (g->stripRect().translated(at.x, at.y).contains(p.x, p.y)) {
+            return groupDrop(g, p);
+        }
+    }
     side = edgeBand(tree, p, l ? l->dockEdgeZone() : 1);
     if (side != UI_DOCK_CENTER) {
         UIOrientation o = uiDockSideOrientation(side);
@@ -176,7 +184,6 @@ UIDockDrop UIDockDrag::treeDrop(UIPoint p, uint32_t modifiers) const
                                                _area->extent(_area->_root, o) / 3));
         return d;
     }
-    node = nodeAt(p);
     if (!node) {
         return d;
     }

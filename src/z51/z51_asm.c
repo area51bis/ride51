@@ -437,6 +437,7 @@ static void clear_results(Z51Asm *a)
     memset(a->banks, 0, sizeof a->banks);
     memset(a->banks_used, 0, sizeof a->banks_used);
     a->device128 = false;
+    a->device6128 = false;
     core_array_clear(&a->messages);
     a->errors = 0;
     core_array_clear(&a->lines);
@@ -670,6 +671,9 @@ int z51_asm_device(const Z51Asm *a)
 
 const uint8_t *z51_asm_bank(const Z51Asm *a, int bank)
 {
+    if (a->device6128) {   /* the 6128's extra 4-7 */
+        return bank >= 4 && bank < 8 ? a->banks[bank] : NULL;
+    }
     if (bank == 5) {
         return a->memory + 0x4000;
     }
@@ -684,7 +688,7 @@ bool z51_asm_bank_used(const Z51Asm *a, int bank, uint16_t offset)
     if (offset >= 0x4000 || bank < 0 || bank > 7) {
         return false;
     }
-    if (bank == 5 || bank == 2) {
+    if ((bank == 5 || bank == 2) && !a->device6128) {
         return z51_asm_used(a, (uint16_t)((bank == 5 ? 0x4000 : 0x8000) + offset));
     }
     return (a->banks_used[bank][offset >> 3] >> (offset & 7)) & 1;

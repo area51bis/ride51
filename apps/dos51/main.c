@@ -25,7 +25,8 @@
  *   --drive X           the current drive (default C:, or the first mounted)
  *   --open FILE         without PROGRAM: a program of the host, run from the
  *                       shell as File > Open program... does (its directory
- *                       mounted at C:\NAME, then C:, CD \NAME, its name)
+ *                       mounted at C:\NAME, then C:, CD \NAME and its name
+ *                       run by the shell, unseen)
  *   --input TEXT        keys typed as the program runs ("\n" is Enter, "\w" a
  *                       second's wait before the rest, for a program that
  *                       reads its keys later)

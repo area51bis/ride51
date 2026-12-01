@@ -1,0 +1,46 @@
+# The packages of a release (D-082): when release.sh publishes the release
+# v<version> on GitHub, each system's runner builds that tag and adds its
+# package and .sha256 to it. scripts/package.sh does the work; no tests here
+# (D-074: they are passed while working).
+name: Release packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to build again (v<version>)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux
+            runner: ubuntu-latest
+          - host: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Libraries to run --version
+        if: matrix.host == 'linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libx11-6 libxext6
+      - name: Build and package
+        shell: bash
+        run: scripts/package.sh ${{ matrix.host }} out
+      - name: Add to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" --clobber --repo "$GITHUB_REPOSITORY" $(cat out/assets)

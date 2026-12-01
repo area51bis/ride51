@@ -1,7 +1,8 @@
 #include "ide/build/IDEToolchains.h"
 
 #include "core/path.h"
-#include "zxformat/zxformat_tap_disk.h"
+#include "fileformat/cpc/fmt_cpc_amsdos.h"
+#include "fileformat/zx/fmt_zx_tap_disk.h"
 
 #include <string.h>
 
@@ -339,17 +340,21 @@ static const IDEToolchainStep NASM_STEPS[] = {
       IDE_DEPENDENCIES_MAKE, "nasm", "Assembling", NULL, NULL, NULL, NULL, NULL },
 };
 
-/* z51 (14 §F step 5): the whole program from its main file and what it imports; the debugger's
- * names, lines and variables in its JSON (z51 --debug) */
+/* Z51 with z51c (14 §F step 5): the whole program from its main file and what it imports; the
+ * debugger's names, lines and variables in its JSON (z51c --debug) */
+#define Z51_COMMON                                                                       \
+    { "build.optimize", "none", "-O balanced", NULL },                                   \
+    { "build.optimize", "speed", "-O speed", NULL },                                     \
+    { "build.optimize", "size", "-O size", NULL },                                       \
+    { "build.debugInfo", "none", "", NULL },                                             \
+    { "build.debugInfo", "lines", "--debug ${symbols}", NULL },                          \
+    { "build.debugInfo", "full", "--debug ${symbols}", NULL },                           \
+    { "build.defines", NULL, "-D ${item}", NULL },                                       \
+    { "build.includeDirs", NULL, "-I ${item}", NULL },                                   \
+    { "tool.z51.flags", NULL, "${item}", NULL }
+
 static const IDEToolchainOption Z51[] = {
-    { "build.optimize", "none", "-O balanced", NULL },
-    { "build.optimize", "speed", "-O speed", NULL },
-    { "build.optimize", "size", "-O size", NULL },
-    { "build.debugInfo", "none", "", NULL },
-    { "build.debugInfo", "lines", "--debug ${symbols}", NULL },
-    { "build.debugInfo", "full", "--debug ${symbols}", NULL },
-    { "build.defines", NULL, "-D ${item}", NULL },
-    { "build.includeDirs", NULL, "-I ${item}", NULL },
+    Z51_COMMON,
     { "zx.machine", "48k", "--machine zx48", NULL },
     { "zx.machine", "128k", "--machine zx128", NULL },
     { "zx.machine", "plus2a", "--machine zx128", NULL },     /* its memory is the 128K's */
@@ -361,13 +366,36 @@ static const IDEToolchainOption Z51[] = {
     { "zx.output", "trd", "", NULL },                        /* a .tap, the IDE's disk of it */
     { "zx.output", "dsk", "", NULL },
     { "zx.org", NULL, "--org ${item}", NULL },
-    { "tool.z51.flags", NULL, "${item}", NULL },
     END_OPTIONS,
 };
 
+/* The CPC's (D-085): its model, the mode the library is compiled for, its file (z51c makes the
+ * .cdt, .dsk and .sna itself) */
+static const IDEToolchainOption Z51_CPC[] = {
+    Z51_COMMON,
+    { "cpc.machine", "464", "--machine cpc464", NULL },
+    { "cpc.machine", "6128", "--machine cpc6128", NULL },
+    { "cpc.mode", "0", "-D CPC_MODE=0", NULL },
+    { "cpc.mode", "1", "-D CPC_MODE=1", NULL },
+    { "cpc.mode", "2", "-D CPC_MODE=2", NULL },
+    { "cpc.output", "cdt", "", NULL },
+    { "cpc.output", "dsk", "", NULL },
+    { "cpc.output", "sna", "", NULL },
+    { "cpc.org", NULL, "--org ${item}", NULL },
+    END_OPTIONS,
+};
+
+#define Z51_STEP(options)                                                                \
+    { IDE_STEP_PROGRAM, "*.z51", NULL, "z51", "${bin}/z51c${exe} --deps ${depfile} -o ${output}", \
+      options, "${source}", IDE_DEPENDENCIES_MAKE, "gcc", "Compiling", NULL, NULL, NULL, NULL, \
+      NULL }
+
 static const IDEToolchainStep Z51_STEPS[] = {
-    { IDE_STEP_PROGRAM, "*.z51", NULL, "z51", "${bin}/z51${exe} --deps ${depfile} -o ${output}",
-      Z51, "${source}", IDE_DEPENDENCIES_MAKE, "gcc", "Compiling", NULL, NULL, NULL, NULL, NULL },
+    Z51_STEP(Z51),
+};
+
+static const IDEToolchainStep Z51_CPC_STEPS[] = {
+    Z51_STEP(Z51_CPC),
 };
 
 /* SjASMPlus (D-064): the whole program from its main file and what it INCLUDEs. The source
@@ -377,16 +405,20 @@ static const IDEToolchainStep Z51_STEPS[] = {
  * CODE, the IDE makes the disk), RIDE51_ZX48 or RIDE51_ZX128 (zx.machine, for its DEVICE) and
  * RIDE51_ORG (zx.org, when given); the new project's main.asm does so. Its names and lines
  * are in its SLD file (--sld). It has no warnings as errors. */
+#define SJASMPLUS_COMMON                                                                 \
+    { "build.debugInfo", "none", "", NULL },                                             \
+    { "build.debugInfo", "lines", "--sld=${symbols}", NULL },                            \
+    { "build.debugInfo", "full", "--sld=${symbols}", NULL },                             \
+    { "build.defines", NULL, "-D${item}", NULL },                                        \
+    { "build.includeDirs", NULL, "-I ${item}", NULL },                                   \
+    { "build.warnings", "none", "-Wno-all", NULL },                                      \
+    { "build.warnings", "default", "", NULL },                                           \
+    { "build.warnings", "all", "-Wall", NULL },                                          \
+    { "build.warningsAsErrors", "false", "", NULL },                                     \
+    { "tool.sjasmplus.flags", NULL, "${item}", NULL }
+
 static const IDEToolchainOption SJASMPLUS[] = {
-    { "build.debugInfo", "none", "", NULL },
-    { "build.debugInfo", "lines", "--sld=${symbols}", NULL },
-    { "build.debugInfo", "full", "--sld=${symbols}", NULL },
-    { "build.defines", NULL, "-D${item}", NULL },
-    { "build.includeDirs", NULL, "-I ${item}", NULL },
-    { "build.warnings", "none", "-Wno-all", NULL },
-    { "build.warnings", "default", "", NULL },
-    { "build.warnings", "all", "-Wall", NULL },
-    { "build.warningsAsErrors", "false", "", NULL },
+    SJASMPLUS_COMMON,
     { "zx.machine", "48k", "-DRIDE51_ZX48", NULL },
     { "zx.machine", "128k", "-DRIDE51_ZX128", NULL },
     { "zx.machine", "plus2a", "-DRIDE51_ZX128", NULL },
@@ -398,16 +430,34 @@ static const IDEToolchainOption SJASMPLUS[] = {
     { "zx.output", "trd", "-DRIDE51_TRD -DRIDE51_DISK", NULL },   /* the code alone: the */
     { "zx.output", "dsk", "-DRIDE51_DSK -DRIDE51_DISK", NULL },   /* IDE's disk of it */
     { "zx.org", NULL, "-DRIDE51_ORG=${item}", NULL },
-    { "tool.sjasmplus.flags", NULL, "${item}", NULL },
     END_OPTIONS,
 };
 
+/* The CPC's: RIDE51_CPC464 or RIDE51_CPC6128 (cpc.machine, for its DEVICE), RIDE51_CDT or
+ * RIDE51_SNA (cpc.output: SAVECDT, SAVECPCSNA), RIDE51_ORG (cpc.org). */
+static const IDEToolchainOption SJASMPLUS_CPC[] = {
+    SJASMPLUS_COMMON,
+    { "cpc.machine", "464", "-DRIDE51_CPC464", NULL },
+    { "cpc.machine", "6128", "-DRIDE51_CPC6128", NULL },
+    { "cpc.output", "cdt", "-DRIDE51_CDT", NULL },
+    { "cpc.output", "sna", "-DRIDE51_SNA", NULL },
+    { "cpc.org", NULL, "-DRIDE51_ORG=${item}", NULL },
+    END_OPTIONS,
+};
+
+#define SJASMPLUS_STEP(options)                                                           \
+    { IDE_STEP_PROGRAM, "*.asm;*.a80", NULL, "sjasmplus",                                \
+      "${bin}/sjasmplus${exe} --nologo --fullpath=on --msg=war --cleanonerror "          \
+      "-DRIDE51_OUTPUT=\"${output}\"",                                                   \
+      options, "${source}", IDE_DEPENDENCIES_SJASMPLUS_INCLUDES, "sjasmplus", "Assembling", \
+      NULL, NULL, NULL, NULL, NULL }
+
 static const IDEToolchainStep SJASMPLUS_STEPS[] = {
-    { IDE_STEP_PROGRAM, "*.asm;*.a80", NULL, "sjasmplus",
-      "${bin}/sjasmplus${exe} --nologo --fullpath=on --msg=war --cleanonerror "
-      "-DRIDE51_OUTPUT=\"${output}\"",
-      SJASMPLUS, "${source}", IDE_DEPENDENCIES_SJASMPLUS_INCLUDES, "sjasmplus", "Assembling",
-      NULL, NULL, NULL, NULL, NULL },
+    SJASMPLUS_STEP(SJASMPLUS),
+};
+
+static const IDEToolchainStep SJASMPLUS_CPC_STEPS[] = {
+    SJASMPLUS_STEP(SJASMPLUS_CPC),
 };
 
 static const IDEToolchainRequirement DJGPP_REQUIREMENTS[] = {
@@ -498,9 +548,20 @@ static const IDEToolchainOption Z88DK_ASSEMBLER_SDCC[] = {
     END_OPTIONS,
 };
 
+/* The CPC's: the classic library only (the new one has no CPC target: a requirement). */
+static const IDEToolchainOption Z88DK_ASSEMBLER_CPC[] = {
+    Z88DK_ASSEMBLER_COMMON,
+    { "tool.z88dk.library", "classic", "", NULL },
+    END_OPTIONS,
+};
+
 /* The link: the library, the program's kind, model and start. */
-#define Z88DK_LINK_COMMON                                                                \
+#define Z88DK_LINK_BASE                                                                  \
     Z88DK_DEBUG,                                                                         \
+    { "build.libraryDirs", NULL, "-L${item}", NULL },                                    \
+    { "tool.z88dk.ldflags", NULL, "${item}", NULL }
+#define Z88DK_LINK_COMMON                                                                \
+    Z88DK_LINK_BASE,                                                                     \
     { "zx.output", "sna", "-subtype=sna", NULL },                                        \
     { "zx.output", "tap", "", NULL },                                                    \
     { "zx.output", "trd", "", NULL },                                                    \
@@ -511,9 +572,7 @@ static const IDEToolchainOption Z88DK_ASSEMBLER_SDCC[] = {
     { "zx.machine", "plus3", "-Cz--128", NULL },                                         \
     { "zx.machine", "pentagon", "-Cz--128", NULL },                                      \
     { "zx.machine", "inves", "", NULL },                                                 \
-    { "zx.org", NULL, "-zorg=${item}", NULL },                                           \
-    { "build.libraryDirs", NULL, "-L${item}", NULL },                                    \
-    { "tool.z88dk.ldflags", NULL, "${item}", NULL }
+    { "zx.org", NULL, "-zorg=${item}", NULL }
 
 static const IDEToolchainOption Z88DK_LINK_SCCZ80[] = {
     SCCZ80_ROWS,
@@ -527,6 +586,24 @@ static const IDEToolchainOption Z88DK_LINK_SDCC[] = {
     END_OPTIONS,
 };
 
+/* The CPC's program: a binary the IDE puts on an AMSDOS disk (CONVERSIONS); the classic
+ * library. */
+static const IDEToolchainOption Z88DK_LINK_CPC_SCCZ80[] = {
+    { "tool.z88dk.library", "classic", "", NULL },
+    Z88DK_LINK_BASE,
+    { "cpc.output", "dsk", "", NULL },
+    { "cpc.org", NULL, "-zorg=${item}", NULL },
+    END_OPTIONS,
+};
+
+static const IDEToolchainOption Z88DK_LINK_CPC_SDCC[] = {
+    { "tool.z88dk.library", "classic", "", NULL },
+    Z88DK_LINK_BASE,
+    { "cpc.output", "dsk", "", NULL },
+    { "cpc.org", NULL, "-zorg=${item}", NULL },
+    END_OPTIONS,
+};
+
 static const IDEToolchainOption Z88DK_LIBRARIES[] = {
     { "build.libraries", NULL, "-l${item}", NULL },
     END_OPTIONS,
@@ -534,30 +611,43 @@ static const IDEToolchainOption Z88DK_LIBRARIES[] = {
 
 #define WHEN_SCCZ80 "tool.z88dk.compiler=sccz80"
 #define WHEN_SDCC "tool.z88dk.compiler=sdcc"
-#define Z88DK_ZCC "${bin}/zcc${exe} +zx -vn"
-#define Z88DK_ASSEMBLE(define, options, when)                                            \
+/* zcc for a target ("zx", "cpc"); z80asm with its definitions. */
+#define Z88DK_ZCC(target) "${bin}/zcc${exe} +" target " -vn"
+#define Z88DK_ASSEMBLE(target, define, options, when)                                    \
     { IDE_STEP_COMPILE, "*.asm", NULL, "z88dk",                                          \
-      "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/zx/def -I${root}/lib "    \
-      define " -I${sourceDir} -O${objectDir}", options, "${sourceName}",                 \
+      "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/" target "/def "          \
+      "-I${root}/lib " define " -I${sourceDir} -O${objectDir}", options, "${sourceName}", \
       IDE_DEPENDENCIES_Z80ASM_INCLUDES, "z88dk", "Assembling", when, NULL, NULL,         \
       "${sourceDir}", "${objectDir}/${stem}.lis" }
 
+/* A target's steps: each C source compiled, each assembler source assembled (with the
+ * compiler's define), the program linked (`app`: made by appmake too). */
+#define Z88DK_STEPS_OF(target, app, asm_sccz80, asm_sdcc, link_sccz80, link_sdcc)        \
+    { IDE_STEP_COMPILE, "*.c", NULL, "z88dk", Z88DK_ZCC(target) " -c -MD -o ${object}",  \
+      Z88DK_SCCZ80, "${source}", IDE_DEPENDENCIES_MAKE, "z88dk", "Compiling", WHEN_SCCZ80, \
+      NULL, NULL, NULL, NULL },                                                          \
+    { IDE_STEP_COMPILE, "*.c", NULL, "z88dk",                                            \
+      Z88DK_ZCC(target) " -compiler=sdcc -c -MD -o ${object}", Z88DK_SDCC, "${source}",  \
+      IDE_DEPENDENCIES_MAKE, "z88dk", "Compiling", WHEN_SDCC, NULL, NULL, NULL, NULL },  \
+    Z88DK_ASSEMBLE(target, "-D__SCCZ80", asm_sccz80, WHEN_SCCZ80),                       \
+    Z88DK_ASSEMBLE(target, "-D__SDCC", asm_sdcc, WHEN_SDCC),                             \
+    { IDE_STEP_LINK, NULL, NULL, "z88dk",                                                \
+      Z88DK_ZCC(target) " -m" app " -o ${build}/${name}.bin", link_sccz80,               \
+      "${object}", IDE_DEPENDENCIES_NONE, "z88dk", "Linking", WHEN_SCCZ80, NULL,         \
+      Z88DK_LIBRARIES, NULL, NULL },                                                     \
+    { IDE_STEP_LINK, NULL, NULL, "z88dk",                                                \
+      Z88DK_ZCC(target) " -compiler=sdcc -m" app " -o ${build}/${name}.bin",             \
+      link_sdcc, "${object}", IDE_DEPENDENCIES_NONE, "z88dk", "Linking", WHEN_SDCC, NULL, \
+      Z88DK_LIBRARIES, NULL, NULL }
+
 static const IDEToolchainStep Z88DK_STEPS[] = {
-    { IDE_STEP_COMPILE, "*.c", NULL, "z88dk", Z88DK_ZCC " -c -MD -o ${object}", Z88DK_SCCZ80,
-      "${source}", IDE_DEPENDENCIES_MAKE, "z88dk", "Compiling", WHEN_SCCZ80, NULL, NULL, NULL,
-      NULL },
-    { IDE_STEP_COMPILE, "*.c", NULL, "z88dk", Z88DK_ZCC " -compiler=sdcc -c -MD -o ${object}",
-      Z88DK_SDCC, "${source}", IDE_DEPENDENCIES_MAKE, "z88dk", "Compiling", WHEN_SDCC, NULL,
-      NULL, NULL, NULL },
-    Z88DK_ASSEMBLE("-D__SCCZ80", Z88DK_ASSEMBLER_SCCZ80, WHEN_SCCZ80),
-    Z88DK_ASSEMBLE("-D__SDCC", Z88DK_ASSEMBLER_SDCC, WHEN_SDCC),
-    { IDE_STEP_LINK, NULL, NULL, "z88dk", Z88DK_ZCC " -m -create-app -o ${build}/${name}.bin",
-      Z88DK_LINK_SCCZ80, "${object}", IDE_DEPENDENCIES_NONE, "z88dk", "Linking", WHEN_SCCZ80,
-      NULL, Z88DK_LIBRARIES, NULL, NULL },
-    { IDE_STEP_LINK, NULL, NULL, "z88dk",
-      Z88DK_ZCC " -compiler=sdcc -m -create-app -o ${build}/${name}.bin", Z88DK_LINK_SDCC,
-      "${object}", IDE_DEPENDENCIES_NONE, "z88dk", "Linking", WHEN_SDCC, NULL,
-      Z88DK_LIBRARIES, NULL, NULL },
+    Z88DK_STEPS_OF("zx", " -create-app", Z88DK_ASSEMBLER_SCCZ80, Z88DK_ASSEMBLER_SDCC,
+                   Z88DK_LINK_SCCZ80, Z88DK_LINK_SDCC),
+};
+
+static const IDEToolchainStep Z88DK_CPC_STEPS[] = {
+    Z88DK_STEPS_OF("cpc", "", Z88DK_ASSEMBLER_CPC, Z88DK_ASSEMBLER_CPC, Z88DK_LINK_CPC_SCCZ80,
+                   Z88DK_LINK_CPC_SDCC),
 };
 
 /* zcc's temporary files in the objects' directory, never the system's (D-029). */
@@ -573,6 +663,22 @@ static const IDEToolchainRequirement SPECTRUM_REQUIREMENTS[] = {
       "a TR-DOS disk runs on the Pentagon (its Beta 128 disk interface): choose the Pentagon" },
     { "zx.output", "dsk", "zx.machine", "plus3",
       "a +3DOS disk runs on the +3 (its disk drive): choose the +3" },
+    { NULL, NULL, NULL, NULL, NULL },
+};
+
+/* What each CPC toolchain makes: SjASMPlus tapes and snapshots, z88dk disks (appmake), with
+ * the classic library (the new one has no CPC target). */
+static const IDEToolchainRequirement SJASMPLUS_CPC_REQUIREMENTS[] = {
+    { "cpc.output", "dsk", "cpc.output", "cdt",
+      "SjASMPlus makes CPC tapes and snapshots: choose the tape or the snapshot" },
+    { NULL, NULL, NULL, NULL, NULL },
+};
+
+static const IDEToolchainRequirement Z88DK_CPC_REQUIREMENTS[] = {
+    { "cpc.output", "cdt", "cpc.output", "dsk", "z88dk makes CPC disks: choose the disk" },
+    { "cpc.output", "sna", "cpc.output", "dsk", "z88dk makes CPC disks: choose the disk" },
+    { "tool.z88dk.library", "new", "tool.z88dk.library", "classic",
+      "z88dk's new library has no CPC target: choose the classic library" },
     { NULL, NULL, NULL, NULL, NULL },
 };
 
@@ -612,12 +718,48 @@ static const IDEToolchain TOOLCHAINS[] = {
       SPECTRUM_REQUIREMENTS, "${objectDir}/${stem}.o", "${build}/${name}.${zx.output}",
       "${root}/include", "${build}/${name}.map", "z88dk-map", NULL, "z80asm-listing",
       Z88DK_ENVIRONMENT, NULL, NULL },
+    { "z51", "Z51", "amstradcpc", Z51_CPC_STEPS, (int)CORE_ARRAY_COUNT(Z51_CPC_STEPS),
+      NO_REQUIREMENTS, NULL, "${build}/${name}.${cpc.output}",
+      "${root}/data/z51/lib/cpc;${root}/data/z51/lib/common", "${build}/${name}.json",
+      "z51-debug", NULL, NULL, NULL, "^\\s*fn\\s+main\\s*\\(", "fn main()" },
+    { "sjasmplus", "SjASMPlus", "amstradcpc", SJASMPLUS_CPC_STEPS,
+      (int)CORE_ARRAY_COUNT(SJASMPLUS_CPC_STEPS), SJASMPLUS_CPC_REQUIREMENTS, NULL,
+      "${build}/${name}.${cpc.output}", NULL, "${build}/${name}.sld", "sjasmplus-sld", NULL,
+      NULL, NULL, NULL, NULL },
+    { "z88dk", "z88dk", "amstradcpc", Z88DK_CPC_STEPS, (int)CORE_ARRAY_COUNT(Z88DK_CPC_STEPS),
+      Z88DK_CPC_REQUIREMENTS, "${objectDir}/${stem}.o", "${build}/${name}.${cpc.output}",
+      "${root}/include", "${build}/${name}.map", "z88dk-map", NULL, "z80asm-listing",
+      Z88DK_ENVIRONMENT, NULL, NULL },
 };
 
-/* Programs the IDE makes of the toolchain's: the Spectrum's TR-DOS or +3DOS disk of its tape. */
+static CoreStatus tapToTrd(const IDEConversionInput &in, uint8_t **out, size_t *size,
+                           CoreError *error)
+{
+    return fmt_zx_tap_to_trd(in.data, in.size, out, size, error);
+}
+
+static CoreStatus tapToDsk(const IDEConversionInput &in, uint8_t **out, size_t *size,
+                           CoreError *error)
+{
+    return fmt_zx_tap_to_dsk(in.data, in.size, out, size, error);
+}
+
+/* A binary as AMSDOS's program on a disk, started where it loads (z88dk's start-up). */
+static CoreStatus binToAmsdos(const IDEConversionInput &in, uint8_t **out, size_t *size,
+                              CoreError *error)
+{
+    return fmt_cpc_amsdos_dsk(in.name, in.data, in.size, (uint16_t)in.address,
+                              (uint16_t)in.address, out, size, error);
+}
+
+/* Programs the IDE makes of the toolchain's: the Spectrum's TR-DOS or +3DOS disk of its tape;
+ * the CPC's AMSDOS disk of a binary (z88dk's appmake cannot make it of a program whose
+ * debugging records are long: it reads them from the map). z88dk's code starts at 1200h. */
 static const IDEProgramConversion CONVERSIONS[] = {
-    { "zxspectrum", "zx.output", "trd", "tap", "Making a TR-DOS disk", zxformat_tap_to_trd },
-    { "zxspectrum", "zx.output", "dsk", "tap", "Making a +3DOS disk", zxformat_tap_to_dsk },
+    { "zxspectrum", NULL, "zx.output", "trd", "tap", "Making a TR-DOS disk", tapToTrd, NULL, 0 },
+    { "zxspectrum", NULL, "zx.output", "dsk", "tap", "Making a +3DOS disk", tapToDsk, NULL, 0 },
+    { "amstradcpc", "z88dk", "cpc.output", "dsk", "bin", "Making an AMSDOS disk", binToAmsdos,
+      "cpc.org", 0x1200u },
 };
 
 static const struct {
@@ -626,6 +768,7 @@ static const struct {
 } PLATFORMS[] = {
     { "msdos", "MS-DOS" },
     { "zxspectrum", "ZX Spectrum" },
+    { "amstradcpc", "Amstrad CPC" },
 };
 
 /* ---- Platforms ------------------------------------------------------------------ */
@@ -640,6 +783,20 @@ static int findPlatform(const char *id)
         }
     }
     return -1;
+}
+
+bool IDEToolchains::inList(const char *list, const char *platform)
+{
+    size_t length = strlen(platform);
+    const char *p = list;
+    while (*p) {
+        size_t n = strcspn(p, ";");
+        if (n == length && strncmp(p, platform, n) == 0) {
+            return true;
+        }
+        p += n + (p[n] == ';');
+    }
+    return false;
 }
 
 const char *IDEToolchains::platformName(const char *id)
@@ -708,7 +865,7 @@ int IDEToolchains::platformTools(const char *platform, const IDEToolInfo **out, 
 {
     int i, n = 0;
     for (i = 0; i < IDETools::count() && n < max; i++) {
-        if (strcmp(IDETools::at(i).platform, platform) == 0) {
+        if (IDETools::buildsFor(IDETools::at(i), platform)) {
             out[n++] = &IDETools::at(i);
         }
     }
@@ -728,12 +885,30 @@ const IDEToolchain &IDEToolchains::at(int index)
     return TOOLCHAINS[index];
 }
 
-const IDEToolchain *IDEToolchains::find(const char *id)
+const IDEToolchain *IDEToolchains::find(const char *platform, const char *id)
 {
     int i;
     for (i = 0; i < count(); i++) {
-        if (strcmp(TOOLCHAINS[i].id, id) == 0) {
+        if (strcmp(TOOLCHAINS[i].platform, platform) == 0 && strcmp(TOOLCHAINS[i].id, id) == 0) {
             return &TOOLCHAINS[i];
+        }
+    }
+    return NULL;
+}
+
+const IDEToolchain *IDEToolchains::ofTool(const IDEToolInfo &tool)
+{
+    int i, s;
+    for (i = 0; i < count(); i++) {
+        if (strcmp(TOOLCHAINS[i].id, tool.id) == 0) {
+            return &TOOLCHAINS[i];
+        }
+    }
+    for (i = 0; i < count(); i++) {
+        for (s = 0; s < TOOLCHAINS[i].stepCount; s++) {
+            if (strcmp(TOOLCHAINS[i].steps[s].tool, tool.id) == 0) {
+                return &TOOLCHAINS[i];
+            }
         }
     }
     return NULL;
@@ -932,7 +1107,9 @@ const IDEProgramConversion *IDEToolchains::conversion(const IDEToolchain &toolch
     for (i = 0; i < CORE_ARRAY_COUNT(CONVERSIONS); i++) {
         const IDEProgramConversion &c = CONVERSIONS[i];
         const char *value;
-        if (strcmp(c.platform, toolchain.platform) == 0 && config.value(c.setting) &&
+        if (strcmp(c.platform, toolchain.platform) == 0 &&
+            (c.toolchain == NULL || strcmp(c.toolchain, toolchain.id) == 0) &&
+            config.value(c.setting) &&
             (value = config.string(c.setting)) != NULL && strcmp(value, c.value) == 0) {
             return &c;
         }

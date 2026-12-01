@@ -6,6 +6,9 @@
  * and two buttons, the panel menu [≡] and hide [■]. A floating group
  * holds one panel.
  *
+ * When the tabs do not all fit, a list button [▼] left of the menu one
+ * lists the group's panels to choose one (Android Studio's).
+ *
  * Mouse: click a tab to show its panel (and focus it); drag a tab, or the
  * empty part of the row, to move the panel: along the row it reorders the
  * tabs, elsewhere the dock area shows where it would go (Esc cancels). The
@@ -80,10 +83,10 @@ public:
 
     /* Panel whose tab is at a local point, or NULL. */
     UIDockPanel *tabAt(int x, int y) const;
-    /* The hidden tab next to the marks of hidden tabs at a point of the
-     * row (left of the first tab shown: the one before it; right of the
-     * last: the one after it), or NULL. A click there shows it. */
-    UIDockPanel *hiddenTabAt(int x, int y) const;
+    /* Where a panel's tab is in the row (local; empty: not shown). */
+    UIRect       tabRect(const UIDockPanel *panel) const;
+    /* Whether the tabs do not all fit: the list button shows. */
+    bool         listed() const;
     /* Where a tab dropped at local `x` goes (a tab index), and the local x
      * of the gap it would fill. */
     int          insertionAt(int x, int *gapX) const;
@@ -101,6 +104,8 @@ public:
     virtual UIPoint contextMenuPoint() const;
     /* Where the panel menu opens: below its button. */
     UIPoint menuPoint() const;
+    /* Below a button of the row (UI_DOCK_PART_MENU, _LIST). */
+    UIPoint buttonPoint(UIDockPart part) const;
     virtual void onFocusWithinChanged(bool inside);
 
 private:

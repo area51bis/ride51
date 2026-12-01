@@ -2,9 +2,9 @@
  * emu/zx/zx_debug.h - The Spectrum as a debug target (08, D-050, D-052
  * step 3).
  *
- * Implements the RIDE51 debug protocol's target over a ZxMachine: the
- * Z80's registers (main and alternate, I, R, IM, IFF1/2, MEMPTR) and the
- * T-state of the frame, its flags, memory as the CPU sees it, I/O ports
+ * Implements the RIDE51 debug protocol's target over a ZxMachine, on the
+ * Z80's common part (z80_debug.h: its registers, disassembly, the goals,
+ * breakpoints): the T-state of the frame, memory as the CPU sees it, I/O ports
  * (read without effects, written as an OUT); on the 128K also port 7FFDh
  * as a register (written: the paging changes, lock and all; the +2A's
  * 1FFDh too), every RAM
@@ -15,7 +15,7 @@
  * free while running), memory breakpoints by the CPU's addresses or a
  * bank's bytes (space "bank"),
  * port breakpoints (a port below 100h by its low byte) and interrupt
- * breakpoints (vectors as ZX_VECTOR_* says: RST n and IM 0/1 by their
+ * breakpoints (vectors as Z80_VECTOR_* says: RST n and IM 0/1 by their
  * address, IM 2 at 100h + the bus's byte), the machine's watches, and the
  * goals (rdp_goals.h). Step over runs CALL, RST and the repeating block
  * instructions (LDIR, OTIR...) whole; the ROM's restarts as they come
@@ -36,7 +36,7 @@
 #define EMU_ZX_ZX_DEBUG_H
 
 #include "emu/zx/zx_machine.h"
-#include "rdp/rdp.h"
+#include "emu/z80debug/z80_debug.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -56,13 +56,11 @@ enum {
     ZX_SPACE_AY          /* 128K: the AY's registers 0-15 (Turbo Sound's second: 10h-1Fh) */
 };
 
-/* Registers, in the description's order (the 48K's ZX_REG_COUNT, the
- * 128K's ZX_REG_COUNT_128K: port 7FFDh after them; the +2A's
- * ZX_REG_COUNT_PLUS2A: 1FFDh after that). */
+/* Registers: the Z80's (Z80_DEBUG_REG_*: the 48K's ZX_REG_COUNT), the
+ * 128K's ZX_REG_COUNT_128K with port 7FFDh after them, the +2A's
+ * ZX_REG_COUNT_PLUS2A with 1FFDh after that. */
 enum {
-    ZX_REG_AF, ZX_REG_BC, ZX_REG_DE, ZX_REG_HL, ZX_REG_IX, ZX_REG_IY, ZX_REG_SP, ZX_REG_PC,
-    ZX_REG_AF2, ZX_REG_BC2, ZX_REG_DE2, ZX_REG_HL2, ZX_REG_I, ZX_REG_R, ZX_REG_IM,
-    ZX_REG_IFF1, ZX_REG_IFF2, ZX_REG_WZ, ZX_REG_T, ZX_REG_COUNT,
+    ZX_REG_COUNT = Z80_DEBUG_REG_COUNT,
     ZX_REG_7FFD = ZX_REG_COUNT, ZX_REG_COUNT_128K,
     ZX_REG_1FFD = ZX_REG_COUNT_128K, ZX_REG_COUNT_PLUS2A
 };

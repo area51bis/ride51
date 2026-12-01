@@ -1,6 +1,6 @@
 # zx51 manual
 
-This manual describes zx51 1.0.0, the ZX Spectrum emulator. RIDE51 runs
+This manual describes zx51 1.0.1, the ZX Spectrum emulator. RIDE51 runs
 and debugs Spectrum programs in it; it also runs on its own.
 
 ## Starting zx51

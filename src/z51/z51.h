@@ -52,14 +52,57 @@ void z51_destroy(Z51 *r);
 /* A folder where import and #include look after the importing file's (the
  * project's folders). */
 void z51_add_path(Z51 *r, const char *dir);
-/* Where the program starts (8000h by default). */
+/* Where the program starts (the profile's, 8000h on the Spectrum, by default). */
 void z51_set_org(Z51 *r, uint16_t org);
+/* The program's name ("PROGRAM" by default): its files' on a CPC's tape or disk, which its
+ * start-up loads its banks from by name (D-087). */
+void z51_set_name(Z51 *r, const char *name);
 /* The file may be a module read on its own (an editor's reading of screen.z51): without a main it
  * is no error, and every function of the file is made as if called (each line's T-states, its
  * code generation's messages); with one it is a program as always. */
 void z51_allow_module(Z51 *r);
-/* The machine: 48 (the default) or 128 (the 128K: bank { }, its .sna and .tap). */
-void z51_set_machine(Z51 *r, int model);
+/* The machines a program is compiled for (14 §E, D-085), each a profile. */
+typedef enum Z51Machine {
+    Z51_ZX48,                  /* the default */
+    Z51_ZX128,                 /* the 128K: bank { } */
+    Z51_CPC464,
+    Z51_CPC6128,
+    Z51_MACHINE_COUNT
+} Z51Machine;
+
+typedef enum Z51Family {
+    Z51_SPECTRUM,
+    Z51_CPC
+} Z51Family;
+
+/* A machine's banks for bank { } (14 §E, D-087): one at a time in a window of 16 KB. */
+typedef struct Z51Banks {
+    const char *machine;       /* in messages: "the 128K", "the 6128" */
+    uint16_t    window;        /* where a bank is paged in: C000h, 4000h */
+    uint8_t     first, last;   /* the banks bank { } takes */
+    uint8_t     always;        /* those always in memory, a bit each (the 128K's 2 and 5) */
+    uint16_t    port;          /* the paging's port: 7FFDh; 7F00h (the Gate Array) */
+    uint8_t     start;         /* the paging at the start, its bank bits 0 (the bank ORed in) */
+    uint8_t     home;          /* the bank the window shows with none paged in */
+} Z51Banks;
+
+typedef struct Z51Profile {
+    const char     *name;      /* --machine's: "zx48" */
+    Z51Family       family;    /* its start-up, its outputs */
+    const char     *library;   /* its library's folder (lib/<library>): "zx", "cpc" */
+    const char     *outputs;   /* the programs it makes, by extension, ';' between */
+    uint16_t        org;       /* where the code starts by default */
+    uint32_t        top;       /* the memory's end the program has: its stack's top */
+    uint32_t        loaded;    /* where what a tape or disk loads must end (the CPC's firmware) */
+    uint32_t        rom_top;   /* the top with import "rom" (the Spectrum's user graphics) */
+    const Z51Banks *banks;     /* bank { }; NULL: none */
+} Z51Profile;
+
+const Z51Profile *z51_profile(Z51Machine machine);
+/* --machine's names: false if `name` is none. */
+bool z51_machine_named(const char *name, Z51Machine *machine);
+void z51_set_machine(Z51 *r, Z51Machine machine);
+const Z51Profile *z51_machine_profile(const Z51 *r);
 /* B-10: where the code has several good translations, which one. balanced (the
  * default) takes fixed rules measured on the benchmark; speed the fewest T-states, size
  * the fewest bytes, by the instructions' costs. */
@@ -79,7 +122,7 @@ void z51_define(Z51 *r, const char *name, bool has_value, int32_t value);
 
 /* What -O, -D, -I, --org and --machine say; the texts are borrowed from the words read. */
 typedef struct Z51Options {
-    int         machine;       /* 48 or 128 */
+    Z51Machine  machine;
     Z51Optimize optimize;
     int         org;           /* -1: the default */
     const char *defines[Z51_MAX_OPTION_LIST];   /* NAME or NAME=N */
@@ -157,8 +200,8 @@ int z51_listing_line_copy(const Z51 *r, size_t i);
 /* The assembled program: memory, symbols (NULL when it was not assembled). */
 const Z51Asm *z51_assembler(const Z51 *r);
 uint16_t z51_start(const Z51 *r);
-/* A .sna that starts the program: a 48K one, or a 128K one for the 128K;
- * z51_sna_size bytes. */
+/* A .sna that starts the program: a 48K one, or a 128K one for the 128K, or a CPC's (its
+ * 64K, the start-up's hardware); z51_sna_size bytes. */
 size_t z51_sna_size(const Z51 *r);
 void z51_make_sna(const Z51 *r, uint8_t *out);
 /* The program has things in banks (a .bin cannot hold it: z51_make_bin gives 0). */
@@ -168,6 +211,13 @@ bool z51_has_banks(const Z51 *r);
 size_t z51_make_tap(const Z51 *r, const char *name, uint8_t *out, size_t cap);
 /* The memory from the lowest address used to the highest, and where it goes. */
 size_t z51_make_bin(const Z51 *r, uint8_t *out, size_t cap, uint16_t *start);
+
+/* The program as file `format`, one of its profile's outputs ("sna", "tap", "bin" on the
+ * Spectrum; "cdt", "dsk", "sna", "bin" on the CPC), named `name` where the format keeps a
+ * name (a tape's, a disk's file): `*out` from core_alloc, `*size` its bytes. False with why
+ * in `why` (`cap` bytes). */
+bool z51_make_output(const Z51 *r, const char *format, const char *name, uint8_t **out,
+                     size_t *size, char *why, size_t cap);
 
 /* The map, one symbol per line (from core_alloc, the caller frees it; NULL
  * before assembling): "name = $ADDR ; kind, bytes, bank, file, locals,
@@ -184,6 +234,10 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap);
 
 size_t z51_file_count(const Z51 *r);
 const char *z51_file_name(const Z51 *r, int i);
+/* Whether `line` (1-based) of file `file` is left out by the preprocessor (in an #if's branch not
+ * taken, the directives that open, change and close such branches included; those of a branch
+ * whose #if is read are not), as the file was first read. */
+bool z51_line_inactive(const Z51 *r, int file, int line);
 size_t z51_line_count(const Z51 *r);
 const Z51Line *z51_line_at(const Z51 *r, size_t i);
 

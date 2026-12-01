@@ -403,6 +403,7 @@ void z51_check_asserts(Z51 *r)
 void z51_check_program(Z51 *r)
 {
     z51_optimize_place(r);
+    z51_find_no_code(r);
     z51_inline_once_called(r);
     for (int t = Z51_T_FIRST; t < r->ntypes; t++) {
         z51_layout(r, t);
@@ -421,19 +422,21 @@ void z51_check_program(Z51 *r)
             continue;
         }
         int32_t b = bd->e->kind == Z51_N_NUM && bd->e->type != Z51_T_REAL ? bd->e->value : -1;
-        if (b < 0 || b > 7) {
-            z51_err_at(r, bd->e->line, bd->e->col, "the 128K's banks are 0 to 7");
-        } else if (b == 2 || b == 5) {
+        const Z51Banks *banks = r->profile->banks;
+        if (!banks) {
+            if (!told48) {
+                z51_err_at(r, bd->line, bd->col, "this program is for the %s, which has no banks",
+                           r->profile->name);
+            }
+            told48 = true;
+        } else if (b < banks->first || b > banks->last) {
+            z51_err_at(r, bd->e->line, bd->e->col, "%s's banks are %d to %d", banks->machine,
+                       banks->first, banks->last);
+        } else if (banks->always >> b & 1) {
             z51_err_at(
                 r, bd->e->line, bd->e->col,
                 "bank %d is the memory at %s, always there: what goes there needs no bank { }",
                 (int)b, b == 2 ? "8000h" : "4000h (with the screen)");
-        } else if (r->machine != 128) {
-            if (!told48) {
-                z51_err_at(r, bd->line, bd->col,
-                           "banks are the 128K's: this program is for the 48K");
-            }
-            told48 = true;
         } else {
             bd->bank = (int)b, r->banks = true;
         }
@@ -477,15 +480,18 @@ void z51_check_program(Z51 *r)
             if (s->at_e->kind != Z51_N_NUM || s->at_e->value < 0 || s->at_e->value > 0xFFFF) {
                 z51_err_at(r, s->at_e->line, s->at_e->col,
                            "@ takes an address the compiler can compute");
-            } else if (z51_sym_bank(s) >= 0 && s->at_e->value < 0xC000) {
+            } else if (z51_sym_bank(s) >= 0 && !z51_in_window(r, s->at_e->value)) {
                 z51_err_at(r, s->at_e->line, s->at_e->col,
-                           "a bank is at C000h: @ in a bank { } takes an address from C000h");
-            } else if (z51_sym_bank(s) < 0 && r->banks && s->at_e->value >= 0xC000 && s->has_init) {
+                           "a bank is at %04Xh: @ in a bank { } takes an address from there",
+                           (unsigned)r->profile->banks->window);
+            } else if (z51_sym_bank(s) < 0 && r->banks && z51_in_window(r, s->at_e->value) &&
+                       s->has_init) {
                 z51_err_at(
                     r, s->at_e->line, s->at_e->col,
-                    "with banks, C000h-FFFFh is the bank paged in: %s goes in a bank { } to be "
+                    "with banks, %04Xh-%04Xh is the bank paged in: %s goes in a bank { } to be "
                     "there",
-                    s->name);
+                    (unsigned)r->profile->banks->window,
+                    (unsigned)r->profile->banks->window + 0x3FFFu, s->name);
             } else {
                 s->at = true, s->addr = s->at_e->value;
             }
@@ -659,8 +665,8 @@ void z51_check_program(Z51 *r)
         } else if (r->rom) {
             z51_err_at(
                 r, f->s->line, f->s->col,
-                "an interrupt fn in a program that imports \"rom\" (%s, line %d): the ROM needs "
-                "IM 1",
+                "an interrupt fn in a program that imports \"rom\" (%s, line %d): the ROM's "
+                "own interrupt runs",
                 r->files[r->rom_line.file].path, r->rom_line.line);
         } else {
             r->interrupt = f;

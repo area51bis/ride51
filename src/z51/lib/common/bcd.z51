@@ -55,7 +55,7 @@ next:
 }
 
 /// the n-byte number at a is smaller than that at b
-asm fn bcd_less(a: *byte in HL, b: *byte in DE, n: byte in B): bool in carry {
+asm fn bcd_is_less(a: *byte in HL, b: *byte in DE, n: byte in B): bool in carry {
     ld c,b              ; HL and DE to the highest bytes: n - 1 on
     dec c
     ld a,l
@@ -84,7 +84,7 @@ next:
 
 /// the n-byte number at v as 2n characters ('0' to '9', the highest first) into out (no 0 after
 /// them: print(out, 2 * n))
-asm fn bcd_text(v: *byte in HL, n: byte in B, out: *byte in DE) {
+asm fn bcd_to_text(v: *byte in HL, n: byte in B, out: *byte in DE) {
     ld a,b              ; HL to the highest byte
     dec a
     add a,l

@@ -8,7 +8,7 @@
  * the programs on each host, which program proves an installation, and
  * the environment its programs need ("WATCOM=${root}").
  *
- * A tool that comes with RIDE51 (`bundled`: z51) is only ever beside the
+ * A tool that comes with RIDE51 (`bundled`: z51c) is only ever beside the
  * IDE's own program. Any other, (D-042), in this order:
  *   1. the path the user configured for it ("tools.json" of the IDE's
  *      configuration: {"format": 1, "tools": {"openwatcom": {"path":
@@ -32,7 +32,7 @@
  * setConfiguredPath; keys it does not know are not kept). Built-in tools
  * only: Open Watcom, NASM, DJGPP, the libraries Allegro, JGMOD and MikMod
  * (for DJGPP and Open Watcom, D-067), SjASMPlus, z88dk, and RIDE51's own
- * z51; each builds for one platform.
+ * z51c; each builds for one platform or more.
  * Ownership: owns its configured paths. Thread-safety: UI thread only;
  * locate() reads files and the environment.
  */
@@ -49,7 +49,7 @@ enum IDEToolSource {
     IDE_TOOL_CONFIGURED,   /* the path the user gave */
     IDE_TOOL_INSTALLED,    /* <program dir>/tools/<id>, installed by the IDE */
     IDE_TOOL_SYSTEM,       /* the user's own installation (variable or PATH) */
-    IDE_TOOL_BUNDLED,      /* comes with RIDE51: beside the IDE's program (z51) */
+    IDE_TOOL_BUNDLED,      /* comes with RIDE51: beside the IDE's program (z51c) */
     IDE_TOOL_SOURCE_COUNT
 };
 
@@ -85,7 +85,8 @@ struct IDEToolHost {
 struct IDEToolInfo {
     const char *id;                  /* "openwatcom": its tools/ and tools.json name */
     const char *name;                /* "Open Watcom C/C++" */
-    const char *platform;            /* the platform it builds for: "msdos" (IDEToolchains) */
+    const char *platforms;           /* the platforms it builds for, ';' between: "msdos",
+                                      * "zxspectrum;amstradcpc" (IDEToolchains) */
     const char *program;             /* in bin, without the host's suffix: proves it is there */
     const char *rootVariable;        /* set by the tool's own installer; NULL: none */
     const IDEToolHost *hosts;
@@ -97,7 +98,7 @@ struct IDEToolInfo {
     const char *license;             /* its name */
     const char *licenseUrl;
     const char *homeUrl;
-    /* Comes with RIDE51 (z51): its program is beside the IDE's, never
+    /* Comes with RIDE51 (z51c): its program is beside the IDE's, never
      * configured, downloaded or found elsewhere. */
     bool        bundled;
     /* A library of DOS code (Allegro): `program` is a file of it in `bin`
@@ -126,6 +127,8 @@ public:
     static int                count();
     static const IDEToolInfo &at(int index);
     static const IDEToolInfo *find(const char *id);
+    /* Whether `tool` builds for `platform`. */
+    static bool               buildsFor(const IDEToolInfo &tool, const char *platform);
     /* "configured", "installed by RIDE51", "installed on the system". */
     static const char        *sourceName(IDEToolSource source);
     /* `tool`'s entry for this host (CORE_HOST_ID), or NULL. */

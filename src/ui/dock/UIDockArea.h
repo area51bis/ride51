@@ -48,6 +48,7 @@
 class UIDockCommands;
 class UIDockDrag;
 class UIDockDropMark;
+class UIDockDragTab;
 
 /* Where a dragged panel would go. */
 struct UIDockDrop {
@@ -178,7 +179,8 @@ public:
 
     /* ---- Dragging (from the groups) ------------------------------------ */
 
-    bool       beginDrag(UIDockPanel *panel);
+    /* `grab`: where the pointer is in the panel's tab, which follows it. */
+    bool       beginDrag(UIDockPanel *panel, UIPoint grab);
     void       dragTo(UIPoint screenPoint, uint32_t modifiers);
     /* Ends the drag: drops the panel where it would go, or cancels. */
     void       endDrag(UIPoint screenPoint, uint32_t modifiers, bool drop);
@@ -193,6 +195,9 @@ public:
     /* Opens the panel menu (it acts on the active panel) at a local point
      * of `owner`. */
     bool openPanelMenu(UIWidget *owner, UIPoint at);
+    /* Opens the list of `group`'s other panels with a tab (their commands) at a local point
+     * of it: choosing one shows it. */
+    bool openPanelList(UIDockGroup *group, UIPoint at);
 
     /* ---- Commands ------------------------------------------------------ */
 
@@ -269,6 +274,8 @@ private:
     UIDockNode      *_maximized;
     UIDockPanel     *_lastPanel;
     UIDockDropMark  *_mark;
+    UIDockDragTab   *_dragTab;   /* the dragged panel's tab, at the pointer */
+    UIPoint          _grab;
     UIDockDrag      *_drag;
     UICommandTable  *_table;
     UIDockCommands  *_handler;

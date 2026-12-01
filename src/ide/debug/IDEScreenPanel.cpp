@@ -18,6 +18,8 @@ static const struct {
     { "msdos", "dos.mhz", UI_ICON_CLOCK },
     { "zxspectrum", "zx.machine", UI_ICON_MACHINE },
     { "zxspectrum", "zx.roms", UI_ICON_ROM },
+    { "amstradcpc", "cpc.machine", UI_ICON_MACHINE },
+    { "amstradcpc", "cpc.crtc", UI_ICON_CPU },
 };
 
 IDEScreenPanel::IDEScreenPanel()

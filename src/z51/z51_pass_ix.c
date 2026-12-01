@@ -134,6 +134,33 @@ bool z51_hl_dead_from_ret(Z51Lines *L, int i, int depth)
     return hl_dead_rec(L, i, depth, &sn);
 }
 
+/* does a call to `target` read HL? A Z51 function only with a parameter in H, L or HL, or when it
+ * keeps registers (its caller may count on HL after it); the rest (runtime routines, assembly)
+ * may. A Z51 function's caller never counts on HL across a call otherwise: HL is dead there. */
+static bool call_reads_hl(const Z51 *r, const char *target)
+{
+    if (!strncmp(target, "@far.", 5)) {
+        target += 5;
+    }
+    for (int i = 0; r && i < r->nfns; i++) {
+        const Z51Fn *f = r->fns[i];
+        if (strcmp(f->s->label, target)) {
+            continue;
+        }
+        if (f->is_asm || f->external || f->keeps) {
+            return true;
+        }
+        for (int k = 0; k < f->nparams; k++) {
+            int reg = f->params[k].reg;
+            if (reg == Z51_R_H || reg == Z51_R_L || reg == Z51_R_HL) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
 {
     if (depth > 6) {
@@ -177,6 +204,12 @@ static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
                 return true; /* the function's result is not in HL */
             }
             continue; /* RET cc: HL dead that way; on otherwise */
+        }
+        char callee[96];
+        size_t tn = strcspn(ops, " \t;");
+        snprintf(callee, sizeof callee, "%.*s", (int)tn, ops); /* (a label: its case) */
+        if (!strcmp(mn, "call") && !strchr(callee, ',') && !call_reads_hl(L->r, callee)) {
+            return true; /* (written: the caller does not count on it after) */
         }
         if (!strcmp(mn, "call") || !strcmp(mn, "ret") || !strcmp(mn, "rst") ||
             !strcmp(mn, "reti")) {

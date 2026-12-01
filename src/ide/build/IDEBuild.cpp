@@ -375,8 +375,24 @@ bool IDEBuild::convert(UIString *why)
         tell(core_strbuf_cstr(&line), IDE_SEVERITY_NONE);
         core_strbuf_fini(&line);
     }
-    ok = plat_file_read_all(from, &data, &size, &err) == CORE_STATUS_OK &&
-         c->convert((const uint8_t *)data, size, &out, &outSize, &err) == CORE_STATUS_OK &&
+    ok = plat_file_read_all(from, &data, &size, &err) == CORE_STATUS_OK;
+    if (ok) {
+        CoreStr    file = core_path_filename(core_str_from_cstr(to));
+        CoreStrBuf name;
+        IDEConversionInput in;
+        core_strbuf_init(&name);
+        core_strbuf_append_str(&name, file);
+        if (core_path_extension(file).len > 0) {     /* the stem: without ".dsk" */
+            core_strbuf_truncate(&name, file.len - core_path_extension(file).len - 1u);
+        }
+        in.data = (const uint8_t *)data;
+        in.size = size;
+        in.name = core_strbuf_cstr(&name);
+        in.address = _plan.conversionAddress();
+        ok = c->convert(in, &out, &outSize, &err) == CORE_STATUS_OK;
+        core_strbuf_fini(&name);
+    }
+    ok = ok &&
          plat_file_write_atomic(to, out, outSize, &err) == CORE_STATUS_OK &&
          plat_file_set_mtime(to, built.mtime_ns, &err) == CORE_STATUS_OK;
     core_free(data);

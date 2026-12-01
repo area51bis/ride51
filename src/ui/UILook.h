@@ -376,6 +376,8 @@ enum UIDockPart {
     UI_DOCK_PART_STRIP,      /* the row of tabs: tabs, or the empty part */
     UI_DOCK_PART_MENU,       /* button: the panel menu */
     UI_DOCK_PART_HIDE,       /* button: hide the current panel */
+    UI_DOCK_PART_LIST,       /* button: the list of the group's panels, while
+                              * their tabs do not all fit (Android Studio's) */
     UI_DOCK_PART_BORDER
 };
 
@@ -385,8 +387,7 @@ struct UIDockGroupView {
     const UIString *const *titles;   /* the tabs shown, left to right */
     int                    count;
     int                    current;  /* index into titles; -1 = not shown */
-    bool                   moreBefore;
-    bool                   moreAfter;
+    bool                   list;     /* the tabs do not all fit: the list button */
     bool                   active;   /* the focus is inside */
     bool                   maximized;
     bool                   floating; /* not docked: above the documents */
@@ -557,14 +558,14 @@ public:
      * parts; the smallest size of a group; how far the pointer moves
      * before pressing a tab becomes a drag; how thick the bands along the
      * edges of the dock area are (dropping there docks along the whole
-     * edge). */
-    virtual UIRect     dockStripRect(const UIRect &group) const = 0;
+     * edge). With `list` the row leaves room for the list button. */
+    virtual UIRect     dockStripRect(const UIRect &group, bool list) const = 0;
     virtual int        dockTabWidth(const UIString &title) const = 0;
     virtual UIRect     dockClientRect(const UIRect &group, const UIDockGroupView &view) const = 0;
     virtual UIDockPart dockPartAt(const UIRect &group, const UIDockGroupView &view, int x,
                                   int y) const = 0;
-    /* Where a group's button (UI_DOCK_PART_MENU or _HIDE) is; its menu
-     * opens below it. */
+    /* Where a group's button (UI_DOCK_PART_MENU, _HIDE or _LIST) is; its
+     * menu opens below it. */
     virtual UIRect     dockButtonRect(const UIRect &group, UIDockPart part) const = 0;
     virtual UISize     dockMinSize() const = 0;
     /* Document tabs (D-035): the strip, a tab's width, the close button
@@ -667,6 +668,12 @@ public:
                                 const UIDockGroupView &view) const = 0;
     /* Where a dragged panel would go, over what is already painted. */
     virtual void paintDockDrop(UIPaintContext &ctx, const UIRect &r) const = 0;
+    /* The tab of a panel or document being dragged, following the pointer:
+     * its size (as its tab in a row) and its painting in `r`, see-through
+     * (what lies under it shows). */
+    virtual UISize dockDragTabSize(const UIString &title) const = 0;
+    virtual void   paintDockDragTab(UIPaintContext &ctx, const UIRect &r,
+                                    const UIString &title) const = 0;
     /* The strip of document tabs (`r` is the whole document area). */
     virtual void paintDocumentTabs(UIPaintContext &ctx, const UIRect &r,
                                    const UIDocumentTabsView &view) const = 0;

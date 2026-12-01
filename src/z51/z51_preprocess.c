@@ -3,6 +3,8 @@
  */
 #include "z51/z51_internal.h"
 
+#include "core/alloc.h"
+
 #include <ctype.h>
 #include <limits.h>
 #include <stdio.h>
@@ -301,7 +303,13 @@ typedef struct {
 /* a file's lines into unit u (the unit's main file, or a file #included there) */
 static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
 {
-    Z51SourceFile *f = &r->files[file];
+    /* the file's as it was read (the files' table grows with the files read from here) */
+    Z51SourceFile fs = r->files[file];
+    const Z51SourceFile *f = &fs;
+    uint8_t *inactive = NULL; /* marked on the file's first reading only */
+    if (!f->inactive) {
+        inactive = r->files[file].inactive = core_alloc_zero((size_t)f->nlines);
+    }
     ifstate ifs[Z51_MAX_IF];
     int nif = 0, cdepth = 0, brace = 0;
     stack[depth] = file;
@@ -314,6 +322,9 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
             break; /* the empty line after the last newline */
         }
         bool active = nif == 0 || ifs[nif - 1].active;
+        if (inactive) {
+            inactive[ln - 1] = !active;
+        }
         const char *p = f->text + s;
         while (p < f->text + e && (*p == ' ' || *p == '\t')) {
             p++;
@@ -341,6 +352,9 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
             }
             int col = (int)(p - (f->text + s)) + 1;
 #define IS(x) (wn == strlen(x) && !strncmp(w, x, wn))
+            if (inactive && nif && (IS("elif") || IS("else") || IS("endif"))) {
+                inactive[ln - 1] = !ifs[nif - 1].parent; /* as its #if: read or not */
+            }
             if (IS("ifdef") || IS("ifndef") || IS("if")) {
                 bool v = false;
                 if (IS("if")) {

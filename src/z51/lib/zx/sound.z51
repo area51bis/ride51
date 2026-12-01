@@ -1,26 +1,105 @@
-/// sound.z51 — the beeper.
+/// sound.z51 — the beeper: tones, notes and tunes (notes.z51's), noise.
+/// Each sound takes the processor while it plays, with interrupts off (they are on again after
+/// it). The border keeps its colour. Pitches are the 48K's (3.5 MHz): the 128K's are 1% higher.
 import "screen"
+import "notes"
+
+/// T-states of a half-wave of the octave C1-B1 (1750000 / its Hz); an octave up is half
+const _HALF: word[12] = [53512, 50508, 47673, 44998, 42472, 40088, 37838, 35715, 33710, 31818,
+                         30032, 28347]
+/// half-waves of the octave C1-B1 in a frame, times 32 (2 * Hz / 50 * 32); an octave up is twice
+const _HALVES: byte[12] = [42, 44, 47, 50, 53, 56, 59, 63, 66, 70, 75, 79]
 
 /// a tone: the speaker in and out `cycles` times, each half `period` loops long (a longer
-/// period, a lower note). The border keeps its colour; interrupts are off while it plays
+/// period, a lower note): 57 + 26 * period T-states each half
 fn beep(period: word, cycles: word) {
-    var level: byte = border_colour
-    asm {
-            di
-            ld de,(cycles)
-    cycle:  ld a,(level)
-            xor 16
-            ld (level),a
-            out (254),a
-            ld hl,(period)
-    wait:   dec hl
-            ld a,h
-            or l
-            jr nz,wait
-            dec de
-            ld a,d
-            or e
-            jr nz,cycle
-            ei
+    _beep(period, cycles, 16)
+}
+
+/// a note (notes.z51: 60 the middle C; below 24 a rest) for `frames` fiftieths of a second
+fn beep_note(note: byte, frames: byte) {
+    if note < NOTE_C1 {
+        _beep(100, (word)frames * 26, 0)    // the speaker still: 26 half-waves of 2657 T-states
+        return
     }
+    var octave: byte = (note - NOTE_C1) / 12
+    var n: byte = (note - NOTE_C1) % 12
+    var half: word = _HALF[n] >> octave
+    var halves: word = (word)_HALVES[n] * (word)frames  // times 32, at octave 1
+    if octave <= 5 {
+        halves >>= 5 - octave
+    } else if halves > 0xFFFF >> (octave - 5) {
+        halves = 0xFFFF                     // (the longest: 65535 half-waves)
+    } else {
+        halves <<= octave - 5
+    }
+    if halves != 0 { _beep((half - 44) / 26, halves, 16) }   // (half - 57) / 26, rounded
+}
+
+/// a tune (notes.z51), note after note, until its TUNE_END or TUNE_LOOP (the beeper cannot play
+/// for ever beside the program)
+fn beep_tune(tune: *byte) {
+    var p: *byte = tune
+    while p[0] < TUNE_LOOP {
+        beep_note(p[0], max(p[1], 1))
+        p += 2
+    }
+}
+
+/// noise: the speaker at random `cycles` times, each `period` loops long (longer, lower)
+asm fn beep_noise(period: byte in C, cycles: word in DE) {
+    ld a,c
+    ld (wait0+1),a
+    ld hl,0xACE1        ; a 16-bit shift register (x^16 + x^5 + x^3 + x^2 + 1)
+    di
+cycle:
+    add hl,hl
+    sbc a,a
+    and 0x2D
+    xor l
+    ld l,a
+    and 16              ; its bit 4 the speaker
+    ld b,a
+    ld a,(border_colour)
+    or b
+    out (254),a
+wait0:
+    ld b,0
+wait:
+    djnz wait
+    dec de
+    ld a,d
+    or e
+    jr nz,cycle
+    ei
+    ret
+}
+
+/// `cycles` half-waves of `period` loops, the speaker turned over by `flip` (16; 0 still)
+asm fn _beep(period: word in HL, cycles: word in DE, flip: byte in C) {
+    ld a,c
+    ld (turn+1),a
+    ld (wait0+1),hl
+    ld a,(border_colour)
+    ld c,a              ; C: the speaker's level and the border
+    di
+cycle:
+    ld a,c
+turn:
+    xor 16
+    ld c,a
+    out (254),a
+wait0:
+    ld hl,0
+wait:
+    dec hl
+    ld a,h
+    or l
+    jr nz,wait
+    dec de
+    ld a,d
+    or e
+    jr nz,cycle
+    ei
+    ret
 }

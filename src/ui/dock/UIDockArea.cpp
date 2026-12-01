@@ -51,11 +51,37 @@ public:
     }
 };
 
+/* ---- The tab of the dragged panel -------------------------------------- */
+
+class UIDockDragTab : public UIWidget {
+public:
+    UIDockDragTab() { setVisible(false); }
+    void setTitle(const UIString &title)
+    {
+        _title = title;
+        invalidate();
+    }
+    virtual void paint(UIPaintContext &ctx)
+    {
+        ctx.look->paintDockDragTab(ctx, localRect(), _title);
+    }
+    virtual bool containsPoint(int x, int y) const
+    {
+        CORE_UNUSED(x);
+        CORE_UNUSED(y);
+        return false;   /* the pointer goes through */
+    }
+
+private:
+    UIString _title;
+};
+
 /* ---- Construction ------------------------------------------------------ */
 
 UIDockArea::UIDockArea(UIWidget *documents)
     : _documents(new UIDockDocuments(documents)), _root(NULL), _maximized(NULL),
-      _lastPanel(NULL), _mark(new UIDockDropMark()), _drag(NULL), _table(NULL), _handler(NULL)
+      _lastPanel(NULL), _mark(new UIDockDropMark()), _dragTab(new UIDockDragTab()), _drag(NULL),
+      _table(NULL), _handler(NULL)
 {
     _host = NULL;
     core_array_init(&_panels, sizeof(UIDockPanel *));
@@ -65,6 +91,7 @@ UIDockArea::UIDockArea(UIWidget *documents)
     core_array_init(&_named, sizeof(NamedLayout *));
     setRootNode(_documents);
     addChild(_mark);
+    addChild(_dragTab);
     _drag = new UIDockDrag(this);
 }
 
@@ -363,12 +390,15 @@ UIDockGroup *UIDockArea::sideGroup(UIDockSide side, const UIDockPanel *except) c
     const UIDockNode *node = _documents;
     while (node->parentSplit()) {
         UIDockSplit *s = node->parentSplit();
-        if (s->orientation() == o) {
-            int j = s->indexOf(node) + (uiDockSideFirst(side) ? -1 : 1);
-            UIDockNode *n = j >= 0 && j < s->count() ? s->child(j) : NULL;
+        int j = s->indexOf(node) + (uiDockSideFirst(side) ? -1 : 1);
+        if (s->orientation() == o && j >= 0 && j < s->count()) {
+            /* the group next to it on that side: in a split along the side, the nearest;
+             * across it, the first (the top one at the left, IntelliJ's) */
+            UIDockNode *n = s->child(j);
             while (n && n->kind() == UI_DOCK_SPLIT) {
                 UIDockSplit *inner = static_cast<UIDockSplit *>(n);
-                n = inner->child(uiDockSideFirst(side) ? inner->count() - 1 : 0);
+                bool along = inner->orientation() == o;
+                n = inner->child(along && uiDockSideFirst(side) ? inner->count() - 1 : 0);
             }
             if (n && n->kind() == UI_DOCK_GROUP) {
                 UIDockGroup *g = static_cast<UIDockGroup *>(n);
@@ -427,6 +457,7 @@ void UIDockArea::restack()
         raiseChild(*CORE_ARRAY_AT(&_floats, UIDockGroup *, i));
     }
     raiseChild(_mark);
+    raiseChild(_dragTab);
 }
 
 UISize UIDockArea::titleKeep() const
@@ -1150,20 +1181,33 @@ void UIDockArea::layout()
 
 /* ---- Dragging ---------------------------------------------------------- */
 
-bool UIDockArea::beginDrag(UIDockPanel *p)
+bool UIDockArea::beginDrag(UIDockPanel *p, UIPoint grab)
 {
-    return _drag->begin(p);
+    if (!_drag->begin(p)) {
+        return false;
+    }
+    _grab = grab;
+    _dragTab->setTitle(p->title());
+    return true;
 }
 
 void UIDockArea::dragTo(UIPoint screenPoint, uint32_t modifiers)
 {
-    UIPoint o = screenOrigin();
-    _drag->moveTo(UIPoint(screenPoint.x - o.x, screenPoint.y - o.y), modifiers);
+    UIPoint o = screenOrigin(), at(screenPoint.x - o.x, screenPoint.y - o.y);
+    const UILook *l = look();
+    _drag->moveTo(at, modifiers);
+    if (l && !_drag->floating()) {   /* a floating one moves its whole group */
+        UISize size = l->dockDragTabSize(_drag->panel()->title());
+        _dragTab->setRect(UIRect(at.x - _grab.x, at.y - _grab.y, size.w, size.h));
+        _dragTab->setVisible(true);
+        raiseChild(_dragTab);
+    }
 }
 
 void UIDockArea::endDrag(UIPoint screenPoint, uint32_t modifiers, bool drop)
 {
     UIPoint o = screenOrigin();
+    _dragTab->setVisible(false);
     _drag->finish(UIPoint(screenPoint.x - o.x, screenPoint.y - o.y), modifiers, drop);
 }
 
@@ -1247,6 +1291,23 @@ bool UIDockArea::openPanelMenu(UIWidget *owner, UIPoint at)
         return false;
     }
     return UIPopupMenu::show(owner, UIDockCommands::panelMenu(), at);
+}
+
+bool UIDockArea::openPanelList(UIDockGroup *group, UIPoint at)
+{
+    UIMenu *list;
+    int i;
+    if (!_table) {
+        return false;
+    }
+    list = new UIMenu("");
+    for (i = 0; i < group->panelCount(); i++) {
+        UIDockPanel *p = group->panel(i);
+        if (!p->hidden() && p != group->current()) {
+            list->addCommand(p->command());
+        }
+    }
+    return UIPopupMenu::show(group, list, at);
 }
 
 /* ---- Layouts ----------------------------------------------------------- */

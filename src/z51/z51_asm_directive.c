@@ -279,11 +279,21 @@ static void do_device(Z51Asm *a, const char *rest, int mode)
         a->device = 0;
         return;
     }
-    device = z51_asm_same_word(s, len, "zxspectrum48") ? 48 :
-             z51_asm_same_word(s, len, "zxspectrum128") ? 128 : 0;
-    if (!device || n > 2) {
-        Z51_ASM_ERROR(a, "DEVICE %s: only ZXSPECTRUM48 or ZXSPECTRUM128 [, ramtop], or NONE",
+    device = z51_asm_same_word(s, len, "zxspectrum48")    ? 48 :
+             z51_asm_same_word(s, len, "zxspectrum128")   ? 128 :
+             z51_asm_same_word(s, len, "amstradcpc6128") ? Z51_ASM_CPC6128 : 0;
+    if (!device || n > 2 || (device == Z51_ASM_CPC6128 && n > 1)) {
+        Z51_ASM_ERROR(a, "DEVICE %s: only ZXSPECTRUM48 or ZXSPECTRUM128 [, ramtop], "
+                         "AMSTRADCPC6128, or NONE",
                       z51_asm_skip_space(rest));
+        return;
+    }
+    if (device == Z51_ASM_CPC6128) {   /* the CPC's 64K, nothing in it; pages at 4000h */
+        a->device = device;
+        a->bank = 1;
+        if (a->final) {
+            a->device6128 = true;
+        }
         return;
     }
     if (n == 2 && !z51_asm_known(a, ops[1], &ramtop, "DEVICE's RAMTOP")) {
@@ -308,24 +318,55 @@ static void do_device(Z51Asm *a, const char *rest, int mode)
 
 enum { BANK_PAGE, BANK_SLOT };
 
-/* PAGE n: bank n at C000h; SLOT 3: the only slot that changes. */
+/* PAGE n: bank n in the slot that changes: slot 3 (C000h) on the 128K, slot 1 (4000h) on the
+ * 6128 (its own 1, or the extra 4-7). */
 static void do_bank(Z51Asm *a, const char *rest, int mode)
 {
     const char *what = mode == BANK_PAGE ? "PAGE" : "SLOT";
+    bool cpc = a->device == Z51_ASM_CPC6128;
     int32_t v;
-    if (a->device != 128) {
-        Z51_ASM_ERROR(a, "%s needs DEVICE ZXSPECTRUM128", what);
+    if (a->device != 128 && !cpc) {
+        Z51_ASM_ERROR(a, "%s needs DEVICE ZXSPECTRUM128 or AMSTRADCPC6128", what);
         return;
     }
     if (!z51_asm_known(a, rest, &v, what)) {
         return;
     }
-    if (mode == BANK_PAGE && (v < 0 || v > 7)) {
+    if (mode == BANK_PAGE && cpc && v != 1 && (v < 4 || v > 7)) {
+        Z51_ASM_ERROR(a, "PAGE %d: at 4000h the 6128 has its bank 1 or the extra 4 to 7", (int)v);
+    } else if (mode == BANK_PAGE && (v < 0 || v > 7)) {
         Z51_ASM_ERROR(a, "PAGE %d: the 128K has banks 0 to 7", (int)v);
     } else if (mode == BANK_PAGE) {
         a->bank = (int)v;
-    } else if (v != 3) {
-        Z51_ASM_ERROR(a, "SLOT %d: only slot 3 (C000h) changes its bank", (int)v);
+    } else if (v != (cpc ? 1 : 3)) {
+        Z51_ASM_ERROR(a, "SLOT %d: only slot %d (%s) changes its bank", (int)v, cpc ? 1 : 3,
+                      cpc ? "4000h" : "C000h");
+    }
+}
+
+/* AROUND from, to, size (Z51's, D-087): `size` bytes from here would cross `from` (or here is
+ * between `from` and `to`): they go on at `to` instead. `size` is that of the pass before (an
+ * unknown one 0), so the code round a bank's window settles as the passes go on. */
+static void do_around(Z51Asm *a, const char *rest, int mode)
+{
+    char ops[3][Z51_ASM_OPERAND_MAX];
+    int32_t from, to, size = 0;
+    bool unknown = false;
+    CORE_UNUSED(mode);
+    if (z51_asm_split(rest, ops, 3) != 3) {
+        Z51_ASM_ERROR(a, "AROUND from, to, size");
+        return;
+    }
+    if (!z51_asm_known(a, ops[0], &from, "AROUND") || !z51_asm_known(a, ops[1], &to, "AROUND")) {
+        return;
+    }
+    if (!z51_asm_eval(a, ops[2], &size, &unknown) || unknown) {
+        size = 0;
+    }
+    if (((int32_t)a->pc >= from && (int32_t)a->pc < to) ||
+        ((int32_t)a->pc < from && (int32_t)a->pc + size > from)) {
+        a->pc = (uint32_t)to;
+        a->line_pc = a->pc;
     }
 }
 
@@ -389,6 +430,7 @@ static const struct {
     { "assert", do_assert, 0 },
     { "device", do_device, 0 },
     { "page", do_bank, BANK_PAGE },       { "slot", do_bank, BANK_SLOT },
+    { "around", do_around, 0 },
     { "savesna", do_save, Z51_ASM_OUTPUT_SNA },
     { "savebin", do_save, Z51_ASM_OUTPUT_BIN },
     { "end", do_end, 0 }

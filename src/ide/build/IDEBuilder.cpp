@@ -100,7 +100,7 @@ void IDEBuilder::includeDirs(const char *file, UIStringList *out)
         out->add(core_strbuf_cstr(&path));
         core_strbuf_fini(&path);
     }
-    toolchain = IDEToolchains::find(config.string("toolchain"));
+    toolchain = IDEToolchains::find(config.platform(), config.string("toolchain"));
     if (!toolchain) {
         return;
     }

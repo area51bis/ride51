@@ -286,7 +286,8 @@ static bool expandWords(const char *line, IDEBuildPlan::Context &c, UIStringList
 
 /* ---- The plan ------------------------------------------------------------------ */
 
-IDEBuildPlan::IDEBuildPlan() : _toolchain(NULL), _conversion(NULL), _missing(NULL)
+IDEBuildPlan::IDEBuildPlan()
+    : _toolchain(NULL), _conversion(NULL), _conversionAddress(0), _missing(NULL)
 {
     core_array_init(&_steps, sizeof(IDEPlannedStep *));
 }
@@ -662,8 +663,8 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
     c.location = NULL;
     _dir = request.dir;
     core_strbuf_init(&text);
-    _toolchain = IDEToolchains::find(toolchainId);
-    if (!_toolchain || strcmp(_toolchain->platform, request.config.platform()) != 0) {
+    _toolchain = IDEToolchains::find(request.config.platform(), toolchainId);
+    if (!_toolchain) {
         core_strbuf_append_fmt(&text, "%s has no toolchain \"%s\"",
                                IDEToolchains::platformName(request.config.platform()),
                                toolchainId);
@@ -715,6 +716,10 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
     _program = _output;
     _conversion = IDEToolchains::conversion(*_toolchain, request.config);
     if (_conversion) {   /* the toolchain makes the file the program is made of */
+        const char *at = _conversion->address ? request.config.string(_conversion->address)
+                                              : NULL;
+        _conversionAddress = at != NULL && *at ? (uint32_t)strtoul(at, NULL, 0)
+                                               : _conversion->defaultAddress;
         CoreStr    path = core_str_from_cstr(_program.cStr());
         CoreStrBuf built;
         core_strbuf_init(&built);

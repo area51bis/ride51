@@ -1,6 +1,6 @@
 /*
  * z51/z51_options.c - The compiler's options as a command line writes them
- * (-O, -D, -I, --org, --machine): one reading for z51's command line and
+ * (-O, -D, -I, --org, --machine): one reading for z51c's command line and
  * the IDE's analysis, which gives the arguments its builds give z51.
  */
 #include "z51/z51.h"
@@ -13,8 +13,7 @@ typedef bool (*OptionFn)(Z51Options *o, const char *value);
 
 static bool opt_machine(Z51Options *o, const char *v)
 {
-    o->machine = !strcmp(v, "zx48") ? 48 : !strcmp(v, "zx128") ? 128 : 0;
-    return o->machine != 0;
+    return z51_machine_named(v, &o->machine);
 }
 
 static bool opt_optimize(Z51Options *o, const char *v)
@@ -71,7 +70,7 @@ static const struct {
 void z51_options_init(Z51Options *o)
 {
     memset(o, 0, sizeof *o);
-    o->machine = 48;
+    o->machine = Z51_ZX48;
     o->optimize = Z51_OPTIMIZE_BALANCED;
     o->org = -1;
 }

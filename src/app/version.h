@@ -1,7 +1,7 @@
 /*
  * app/version.h - The versions of RIDE51's programs (D-074).
  *
- * Each program has its own version (the emulators and z51 may evolve
+ * Each program has its own version (the emulators and z51c may evolve
  * apart from the IDE); the product's, RIDE51's, is the IDE's and numbers
  * the release. One definition: VERSION at the root of the source, which
  * build.sh turns into the generated header app_versions.h
@@ -25,7 +25,8 @@ CORE_EXTERN_C_BEGIN
     X(RIDE51, "ride51")     \
     X(ZX51,   "zx51")       \
     X(DOS51,  "dos51")      \
-    X(Z51,    "z51")
+    X(CPC51,  "cpc51")      \
+    X(Z51C,   "z51c")
 
 typedef enum AppProgram {
 #define APP_PROGRAM_ENUM(id, name) APP_PROGRAM_##id,

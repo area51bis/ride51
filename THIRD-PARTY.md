@@ -6,7 +6,7 @@ which it does so.
 
 ## ZX Spectrum ROMs (Amstrad)
 
-The binary package ships these ROM images in `data/zx/`, for zx51 to
+The source and the binary packages ship these ROM images in `data/zx/`, for zx51 to
 emulate the machines they come from. They are not RIDE51's and are not
 under the MIT licence: they keep their copyright, and their copyright
 messages are unaltered.
@@ -85,6 +85,42 @@ Not shipped, because no permission to distribute them is known: the
 Pentagon 128's ROM, TR-DOS (Technology Research) and the Inves
 Spectrum+'s ROM (Investrónica). Whoever wants those machines puts their
 ROMs in `data/zx/` (or gives zx51 `--rom-dir`), under their owners' terms.
+
+## Amstrad CPC ROMs (Amstrad, Locomotive Software)
+
+The source and the binary packages ship these ROM images in `data/cpc/`,
+for cpc51 to emulate the machines they come from. They are not RIDE51's
+and are not under the MIT licence: they keep their copyright, and their
+copyright messages are unaltered.
+
+| File | Contents | Copyright |
+|------|----------|-----------|
+| `cpc464.rom` | Amstrad CPC 464: the firmware (OS 1.0) and BASIC 1.0 | © 1984 Amstrad Consumer Electronics plc and Locomotive Software Ltd |
+| `cpc6128.rom` | Amstrad CPC 6128: the firmware (OS 3.0) and BASIC 1.1 | © 1985 Amstrad Consumer Electronics plc and Locomotive Software Ltd |
+| `amsdos.rom` | AMSDOS 0.5, the 6128's disk system | Amstrad Consumer Electronics plc and Locomotive Software Ltd |
+
+**Amstrad have kindly given their permission for the redistribution of
+their copyrighted material but retain that copyright.**
+
+The permission is the one quoted above for the Spectrum's ROMs (Cliff
+Lawson of Amstrad plc, "Amstrad ROM permissions", 31 August 1999), which
+he cross-posted to comp.sys.amstrad.8bit:
+
+> I've cross-posted this to c.s.a.8 because it applies equally well to
+> all the CPC stuff (though some bits of that are also (c)Locomotive so
+> you need to seek their permission too - however I don't think there's
+> ever a problem in so doing [...]
+
+Locomotive Software wrote BASIC, and parts of the firmware and AMSDOS,
+for Amstrad. No permission of Locomotive Software's to redistribute them
+is known to RIDE51; the ROMs are shipped, as the CPC's emulators have
+long shipped them, in the belief Amstrad expressed above. Should
+Locomotive Software's successors object, they will be removed.
+
+So, as for the Spectrum's: the ROMs may be redistributed for use with
+emulators; nobody may be charged for them; whoever redistributes
+RIDE51's package must keep them with their copyright messages and this
+notice.
 
 ## Tools the IDE downloads
 

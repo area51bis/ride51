@@ -220,6 +220,7 @@ bool z51_analyze_file(Z51 *r, const char *path)
     if (f < 0) {
         return false;
     }
+    z51_predefine(r);
     z51_load_unit(r, f, -1, 0);
     for (int u = 0; u < r->nunits; u++) {
         z51_prescan(r, u);

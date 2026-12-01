@@ -1,0 +1,160 @@
+/// screen.z51 — the CPC's screen: its colours (the firmware's 27, by their numbers), the pens'
+/// palette, the border, clearing it. Points and shapes are graphics.z51's, text text.z51's.
+/// The start-up gives the pens the firmware's colours (pen 0 BLUE, 1 BRIGHT_YELLOW, 2
+/// BRIGHT_CYAN, 3 BRIGHT_RED...) and the border BLUE.
+
+/// the colours, as BASIC's INK numbers them
+const BLACK = 0
+const BLUE = 1
+const BRIGHT_BLUE = 2
+const RED = 3
+const MAGENTA = 4
+const MAUVE = 5
+const BRIGHT_RED = 6
+const PURPLE = 7
+const BRIGHT_MAGENTA = 8
+const GREEN = 9
+const CYAN = 10
+const SKY_BLUE = 11
+const YELLOW = 12
+const WHITE = 13
+const PASTEL_BLUE = 14
+const ORANGE = 15
+const PINK = 16
+const PASTEL_MAGENTA = 17
+const BRIGHT_GREEN = 18
+const SEA_GREEN = 19
+const BRIGHT_CYAN = 20
+const LIME = 21
+const PASTEL_GREEN = 22
+const PASTEL_CYAN = 23
+const BRIGHT_YELLOW = 24
+const PASTEL_YELLOW = 25
+const BRIGHT_WHITE = 26
+
+/// each colour as the Gate Array takes it
+const _HARDWARE: byte[27] = [0x14, 0x04, 0x15, 0x1C, 0x18, 0x1D, 0x0C, 0x05, 0x0D, 0x16, 0x06, 0x17, 0x1E, 0x00, 0x1F, 0x0E, 0x07, 0x0F, 0x12, 0x02, 0x13, 0x1A, 0x19, 0x1B, 0x0A, 0x03, 0x0B]
+
+#include "_mode.inc"
+
+/// set_ink, set_paper: pen 1 to draw, pen 0 to clear, the palette untouched (the default)
+const KEEP = 255
+
+/// the ink's pen in every pixel of a byte (graphics.z51 and text.z51 draw with it), and the paper's
+var ink_bits: byte = _PEN1
+var paper_bits: byte = 0
+var paper_pen: byte = 0      // the paper's pen (text.z51's new row when it scrolls)
+
+/// the pen points, lines, shapes and text are drawn in (KEEP: pen 1)
+fn set_ink(pen: byte) {
+    if pen == KEEP { pen = 1 }
+    ink_bits = _FILL[pen & (len(_FILL) - 1)]
+}
+
+/// the pen text's background and DRAW_RESET are in (KEEP: pen 0)
+fn set_paper(pen: byte) {
+    if pen == KEEP { pen = 0 }
+    paper_pen = pen & (len(_FILL) - 1)
+    paper_bits = _FILL[paper_pen]
+}
+
+/// pen `pen`'s colour (0-15; 16 the border)
+asm fn set_palette(pen: byte in E, colour: byte in A) {
+    ld hl,_HARDWARE
+    add a,l
+    ld l,a
+    jr nc,near
+    inc h
+near:
+    ld bc,0x7F00
+    out (c),e           ; the pen
+    ld a,(hl)
+    or 0x40
+    out (c),a           ; its colour
+    ret
+}
+
+/// the border's colour
+fn set_border(colour: byte) {
+    set_palette(16, colour)
+}
+
+/// every pixel in pen `pen`
+fn clear_screen(pen: byte) {
+    _fill_screen(_FILL[pen & (len(_FILL) - 1)])
+}
+
+/// the screen's 16 KB filled with b: pushed, 2 KB at a time with the interrupts held (the stack
+/// in the screen), let in between
+asm fn _fill_screen(b: byte in A) {
+    ld h,a
+    ld l,a
+    ld (sp_was+1),sp
+    ; P/V: whether the interrupts were on, read twice and either taken: an NMOS Z80 (the
+    ; CPC's) gives P/V 0 when it takes an interrupt during LD A,I, which then hold them off
+    ld a,i
+    push af
+    pop bc              ; C: the first's flags
+    ld a,i
+    push af
+    pop de              ; E: the second's
+    ld a,c
+    or e
+    ld (on+1),a
+    ld de,0             ; the chunk's end: FFFFh + 1, then 800h lower each time
+chunk:
+    di
+    ex de,hl
+    ld sp,hl
+    ex de,hl
+    ld b,64             ; 64 x 32 bytes
+push32:
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    push hl
+    djnz push32
+sp_was:
+    ld sp,0
+on:
+    ld a,0
+    and 4               ; P/V
+    jr z,off
+    ei
+off:
+    ld a,d
+    sub 8
+    ld d,a
+    cp 0xC0             ; (the last from C800h)
+    jr nz,chunk
+    ret
+}
+
+/// a rectangle of cells (x, y: its top left cell; w x h cells) in pen `pen`
+fn clear_rect(x: byte, y: byte, w: byte, h: byte, pen: byte) {
+    var fill_bits: byte = _FILL[pen & (len(_FILL) - 1)]
+    for line in y * 8..<(y + h) * 8 {
+        fill((*byte)(_LINE[line] + (word)x * _CELL_BYTES), fill_bits, (word)w * _CELL_BYTES)
+    }
+}
+
+/// the screen up a row of cells; the new last row in pen `pen`
+fn scroll_up(pen: byte) {
+    for line in 0..7 {
+        var base: *byte = (*byte)(0xC000 + (word)line * 0x800)
+        copy(base, base + 80, 24 * 80)
+    }
+    clear_rect(0, 24, 80 / _CELL_BYTES, 1, pen)
+}

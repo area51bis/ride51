@@ -4,7 +4,7 @@
 import "screen"
 import "text"
 import "keys"
-import "random"
+import "math"
 
 enum Dir { up, down, left, right }
 
@@ -29,7 +29,7 @@ fn cell(cx: byte, cy: byte): word {
 
 fn place_fruit() {
     loop {
-        var c = cell(random() & 31, random() % 24)
+        var c = cell(get_random(32), get_random(24))
         if mem[c] == FLOOR {
             mem[c] = FRUIT
             return
@@ -39,13 +39,13 @@ fn place_fruit() {
 
 /// a key turns it, never straight back
 fn steer() {
-    if key(KEY_Q) && dir != Dir.down {
+    if is_key_down(KEY_Q) && dir != Dir.down {
         dir = Dir.up
-    } else if key(KEY_A) && dir != Dir.up {
+    } else if is_key_down(KEY_A) && dir != Dir.up {
         dir = Dir.down
-    } else if key(KEY_O) && dir != Dir.right {
+    } else if is_key_down(KEY_O) && dir != Dir.right {
         dir = Dir.left
-    } else if key(KEY_P) && dir != Dir.left {
+    } else if is_key_down(KEY_P) && dir != Dir.left {
         dir = Dir.right
     }
 }
@@ -100,7 +100,7 @@ fn step(): bool {
 fn main() {
     clear_screen(Attr { ink: WHITE, paper: BLACK })
     set_attr(Attr { ink: WHITE, paper: BLACK })
-    border(BLACK)
+    set_border(BLACK)
     for i in 0..<3 {                    // three cells, the head at x
         body[i] = cell(x - 2 + i, y)
         mem[body[i]] = SNAKE
@@ -124,6 +124,6 @@ fn main() {
         }
     }
     over = true
-    border(RED)
+    set_border(RED)
     loop { halt() }
 }

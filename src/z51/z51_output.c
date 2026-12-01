@@ -3,8 +3,12 @@
  */
 #include "z51/z51_internal.h"
 
-#include "zxformat/zxformat_sna.h"
-#include "zxformat/zxformat_tap.h"
+#include "core/alloc.h"
+#include "fileformat/cpc/fmt_cpc_amsdos.h"
+#include "fileformat/cpc/fmt_cpc_cdt.h"
+#include "fileformat/cpc/fmt_cpc_sna.h"
+#include "fileformat/zx/fmt_zx_sna.h"
+#include "fileformat/zx/fmt_zx_tap.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -15,12 +19,43 @@ uint16_t z51_start(const Z51 *r)
     int32_t v;
     return r->as && z51_asm_symbol(r->as, "@start", &v) ? (uint16_t)v : r->org;
 }
+/* The CPC's: the 64K (with banks the 128K: the extra 4-7 after it), PC at the start-up past
+ * the loading of banks (which sets the rest: the mode, the inks, the interrupt), the
+ * firmware's CRTC, the PPI as the firmware leaves it, the model */
+static void make_cpc_sna(const Z51 *r, uint8_t *out)
+{
+    static const uint8_t CRTC[18] = { 63, 40, 46, 0x8E, 38, 0, 25, 30, 0, 7, 0, 0, 0x30, 0 };
+    FmtCpcSna s;
+    int32_t take;
+    memset(&s, 0, sizeof s);
+    s.pc = z51_asm_symbol(r->as, "@take", &take) ? (uint16_t)take : z51_start(r);
+    s.sp = 0xC000;
+    s.im = 1;
+    s.mode_register = 0x0D;        /* mode 1, both ROMs off */
+    memcpy(s.crtc, CRTC, sizeof CRTC);
+    s.ppi_control = 0x82;
+    s.model = r->profile == z51_profile(Z51_CPC6128) ? 2 : 0;
+    if (r->banks) {
+        uint8_t *ram = (uint8_t *)core_alloc_zero(0x20000u);
+        memcpy(ram, z51_asm_memory(r->as), 0x10000u);
+        for (int b = 4; b < 8; b++) {
+            memcpy(ram + 0x10000u + (size_t)(b - 4) * 0x4000u, z51_asm_bank(r->as, b), 0x4000u);
+        }
+        fmt_cpc_sna_write(&s, ram, 0x20000u, out);
+        core_free(ram);
+    } else {
+        fmt_cpc_sna_write(&s, z51_asm_memory(r->as), 0x10000, out);
+    }
+}
+
 void z51_make_sna(const Z51 *r, uint8_t *out)
 {
     if (!r->as) {
         return;
     }
-    if (r->machine == 128) {
+    if (r->profile->family == Z51_CPC) {
+        make_cpc_sna(r, out);
+    } else if (r->profile->banks) {
         z51_asm_make_sna128(r->as, z51_start(r), 0, out);
     } else {
         z51_asm_make_sna48(r->as, z51_start(r), out);
@@ -128,12 +163,12 @@ size_t z51_make_tap(const Z51 *r, const char *name, uint8_t *out, size_t cap)
     basic[0] = 0, basic[1] = 10; /* line 10 */
     basic[2] = (uint8_t)(k - 4), basic[3] = (uint8_t)((k - 4) >> 8);
     size_t at = 0, b;
-    if (!(b = zxformat_tap_header(out + at, cap - at, ZXFORMAT_TAP_PROGRAM, name, (uint16_t)k, 10,
-                                  (uint16_t)k))) {
+    if (!(b = fmt_zx_tap_header(out + at, cap - at, FMT_ZX_TAP_PROGRAM, name, (uint16_t)k, 10,
+                                (uint16_t)k))) {
         return 0;
     }
     at += b;
-    if (!(b = zxformat_tap_block(out + at, cap - at, ZXFORMAT_TAP_FLAG_DATA, basic, k))) {
+    if (!(b = fmt_zx_tap_block(out + at, cap - at, FMT_ZX_TAP_FLAG_DATA, basic, k))) {
         return 0;
     }
     at += b;
@@ -142,12 +177,12 @@ size_t z51_make_tap(const Z51 *r, const char *name, uint8_t *out, size_t cap)
             const uint8_t *src = p ? z51_asm_bank(r->as, p - 1) + (lo[p][i] - 0xC000)
                                    : z51_asm_memory(r->as) + lo[p][i];
             uint16_t len = (uint16_t)(hi[p][i] - lo[p][i] + 1);
-            if (!(b = zxformat_tap_header(out + at, cap - at, ZXFORMAT_TAP_CODE, name, len,
-                                          lo[p][i], 32768))) {
+            if (!(b = fmt_zx_tap_header(out + at, cap - at, FMT_ZX_TAP_CODE, name, len,
+                                        lo[p][i], 32768))) {
                 return 0;
             }
             at += b;
-            if (!(b = zxformat_tap_block(out + at, cap - at, ZXFORMAT_TAP_FLAG_DATA, src, len))) {
+            if (!(b = fmt_zx_tap_block(out + at, cap - at, FMT_ZX_TAP_FLAG_DATA, src, len))) {
                 return 0;
             }
             at += b;
@@ -158,5 +193,214 @@ size_t z51_make_tap(const Z51 *r, const char *name, uint8_t *out, size_t cap)
 
 size_t z51_sna_size(const Z51 *r)
 {
-    return r->machine == 128 ? ZXFORMAT_SNA128_SIZE : ZXFORMAT_SNA48_SIZE;
+    if (r->profile->family == Z51_CPC) {
+        return FMT_CPC_SNA_HEADER + (r->banks ? 0x20000u : 0x10000u);
+    }
+    return r->profile->banks ? FMT_ZX_SNA128_SIZE : FMT_ZX_SNA48_SIZE;
+}
+
+/* ---- The outputs, by format ------------------------------------------------------- */
+
+#define OUTPUT_CAP 0x30000u   /* the largest: a 128K .sna, a .tap of 128K */
+
+static bool output_sna(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    CORE_UNUSED(name);
+    if (r->profile->family == Z51_CPC && r->rom) {
+        snprintf(why, cap, "a CPC program that imports \"rom\" runs from a tape or a disk: "
+                           "a snapshot has not the firmware set up");
+        return false;
+    }
+    *size = z51_sna_size(r);
+    *out = (uint8_t *)core_alloc(*size);
+    z51_make_sna(r, *out);
+    return true;
+}
+
+static bool output_tap(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    char tape_name[11];
+    snprintf(tape_name, sizeof tape_name, "%s", name);
+    *out = (uint8_t *)core_alloc(OUTPUT_CAP);
+    *size = z51_make_tap(r, tape_name, *out, OUTPUT_CAP);
+    if (*size == 0) {
+        snprintf(why, cap, "the tape does not fit in %u bytes", OUTPUT_CAP);
+    }
+    return *size != 0;
+}
+
+static bool output_bin(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    CORE_UNUSED(name);
+    *out = (uint8_t *)core_alloc(0x10000u);
+    *size = z51_make_bin(r, *out, 0x10000u, NULL);
+    if (*size == 0) {
+        snprintf(why, cap, "a .bin holds 64K, and this program has banks");
+    }
+    return *size != 0;
+}
+
+/* The CPC's files (D-087): the first RUN" loads, from the code's start, run at the start-up;
+ * with banks, each bank (NAME.B4...: at 4000h) and its memory from 8000h (NAME.B2) after it,
+ * which the start-up loads. */
+typedef struct CpcFiles {
+    char            name[FMT_CPC_AMSDOS_NAME + 1];
+    char            names[6][16];      /* the tape's: NAME, NAME.B4..., NAME.B2 */
+    char            exts[6][4];        /* the disk's: BIN, B4..., B2 */
+    FmtCpcCdtFile file[6];
+    unsigned        count;
+} CpcFiles;
+
+/* The last byte used in [from, to) of the 64K (bank -1) or a bank (at 4000h); -1 none. */
+static int32_t last_used(const Z51 *r, int bank, int32_t from, int32_t to)
+{
+    for (int32_t a = to - 1; a >= from; a--) {
+        if (bank < 0 ? z51_asm_used(r->as, (uint16_t)a)
+                     : z51_asm_bank_used(r->as, bank, (uint16_t)(a - from))) {
+            return a;
+        }
+    }
+    return -1;
+}
+
+static void cpc_add(CpcFiles *f, const char *ext, uint16_t load, uint16_t exec,
+                    const uint8_t *data, size_t length)
+{
+    unsigned i = f->count++;
+    snprintf(f->exts[i], sizeof f->exts[i], "%s", ext);
+    snprintf(f->names[i], sizeof f->names[i], i == 0 ? "%s" : "%s.%s", f->name, ext);
+    f->file[i] = (FmtCpcCdtFile){ f->names[i], FMT_CPC_CDT_BINARY, load, exec, data, length };
+}
+
+static bool cpc_files(const Z51 *r, CpcFiles *f, char *why, size_t cap)
+{
+    static const char *const EXT[] = { "B4", "B5", "B6", "B7" };
+    uint16_t lo, hi;
+    memset(f, 0, sizeof *f);
+    fmt_cpc_amsdos_name(r->name, f->name);
+    if (!z51_asm_range(r->as, &lo, &hi) || hi >= r->profile->loaded) {
+        snprintf(why, cap, "the program goes past A5FFh, where the firmware still is while it "
+                           "loads (put it lower with --org)");
+        return false;
+    }
+    if (!r->banks) {
+        cpc_add(f, "BIN", lo, z51_start(r), z51_asm_memory(r->as) + lo, (size_t)(hi + 1 - lo));
+        return true;
+    }
+    int32_t low = last_used(r, -1, lo, 0x4000);
+    int32_t high = last_used(r, -1, 0x8000, (int32_t)r->profile->loaded);
+    cpc_add(f, "BIN", lo, z51_start(r), z51_asm_memory(r->as) + lo, (size_t)(low + 1 - lo));
+    for (int b = 4; b < 8; b++) {
+        int32_t last = last_used(r, b, 0x4000, 0x8000);
+        if (last >= 0) {
+            cpc_add(f, EXT[b - 4], 0x4000, 0, z51_asm_bank(r->as, b),
+                    (size_t)(last + 1 - 0x4000));
+        }
+    }
+    if (high >= 0) {
+        cpc_add(f, "B2", 0x8000, 0, z51_asm_memory(r->as) + 0x8000, (size_t)(high + 1 - 0x8000));
+    }
+    return true;
+}
+
+static bool output_cdt(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    CpcFiles f;
+    CORE_UNUSED(name);
+    if (!cpc_files(r, &f, why, cap)) {
+        return false;
+    }
+    *out = fmt_cpc_cdt_files(f.file, f.count, size);
+    return true;
+}
+
+static bool output_dsk(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    CpcFiles f;
+    FmtCpcAmsdosFile files[6];
+    CoreError err;
+    uint8_t *first;
+    int32_t disk;
+    bool ok = true;
+    CORE_UNUSED(name);
+    if (!cpc_files(r, &f, why, cap)) {
+        return false;
+    }
+    /* the first file with @load.disk set: its start-up loads the rest with AMSDOS */
+    first = (uint8_t *)core_alloc(f.file[0].length);
+    memcpy(first, f.file[0].data, f.file[0].length);
+    if (z51_asm_symbol(r->as, "@load.disk", &disk)) {
+        first[disk - f.file[0].load] = 1;
+    }
+    f.file[0].data = first;
+    for (unsigned i = 0; i < f.count; i++) {
+        files[i] = (FmtCpcAmsdosFile){ f.exts[i], f.file[i].data, f.file[i].length,
+                                         f.file[i].load, f.file[i].exec };
+    }
+    if (fmt_cpc_amsdos_dsk_files(f.name, files, f.count, out, size, &err) != CORE_STATUS_OK) {
+        snprintf(why, cap, "%s", err.message);
+        ok = false;
+    }
+    core_free(first);
+    return ok;
+}
+
+static const struct {
+    const char *format;
+    bool (*make)(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                 size_t cap);
+} OUTPUTS[] = {
+    { "sna", output_sna }, { "tap", output_tap }, { "bin", output_bin },
+    { "cdt", output_cdt }, { "dsk", output_dsk },
+};
+
+/* Whether `format` is in the profile's list (';' between). */
+static bool profile_makes(const Z51Profile *p, const char *format)
+{
+    size_t length = strlen(format);
+    const char *at = p->outputs;
+    while (*at) {
+        size_t n = strcspn(at, ";");
+        if (n == length && !strncmp(at, format, n)) {
+            return true;
+        }
+        at += n + (at[n] == ';');
+    }
+    return false;
+}
+
+bool z51_make_output(const Z51 *r, const char *format, const char *name, uint8_t **out,
+                     size_t *size, char *why, size_t cap)
+{
+    *out = NULL;
+    *size = 0;
+    if (!r->as) {
+        snprintf(why, cap, "the program was not built");
+        return false;
+    }
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(OUTPUTS); i++) {
+        if (!strcmp(OUTPUTS[i].format, format) && profile_makes(r->profile, format)) {
+            if (!OUTPUTS[i].make(r, name, out, size, why, cap)) {
+                core_free(*out);
+                *out = NULL;
+                return false;
+            }
+            return true;
+        }
+    }
+    {
+        char list[64];
+        size_t k = 0;
+        for (const char *at = r->profile->outputs; *at && k + 4 < sizeof list; at++) {
+            k += (size_t)snprintf(list + k, sizeof list - k, *at == ';' ? ", ." : "%c", *at);
+        }
+        snprintf(why, cap, "the extension says the format: %s makes .%s, not .%s",
+                 r->profile->name, list, format);
+    }
+    return false;
 }

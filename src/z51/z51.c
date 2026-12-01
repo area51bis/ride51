@@ -6,6 +6,7 @@
 #include "core/alloc.h"
 #include "core/str.h"
 
+#include <stdio.h>
 #include <string.h>
 
 Z51 *z51_create(Z51AsmReader reader, void *user)
@@ -14,9 +15,8 @@ Z51 *z51_create(Z51AsmReader reader, void *user)
     r->reader = reader;
     r->reader_user = user;
     core_arena_init(&r->arena, CORE_ARENA_DEFAULT_BLOCK_SIZE);
-    r->org = 0x8000;
     r->unit = -1;
-    r->machine = 48;
+    z51_set_machine(r, Z51_ZX48);
     r->ctx_bank = -1;
     z51_init_types(r);
     return r;
@@ -31,6 +31,7 @@ void z51_destroy(Z51 *r)
         core_free(r->files[i].path);
         core_free(r->files[i].text);
         core_free(r->files[i].line_at);
+        core_free(r->files[i].inactive);
     }
     for (int i = 0; i < r->nunits; i++) {
         core_free(r->units[i].pp);
@@ -82,6 +83,12 @@ void z51_destroy(Z51 *r)
 void z51_set_org(Z51 *r, uint16_t org)
 {
     r->org = org;
+    r->org_set = true;
+}
+
+void z51_set_name(Z51 *r, const char *name)
+{
+    snprintf(r->name, sizeof r->name, "%s", name);
 }
 
 void z51_allow_module(Z51 *r)
@@ -94,9 +101,17 @@ void z51_set_optimize(Z51 *r, Z51Optimize mode)
     r->optimize = mode;
 }
 
-void z51_set_machine(Z51 *r, int model)
+void z51_set_machine(Z51 *r, Z51Machine machine)
 {
-    r->machine = model == 128 ? 128 : 48;
+    r->profile = z51_profile(machine);
+    if (!r->org_set) {
+        r->org = r->profile->org;
+    }
+}
+
+const Z51Profile *z51_machine_profile(const Z51 *r)
+{
+    return r->profile;
 }
 
 void z51_add_path(Z51 *r, const char *dir)
@@ -112,6 +127,7 @@ void z51_define(Z51 *r, const char *name, bool has_value, int32_t value)
 
 bool z51_compile_unit(Z51 *r, int file)
 {
+    z51_predefine(r);
     z51_load_unit(r, file, -1, 0);
     for (int u = 0; u < r->nunits; u++) {
         z51_prescan(r, u);
@@ -224,6 +240,12 @@ size_t z51_file_count(const Z51 *r)
 const char *z51_file_name(const Z51 *r, int i)
 {
     return i >= 0 && i < r->nfiles ? r->files[i].path : "";
+}
+
+bool z51_line_inactive(const Z51 *r, int file, int line)
+{
+    return file >= 0 && file < r->nfiles && r->files[file].inactive && line >= 1 &&
+           line <= r->files[file].nlines && r->files[file].inactive[line - 1];
 }
 
 size_t z51_line_count(const Z51 *r)

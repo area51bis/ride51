@@ -4,6 +4,7 @@
 #include "core/json.h"
 #include "core/path.h"
 #include "core/template.h"
+#include "ide/build/IDEToolchains.h"
 #include "ide/tools/IDEToolManifest.h"
 #include "plat/fs.h"
 #include "plat/process.h"
@@ -179,7 +180,7 @@ LIBRARY_HOSTS(ALLEGRO_HOSTS, 0);
 LIBRARY_HOSTS(JGMOD_HOSTS, 1);
 LIBRARY_HOSTS(MIKMOD_HOSTS, 2);
 
-/* z51: RIDE51's own compiler, beside the IDE's program on every host. */
+/* z51c: RIDE51's own compiler, beside the IDE's program on every host. */
 static const IDEToolHost Z51_HOSTS[] = {
     { "linux-x64", "", NULL },
     { "linux-arm64", "", NULL },
@@ -226,18 +227,21 @@ static const IDEToolInfo TOOLS[] = {
       "LGPL 2 or later",
       "https://sourceforge.net/p/mikmod/code/ci/master/tree/libmikmod/COPYING.LIB",
       "https://mikmod.sourceforge.net", false, true },
-    { "sjasmplus", "SjASMPlus", "zxspectrum", "sjasmplus", NULL, SJASMPLUS_HOSTS,
+    { "sjasmplus", "SjASMPlus", "zxspectrum;amstradcpc", "sjasmplus", NULL, SJASMPLUS_HOSTS,
       (int)CORE_ARRAY_COUNT(SJASMPLUS_HOSTS), NULL, "1.24.0",
-      "Z80 assembler that builds a whole Spectrum program (TAP, SNA) from one file",
+      "Z80 assembler that builds a whole Spectrum or CPC program (TAP, SNA, CDT) from one file",
       "BSD 3-Clause", "https://github.com/z00m128/sjasmplus/blob/master/LICENSE.md",
       "https://github.com/z00m128/sjasmplus", false, false },
-    { "z88dk", "z88dk", "zxspectrum", "zcc", NULL, Z88DK_HOSTS, (int)CORE_ARRAY_COUNT(Z88DK_HOSTS),
+    { "z88dk", "z88dk", "zxspectrum;amstradcpc", "zcc", NULL, Z88DK_HOSTS,
+      (int)CORE_ARRAY_COUNT(Z88DK_HOSTS),
       Z88DK_ENVIRONMENT, "2.5",
-      "Z80 C compiler (sccz80), assembler, linker and libraries, for the Spectrum and more",
+      "Z80 C compiler (sccz80), assembler, linker and libraries, for the Spectrum, the CPC and "
+      "more",
       "Clarified Artistic License", "https://github.com/z88dk/z88dk/blob/master/LICENSE",
       "https://z88dk.org", false, false },
-    { "z51", "Z51", "zxspectrum", "z51", NULL, Z51_HOSTS, (int)CORE_ARRAY_COUNT(Z51_HOSTS), NULL,
-      "RIDE51's own", "The Z51 language's compiler and assembler, for the Spectrum (14)",
+    { "z51", "Z51", "zxspectrum;amstradcpc", "z51c", NULL, Z51_HOSTS,
+      (int)CORE_ARRAY_COUNT(Z51_HOSTS), NULL, "RIDE51's own",
+      "The Z51 language's compiler and assembler, for the Spectrum and the CPC (14)",
       "RIDE51's", "", "", true, false },
 };
 
@@ -265,6 +269,11 @@ const IDEToolInfo *IDETools::find(const char *id)
         }
     }
     return NULL;
+}
+
+bool IDETools::buildsFor(const IDEToolInfo &tool, const char *platform)
+{
+    return IDEToolchains::inList(tool.platforms, platform);
 }
 
 const char *IDETools::sourceName(IDEToolSource source)

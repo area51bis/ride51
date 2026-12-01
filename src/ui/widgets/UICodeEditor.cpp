@@ -384,13 +384,14 @@ void UICodeEditor::lineKinds(int line, CoreStr text, bool names, CoreArray *out)
 }
 
 /* The kind of every byte from the tokens, then a role per display column
- * (a tab takes its columns in its kind). */
+ * (a tab takes its columns in its kind); an inactive line all dim. */
 void UICodeEditor::lineColors(int line, int columns, CoreArray *out)
 {
     CoreStr  text;
     uint8_t *kind;
     size_t   i = 0, k;
     int      tab = tabWidth(), column = 0;
+    bool     inactive;
 
     if (!_lexer) {
         return;
@@ -401,11 +402,13 @@ void UICodeEditor::lineColors(int line, int columns, CoreArray *out)
         }
     }
     text = buffer().line(line);
-    lineKinds(line, text, true, &_kinds);
+    inactive = _names != NULL && _names->inactiveLine(line);
+    lineKinds(line, text, !inactive, &_kinds);
     kind = CORE_ARRAY_DATA(&_kinds, uint8_t);
     while (i < text.len && column < columns) {
         uint32_t cp;
-        UIRole   role = UITokenStyle::role((UITokenKind)kind[i]);
+        UIRole   role = inactive ? UI_ROLE_SYNTAX_INACTIVE
+                                 : UITokenStyle::role((UITokenKind)kind[i]);
         int      width;
         i += core_utf8_decode(text.ptr + i, text.len - i, &cp);
         width = cp == '\t' && tab > 0 ? tab - column % tab : 1;

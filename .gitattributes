@@ -1,0 +1,17 @@
+# Line endings that must not depend on the clone's settings: cmd.exe misreads
+# labels in batch files without CRLF, and bash fails on scripts with CR.
+*.bat text eol=crlf
+*.sh  text eol=lf
+
+# Binary data, never converted: a .pbm with no zero byte looks like text, and
+# core.autocrlf would turn its LF bytes into CR LF (on checkout and git archive).
+*.pbm binary
+*.psf binary
+*.ico binary
+*.png binary
+*.tap binary
+*.bin binary
+*.rom binary
+
+# The external test files, checked by their hashes: never converted.
+tests/external/files/** binary

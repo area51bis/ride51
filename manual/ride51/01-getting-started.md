@@ -4,9 +4,10 @@ Part of the [RIDE51 manual](README.md).
 
 ## What RIDE51 is
 
-An IDE for writing programs for MS-DOS and the ZX Spectrum on a modern
-computer: it edits, builds with the platform's compilers and assemblers,
-and runs and debugs the program in its own emulators, dos51 and zx51.
+An IDE for writing programs for MS-DOS, the ZX Spectrum and the Amstrad
+CPC on a modern computer: it edits, builds with the platform's compilers
+and assemblers, and runs and debugs the program in its own emulators,
+dos51, zx51 and cpc51.
 It looks like the IDEs of the time (a text-mode style, or a modern one)
 and works like today's.
 
@@ -20,9 +21,9 @@ so it can live on a USB stick, and removing the folder removes RIDE51.
 | In the folder | What it is |
 |---------------|------------|
 | `ride51` | The IDE |
-| `zx51`, `dos51` | The emulators (they also run on their own) |
-| `z51` | The Z51 compiler |
-| `data/` | Z51's library, the Spectrum's ROMs |
+| `zx51`, `cpc51`, `dos51` | The emulators (they also run on their own) |
+| `z51c` | The Z51 compiler |
+| `data/` | Z51's library, the Spectrum's and the CPC's ROMs |
 | `examples/` | Example projects |
 | `manual/` | This manual and the others |
 | `config/`, `tools/` | Created by RIDE51: your settings, the tools it installs |
@@ -35,7 +36,7 @@ The files given open in the editor; a `ride51.json` opens its project.
 
 ## Compilers and assemblers
 
-RIDE51 does not include compilers (Z51's, `z51`, apart). **Tools ▸
+RIDE51 does not include compilers (Z51's, `z51c`, apart). **Tools ▸
 Platforms and tools...** lists each platform's compilers and tools, and
 below them its libraries; the one chosen shows its description, version,
 licence, what it works with, and whether and where it is installed.

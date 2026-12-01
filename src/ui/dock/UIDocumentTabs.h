@@ -9,7 +9,9 @@
  * know no files. Closing asks the owner first (UIDocumentTabsOwner), which
  * may ask to save and refuse; the tabs then delete the document.
  *
- * Mouse: click a tab to show its document and focus it; its close button
+ * Mouse: click a tab to show its document and focus it; drag it along the
+ * row to reorder the tabs (the tab follows the pointer, a mark shows where
+ * it goes; Esc cancels); its close button
  * or the middle button closes it; the tooltip of a tab is the document's
  * (its full path, say). Commands (standard, routed to the focus as the
  * edit commands are, UIFocusCommands): ui.document.close (Ctrl+F4),
@@ -20,8 +22,8 @@
  * keeps the current tab shown. With no document there is no row of tabs:
  * the area shows the panels' background (UILook::paintNoDocuments).
  *
- * Limits: tabs are not reordered or dragged to other places, and there is
- * no list of all the documents yet; one row of tabs; overlapping windows
+ * Limits: tabs are not dragged out of the row, and there is no list of all
+ * the documents yet; one row of tabs; overlapping windows
  * (the other option of D-035) are not offered by this widget.
  * Ownership: owns its documents and their titles; not the owner.
  * Thread-safety: UI thread only.
@@ -79,6 +81,8 @@ public:
     bool      close(int index);
     /* Closes it without asking. */
     void      remove(int index);
+    /* Puts document `from` at `to` (the current one stays current). */
+    void      moveDocument(int from, int to);
 
     /* Tab at a local point, or -1; `onClose` tells whether on its button. */
     int    tabAt(int x, int y, bool *onClose) const;
@@ -92,6 +96,7 @@ public:
     virtual void layout();
     virtual bool expanding(UIOrientation o) const;
     virtual bool onMouse(const UIMouseEvent &e);
+    virtual bool onKey(const UIKeyEvent &e);
     virtual void onFocusWithinChanged(bool inside);
     virtual bool tooltipAt(int x, int y, UIString *out, UIRect *area) const;
     /* UI_NOTIFY_CHANGED from inside a document goes to the owner. */
@@ -114,6 +119,11 @@ private:
     UIDocumentTabsOwner *_owner;
     bool                 _active;
     int                  _pressedClose;   /* tab whose close button is held, -1 */
+    int                  _pressedTab;     /* tab held to be dragged, -1 */
+    bool                 _dragging;       /* along the row */
+    UIPoint              _pressPoint;
+    int                  _dragX;          /* the pointer, local */
+    int                  _grab;           /* where in its tab it was taken */
 
     Doc &doc(int index) const { return *CORE_ARRAY_AT(&_docs, Doc, (size_t)index); }
     void updateLabel(int index);
@@ -121,6 +131,12 @@ private:
     int *tabWidths(int *room) const;
     void keepCurrentShown();
     void cycle(int dir);
+    /* The local x of shown tab `index` in the row, or -1. */
+    int  tabX(int index) const;
+    /* Where a tab dropped at local `x` goes (before that tab; count(): last) and the local x
+     * of the gap. */
+    int  insertionAt(int x, int *gapX) const;
+    void endDrag(bool drop);
 };
 
 #endif /* UI_DOCK_DOCUMENT_TABS_H */

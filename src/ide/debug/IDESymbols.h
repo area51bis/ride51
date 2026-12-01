@@ -5,7 +5,7 @@
  * Symbol files are read by readers chosen by the toolchain profile's
  * format (IDEToolchain::symbolFormat):
  *   "watcom-map"    Open Watcom's linker map (-fm): names;
- *   "z51-debug"     z51 --debug's JSON: functions and globals as names,
+ *   "z51-debug"     z51c --debug's JSON: functions and globals as names,
  *                   the line table (the Spectrum's addresses as they are),
  *                   the types and variables (IDEVariables);
  *   "nasm-map"      NASM's map of a whole program (-f bin, [map all]): names,

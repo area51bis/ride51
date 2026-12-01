@@ -12,6 +12,7 @@
 #ifndef EMU_FRONT_EMU_FRONT_H
 #define EMU_FRONT_EMU_FRONT_H
 
+#include "core/str.h"
 #include "emu/common/emu_clock.h"
 #include "emu/common/emu_sound.h"
 #include "rdp/rdp_screen.h"
@@ -97,8 +98,12 @@ void emu_pace_restart(EmuPace *pace, EmuTime now);
 EmuTime emu_pace_target(EmuPace *pace, EmuTime now, bool unlimited);
 /* Host nanoseconds until the clock reaches the end of the frame `now` is
  * in (0 if it has): when to run again so each frame is shown as soon as
- * it is due, at even intervals. */
-uint64_t emu_pace_next_frame_ns(const EmuPace *pace, EmuTime now);
+ * it is due, at even intervals. Frames end at `phase` and every frame from
+ * it: 0 for a machine whose pictures end on its frames (the Spectrum's);
+ * where its last picture ended for one whose pictures end where its
+ * program puts them (the CPC's, at the CRTC's VSYNC), so each turn shows
+ * one picture and none is skipped. */
+uint64_t emu_pace_next_frame_ns(const EmuPace *pace, EmuTime now, EmuTime phase);
 
 /* ---- Audio ------------------------------------------------------------------ */
 
@@ -139,6 +144,8 @@ void       emu_screen_close(EmuScreen *screen);
 typedef struct EmuScreenMachine {
     void    *user;
     EmuTime (*now)(void *user);
+    /* Where its last picture ended (emu_pace_next_frame_ns's phase), or NULL: on its frames. */
+    EmuTime (*picture_at)(void *user);
     /* The machine's picture to the screen if it changed, or `now` (rdp_screen_back, then
      * rdp_screen_publish): true when it published one. */
     bool    (*draw)(void *user, RdpScreenWriter *screen, bool now);
@@ -151,6 +158,36 @@ typedef struct EmuScreenMachine {
  * its memory has it then, also in the middle of a frame: what the program drew up to there. */
 void emu_screen_run(EmuScreen *screen, RdpServer *server, EmuPace *pace,
                     const EmuScreenMachine *machine, bool unlimited);
+
+/* ---- Disks ------------------------------------------------------------------- */
+
+/* A disk saved as an image of `format` at `path`, written atomically; no
+ * longer modified then. False with why in `error`. (emu_disk.c, with
+ * emu/disk: linked only into the emulators with disks.) */
+struct Disk;
+struct DiskFormat;
+bool emu_disk_save(struct Disk *disk, const struct DiskFormat *format, const char *path,
+                   CoreError *error);
+
+/* ---- Files and ZIP archives ------------------------------------------------- */
+
+/* Whether the program opens a file of this name (a snapshot, a tape, a disk...). */
+typedef bool (*EmuOpenableFn)(CoreStr name);
+typedef void (*EmuFileFn)(void *user, const char *name);
+
+/* The files of the ZIP archive at `path` the program opens (`openable`; not folders, nor
+ * those some archivers add, "__MACOSX/"), each to `fn`. False with why in `error` when it
+ * cannot be read or holds none. */
+bool emu_archive_files(const char *path, EmuOpenableFn openable, EmuFileFn fn, void *user,
+                       CoreError *error);
+
+/* The bytes of the file at `path` (core_free them) or, when it is a ZIP archive (by its
+ * content), of its file `entry` there (NULL: the first the program opens); its name (the
+ * path, or the archive's name of it) appended to `name`, whether it came from an archive in
+ * `archived`. */
+bool emu_read_file(const char *path, const char *entry, EmuOpenableFn openable,
+                   uint8_t **bytes, size_t *size, CoreStrBuf *name, bool *archived,
+                   CoreError *error);
 
 /* ---- Pictures ----------------------------------------------------------------- */
 

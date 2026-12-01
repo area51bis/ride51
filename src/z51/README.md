@@ -3,7 +3,7 @@
 The language's library (14-z51-language.md): its compiler, its assembler,
 later the editor's language service. C99 (D-017). Prefix (D-030): `z51_` /
 `Z51` / `Z51_`. Depends on `core`, `z80isa` (the instruction set) and
-`zxformat` (the Spectrum's files). Split by responsibility (14 §A,
+`fileformat` (the Spectrum's files). Split by responsibility (14 §A,
 06 §5).
 
 The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
@@ -28,9 +28,9 @@ The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
 | `z51_names.c` | The program's names, for an editor (z51_analyze_file) |
 | `z51_output.c` | .sna, .bin, .tap |
 | `z51_map.c` | The map and the memory summary |
-| `z51_json.c` | The debug information and the names as JSON (z51 --debug, --symbols) |
+| `z51_json.c` | The debug information and the names as JSON (z51c --debug, --symbols) |
 | `z51_options.c` | The compiler's options as a command line writes them (-O, -D, -I, --org, --machine): z51's and the IDE's analysis's |
-| `z51_optimize.c` | B-10's modes: copies, a when's table, repeat unrolled, functions called once inlined, by the instructions' costs |
+| `z51_optimize.c` | B-10's modes: copies, a when's table, repeat unrolled, functions called once inlined, by the instructions' costs; functions whose body makes no code (no_code, every mode: their calls none, their code only for their address) |
 | `lib/` | The library (`zx/` the Spectrum's, `common/` any machine's) |
 
 The assembler:
@@ -66,7 +66,7 @@ Limitations:
 - Arrays (a pointer, a count and a capacity) are grown by `z51_grow` over
   `core_realloc`, not `CoreArray`; fixed limits: 8 parameters, 32 nested
   loops, 16 nested #include.
-- The command line is `apps/z51` (step 5.1); each line's T-states come
+- The command line is `apps/z51c` (step 5.1); each line's T-states come
   from `z51_line_costs`.
 - Programs for the 128K are compiled and their images checked, not run:
   zxcore has no 128K yet.
@@ -75,3 +75,9 @@ Limitations:
   without the registers a choice frees or takes (copies of up to 8 bytes
   keep BC whatever the mode, as measured); inlining only takes leaves
   called from one place.
+- A function makes no code (its calls are none) when its body, as
+  written, has no statements, or only blocks of none, ifs whose
+  condition is a number, true / false, a `const` given one, or `!` of
+  them, with the branch taken making none, whiles never entered, and a
+  return without a value; code the passes remove later (x = x) does not
+  count.

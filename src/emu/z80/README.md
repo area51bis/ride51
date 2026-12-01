@@ -1,6 +1,6 @@
 # emu/z80 — the Z80 CPU core
 
-Part of `zxcore` (D-011, D-050: linked only into `zx51` and the tests). C99 (D-017). Prefix (D-030): `z80_` / `Z80` / `Z80_`.
+Part of `emuchips` (the chips Z80 machines share, 15 §6; D-011, D-050: linked into the emulators and the tests). C99 (D-017). Prefix (D-030): `z80_` / `Z80` / `Z80_`.
 
 An interpreter of the NMOS Z80 (06 §1-2, D-052 step 1).
 

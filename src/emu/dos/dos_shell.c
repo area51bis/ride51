@@ -99,6 +99,24 @@ static DosShell *shell_of(Dos *d, uint16_t seg, bool start)
     return slot;
 }
 
+void dos_shell_queue(Dos *d, const char *lines)
+{
+    snprintf(d->shell_queue, sizeof d->shell_queue, "%s", lines);
+}
+
+bool dos_shell_take_queued(Dos *d, DosShell *sh)
+{
+    size_t n = strcspn(d->shell_queue, "\r");
+    if (d->shell_queue[0] == '\0') {
+        return false;
+    }
+    snprintf(sh->line, sizeof sh->line, "%.*s", (int)n, d->shell_queue);
+    memmove(d->shell_queue, d->shell_queue + n + (d->shell_queue[n] == '\r'),
+            strlen(d->shell_queue + n + (d->shell_queue[n] == '\r')) + 1u);
+    sh->queued = true;
+    return true;
+}
+
 bool dos_shell_running(const Dos *d)
 {
     size_t i;
@@ -580,6 +598,7 @@ static DosShStatus shell(Dos *d, DosShell *sh)
         } else if (sh->given == 'C') {       /* it ran: the end, with its code */
             sh->exit = true;
             continue;
+        } else if (dos_shell_take_queued(d, sh)) {   /* a program opened from the host */
         } else {
             if (!sh->echo_off) {
                 dos_shell_prompt(d, sh);
@@ -596,10 +615,11 @@ static DosShStatus shell(Dos *d, DosShell *sh)
             }
         } while (sh->rerun);
         sh->calling = false;
-        if (!sh->echo_off && sh->given != 'C' && strcmp(sh->name, "CLS") != 0 &&
+        if (!sh->echo_off && !sh->queued && sh->given != 'C' && strcmp(sh->name, "CLS") != 0 &&
             sh->line[0] != '\0') {
             dos_shell_say(sh, "\r\n");
         }
+        sh->queued = false;
     }
     dos_shell_call(sh, (uint16_t)(0x4C00 | (sh->boot_stage != 0 || sh->given == 'C'
                                                 ? sh->errorlevel : 0)), 0, 0, 0);

@@ -139,6 +139,7 @@ struct DosShell {
      * Watcom's system() run COMMAND.COM /C) */
     char     given;            /* 'C', 'K', or 0: none */
     bool     given_pending;    /* sh->line holds it, not run yet */
+    bool     queued;           /* sh->line is dos_shell_queue's: neither it nor a prompt shown */
 };
 
 #define DOS_SH_NONE 0xFFFFu
@@ -252,6 +253,9 @@ DosShStatus dos_shell_cmd_shift(Dos *d, DosShell *sh);
 
 /* Runs the program of the configuration (the boot's): sh->boot_stage 2;
  * the DOS knows when it could not. */
+/* The next of dos_shell_queue's lines into sh->line (sh->queued); false if none. */
+bool dos_shell_take_queued(Dos *d, DosShell *sh);
+
 DosShStatus dos_shell_run_boot(Dos *d, DosShell *sh, unsigned lv);
 
 /* Splits sh->line into the command's name and its arguments; the command. */

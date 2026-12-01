@@ -91,7 +91,8 @@ IDESettingsPage::~IDESettingsPage()
 }
 
 /* The words a choice's value shows as. */
-static const char *choiceLabel(const IDESettingInfo &info, const char *value)
+static const char *choiceLabel(const IDESettingInfo &info, const char *platform,
+                               const char *value)
 {
     const IDESettingValue *v;
     const IDEToolchain    *toolchain;
@@ -104,7 +105,7 @@ static const char *choiceLabel(const IDESettingInfo &info, const char *value)
         }
         break;
     case IDE_CHOICES_TOOLCHAINS:
-        toolchain = IDEToolchains::find(value);
+        toolchain = IDEToolchains::find(platform, value);
         return toolchain ? toolchain->name : value;
     default:
         break;
@@ -123,7 +124,7 @@ void IDESettingsPage::addSetting(const IDESettingInfo &info)
         UIComboBox *combo = new UIComboBox();
         IDESettingsSchema::choiceValues(info, _platform.cStr(), &r.values);
         for (i = 0; i < r.values.count(); i++) {
-            combo->addItem(choiceLabel(info, r.values.at(i).cStr()));
+            combo->addItem(choiceLabel(info, _platform.cStr(), r.values.at(i).cStr()));
         }
         r.control = combo;
     } else if (info.type == IDE_SETTING_BOOL) {

@@ -1,0 +1,34 @@
+/// notes.z51 — notes and tunes: what sound.z51 (the beeper) and ay.z51 (the AY chip) play.
+///
+/// A note is MIDI's number: 60 the middle C (C4), 69 the A of 440 Hz, 12 an octave; the notes
+/// played are 24 (C1) to 127, a number below 24 a rest. A tune is a list of notes, each followed
+/// by its length in frames (1-255, a fiftieth of a second each; 0 is 1), ending in TUNE_END
+/// (it stops) or TUNE_LOOP (it starts again):
+///
+///     const TUNE: byte[] = [NOTE_C4, 10, NOTE_E4, 10, NOTE_G4, 20, REST, 10, TUNE_END]
+///     const LOW: byte[] = [NOTE_C4 - OCTAVE, 25, TUNE_LOOP]     // an octave lower, for ever
+
+/// a rest: no sound for its frames
+const REST = 0
+/// the tune ends
+const TUNE_END = 0xFF
+/// the tune starts again
+const TUNE_LOOP = 0xFE
+/// the notes of an octave
+const OCTAVE = 12
+/// the lowest note played: those below are rests
+const NOTE_C1 = 24
+
+/// the notes of the fourth octave (S: sharp): an octave up or down is OCTAVE more or less
+const NOTE_C4 = 60
+const NOTE_CS4 = 61
+const NOTE_D4 = 62
+const NOTE_DS4 = 63
+const NOTE_E4 = 64
+const NOTE_F4 = 65
+const NOTE_FS4 = 66
+const NOTE_G4 = 67
+const NOTE_GS4 = 68
+const NOTE_A4 = 69
+const NOTE_AS4 = 70
+const NOTE_B4 = 71

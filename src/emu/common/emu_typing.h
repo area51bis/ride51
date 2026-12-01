@@ -1,0 +1,64 @@
+/*
+ * emu/common/emu_typing.h - Text typed into a machine as a person would
+ * (--input, a front end's boot command, tests).
+ *
+ * Each character's keys (up to two: a key and its shift) are held for
+ * `hold` of master time, then released for as long, which a ROM's
+ * keyboard scan takes as one keystroke; a character no key gives is
+ * skipped. It runs in the machine's time, whoever runs the machine (a
+ * window, headless, a debugger): an event of its scheduler.
+ *
+ * The machine says which keys give a character and presses them; keys are
+ * its own numbers (EMU_TYPING_NO_KEY: none).
+ *
+ * Ownership: the text is copied. Thread-safety: none; on the machine's
+ * thread.
+ */
+#ifndef EMU_COMMON_EMU_TYPING_H
+#define EMU_COMMON_EMU_TYPING_H
+
+#include "emu/common/emu_sched.h"
+
+CORE_EXTERN_C_BEGIN
+
+#define EMU_TYPING_NO_KEY (-1)
+
+/* The keys for `c` (the second EMU_TYPING_NO_KEY for one); false if none. */
+typedef bool (*EmuKeysOfFn)(char c, int keys[2]);
+/* A key pressed or released. */
+typedef void (*EmuPressFn)(void *machine, int key, bool down);
+/* Typing has ended. */
+typedef void (*EmuTypedFn)(void *user);
+
+typedef struct EmuTyping {
+    EmuSched   *sched;
+    unsigned    event;
+    EmuTime     hold;
+    EmuKeysOfFn keys_of;
+    EmuPressFn  press;
+    void       *machine;
+    char       *text;              /* NULL: nothing to type */
+    size_t      next;
+    int         keys[2];           /* held now */
+    EmuTypedFn  done;
+    void       *user;
+} EmuTyping;
+
+void emu_typing_init(EmuTyping *typing, EmuSched *sched, EmuTime hold, EmuKeysOfFn keys_of,
+                     EmuPressFn press, void *machine);
+/* Stops (its keys released) and frees the text. */
+void emu_typing_fini(EmuTyping *typing);
+
+/* Types `text` from master time `start` (not before now), replacing what
+ * was being typed; `done` (may be NULL) after the last key is released. */
+void emu_typing_start(EmuTyping *typing, const char *text, EmuTime start, EmuTypedFn done,
+                      void *user);
+
+CORE_INLINE bool emu_typing_active(const EmuTyping *typing)
+{
+    return typing->text != NULL;
+}
+
+CORE_EXTERN_C_END
+
+#endif /* EMU_COMMON_EMU_TYPING_H */

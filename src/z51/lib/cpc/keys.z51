@@ -1,0 +1,153 @@
+/// keys.z51 — the CPC's keyboard read directly: its matrix of 10 rows (the joystick's the last),
+/// a row selected on the PPI's port C and read through the AY's port A. Several keys at once; the
+/// firmware not needed. The interrupts are held while a row is read (the AY is the sound's too:
+/// ay.z51's ay_update may run in the interrupt fn). A key is its row (high byte) and its bit (low
+/// byte). KEY_ENTER is the big RETURN key, as the Spectrum's ENTER; KEY_SMALL_ENTER the keypad's.
+
+const KEY_UP = 0x0001
+const KEY_RIGHT = 0x0002
+const KEY_DOWN = 0x0004
+const KEY_F9 = 0x0008
+const KEY_F6 = 0x0010
+const KEY_F3 = 0x0020
+const KEY_SMALL_ENTER = 0x0040
+const KEY_F_DOT = 0x0080
+const KEY_LEFT = 0x0101
+const KEY_COPY = 0x0102
+const KEY_F7 = 0x0104
+const KEY_F8 = 0x0108
+const KEY_F5 = 0x0110
+const KEY_F1 = 0x0120
+const KEY_F2 = 0x0140
+const KEY_F0 = 0x0180
+const KEY_CLR = 0x0201
+const KEY_LEFT_BRACKET = 0x0202
+const KEY_ENTER = 0x0204
+const KEY_RIGHT_BRACKET = 0x0208
+const KEY_F4 = 0x0210
+const KEY_SHIFT = 0x0220
+const KEY_BACKSLASH = 0x0240
+const KEY_CONTROL = 0x0280
+const KEY_CARET = 0x0301
+const KEY_MINUS = 0x0302
+const KEY_AT = 0x0304
+const KEY_P = 0x0308
+const KEY_SEMICOLON = 0x0310
+const KEY_COLON = 0x0320
+const KEY_SLASH = 0x0340
+const KEY_DOT = 0x0380
+const KEY_0 = 0x0401
+const KEY_9 = 0x0402
+const KEY_O = 0x0404
+const KEY_I = 0x0408
+const KEY_L = 0x0410
+const KEY_K = 0x0420
+const KEY_M = 0x0440
+const KEY_COMMA = 0x0480
+const KEY_8 = 0x0501
+const KEY_7 = 0x0502
+const KEY_U = 0x0504
+const KEY_Y = 0x0508
+const KEY_H = 0x0510
+const KEY_J = 0x0520
+const KEY_N = 0x0540
+const KEY_SPACE = 0x0580
+const KEY_6 = 0x0601
+const KEY_5 = 0x0602
+const KEY_R = 0x0604
+const KEY_T = 0x0608
+const KEY_G = 0x0610
+const KEY_F = 0x0620
+const KEY_B = 0x0640
+const KEY_V = 0x0680
+const KEY_4 = 0x0701
+const KEY_3 = 0x0702
+const KEY_E = 0x0704
+const KEY_W = 0x0708
+const KEY_S = 0x0710
+const KEY_D = 0x0720
+const KEY_C = 0x0740
+const KEY_X = 0x0780
+const KEY_1 = 0x0801
+const KEY_2 = 0x0802
+const KEY_ESC = 0x0804
+const KEY_Q = 0x0808
+const KEY_TAB = 0x0810
+const KEY_A = 0x0820
+const KEY_CAPS_LOCK = 0x0840
+const KEY_Z = 0x0880
+const KEY_JOY_UP = 0x0901
+const KEY_JOY_DOWN = 0x0902
+const KEY_JOY_LEFT = 0x0904
+const KEY_JOY_RIGHT = 0x0908
+const KEY_JOY_FIRE2 = 0x0910
+const KEY_JOY_FIRE1 = 0x0920
+const KEY_JOY_FIRE3 = 0x0940
+const KEY_DEL = 0x0980
+
+/// the keys of `row` down now: a bit each, 1 down
+asm fn _row(row: byte in C): byte in A {
+    ; P/V: whether the interrupts were on, read twice and either taken: an NMOS Z80 (the
+    ; CPC's) gives P/V 0 when it takes an interrupt during LD A,I, which then hold them off
+    ld a,i
+    push af
+    pop de              ; E: the first's flags
+    ld a,i
+    push af
+    ld a,e
+    pop de              ; E: the second's
+    or e
+    ld e,a
+    push de             ; popped as AF: F either's
+    di
+    ld b,0xF4
+    ld a,14
+    out (c),a           ; the PPI's port A: 14, the AY's register (its port A)
+    ld b,0xF6
+    ld a,0xC0
+    out (c),a           ; the AY selects it
+    xor a
+    out (c),a           ; the AY inactive
+    ld b,0xF7
+    ld a,0x92
+    out (c),a           ; the PPI's port A an input
+    ld b,0xF6
+    ld a,c
+    or 0x40
+    out (c),a           ; the AY reads; the row on port C
+    ld b,0xF4
+    in a,(c)            ; its keys, 0 each down
+    cpl
+    ld e,a
+    ld b,0xF7
+    ld a,0x82
+    out (c),a           ; port A an output again
+    ld b,0xF6
+    xor a
+    out (c),a
+    pop af
+    jp po,held          ; (they were off)
+    ei
+held:
+    ld a,e
+    ret
+}
+
+/// a key down now
+fn is_key_down(k: word): bool {
+    return _row(hi(k)) & lo(k) != 0
+}
+
+/// any key down now (the joystick's too)
+fn is_any_key_down(): bool {
+    for row in 0..9 {
+        if _row(row) != 0 { return true }
+    }
+    return false
+}
+
+/// waits for every key up, then for one down
+fn wait_key() {
+    while is_any_key_down() { }
+    while !is_any_key_down() { }
+}

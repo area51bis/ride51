@@ -5,11 +5,13 @@
  *   z51_asm_expr.c       numbers, characters, expressions, operand lists
  *   z51_asm_insn.c       instructions: operands to z80isa, encoded
  *   z51_asm_directive.c  directives (a table) and conditionals
- *   z51_asm_zx.c         where bytes go (64K, the 128K's banks), the
+ *   z51_asm_zx.c         where bytes go (64K, the 128K's and the 6128's banks), the
  *                        Spectrum's memory after BASIC, the .sna files
  */
 #ifndef Z51_Z51_ASM_INTERNAL_H
 #define Z51_Z51_ASM_INTERNAL_H
+
+#define Z51_ASM_CPC6128 6128   /* DEVICE AMSTRADCPC6128 */
 
 #include "z51/z51_asm.h"
 
@@ -67,6 +69,7 @@ struct Z51Asm {
     uint8_t      banks[8][16384];  /* ZXSPECTRUM128: each bank's C000h (2 and 5: memory) */
     uint8_t      banks_used[8][2048];
     bool         device128;        /* the final pass met DEVICE ZXSPECTRUM128 */
+    bool         device6128;       /* or DEVICE AMSTRADCPC6128 (banks 4-7 at 4000h) */
     bool         assembled;
 
     /* The pass. */
@@ -79,8 +82,8 @@ struct Z51Asm {
     int      file, line;           /* where we are */
     int      depth;
     bool     ended;
-    int      device;               /* 0 none, 48, 128 */
-    int      bank;                 /* DEVICE ZXSPECTRUM128: the bank in slot 3 */
+    int      device;               /* 0 none, 48, 128, Z51_ASM_CPC6128 */
+    int      bank;                 /* the bank in slot 3 (the 128K), slot 1 (the 6128) */
     uint16_t ramtop;               /* the last DEVICE ZXSPECTRUM48's, of the pass before */
     uint16_t ramtop_seen;          /* the last one in this pass */
     bool     zx_ready;             /* the memory prepared in this pass */

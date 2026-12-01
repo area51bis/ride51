@@ -44,7 +44,7 @@
 #define EMU_ZX_ZX_WD1793_H
 
 #include "emu/common/emu_clock.h"
-#include "emu/zx/zx_disk.h"
+#include "emu/disk/disk.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -62,10 +62,10 @@ CORE_EXTERN_C_BEGIN
 #define ZX_WD_BUSY        0x01u
 
 typedef struct ZxWd1793 {
-    ZxDrive  drives[ZX_WD_DRIVES];
+    DiskDrive drives[ZX_WD_DRIVES];
     unsigned drive;               /* the one selected */
     unsigned side;                /* the head selected */
-    ZxDiskClock clock;
+    DiskClock clock;
     uint8_t  command, track, sector, data;
     uint8_t  status;              /* the bits a command set (BUSY, DRQ, INTRQ apart) */
     bool     busy, drq, intrq;
@@ -128,7 +128,7 @@ bool zx_wd_head_loaded(ZxWd1793 *fdc, EmuTime now);
 
 /* Disks in and out of drive `drive` (0-3); the drive keeps its head. */
 /* Takes `disk` (left empty). */
-void       zx_wd_insert(ZxWd1793 *fdc, unsigned drive, ZxDisk *disk);
+void       zx_wd_insert(ZxWd1793 *fdc, unsigned drive, Disk *disk);
 void       zx_wd_eject(ZxWd1793 *fdc, unsigned drive);
 
 CORE_EXTERN_C_END

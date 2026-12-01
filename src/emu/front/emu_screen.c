@@ -79,7 +79,8 @@ void emu_screen_run(EmuScreen *s, RdpServer *server, EmuPace *pace,
             rdp_server_frame(server);
         }
         if (!waiting && !unlimited) {   /* to the next frame, taking requests (keys) at once */
-            uint64_t ns = emu_pace_next_frame_ns(pace, machine->now(machine->user));
+            EmuTime phase = machine->picture_at != NULL ? machine->picture_at(machine->user) : 0;
+            uint64_t ns = emu_pace_next_frame_ns(pace, machine->now(machine->user), phase);
             if (ns > 0 && !rdp_server_wait(server, (int)((ns + 999999u) / 1000000u))) {
                 rdp_server_set_on_stop(server, NULL, NULL);
                 return;

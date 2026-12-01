@@ -4,6 +4,68 @@ What changed in each release of RIDE51, for its users. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); each program has its
 own version ([Semantic Versioning](https://semver.org/)).
 
+## [0.11.0] - 2026-12-01
+
+ride51 0.11.0, cpc51 0.9.0 (new), z51c 0.7.0, zx51 1.0.1, dos51 0.9.0.
+
+### ride51
+
+#### Added
+- The Amstrad CPC as a platform: projects for the CPC 464 and 6128 with
+  Z51, SjASMPlus or z88dk; their tapes (`.cdt`), snapshots (`.sna`) and
+  AMSDOS disks (`.dsk`); Run and Debug in cpc51, its picture in the
+  Screen panel and the Gate Array's registers in the CPU panel. A tape's
+  or a disk's program starts at once.
+- Document tabs are reordered by dragging them along the row (Esc
+  cancels).
+- A group of panels whose tabs do not fit has a list button [▼] to reach
+  them.
+- The lines an `#if` leaves out are shown in grey.
+- Help ▸ About RIDE51: its version and licence.
+
+#### Changed
+- The settings' choices have plain labels ("Default", `.CDT (tape)`...).
+
+### cpc51
+
+The new Amstrad CPC emulator.
+
+#### Added
+- The CPC 464 and 6128 with their ROMs, the five CRTC types (`--crtc`),
+  the colour and green monitors.
+- Tapes (`.cdt`, `.tzx`), disks (`.dsk`: the 3" drives, or a 3.5" one for
+  disks of 80 tracks), snapshots (`.sna`) and ZIP archives of them;
+  `--auto-load` starts a tape's or a disk's program at once.
+- Debugging from RIDE51, and CSL scripts (`--csl`) for testing.
+
+### z51c
+
+#### Added
+- The Amstrad CPC 464 and 6128 (`--machine cpc464`, `cpc6128`): the
+  library's screen, text, graphics, sprites, keys and sound on the CPC,
+  `import "rom"` to keep its firmware, and `bank 4..7 { }` on the 6128.
+- Sound: notes and tunes, the 128K's AY.
+- `sin`, `cos` and `sqrt` at run time in fixed point; `random(n)` and
+  `get_random_word(n)`.
+
+#### Changed
+- The library's functions are named with a verb (`set_border`,
+  `is_key_down`, `get_random`, `draw_pixel`, `draw_line`...): programs
+  using the old names must be changed.
+- A function that makes no code (all left out by `#if`) costs nothing.
+
+### dos51
+
+#### Changed
+- File ▸ Open program... (and `--open`) runs the program at once, without
+  typing `C:`, `CD` and its name at the prompt.
+
+### zx51
+
+#### Changed
+- No change in what it does: its chips (Z80, AY, disks, tapes) are now
+  shared with cpc51.
+
 ## [0.10.0] - 2026-11-29
 
 ride51 0.10.0, zx51 1.0.0, dos51 0.9.0 (unchanged), z51 0.6.0.

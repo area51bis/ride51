@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "z88dk-lines",
+  "platform": "amstradcpc",
+  "settings": {
+    "toolchain": "z88dk",
+    "cpc.output": "dsk"
+  }
+}

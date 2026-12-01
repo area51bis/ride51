@@ -20,7 +20,8 @@
  *
  * Kinds: functions, types (struct, enum, bits, type), constants and enum
  * values, globals, fields, parameters and locals (each with the lines
- * where it is seen).
+ * where it is seen). Inactive code: the lines the compiler's preprocessor
+ * leaves out (z51_line_inactive), with the build's defines.
  *
  * Problems (problems()): the errors and warnings the compiler finds
  * reading and checking the program (syntax, names, types), each on the
@@ -63,6 +64,7 @@ public:
     virtual void annotate(const CoreStr *lines, int count, const char *file,
                           IDEHeaders *headers);
     virtual UITokenKind nameKind(int line, CoreStr name, UITokenKind guess) const;
+    virtual bool        inactiveLine(int line) const;
     virtual const IDEFileIndex &index() const { return _index; }
 
     virtual const IDESpecLexer &lexer() const { return _lexer; }
@@ -130,6 +132,7 @@ private:
     IDEFileIndex        _index;
     CoreArray           _imported;    /* IDEFileIndex *, owned: one per imported file */
     CoreArray           _functions;   /* Function */
+    CoreArray           _inactive;    /* bool, by line: left out by the preprocessor */
     Costs               _costs;
     Problems            _problems;
 

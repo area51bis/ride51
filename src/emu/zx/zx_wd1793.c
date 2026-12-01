@@ -1,7 +1,7 @@
 /*
  * emu/zx/zx_wd1793.c - The WD1793 and its drives (see zx_wd1793.h).
  *
- * Time on the disk is counted in bytes (ZxDiskClock); index pulses last
+ * Time on the disk is counted in bytes (DiskClock); index pulses last
  * 10 ms. A command's progress is a state and the time its next step
  * falls due (`next`); zx_wd_sync runs the steps that are due.
  */
@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-#define TRACK         ZX_DISK_TRACK_BYTES
+#define TRACK         DISK_TRACK_BYTES
 #define NEVER         UINT64_MAX
 #define SEARCH_REVS   5u      /* index pulses before RECORD NOT FOUND */
 #define UNLOAD_REVS   15u     /* index pulses idle before the head unloads */
@@ -51,20 +51,20 @@ enum {
 
 /* ---- Time on the disk ------------------------------------------------------------- */
 
-typedef ZxDiskByte Byte;
+typedef DiskByte Byte;
 
 static EmuTime time_of(const ZxWd1793 *f, Byte g)
 {
-    return zx_disk_time_of(&f->clock, g);
+    return disk_time_of(&f->clock, g);
 }
 
 static Byte byte_from(const ZxWd1793 *f, EmuTime t)
 {
-    return zx_disk_byte_from(&f->clock, t);
+    return disk_byte_from(&f->clock, t);
 }
 
-#define index_after zx_disk_index_after
-#define index_from  zx_disk_index_from
+#define index_after disk_index_after
+#define index_from  disk_index_from
 
 /* Type I's commands by their high bits: Restore 00h and Seek 10h, then
  * Step, Step in, Step out by 20h. */
@@ -73,27 +73,27 @@ static uint8_t type1_kind(uint8_t command)
     return (command & 0xE0u) == 0 ? (uint8_t)(command & 0xF0u) : (uint8_t)(command & 0xE0u);
 }
 
-static ZxDrive *current(ZxWd1793 *f)
+static DiskDrive *current(ZxWd1793 *f)
 {
     return &f->drives[f->drive];
 }
 
 static bool has_disk(ZxWd1793 *f)
 {
-    return zx_disk_present(&current(f)->disk);
+    return disk_present(&current(f)->disk);
 }
 
 static uint8_t disk_byte(ZxWd1793 *f, Byte g)
 {
-    ZxDrive *d = current(f);
-    return zx_disk_head_read(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK));
+    DiskDrive *d = current(f);
+    return disk_head_read(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK));
 }
 
 static void disk_put(ZxWd1793 *f, Byte g, uint8_t value, bool clockless)
 {
-    ZxDrive *d = current(f);
-    if (zx_disk_track(&d->disk, d->cylinder, f->side) != NULL) {
-        zx_disk_write(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK), value, clockless);
+    DiskDrive *d = current(f);
+    if (disk_track(&d->disk, d->cylinder, f->side) != NULL) {
+        disk_write(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK), value, clockless);
     }
 }
 
@@ -155,10 +155,10 @@ static bool id_wanted(const ZxWd1793 *f)
 /* The CRC of an ID field from its 4 bytes. */
 static uint16_t id_crc(const uint8_t id[4])
 {
-    uint16_t crc = zx_disk_crc(ZX_DISK_CRC_AFTER_SYNC, ZX_DISK_MARK_ID);
+    uint16_t crc = disk_crc(DISK_CRC_AFTER_SYNC, DISK_MARK_ID);
     unsigned i;
     for (i = 0; i < 4; i++) {
-        crc = zx_disk_crc(crc, id[i]);
+        crc = disk_crc(crc, id[i]);
     }
     return crc;
 }
@@ -172,7 +172,7 @@ static uint16_t id_crc(const uint8_t id[4])
  * ID, its CRC checked as it is read). */
 static void search(ZxWd1793 *f, Byte from)
 {
-    ZxDrive *d = current(f);
+    DiskDrive *d = current(f);
     uint8_t kind = f->command & 0xE0u;
     bool read = !f->type1 && kind == CMD_READ;
     bool address = !f->type1 && (f->command & 0xF0u) == CMD_READ_ADDRESS;
@@ -186,8 +186,8 @@ static void search(ZxWd1793 *f, Byte from)
     while (g < f->deadline && !f->fm) {
         uint8_t mark;
         Byte within = CORE_MIN(f->deadline - g, (Byte)TRACK);
-        long found = zx_disk_find_mark(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK),
-                                       (unsigned)within, &mark);
+        long found = disk_find_mark(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK),
+                                    (unsigned)within, &mark);
         Byte id;
         unsigned i;
         if (found < 0) {
@@ -195,7 +195,7 @@ static void search(ZxWd1793 *f, Byte from)
             continue;
         }
         g += (Byte)found;
-        if (mark != ZX_DISK_MARK_ID) {
+        if (mark != DISK_MARK_ID) {
             continue;
         }
         id = g;
@@ -215,14 +215,14 @@ static void search(ZxWd1793 *f, Byte from)
             f->status &= (uint8_t)~ZX_WD_CRC_ERROR;
         }
         if (read) {
-            found = zx_disk_find_mark(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK),
-                                      DATA_WITHIN, &mark);
+            found = disk_find_mark(&d->disk, d->cylinder, f->side, (unsigned)(g % TRACK),
+                                   DATA_WITHIN, &mark);
             if (found < 0 || (mark & 0xFCu) != 0xF8u) {
                 continue;                                      /* no data mark: search on */
             }
             g += (Byte)found;
-            f->crc = zx_disk_crc(ZX_DISK_CRC_AFTER_SYNC, mark);
-            if (mark == ZX_DISK_MARK_DELETED || mark == 0xF9u) {
+            f->crc = disk_crc(DISK_CRC_AFTER_SYNC, mark);
+            if (mark == DISK_MARK_DELETED || mark == 0xF9u) {
                 f->status |= ZX_WD_RECORD_TYPE;
             }
         }
@@ -302,7 +302,7 @@ static void write_slot(ZxWd1793 *f, unsigned k)
             f->crc = 0xFFFFu;
         }
     } else if (k == 15u) {
-        value = (f->command & 0x01u) ? ZX_DISK_MARK_DELETED : ZX_DISK_MARK_DATA;
+        value = (f->command & 0x01u) ? DISK_MARK_DELETED : DISK_MARK_DATA;
     } else if (k < data_end) {
         value = take(f, k + 1u < data_end);
     } else if (k == data_end) {
@@ -313,7 +313,7 @@ static void write_slot(ZxWd1793 *f, unsigned k)
         value = 0x4E;
     }
     if (k < data_end) {
-        f->crc = zx_disk_crc(f->crc, value);
+        f->crc = disk_crc(f->crc, value);
     }
     disk_put(f, f->g, value, clockless);
 }
@@ -337,7 +337,7 @@ static void write_track_slot(ZxWd1793 *f)
     if (value == 0xF5u) {
         value = 0xA1;
         clockless = true;
-        f->crc = ZX_DISK_CRC_AFTER_SYNC;
+        f->crc = DISK_CRC_AFTER_SYNC;
     } else if (value == 0xF6u) {
         value = 0xC2;
         clockless = true;
@@ -345,7 +345,7 @@ static void write_track_slot(ZxWd1793 *f)
         value = (uint8_t)(f->crc >> 8);
         f->crc_second = true;
     } else {
-        f->crc = zx_disk_crc(f->crc, value);
+        f->crc = disk_crc(f->crc, value);
     }
     disk_put(f, f->g, value, clockless);
 }
@@ -371,9 +371,9 @@ static void type1_done(ZxWd1793 *f, EmuTime t)
 
 static void step_head(ZxWd1793 *f)
 {
-    ZxDrive *d = current(f);
+    DiskDrive *d = current(f);
     if (f->step_in) {
-        d->cylinder = CORE_MIN(d->cylinder + 1u, ZX_DISK_MAX_CYLINDERS - 1u);
+        d->cylinder = CORE_MIN(d->cylinder + 1u, DISK_MAX_CYLINDERS - 1u);
     } else if (d->cylinder > 0) {
         d->cylinder--;
     }
@@ -464,7 +464,7 @@ static void advance(ZxWd1793 *f)
     case S_READ: {
         uint8_t value = disk_byte(f, f->g);
         give(f, value);
-        f->crc = zx_disk_crc(f->crc, value);
+        f->crc = disk_crc(f->crc, value);
         f->g++;
         f->count++;
         if (f->count < f->length) {
@@ -717,7 +717,7 @@ void zx_wd_select(ZxWd1793 *f, unsigned drive, unsigned side, EmuTime now)
 void zx_wd_init(ZxWd1793 *f, uint32_t cpu_hz)
 {
     memset(f, 0, sizeof *f);
-    zx_disk_clock_init(&f->clock, cpu_hz);
+    disk_clock_init(&f->clock, cpu_hz);
     zx_wd_power_on(f);
 }
 
@@ -725,7 +725,7 @@ void zx_wd_fini(ZxWd1793 *f)
 {
     unsigned i;
     for (i = 0; i < ZX_WD_DRIVES; i++) {
-        zx_disk_free(&f->drives[i].disk);
+        disk_free(&f->drives[i].disk);
     }
 }
 
@@ -761,15 +761,15 @@ void zx_wd_master_reset(ZxWd1793 *f, bool held, EmuTime now)
     start_type1(f, now);
 }
 
-void zx_wd_insert(ZxWd1793 *f, unsigned drive, ZxDisk *disk)
+void zx_wd_insert(ZxWd1793 *f, unsigned drive, Disk *disk)
 {
-    ZxDrive *d = &f->drives[drive % ZX_WD_DRIVES];
-    zx_disk_free(&d->disk);
+    DiskDrive *d = &f->drives[drive % ZX_WD_DRIVES];
+    disk_free(&d->disk);
     d->disk = *disk;
     memset(disk, 0, sizeof *disk);
 }
 
 void zx_wd_eject(ZxWd1793 *f, unsigned drive)
 {
-    zx_disk_free(&f->drives[drive % ZX_WD_DRIVES].disk);
+    disk_free(&f->drives[drive % ZX_WD_DRIVES].disk);
 }

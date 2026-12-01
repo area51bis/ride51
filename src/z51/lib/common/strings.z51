@@ -1,8 +1,23 @@
-/// strings.z51 — texts: strings ending in a 0 (copy and compare, in assembly as the C libraries'
-/// strcpy and strcmp are). A literal is its characters only: "ABC\0" ends in a 0.
+/// strings.z51 — texts: strings ending in a 0 (length, copy and compare, in assembly as the C
+/// libraries' strlen, strcpy and strcmp are). A literal is its characters only: "ABC\0" ends in a 0.
 
 /// a text's length meaning "up to its 0" (the functions that print take n characters, or this)
 const LEN_Z = 255
+
+/// the characters before its 0
+asm fn str_length(s: *byte in HL): word in HL {
+    xor a
+    ld b,a
+    ld c,a
+    cpir                ; BC: 0 less its length and the 0
+    ld a,b
+    cpl
+    ld h,a
+    ld a,c
+    cpl
+    ld l,a
+    ret
+}
 
 /// copies `src` with its 0 into `dst`
 asm fn str_copy(dst: *byte in DE, src: *byte in HL) {

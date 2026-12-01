@@ -37,7 +37,7 @@ fn two_digits(n: byte) {
 fn main() {
     clear_screen(Attr { ink: WHITE, paper: BLACK })
     set_attr(Attr { ink: WHITE, paper: BLACK })
-    border(BLACK)
+    set_border(BLACK)
     set_cursor_pos(10, 9)
     print("Z51  CLOCK\0")
     fill_attr(10, 9, 10, 1, Attr { ink: CYAN, paper: BLACK, bright: true })

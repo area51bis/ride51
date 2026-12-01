@@ -272,8 +272,8 @@ static bool maybe_recursive(Z51 *r, const Z51Fn *f)
 /* a function the modes may inline: a leaf of plain code, its places the compiler's */
 static bool inline_candidate(Z51 *r, const Z51Fn *f)
 {
-    if (f->is_inline || f->is_asm || f->external || f->interrupt || f->is_sig || !f->body ||
-        f->rreg || f->keeps || f->s->bd || !strcmp(f->s->name, "main")) {
+    if (f->is_inline || f->no_code || f->is_asm || f->external || f->interrupt || f->is_sig ||
+        !f->body || f->rreg || f->keeps || f->s->bd || !strcmp(f->s->name, "main")) {
         return false;
     }
     for (int i = 0; i < f->nparams; i++) {
@@ -312,6 +312,80 @@ void z51_inline_once_called(Z51 *r)
         if (sc.calls == 1 && !sc.names && sc.caller && !maybe_recursive(r, sc.caller)) {
             f->is_inline = true;
         }
+    }
+}
+
+/* ---- Functions that make no code (every mode) -------------------------------------------- */
+
+/* the value of a condition as written (true, false, a number, a constant given one, ! of them),
+ * in `f`'s file; false: not known before the program is checked */
+static bool known_cond(Z51 *r, const Z51Fn *f, const Z51Node *e, int32_t *v)
+{
+    if (!e) {
+        return false;
+    }
+    if (e->kind == Z51_N_NUM && e->type != Z51_T_REAL) {
+        *v = e->value;
+        return true;
+    }
+    if (e->kind == Z51_N_UN && e->op == '!' && known_cond(r, f, e->a, v)) {
+        *v = !*v;
+        return true;
+    }
+    if (e->kind != Z51_N_NAME || !e->name) {
+        return false;
+    }
+    Z51Fn *cur = r->cur;
+    int nscope = r->nscope, unit = r->unit;
+    r->cur = NULL, r->nscope = 0, r->unit = f->unit; /* (no local hides it: none is declared) */
+    const Z51Sym *c = z51_lookup(r, e->name);
+    r->cur = cur, r->nscope = nscope, r->unit = unit;
+    return c && c->kind == Z51_S_CONST && c->e && c->e->kind != Z51_N_NAME &&
+           known_cond(r, f, c->e, v);
+}
+
+/* statements that make no code: blocks of none, an if whose condition is known and whose branch
+ * taken makes none, a while never entered; a return without a value ends them (what follows is
+ * never run). No variable is declared (one would hide a constant's name). */
+static bool makes_no_code(Z51 *r, const Z51Fn *f, const Z51Stmt *s)
+{
+    int32_t v;
+    for (; s; s = s->next) {
+        switch (s->kind) {
+        case Z51_ST_BLOCK:
+            if (!makes_no_code(r, f, s->first)) {
+                return false;
+            }
+            break;
+        case Z51_ST_RETURN:
+            return !s->e;
+        case Z51_ST_IF:
+            if (!known_cond(r, f, s->cond, &v) ||
+                !makes_no_code(r, f, v ? s->body : s->els)) {
+                return false;
+            }
+            break;
+        case Z51_ST_WHILE:
+            if (!known_cond(r, f, s->cond, &v) || v) {
+                return false;
+            }
+            break;
+        default: return false;
+        }
+    }
+    return true;
+}
+
+/* every mode: the functions whose body makes no code (all of it left out by #if, or under if false)
+ * are no_code: their calls are none (only their arguments' effects), and they have code of their
+ * own only when something needs its address (a pointer, asm) */
+void z51_find_no_code(Z51 *r)
+{
+    for (int i = 0; i < r->nfns; i++) {
+        Z51Fn *f = r->fns[i];
+        f->no_code = f->body && !f->is_inline && !f->is_asm && !f->external && !f->interrupt &&
+                     !f->is_sig && f->rtype == Z51_T_VOID && strcmp(f->s->name, "main") &&
+                     makes_no_code(r, f, f->body);
     }
 }
 

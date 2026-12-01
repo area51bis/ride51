@@ -1360,9 +1360,10 @@ void UIModernLook::paintPathBar(UIPaintContext &ctx, const UIRect &r,
  * outlined, with rounded corners. */
 enum { DOCK_BUTTON_W = 24, DOCK_BUTTONS = 2 * DOCK_BUTTON_W + 8, DOCK_EDGE = 3 };
 
-UIRect UIModernLook::dockStripRect(const UIRect &group) const
+UIRect UIModernLook::dockStripRect(const UIRect &group, bool list) const
 {
-    return UIRect(group.x + 4, group.y, CORE_MAX(group.w - 4 - DOCK_BUTTONS, 0),
+    int buttons = DOCK_BUTTONS + (list ? DOCK_BUTTON_W : 0);
+    return UIRect(group.x + 4, group.y, CORE_MAX(group.w - 4 - buttons, 0),
                   CORE_MIN(headerHeight(), group.h));
 }
 
@@ -1379,10 +1380,10 @@ UIRect UIModernLook::dockClientRect(const UIRect &group, const UIDockGroupView &
                   CORE_MAX(group.h - headerHeight() - bottom, 0));
 }
 
-/* Hide at the right end, the menu left of it. */
+/* Hide at the right end, the menu left of it, the list left of that. */
 UIRect UIModernLook::dockButtonRect(const UIRect &group, UIDockPart part) const
 {
-    int slot = part == UI_DOCK_PART_HIDE ? 0 : 1;
+    int slot = part == UI_DOCK_PART_HIDE ? 0 : part == UI_DOCK_PART_MENU ? 1 : 2;
     return UIRect(group.right() - 4 - (slot + 1) * DOCK_BUTTON_W, group.y + 3, DOCK_BUTTON_W,
                   headerHeight() - 6);
 }
@@ -1400,6 +1401,9 @@ UIDockPart UIModernLook::dockPartAt(const UIRect &group, const UIDockGroupView &
         if (view.active && dockButtonRect(group, UI_DOCK_PART_MENU).contains(x, y)) {
             return UI_DOCK_PART_MENU;
         }
+        if (view.list && dockButtonRect(group, UI_DOCK_PART_LIST).contains(x, y)) {
+            return UI_DOCK_PART_LIST;
+        }
         return UI_DOCK_PART_STRIP;
     }
     return dockClientRect(group, view).contains(x, y) ? UI_DOCK_PART_CLIENT : UI_DOCK_PART_BORDER;
@@ -1416,7 +1420,7 @@ void UIModernLook::paintDockGroup(UIPaintContext &ctx, const UIRect &r,
     UIPixelPainter &p = pixels(ctx);
     const UITheme &t = *ctx.theme;
     bool lit = view.active && view.enabled;
-    UIRect strip = dockStripRect(r);
+    UIRect strip = dockStripRect(r, view.list);
     int x = strip.x, i;
 
     /* Floating: a box of its own, outlined like a window. */
@@ -1426,8 +1430,7 @@ void UIModernLook::paintDockGroup(UIPaintContext &ctx, const UIRect &r,
     } else {
         p.fillRect(r, t.color(UI_ROLE_LIST_BG));
     }
-    paintTabRowEdges(p, t, UIRect(strip.x + 2, r.y, strip.w, strip.h), r.w, view.moreBefore,
-                     view.moreAfter);
+    paintTabRowEdges(p, t, UIRect(strip.x + 2, r.y, strip.w, strip.h), r.w, false, false);
     for (i = 0; i < view.count && x < strip.right(); i++) {
         const UIString &title = *view.titles[i];
         UIRect tab(x, r.y, CORE_MIN(dockTabWidth(title), strip.right() - x), strip.h);
@@ -1449,6 +1452,14 @@ void UIModernLook::paintDockGroup(UIPaintContext &ctx, const UIRect &r,
         }
         drawMaskIn(p, menu, UI_MARK_MORE, icon);
         drawMaskIn(p, hide, UI_MARK_HIDE, icon);
+    }
+    if (view.list) {
+        UIRect list = dockButtonRect(r, UI_DOCK_PART_LIST);
+        if (view.pressed == UI_DOCK_PART_LIST) {
+            p.fillRounded(list, _control, t.color(UI_ROLE_HOVER_BG));
+        }
+        drawMaskIn(p, list, UI_MARK_CHEVRON_DOWN,
+                   t.color(view.enabled ? UI_ROLE_FRAME_ICON : UI_ROLE_LABEL_DISABLED));
     }
 }
 
@@ -1519,4 +1530,22 @@ void UIModernLook::paintDockDrop(UIPaintContext &ctx, const UIRect &r) const
     UIColor accent = ctx.theme->color(UI_ROLE_ACCENT);
     p.blendRect(r, accent, 48);
     p.strokeRounded(r, _control, 2, accent);
+}
+
+UISize UIModernLook::dockDragTabSize(const UIString &title) const
+{
+    return UISize(dockTabWidth(title), headerHeight());
+}
+
+/* The tab, see-through (what lies under it shows), outlined in the accent. */
+void UIModernLook::paintDockDragTab(UIPaintContext &ctx, const UIRect &r,
+                                    const UIString &title) const
+{
+    UIPixelPainter &p = pixels(ctx);
+    const UITheme &t = *ctx.theme;
+    p.blendRect(r, t.color(UI_ROLE_LIST_BG), 160);
+    p.strokeRounded(r, _control, 1, t.color(UI_ROLE_ACCENT));
+    drawHotkeyText(p, r.x + TAB_PAD, textY(r), title.cStr(), title.length(), -1,
+                   t.color(TAB_ROLES[TABS_ON_PANEL].current),
+                   CORE_MAX(r.w - 2 * TAB_PAD, 0) / _glyphW);
 }

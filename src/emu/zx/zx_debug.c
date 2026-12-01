@@ -4,67 +4,28 @@
 #include "emu/zx/zx_debug.h"
 
 #include "core/alloc.h"
-#include "z80isa/z80isa.h"
-#include "rdp/rdp_goals.h"
+#include "emu/z80debug/z80_debug.h"
 
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
 struct ZxDebug {
+    Z80Debug   z80;           /* first: the target's user */
     ZxMachine *m;
-    RdpTarget  target;
-    RdpGoals   goals;
-    uint16_t  *breaks;        /* the machine's breakpoints this target set */
-    unsigned   break_count;
 };
 
 /* ---- Description ---------------------------------------------------------- */
 
 static const RdpRegister REGISTERS[ZX_REG_COUNT_PLUS2A] = {
-    { "AF", 16, RDP_REG_GENERAL },   { "BC", 16, RDP_REG_GENERAL },
-    { "DE", 16, RDP_REG_GENERAL },   { "HL", 16, RDP_REG_GENERAL },
-    { "IX", 16, RDP_REG_GENERAL },   { "IY", 16, RDP_REG_GENERAL },
-    { "SP", 16, RDP_REG_STACK },     { "PC", 16, RDP_REG_POINTER },
-    { "AF'", 16, RDP_REG_GENERAL },  { "BC'", 16, RDP_REG_GENERAL },
-    { "DE'", 16, RDP_REG_GENERAL },  { "HL'", 16, RDP_REG_GENERAL },
-    { "I", 8, RDP_REG_CONTROL },     { "R", 8, RDP_REG_CONTROL },
-    { "IM", 8, RDP_REG_CONTROL },    { "IFF1", 1, RDP_REG_CONTROL },
-    { "IFF2", 1, RDP_REG_CONTROL },  { "MEMPTR", 16, RDP_REG_CONTROL },
-    { "T", 32, RDP_REG_CONTROL },    { "7FFD", 8, RDP_REG_CONTROL },
-    { "1FFD", 8, RDP_REG_CONTROL },
+    Z80_DEBUG_REGISTERS, { "7FFD", 8, RDP_REG_CONTROL }, { "1FFD", 8, RDP_REG_CONTROL },
 };
-
-/* Where each register is in Z80Regs (the T-state of the frame is the CPU's
- * count, not a register). */
-static const size_t PLACE[ZX_REG_COUNT - 1] = {
-    offsetof(Z80Regs, af), offsetof(Z80Regs, bc), offsetof(Z80Regs, de),
-    offsetof(Z80Regs, hl), offsetof(Z80Regs, ix), offsetof(Z80Regs, iy),
-    offsetof(Z80Regs, sp), offsetof(Z80Regs, pc), offsetof(Z80Regs, af2),
-    offsetof(Z80Regs, bc2), offsetof(Z80Regs, de2), offsetof(Z80Regs, hl2),
-    offsetof(Z80Regs, i), offsetof(Z80Regs, r), offsetof(Z80Regs, im),
-    offsetof(Z80Regs, iff1), offsetof(Z80Regs, iff2), offsetof(Z80Regs, wz),
-};
-
-static const RdpFlag FLAGS[] = {
-    { "S", ZX_REG_AF, 7, 1 }, { "Z", ZX_REG_AF, 6, 1 }, { "Y", ZX_REG_AF, 5, 1 },
-    { "H", ZX_REG_AF, 4, 1 }, { "X", ZX_REG_AF, 3, 1 }, { "P/V", ZX_REG_AF, 2, 1 },
-    { "N", ZX_REG_AF, 1, 1 }, { "C", ZX_REG_AF, 0, 1 },
-};
-
-#define HALVES(hi, lo, reg) { hi, reg, 8, 8, 1 }, { lo, reg, 0, 8, 1 }
 
 /* The 128K's and the +2A's last (the 48K has the others). */
 static const RdpField FIELDS[] = {
-    HALVES("A", "F", ZX_REG_AF),     HALVES("B", "C", ZX_REG_BC),
-    HALVES("D", "E", ZX_REG_DE),     HALVES("H", "L", ZX_REG_HL),
-    HALVES("IXH", "IXL", ZX_REG_IX), HALVES("IYH", "IYL", ZX_REG_IY),
+    Z80_DEBUG_FIELDS,
     { "7FFD", ZX_REG_7FFD, 0, 8, 1 },
     { "1FFD", ZX_REG_1FFD, 0, 8, 1 },
-};
-
-static const RdpView VIEWS[] = {
-    { "Z80", RDP_ALWAYS, 0 },
 };
 
 /* The 48K has the first two; the AY's registers are `ay_bits` long (5
@@ -80,27 +41,15 @@ static const RdpView VIEWS[] = {
 static const RdpSpace SPACES[] = SPACES_WITH_AY(4);
 static const RdpSpace SPACES_TURBO_SOUND[] = SPACES_WITH_AY(5);
 
-static const RdpPointer POINTERS[] = {
-    { "PC", ZX_SPACE_MEMORY, RDP_NO_REGISTER, ZX_REG_PC, RDP_POINT_CODE, RDP_ALWAYS },
-    { "SP", ZX_SPACE_MEMORY, RDP_NO_REGISTER, ZX_REG_SP, RDP_POINT_STACK, RDP_ALWAYS },
-    { "HL", ZX_SPACE_MEMORY, RDP_NO_REGISTER, ZX_REG_HL, RDP_POINT_DATA, RDP_ALWAYS },
-    { "DE", ZX_SPACE_MEMORY, RDP_NO_REGISTER, ZX_REG_DE, RDP_POINT_DATA, RDP_ALWAYS },
-    { "IX", ZX_SPACE_MEMORY, RDP_NO_REGISTER, ZX_REG_IX, RDP_POINT_DATA, RDP_ALWAYS },
-    { "IY", ZX_SPACE_MEMORY, RDP_NO_REGISTER, ZX_REG_IY, RDP_POINT_DATA, RDP_ALWAYS },
-};
-
 #define DESCRIBE(registers, fields, spaces, space_count)                                  \
     {                                                                                     \
-        "zx", "z80",                                                                      \
-        RDP_CAN_WRITE_REGISTERS | RDP_CAN_WRITE_MEMORY | RDP_CAN_STEP_OVER |              \
-            RDP_CAN_STEP_OUT | RDP_CAN_STEP_RANGE | RDP_CAN_BREAK_EXEC |                  \
-            RDP_CAN_BREAK_MEMORY | RDP_CAN_BREAK_IO | RDP_CAN_BREAK_INTERRUPT,            \
+        "zx", "z80", Z80_DEBUG_CAN,                                                       \
         REGISTERS, registers,                                                             \
-        FLAGS, (unsigned)CORE_ARRAY_COUNT(FLAGS),                                         \
+        z80_debug_flags, (unsigned)CORE_ARRAY_COUNT(z80_debug_flags),                     \
         spaces, space_count,                                                              \
         FIELDS, fields,                                                                   \
-        VIEWS, (unsigned)CORE_ARRAY_COUNT(VIEWS),                                         \
-        POINTERS, (unsigned)CORE_ARRAY_COUNT(POINTERS),                                   \
+        z80_debug_views, (unsigned)CORE_ARRAY_COUNT(z80_debug_views),                     \
+        z80_debug_pointers, (unsigned)CORE_ARRAY_COUNT(z80_debug_pointers),               \
     }
 
 #define FIELDS_128K ((unsigned)CORE_ARRAY_COUNT(FIELDS) - 1u)
@@ -142,18 +91,7 @@ static const RdpDescription *describe(void *user)
 static void read_registers(void *user, RdpValue *values)
 {
     ZxDebug *d = (ZxDebug *)user;
-    const uint8_t *regs = (const uint8_t *)&d->m->z.r;
-    unsigned i;
-    for (i = 0; i < ZX_REG_T; i++) {
-        uint16_t word;
-        if (REGISTERS[i].bits == 16) {
-            memcpy(&word, regs + PLACE[i], sizeof word);
-        } else {
-            word = regs[PLACE[i]];
-        }
-        values[i] = rdp_value_of(word);
-    }
-    values[ZX_REG_T] = rdp_value_of(d->m->z.t);
+    z80_debug_read_registers(&d->m->z, values);
     if (paged(d)) {
         values[ZX_REG_7FFD] = rdp_value_of(d->m->port_7ffd);
     }
@@ -165,8 +103,6 @@ static void read_registers(void *user, RdpValue *values)
 static bool write_register(void *user, unsigned index, const RdpValue *v)
 {
     ZxDebug *d = (ZxDebug *)user;
-    Z80Regs *r = &d->m->z.r;
-    uint8_t *regs = (uint8_t *)r;
     uint64_t value = rdp_value_u64(v);
     if (index == ZX_REG_7FFD && paged(d) && value <= 0xFFu) {
         zx_machine_set_paging(d->m, (uint8_t)value, d->m->port_1ffd);   /* its lock too */
@@ -176,20 +112,7 @@ static bool write_register(void *user, unsigned index, const RdpValue *v)
         zx_machine_set_paging(d->m, d->m->port_7ffd, (uint8_t)value);
         return true;
     }
-    if (index >= ZX_REG_T || value >> REGISTERS[index].bits != 0 ||
-        (index == ZX_REG_IM && value > 2)) {
-        return false;   /* the T-state is time, not a register */
-    }
-    if (REGISTERS[index].bits == 16) {
-        uint16_t word = (uint16_t)value;
-        memcpy(regs + PLACE[index], &word, sizeof word);
-    } else {
-        regs[PLACE[index]] = (uint8_t)value;
-    }
-    if (index == ZX_REG_PC) {
-        r->halted = false;   /* it goes on from there */
-    }
-    return true;
+    return z80_debug_write_register(&d->m->z, index, value);
 }
 
 /* Whether `size` bytes from `at` are in one of the machine's spaces. */
@@ -211,7 +134,7 @@ static uint8_t read_byte(ZxDebug *d, const RdpAddress *at, uint32_t i)
     switch (at->space) {
     case ZX_SPACE_IO:   return zx_machine_peek_port(d->m, a);
     case ZX_SPACE_BANK: return zx_machine_bank(d->m, at->segment)[a];
-    case ZX_SPACE_AY:   return zx_ay_reg(&d->m->ay[a >> 4], a & 15u);
+    case ZX_SPACE_AY:   return ay_reg(&d->m->ay[a >> 4], a & 15u);
     default:            return zx_machine_peek(d->m, a);
     }
 }
@@ -295,81 +218,6 @@ static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAdd
     return false;
 }
 
-/* The instruction at `address`, from the memory the CPU sees. */
-static void decode_at(const ZxMachine *m, uint16_t address, Z80IsaInsn *insn)
-{
-    uint8_t code[Z80ISA_MAX_LENGTH];
-    unsigned i;
-    for (i = 0; i < Z80ISA_MAX_LENGTH; i++) {
-        code[i] = zx_machine_peek(m, (uint16_t)(address + i));
-    }
-    z80isa_decode(code, Z80ISA_MAX_LENGTH, address, insn);
-}
-
-/* An instruction's flow as the protocol's. */
-static RdpFlow flow_of(const Z80IsaInsn *insn)
-{
-    switch (insn->flow) {
-    case Z80ISA_FLOW_CALL:
-    case Z80ISA_FLOW_REPEAT: return RDP_FLOW_CALL;
-    case Z80ISA_FLOW_RETURN: return RDP_FLOW_RETURN;
-    default:                 return RDP_FLOW_NEXT;
-    }
-}
-
-static unsigned disassemble(void *user, const RdpAddress *at, RdpInsn *out, unsigned count)
-{
-    ZxDebug *d = (ZxDebug *)user;
-    uint16_t address = (uint16_t)at->offset;
-    unsigned n, i;
-    if (at->space != ZX_SPACE_MEMORY) {
-        return 0;
-    }
-    for (n = 0; n < count; n++) {
-        Z80IsaInsn insn;
-        decode_at(d->m, address, &insn);
-        out[n].at.space = ZX_SPACE_MEMORY;
-        out[n].at.segment = 0;
-        out[n].at.offset = address;
-        out[n].length = insn.length;
-        out[n].flow = (uint8_t)flow_of(&insn);
-        for (i = 0; i < insn.length; i++) {
-            out[n].bytes[i] = zx_machine_peek(d->m, (uint16_t)(address + i));
-        }
-        z80isa_format(&insn, out[n].text, sizeof out[n].text);
-        address = (uint16_t)(address + insn.length);
-    }
-    return n;
-}
-
-static void position(void *user, RdpAddress *out)
-{
-    ZxDebug *d = (ZxDebug *)user;
-    out->space = ZX_SPACE_MEMORY;
-    out->segment = 0;
-    out->offset = d->m->z.r.pc.w;
-}
-
-/* ---- Goals (rdp_goals): the Z80's part ----------------------------------------- */
-
-static uint64_t op_here(void *user)
-{
-    return ((ZxDebug *)user)->m->z.r.pc.w;
-}
-
-static bool op_code_address(void *user, const RdpAddress *at, uint64_t *out)
-{
-    CORE_UNUSED(user);
-    *out = at->offset & 0xFFFFu;
-    return at->space == ZX_SPACE_MEMORY && at->offset <= 0xFFFFu;
-}
-
-static void op_stack(void *user, RdpStackMark *out)
-{
-    out->segment = 0;
-    out->pointer = ((ZxDebug *)user)->m->z.r.sp.w;
-}
-
 /* ---- The ROMs' restarts ----------------------------------------------------- */
 
 #define CALC_END        0x38u   /* end-calc */
@@ -431,108 +279,26 @@ static bool rom_restart(const ZxMachine *m, uint8_t address, unsigned *length)
     return true;
 }
 
-static RdpFlow op_flow(void *user, unsigned *length)
+/* ---- The machine for the common part --------------------------------------------- */
+
+static uint8_t op_peek(void *machine, uint16_t address)
 {
-    const ZxMachine *m = ((ZxDebug *)user)->m;
-    Z80IsaInsn insn;
-    decode_at(m, m->z.r.pc.w, &insn);
-    *length = insn.length;
-    if (insn.op == Z80ISA_RST && insn.has_target) {
-        return rom_restart(m, (uint8_t)insn.target, length) ? RDP_FLOW_CALL : RDP_FLOW_NEXT;
-    }
-    return flow_of(&insn);
+    return zx_machine_peek((const ZxMachine *)machine, address);
 }
 
-static uint64_t op_after(void *user, unsigned length)
+static void op_set_breakpoint(void *machine, uint16_t address, bool on)
 {
-    return (uint16_t)(((ZxDebug *)user)->m->z.r.pc.w + length);
+    zx_machine_set_breakpoint((ZxMachine *)machine, address, on);
 }
 
-/* PC stays on the HALT; the interrupt returns after it. */
-static bool op_halted(void *user, uint64_t *resume)
+static void op_set_watches(void *machine, const Z80Watch *list, unsigned count)
 {
-    const Z80 *z = &((ZxDebug *)user)->m->z;
-    *resume = (uint16_t)(z->r.pc.w + 1u);
-    return z->r.halted;
+    zx_machine_set_watches((ZxMachine *)machine, list, count);
 }
 
-static uint64_t op_interrupts(void *user)
+static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
 {
-    return ((ZxDebug *)user)->m->z.interrupts;
-}
-
-static void op_set_breakpoints(void *user, const uint64_t *at, unsigned count)
-{
-    ZxDebug *d = (ZxDebug *)user;
-    unsigned i;
-    for (i = 0; i < d->break_count; i++) {
-        zx_machine_set_breakpoint(d->m, d->breaks[i], false);
-    }
-    core_free(d->breaks);
-    d->breaks = (uint16_t *)core_alloc((count ? count : 1u) * sizeof(uint16_t));
-    for (i = 0; i < count; i++) {
-        d->breaks[i] = (uint16_t)at[i];
-        zx_machine_set_breakpoint(d->m, d->breaks[i], true);
-    }
-    d->break_count = count;
-}
-
-static void op_skip_breakpoint(void *user)
-{
-    z80_skip_mark(&((ZxDebug *)user)->m->z);
-}
-
-/* Memory (by the CPU's addresses or a bank's), port and interrupt
- * breakpoints as the machine's watches. */
-static bool op_set_watches(void *user, const RdpBreak *list, unsigned count)
-{
-    ZxDebug *d = (ZxDebug *)user;
-    ZxWatch *watches = (ZxWatch *)core_alloc((count ? count : 1u) * sizeof(ZxWatch));
-    unsigned i;
-    bool ok = true;
-    for (i = 0; i < count && ok; i++) {
-        const RdpBreak *b = &list[i];
-        uint64_t length = b->length ? b->length : 1, first = b->at.offset, limit = 0x10000;
-        ZxWatch *w = &watches[i];
-        w->access = (uint8_t)((b->access & RDP_ACCESS_READ ? ZX_WATCH_READ : 0u) |
-                              (b->access & RDP_ACCESS_WRITE ? ZX_WATCH_WRITE : 0u));
-        switch (b->kind) {
-        case RDP_BREAK_MEMORY:
-            w->kind = ZX_WATCH_MEMORY;
-            if (b->at.space == ZX_SPACE_BANK && paged(d)) {
-                w->kind = ZX_WATCH_BANK;
-                ok = b->at.segment < d->m->model->bank_count && first < ZX_PAGE_SIZE;
-                first += b->at.segment * ZX_PAGE_SIZE;
-                limit = (uint64_t)d->m->model->bank_count * ZX_PAGE_SIZE;
-            } else {
-                ok = b->at.space == ZX_SPACE_MEMORY;
-            }
-            break;
-        case RDP_BREAK_IO:
-            w->kind = ZX_WATCH_PORT;
-            break;
-        case RDP_BREAK_INTERRUPT:
-            w->kind = ZX_WATCH_INTERRUPT;
-            limit = ZX_VECTOR_IM2 + 0x100u;
-            break;
-        default:
-            ok = false;
-            break;
-        }
-        ok = ok && first + length <= limit;
-        w->first = (uint32_t)first;
-        w->last = (uint32_t)(first + length - 1u);
-    }
-    if (ok) {
-        zx_machine_set_watches(d->m, watches, count);
-    }
-    core_free(watches);
-    return ok;
-}
-
-static RdpStop op_execute(void *user, bool one, RdpStopInfo *info)
-{
-    ZxMachine *m = ((ZxDebug *)user)->m;
+    ZxMachine *m = (ZxMachine *)machine;
     EmuTime span = one ? 1u : m->model->cpu_hz / 1000u;
     unsigned watch;
     switch (zx_machine_run(m, zx_machine_now(m) + span)) {
@@ -549,57 +315,34 @@ static RdpStop op_execute(void *user, bool one, RdpStopInfo *info)
     }
 }
 
-static const RdpGoalOps GOAL_OPS = {
-    op_here, op_code_address, op_stack, op_flow, op_after, op_halted, op_interrupts,
-    op_set_breakpoints, op_set_watches, op_skip_breakpoint, op_execute
+static bool op_restart(void *machine, uint8_t address, unsigned *length)
+{
+    return rom_restart((const ZxMachine *)machine, address, length);
+}
+
+static const Z80DebugOps OPS = {
+    op_peek, op_set_breakpoint, op_set_watches, op_execute, op_restart
 };
-
-static bool set_breakpoints(void *user, const RdpBreak *list, unsigned count)
-{
-    return rdp_goals_set_breakpoints(&((ZxDebug *)user)->goals, list, count);
-}
-
-static void hits(void *user, uint32_t *out, unsigned count)
-{
-    rdp_goals_hits(&((ZxDebug *)user)->goals, out, count);
-}
-
-static void start(void *user, const RdpGoal *goal)
-{
-    rdp_goals_start(&((ZxDebug *)user)->goals, goal);
-}
-
-static RdpStop run(void *user, RdpStopInfo *info)
-{
-    return rdp_goals_run(&((ZxDebug *)user)->goals, info);
-}
-
-static void pause(void *user)
-{
-    rdp_goals_pause(&((ZxDebug *)user)->goals);
-}
 
 /* ---- Object ------------------------------------------------------------------- */
 
 ZxDebug *zx_debug_create(ZxMachine *m)
 {
     ZxDebug *d = CORE_NEW(ZxDebug);
+    RdpTarget *t = &d->z80.target;
     d->m = m;
-    d->target.user = d;
-    d->target.describe = describe;
-    d->target.read_registers = read_registers;
-    d->target.write_register = write_register;
-    d->target.read_memory = read_memory;
-    d->target.write_memory = write_memory;
-    d->target.disassemble = disassemble;
-    d->target.position = position;
-    d->target.translate = translate;
-    d->target.set_breakpoints = set_breakpoints;
-    d->target.hits = hits;
-    d->target.start = start;
-    d->target.run = run;
-    d->target.pause = pause;
-    rdp_goals_init(&d->goals, &GOAL_OPS, d, &d->target);
+    z80_debug_init(&d->z80, &m->z, &OPS, m);
+    if (paged(d)) {
+        d->z80.banks.space = ZX_SPACE_BANK;
+        d->z80.banks.count = m->model->bank_count;
+        d->z80.banks.size = ZX_PAGE_SIZE;
+    }
+    t->describe = describe;
+    t->read_registers = read_registers;
+    t->write_register = write_register;
+    t->read_memory = read_memory;
+    t->write_memory = write_memory;
+    t->translate = translate;
     return d;
 }
 
@@ -608,13 +351,11 @@ void zx_debug_destroy(ZxDebug *d)
     if (d == NULL) {
         return;
     }
-    rdp_goals_fini(&d->goals);   /* clears its breakpoints */
-    zx_machine_set_watches(d->m, NULL, 0);
-    core_free(d->breaks);
+    z80_debug_fini(&d->z80);
     core_free(d);
 }
 
 const RdpTarget *zx_debug_target(ZxDebug *d)
 {
-    return &d->target;
+    return &d->z80.target;
 }

@@ -51,15 +51,20 @@ lib  emucommon      src/emu/common
 lib  emufront       src/emu/front
 lib  emuwindow      src/emu/window
 lib  pccore         src/emu/x86 src/emu/pc src/emu/bios src/emu/dos
-lib  zxcore         src/emu/z80 src/emu/zx
+lib  emuchips       src/emu/z80 src/emu/ay src/emu/disk src/emu/tape
+lib  z80debug       src/emu/z80debug
+lib  zxcore         src/emu/zx
+lib  cpccore        src/emu/cpc
 lib  zx51app        apps/zx51/app
+lib  cpc51app       apps/cpc51/app
 lib  z51            src/z51
 lib  z80isa         src/z80isa
-lib  zxformat       src/zxformat
+lib  fileformat     src/fileformat src/fileformat/zx src/fileformat/cpc
 lib  testframework  tests/framework
 lib  testsupport    tests/support
 lib  testui         tests/support/ui
 lib  testzx         tests/support/zx
+lib  testcpc        tests/support/cpc
 
 exe  test_core   tests/unit/core | testframework core | math
 exe  test_plat   tests/unit/plat | testframework testsupport plat core | plat
@@ -67,21 +72,24 @@ exe  test_app    tests/unit/app | testframework testsupport app font plat core |
 exe  test_font   tests/unit/font | testframework testsupport app font plat core | plat
 exe  test_ui     tests/unit/ui | testframework testui testsupport ui app font plat core | plat
 exe  fake_tool   tests/unit/ide/fake_tool | plat core | plat
-exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa zxformat rdp ui app font plat core | plat
+exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa fileformat rdp ui app font plat core | plat
 exe  test_x86    tests/unit/x86 | testframework testsupport pccore emucommon app font rdp plat core | plat
 exe  test_emu    tests/unit/emu | testframework emufront emucommon plat core | plat
 exe  test_pc     tests/unit/pc | testframework testsupport pccore emucommon app font rdp plat core | plat
 exe  test_dos    tests/unit/dos | testframework testsupport pccore emucommon app font rdp plat core | plat
-exe  test_z80    tests/unit/z80 | testframework testsupport zxcore z80isa zxformat plat core | plat
+exe  test_z80    tests/unit/z80 | testframework testsupport emuchips z80isa fileformat plat core | plat
+exe  test_chips  tests/unit/chips | testframework testsupport emuchips emucommon plat core | plat
 exe  test_z80isa tests/unit/z80isa | testframework z80isa core | math
-exe  test_z51    tests/unit/z51 | testframework testzx testsupport z51 zxcore z80isa zxformat emucommon rdp plat core | plat
-exe  test_zx     tests/unit/zx | testframework testzx testsupport zxcore z80isa zxformat emucommon rdp plat core | plat
-exe  test_zx51   tests/unit/zx51 | testframework testzx testui testsupport zx51app zxcore z80isa zxformat emuwindow emufront emucommon rdp ui app font plat core | plat
+exe  test_z51    tests/unit/z51 | testframework testzx testcpc testsupport z51 zxcore cpccore z80debug emuchips z80isa fileformat emucommon rdp plat core | plat
+exe  test_zx     tests/unit/zx | testframework testzx testsupport zxcore z80debug emuchips z80isa fileformat emucommon rdp plat core | plat
+exe  test_cpc    tests/unit/cpc | testframework testcpc testsupport cpccore z80debug emuchips z80isa fileformat emucommon rdp plat core | plat
+exe  test_zx51   tests/unit/zx51 | testframework testzx testui testsupport zx51app zxcore z80debug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
 exe  test_rdp    tests/unit/rdp | testframework rdp plat core | plat
-exe  ride51      apps/ride51 | ide z51 z80isa zxformat rdp ui app font plat core | plat
+exe  ride51      apps/ride51 | ide z51 z80isa fileformat rdp ui app font plat core | plat
 exe  dos51       apps/dos51 | pccore emuwindow emufront emucommon rdp ui app font plat core | plat
-exe  zx51        apps/zx51 | zx51app zxcore z80isa zxformat emuwindow emufront emucommon rdp ui app font plat core | plat
-exe  z51         apps/z51 | z51 z80isa zxformat app font plat core | plat
+exe  cpc51       apps/cpc51 | cpc51app cpccore z80debug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  zx51        apps/zx51 | zx51app zxcore z80debug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  z51c        apps/z51c | z51 z80isa fileformat app font plat core | plat
 exe  plat_demo        tests/interactive/plat_demo | plat core | plat
 exe  clipboard_check  tests/interactive/clipboard_check | plat core | plat
 exe  font_sheet       tests/interactive/font_sheet | testsupport app font plat core | plat
@@ -89,22 +97,26 @@ exe  cells_demo       tests/interactive/cells_demo | ui app font plat core | pla
 exe  retro_demo       tests/interactive/retro_demo | testsupport ui app font plat core | plat
 
 test  test_core test_plat test_app test_font test_ui test_ide test_x86 test_emu test_pc
-test  test_dos test_z80 test_z80isa test_z51 test_zx test_zx51 test_rdp
+test  test_dos test_z80 test_chips test_z80isa test_z51 test_zx test_cpc test_zx51 test_rdp
 
-windowed  ride51 dos51 zx51
+windowed  ride51 dos51 zx51 cpc51
 
 # The applications' icons (D-078), the ones their windows take from data/icons/apps.
 icon  ride51  data/icons/apps/ride51.ico
 icon  zx51    data/icons/apps/zx51.ico
 icon  dos51   data/icons/apps/dos51.ico
+icon  cpc51   data/icons/apps/cpc51.ico
 
 # The programs' own files (D-078): the font, the modern style's icons, the built-in themes.
 data  data/fonts                          fonts
 data  data/icons                          icons
 data  data/themes                         themes
 
-# z51's library (z51 --lib's default)
+# Z51's library (z51c --lib's default)
 data  src/z51/lib                          z51/lib
+# The ROMs: the public source's data/zx and data/cpc (release.def's roms), or here the test files'.
+data  data/zx?                             zx
+data  data/cpc?                            cpc
 data  tests/external/files/zx/48.rom?       zx/48.rom
 data  tests/external/files/zx/128-0.rom?    zx/128-0.rom
 data  tests/external/files/zx/128-1.rom?    zx/128-1.rom
@@ -119,3 +131,6 @@ data  tests/external/files/zx/p2a41.rom?    zx/p2a41.rom
 data  tests/external/files/zx/p2as.rom?     zx/p2as.rom
 data  tests/external/files/zx/pentagon.rom? zx/pentagon.rom
 data  tests/external/files/zx/inves.rom?    zx/inves.rom
+data  tests/external/files/cpc/cpc464.rom?   cpc/cpc464.rom
+data  tests/external/files/cpc/cpc6128.rom?  cpc/cpc6128.rom
+data  tests/external/files/cpc/amsdos.rom?   cpc/amsdos.rom

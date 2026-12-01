@@ -271,7 +271,18 @@ bool IDEProject::readName(const CoreJsonValue &v, CoreError *err)
 bool IDEProject::readPlatform(const CoreJsonValue &v, CoreError *err)
 {
     if (!isText(v) || !IDEToolchains::isPlatform(v.as.string.ptr)) {
-        return fail(err, v, "platform must be one of the IDE's (\"msdos\", \"zxspectrum\")");
+        CoreStrBuf why;
+        int        i;
+        core_strbuf_init(&why);
+        core_strbuf_append_cstr(&why, "platform must be one of the IDE's (");
+        for (i = 0; i < IDEToolchains::platformCount(); i++) {
+            core_strbuf_append_fmt(&why, "%s\"%s\"", i > 0 ? ", " : "",
+                                   IDEToolchains::platformId(i));
+        }
+        core_strbuf_append_cstr(&why, ")");
+        fail(err, v, core_strbuf_cstr(&why));
+        core_strbuf_fini(&why);
+        return false;
     }
     _platform.set(v.as.string.ptr);
     return true;

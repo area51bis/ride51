@@ -263,7 +263,7 @@ void IDEPlatformsDialog::showWorks(const IDEToolInfo &tool)
             core_strbuf_append_fmt(&text, "%s%s", i == 0 ? "; needs " : ", ", needs[i]->name);
         }
     } else {
-        const IDEToolchain *toolchain = IDEToolchains::find(tool.id);
+        const IDEToolchain *toolchain = IDEToolchains::ofTool(tool);
         for (int i = 0; toolchain != NULL && i < IDETools::count(); i++) {
             const IDEToolInfo &library = IDETools::at(i);
             if (library.library && IDEToolchains::usesLibrary(*toolchain, library)) {

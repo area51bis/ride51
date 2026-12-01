@@ -1253,8 +1253,41 @@ static bool check_minmax(Z51 *r, Z51Node *e)
     return true;
 }
 
-/* sin, cos, sqrt, abs, min, max: computed by the compiler (real numbers exist only there); min and
- * max also at run time */
+/* sin, cos, sqrt and abs of a value known only at run time: the types each takes and what it gives
+ * (abs: a signed number's size without its sign, so abs(-128) is 128; sin and cos: radians) */
+static const struct {
+    const char *name;
+    int from, to, builtin;
+} RUN_TIME_FNS[] = {
+    { "abs", Z51_T_SBYTE, Z51_T_BYTE, Z51_B_ABS },  { "abs", Z51_T_SWORD, Z51_T_WORD, Z51_B_ABS },
+    { "abs", Z51_T_SFIX, Z51_T_FIX, Z51_B_ABS },    { "sin", Z51_T_SFIX, Z51_T_SFIX, Z51_B_SIN },
+    { "cos", Z51_T_SFIX, Z51_T_SFIX, Z51_B_COS },   { "sqrt", Z51_T_FIX, Z51_T_FIX, Z51_B_SQRT },
+};
+
+static bool check_run_time_fn(Z51 *r, Z51Node *e)
+{
+    Z51Node *x = e->args[0];
+    char takes[64] = "";
+    for (size_t i = 0; i < sizeof RUN_TIME_FNS / sizeof *RUN_TIME_FNS; i++) {
+        if (strcmp(RUN_TIME_FNS[i].name, e->name)) {
+            continue;
+        }
+        if (x->type == RUN_TIME_FNS[i].from) {
+            e->builtin = RUN_TIME_FNS[i].builtin;
+            e->type = RUN_TIME_FNS[i].to;
+            return true;
+        }
+        size_t k = strlen(takes);
+        snprintf(takes + k, sizeof takes - k, "%s%s", k ? ", " : "",
+                 z51_atn(r, RUN_TIME_FNS[i].from));
+    }
+    z51_err_at(r, x->line, x->col, "%s() at run time takes %s, not %s", e->name, takes,
+               z51_atn(r, x->type));
+    return false;
+}
+
+/* sin, cos, sqrt, abs, min, max: computed by the compiler when it knows the values (real numbers
+ * exist only there), else at run time */
 static bool check_real_fn(Z51 *r, Z51Node *e)
 {
     bool one = strcmp(e->name, "min") && strcmp(e->name, "max");
@@ -1275,14 +1308,11 @@ static bool check_real_fn(Z51 *r, Z51Node *e)
     if (!known && !one) {
         return check_minmax(r, e);
     }
+    if (!known) {
+        return check_run_time_fn(r, e);
+    }
     for (int i = 0; i < e->nargs; i++) {
         Z51Node *x = e->args[i];
-        if (x->kind != Z51_N_NUM ||
-            !(z51_is_number(x->type) || x->type == Z51_T_INT || x->type == Z51_T_REAL)) {
-            z51_err_at(r, x->line, x->col, "%s() is computed by the compiler: a number it knows",
-                       e->name);
-            return false;
-        }
         v[i] = num_value(x);
         whole &= x->type == Z51_T_INT;
     }
@@ -1377,7 +1407,9 @@ static bool check_icall(Z51 *r, Z51Node *e)
         }
     }
     e->sym = f->s, e->type = f->rtype;
-    z51_add_call(r->cur, f);
+    if (!f->no_code) { /* (a call to it is none) */
+        z51_add_call(r->cur, f);
+    }
     return ok;
 }
 
@@ -1453,7 +1485,9 @@ static bool check_call(Z51 *r, Z51Node *e)
         }
     }
     e->sym = s, e->type = f->rtype;
-    z51_add_call(r->cur, f);
+    if (!f->no_code) { /* (a call to it is none) */
+        z51_add_call(r->cur, f);
+    }
     for (int i = 0; ok && i < e->nargs; i++) { /* every call the same number: in the code */
         Z51Param *p = &f->params[i];
         bool known = e->args[i]->kind == Z51_N_NUM && e->args[i]->type != Z51_T_REAL;

@@ -108,9 +108,12 @@ bool front_open(Front *f, const char *host_path, CoreError *err)
         front_mount_point(f, core_strbuf_cstr(&dir), where);
         ok = dos_mount(f->dos, where, core_strbuf_cstr(&dir), false, err) == CORE_STATUS_OK;
     }
-    if (ok) {
+    if (ok) {   /* run by the shell unseen; one at its prompt woken by an Enter */
         snprintf(text, sizeof text, "%c:\rCD %s\r%s\r", where[0], where + 2, name83);
-        front_type(f, text);
+        dos_shell_queue(f->dos, text);
+        if (dos_shell_running(f->dos)) {
+            front_type(f, "\r");
+        }
     }
     core_strbuf_fini(&dir);
     core_strbuf_fini(&real);
@@ -342,6 +345,7 @@ bool run_integrated(Front *f)
     machine.user = f;
     machine.now = machine_now;
     machine.draw = machine_draw;
+    machine.picture_at = NULL;   /* its pictures end on its frames */
     rdp_server_set_input(f->server, front_input, f);
     emu_pace_init(&pace, f->m->config.cpu_hz, f->m->config.cpu_hz / 70u, pc_machine_now(f->m));
     emu_screen_run(screen, f->server, &pace, &machine, f->o->common.unlimited);

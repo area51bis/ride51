@@ -138,6 +138,12 @@ void   dos_mount_get(const Dos *dos, size_t index, DosMountInfo *out);
  * running one of its commands, not a program it started. */
 bool dos_shell_running(const Dos *dos);
 
+/* Command lines for the shell, each ended by '\r' (a program opened from the host: its drive,
+ * its directory, its name), run as if typed at its prompt but neither the prompt nor the lines
+ * shown. It takes them before its next prompt; one waiting at its prompt takes them when a key
+ * comes (the caller then types one: Enter, not seen). Lines queued before are dropped. */
+void dos_shell_queue(Dos *dos, const char *lines);
+
 /* The 8.3 name a host name gets for a new mount point: its own in
  * capitals when it is one, else its allowed characters cut to 8.3. */
 void dos_name_from_host(const char *host_name, char out[13]);

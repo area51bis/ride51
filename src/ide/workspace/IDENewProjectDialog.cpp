@@ -83,7 +83,8 @@ void IDENewProjectDialog::showWhere()
     const char       *first;
 
     spec(&s);
-    first = s.toolchain.empty() ? NULL : IDEWorkspace::starterFile(s.toolchain.cStr());
+    first = s.toolchain.empty() ? NULL
+                                : IDEWorkspace::starterFile(s.platform.cStr(), s.toolchain.cStr());
     core_strbuf_init(&text);
     core_strbuf_append_cstr(&text, "Creates ");
     core_strbuf_append_cstr(&text, s.location.cStr());
@@ -109,7 +110,7 @@ void IDENewProjectDialog::spec(IDENewProjectSpec *out) const
     out->platform.set(p >= 0 ? _platformIds[p] : "");
     out->toolchain.set(t >= 0 ? _toolchainIds[t] : "");
     out->starter = _starter->checked() && t >= 0 &&
-                   IDEWorkspace::starterFile(_toolchainIds[t]) != NULL;
+                   IDEWorkspace::starterFile(_platformIds[p], _toolchainIds[t]) != NULL;
 }
 
 bool IDENewProjectDialog::chooseFolder(const char *start, UIString *folder)

@@ -1,0 +1,184 @@
+/*
+ * apps/cpc51/app/cpc51.h - The CPC emulator's front end, a library
+ * (cpc51app) that its program (apps/cpc51/main.c: the options) links.
+ *
+ * The emulator is the machine and its running (C99: run.c; the pacing,
+ * audio and pictures of emu/front) and, unless it runs headless, an
+ * EmuWindow (C++98: window.cpp, D-051): its window, menus and the screen.
+ */
+#ifndef APPS_CPC51_APP_CPC51_H
+#define APPS_CPC51_APP_CPC51_H
+
+#include "emu/cpc/cpc_debug.h"
+#include "emu/cpc/cpc_machine.h"
+#include "emu/front/emu_front.h"
+
+CORE_EXTERN_C_BEGIN
+
+typedef struct Options {
+    EmuOptions      common;      /* --headless, --screenshot, ... (emu_front.h) */
+    const CpcModel *model;       /* --machine */
+    int             crtc;        /* --crtc (-1: the model's) */
+    bool            green;       /* --green: the green monitor (GT65) */
+    const char     *rom_dir;     /* NULL: <program dir>/data/cpc */
+    double          seconds;     /* headless: how long the machine runs */
+    const char     *file;        /* a snapshot or a tape; NULL: BASIC */
+    bool            auto_load;   /* a tape: typed what loads it when BASIC is ready */
+    const char     *csl;         /* --csl: a CSL script run headless */
+    const char     *csl_screenshots;   /* --csl-screenshots: where its screenshots go */
+    long            entry;       /* debugging: where the program starts (-1: none) */
+} Options;
+
+/* The running emulator. */
+typedef struct Front {
+    const Options *o;
+    CpcMachine    *m;
+    unsigned       crtc;         /* the CRTC type the machines are made with */
+    bool           green;        /* the monitor */
+    EmuAudio      *audio;        /* NULL headless, muted, or without a device */
+    char          *input;        /* --input, "\n" as '\r' */
+    char           name[80];     /* the file's name, or "" */
+    char          *disk_path[CPC_DRIVES];   /* the file each drive's disk is written back
+                                             * to (NULL: none) */
+    uint64_t       pictures;     /* the machine's pictures when last drawn */
+    EmuTime        ready;        /* when BASIC takes keys after the machine's power on */
+    uint8_t        held[CPC_KEY_COUNT];   /* host keys holding each CPC key */
+    RdpServer     *server;      /* NULL unless debugging */
+    CpcDebug      *debug;
+} Front;
+
+/* ---- run.c ----------------------------------------------------------------- */
+
+/* Makes the machine of `model` with the front's CRTC type (powered on, its
+ * ROMs from --rom-dir or data/cpc/), replacing the one there was. False
+ * with why in `error` (a ROM missing: the old machine stays). */
+bool front_make_machine(Front *front, const CpcModel *model, CoreError *error);
+
+/* Types `text` once BASIC is ready after power on (at once if it is). */
+void front_type_at_boot(Front *front, const char *text);
+
+/* Runs the machine, as fast as it can, until BASIC is ready after power on. */
+void front_run_to_boot(Front *front);
+
+/* Opens a snapshot (.sna: in a machine of its model and CRTC type, made
+ * when they differ, as it was saved), a tape (.cdt, .tzx: in the deck,
+ * PLAY down; it turns when the firmware starts the motor) or a disk
+ * (.dsk: in drive A, as front_insert_disk), by its extension; or a ZIP
+ * archive (by its content) of them: its file `entry` (NULL: the first one
+ * cpc51 opens; a disk from an archive is not written back). With
+ * `auto_load`, a tape's first program runs: a binary file started at once
+ * as RUN" would once loaded (BASIC's prompt reached at full speed,
+ * cpc_machine_start_tape_program; the program loads its other files at
+ * the tape's speed), any other loaded by the model's keys typed (RUN" and
+ * a key; |TAPE first on the 6128); a disk's program (DISC, the commercial
+ * disks' convention, or its first program: cpc_amsdos_program) likewise:
+ * binary code started at once (cpc_machine_start_disk_program), any other
+ * run by RUN" typed.
+ * `type`, if not NULL or "", is typed after: at once after a snapshot or a
+ * program started. False with why in `error`. */
+bool front_open(Front *front, const char *path, const char *entry, bool auto_load,
+                const char *type, CoreError *error);
+
+/* Whether cpc51 opens a file of this name (a snapshot, a tape, a disk: EmuOpenableFn, for
+ * the ZIP archives' files). */
+bool front_openable(CoreStr name);
+
+/* ---- Disks ---------------------------------------------------------------------- */
+
+/* A disk image (.dsk, or the file `entry` of a ZIP archive: NULL, the
+ * first) into drive `drive` (0 A, 1 B): the 6128 made first
+ * on a 464; the drive's disk before written back. Its changes are written
+ * back to its file when it is ejected or another goes in, the machine is
+ * made again without drives, or cpc51 ends (front_flush_disks), as a real
+ * disk keeps them. False with why in `error`. */
+bool front_insert_disk(Front *front, unsigned drive, const char *path, const char *entry,
+                       CoreError *error);
+
+/* Drive `drive`'s disk written back (if changed) and taken out; false
+ * (the disk still in) if it cannot be written. */
+bool front_eject_disk(Front *front, unsigned drive, CoreError *error);
+
+/* Drive `drive`'s disk saved at `path` (.dsk), written back there from then on. */
+bool front_save_disk(Front *front, unsigned drive, const char *path, CoreError *error);
+
+/* Every changed disk written back; false with the first failure in
+ * `error` (the others are still written). */
+bool front_flush_disks(Front *front, CoreError *error);
+
+/* Forgets the disks' files (cpc51's end, after front_flush_disks). */
+void front_close_disks(Front *front);
+
+/* Saves the machine as an SNA snapshot (version 3). */
+bool front_save(Front *front, const char *path, CoreError *error);
+
+/* Headless: runs --seconds (or to --screenshot-at), prints the screen's
+ * text, saves the screenshot; the exit status. */
+int run_headless(Front *front);
+
+/* A host key by position (plat's scancode), as the CPC's keyboard lies:
+ * letters, digits and the keys around them where the CPC has them (- ^
+ * @ [ : ; ] , . / \), Return and the keypad's Enter, Space, either Shift,
+ * Left Ctrl as CONTROL, Caps Lock, Tab, Esc, Backspace as DEL, Delete as
+ * CLR, Insert and Left Alt as COPY, the arrows as the cursor keys, the
+ * keypad's digits and point as f0-f9 and f. A CPC key is down while any
+ * host key holds it. */
+void front_key(Front *front, unsigned scancode, bool down);
+
+/* A program loading from tape: the window runs at full speed meanwhile. */
+CORE_INLINE bool front_loading(const Front *front)
+{
+    return cpc_machine_loading(front->m);
+}
+
+/* The picture when a new one is complete (false: none since the last). */
+bool front_picture_due(Front *front);
+
+/* The last complete picture, a row a half line as a monitor shows it:
+ * CPC_PICTURE_WIDTH x FRONT_PICTURE_HEIGHT, 0x00RRGGBB, `stride` pixels a
+ * row; colours or the green monitor's. */
+#define FRONT_PICTURE_HEIGHT CPC_PICTURE_HEIGHT
+void front_render(const Front *front, uint32_t *pixels, int stride);
+
+/* The last complete picture as a PNG (front_render's). */
+bool front_save_picture(const Front *front, const char *path, CoreError *error);
+
+/* ---- Debugging (D-050) -------------------------------------------------------- */
+
+/* Listens, says "cpc51: debug port N" on stderr and, with --entry, runs to
+ * the program's first instruction, where the debugger finds it (else it is
+ * stopped where it is). False (why on stderr) if it cannot. */
+bool debug_start(Front *front);
+void debug_end(Front *front);
+
+/* Serves the debugger with the picture in the IDE's screen (--screen);
+ * false (why on stderr) if the screen cannot be opened. */
+bool run_integrated(Front *front);
+
+/* The IDE's keys (rdp_server_set_input), as front_key. */
+void front_input(void *user, const RdpInput *in);
+
+/* ---- csl.c ------------------------------------------------------------------- */
+
+/* Runs CSL script `path` (Longshot's Cpc Script Language 1.5) on the
+ * machine, headless: its keys, waits (emulated µs; wait_driveonoff,
+ * wait_vsyncoffon, wait_ssm), media (disks, tapes, snapshots), resets,
+ * CRTC types and models (0: 464, 2: 6128), screenshots (PNG) and
+ * snapshots, csl_load. While it runs, the SSM codes a program sends
+ * (ED LL ED HH) take screenshots named CPC51_<CRTC>_<HHLL>.png (the SSM
+ * standard's), FFFE one named by screenshot_name, FFFF a snapshot. Files
+ * are looked for in the script's folder unless a *_dir says; screenshots
+ * go to `screenshots` if not NULL. The Gate Array's models, memory
+ * expansions and other ROMs (gate_array, memory_exp, rom_dir, rom_config)
+ * are refused, as the standard says of what an emulator has not; a wait
+ * for an event gives up after 10 emulated minutes. False with the
+ * script's name, line, instruction and why in `error`. */
+bool csl_run(Front *front, const char *path, const char *screenshots, CoreError *error);
+
+/* ---- window.cpp ------------------------------------------------------------- */
+
+/* Runs the emulator in its window; the exit status. */
+int window_run(Front *front);
+
+CORE_EXTERN_C_END
+
+#endif /* APPS_CPC51_APP_CPC51_H */

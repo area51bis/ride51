@@ -65,7 +65,8 @@ void front_mount_point(const Front *front, const char *host_dir, char out[DOS_WH
 
 /* Runs a program of the host from the shell: its directory mounted at
  * C:\NAME (or where it is mounted already), then "C:", "CD \NAME" and its
- * 8.3 name typed at the prompt. False with why in `error`. */
+ * 8.3 name run by the shell unseen (dos_shell_queue). False with why in
+ * `error`. */
 bool front_open(Front *front, const char *host_path, CoreError *error);
 
 /* The reset button: the machine is switched off and on (RAM cleared,

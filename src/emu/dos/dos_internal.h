@@ -487,6 +487,7 @@ struct Dos {
     size_t     mount_count;
     DosHost   *host;
     struct DosShell *shell;       /* dos_shell.c: the states of the shells running */
+    char       shell_queue[256];  /* dos_shell_queue's lines not run yet */
     /* processes */
     uint16_t   psp;               /* current */
     uint16_t   root_psp;

@@ -165,7 +165,7 @@ public:
     static bool        hasToolchains(const char *platform);
     /* The first source a new project of `toolchain` starts with
      * ("src/main.c"), or NULL if it has none. */
-    static const char *starterFile(const char *toolchain);
+    static const char *starterFile(const char *platform, const char *toolchain);
 
 private:
     struct Starter;
@@ -186,7 +186,7 @@ private:
     void readState();
     void writeState() const;
     static void writeStateMembers(CoreJsonWriter *w, void *user);
-    static const Starter *starterOf(const char *toolchain);
+    static const Starter *starterOf(const char *platform, const char *toolchain);
     bool writeStarter(const Starter &starter, UIString *path, CoreError *err);
 
     IDEWorkspace(const IDEWorkspace &);

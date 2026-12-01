@@ -24,5 +24,12 @@ toolchain a project uses is installed from Tools ▸ Platforms and tools.
 | `zx/z51-bounce/` | Z51 | Sprites drawn with XOR, an array of structs walked by address, pointers to fields |
 | `zx/z51-clock/` | Z51 | An `interrupt fn` counting 50 times a second, text and colours |
 
+## Amstrad CPC
+
+| Folder | Toolchain | What it shows |
+|--------|-----------|---------------|
+| `cpc/sjasmplus-hello/` | SjASMPlus (a .cdt) | Text in mode 1 through the firmware's jumpblock, the border changing each frame; how a source saves the program where RIDE51 says (`RIDE51_OUTPUT`, `RIDE51_CDT`...) |
+| `cpc/z88dk-lines/` | z88dk (sccz80, classic library; a .dsk) | Lines and a circle with `<graphics.h>`, text with `printf`; a key draws them again |
+
 The examples are built and run by the project's tests, so they keep working
 as RIDE51 changes.

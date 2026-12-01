@@ -27,7 +27,7 @@
  * DOS4GW.EXE): copied beside it, and into the dist directory with it.
  * A program may be made by the IDE from the toolchain's (a conversion,
  * D-060, D-080): the Spectrum's .trd or .dsk (zx.output) from the .tap
- * the toolchain builds (zxformat_tap_disk: a TR-DOS disk the Pentagon
+ * the toolchain builds (fmt_zx_tap_disk: a TR-DOS disk the Pentagon
  * boots, a +3DOS disk the +3's Loader boots); ${output} is then the
  * toolchain's file.
  *
@@ -128,14 +128,26 @@ struct IDEToolchainRequirement {
 /* A program the IDE makes from what the toolchain builds: when `setting` is `value`, the
  * toolchain's program has extension `built` and `convert` makes the program (extension
  * `value`) of it. */
+/* What a conversion is given: the toolchain's program, the program's name (its file's
+ * stem) and where it loads (the conversion's `address` setting, or its default). */
+struct IDEConversionInput {
+    const uint8_t *data;
+    size_t         size;
+    const char    *name;
+    uint32_t       address;
+};
+
 struct IDEProgramConversion {
     const char *platform;
+    const char *toolchain;   /* only its programs (NULL: every toolchain's of the platform) */
     const char *setting;
     const char *value;
     const char *built;
     const char *verb;        /* what the build says it does: "Making a TR-DOS disk" */
-    CoreStatus (*convert)(const uint8_t *data, size_t size, uint8_t **out, size_t *outSize,
+    CoreStatus (*convert)(const IDEConversionInput &in, uint8_t **out, size_t *outSize,
                           CoreError *error);
+    const char *address;     /* the setting saying where the program loads, or NULL */
+    uint32_t    defaultAddress;   /* when it is empty */
 };
 
 /* The most steps a profile has. */
@@ -171,8 +183,14 @@ class IDEToolchains {
 public:
     static int                 count();
     static const IDEToolchain &at(int index);
-    static const IDEToolchain *find(const char *id);
+    /* Platform `platform`'s toolchain `id` (the same tools may make one for each platform). */
+    static const IDEToolchain *find(const char *platform, const char *id);
+    /* The toolchain named after `tool` (the first platform's), else the first whose steps run
+     * it, or NULL. */
+    static const IDEToolchain *ofTool(const IDEToolInfo &tool);
 
+    /* Whether `platform` is in `list` (platform ids, ';' between). */
+    static bool        inList(const char *list, const char *platform);
     /* The name of platform `id` ("msdos": "MS-DOS"); `id` if unknown. */
     static const char *platformName(const char *id);
     static bool        isPlatform(const char *id);

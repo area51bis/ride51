@@ -43,14 +43,14 @@ static const IDESettingValue DOS_MODE[] = {
 };
 
 static const IDESettingValue DOS_EXTENDER[] = {
-    { "dos4gw", "DOS/4GW (DOS4GW.EXE goes with the program)" },
-    { "pmodew", "PMODE/W (bound into the program)" },
+    { "dos4gw", "DOS/4GW" },
+    { "pmodew", "PMODE/W" },
     { NULL, NULL },
 };
 
 static const IDESettingValue DOS_FORMAT[] = {
     { "exe", ".EXE" },
-    { "com", ".COM (code, data and stack in one 64 KB segment)" },
+    { "com", ".COM" },
     { NULL, NULL },
 };
 
@@ -66,22 +66,21 @@ static const IDESettingValue DOS_MEMORY_MODEL[] = {
 static const IDESettingValue DOS_ALLEGRO[] = {
     { "none", "None" },
     { "release", "Allegro 4.2.2 (liballeg)" },
-    { "debug", "Allegro 4.2.2, its debugging build (liballd: asserts, allegro.log, its lines "
-               "in the debugger)" },
+    { "debug", "Allegro 4.2.2 (debug)" },
     { NULL, NULL },
 };
 
 static const IDESettingValue DOS_JGMOD[] = {
     { "none", "None" },
     { "release", "JGMOD 0.99 (libjgmod)" },
-    { "debug", "JGMOD 0.99, its debugging build (libjgmodd: its lines in the debugger)" },
+    { "debug", "JGMOD 0.99 (debug)" },
     { NULL, NULL },
 };
 
 static const IDESettingValue DOS_MIKMOD[] = {
     { "none", "None" },
     { "release", "MikMod 3.3.13 (libmikmod)" },
-    { "debug", "MikMod 3.3.13, its debugging build (libmikmodd: its lines in the debugger)" },
+    { "debug", "MikMod 3.3.13 (debug)" },
     { NULL, NULL },
 };
 
@@ -144,10 +143,43 @@ static const IDESettingValue ZX_ROMS[] = {
 };
 
 static const IDESettingValue ZX_OUTPUT[] = {
-    { "sna", ".SNA (a snapshot: the program in memory, started)" },
-    { "tap", ".TAP (a tape BASIC loads with LOAD \"\")" },
-    { "trd", ".TRD (a TR-DOS disk the Pentagon boots: the tape's files, its loader TR-DOS's)" },
-    { "dsk", ".DSK (a +3DOS disk the +3's Loader boots: the tape's files, its loader +3DOS's)" },
+    { "sna", ".SNA (snapshot)" },
+    { "tap", ".TAP (tape)" },
+    { "trd", ".TRD (TR-DOS disk)" },
+    { "dsk", ".DSK (+3 disk)" },
+    { NULL, NULL },
+};
+
+/* The settings of the tools that build for both Z80 machines. */
+#define Z80_PLATFORMS "zxspectrum;amstradcpc"
+
+static const IDESettingValue CPC_MACHINE[] = {
+    { "464", "Amstrad CPC 464" },
+    { "6128", "Amstrad CPC 6128" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue CPC_CRTC[] = {
+    { "model", "Default" },
+    { "0", "Type 0 (HD6845S / UM6845)" },
+    { "1", "Type 1 (UM6845R)" },
+    { "2", "Type 2 (MC6845)" },
+    { "3", "Type 3 (AMS40489)" },
+    { "4", "Type 4 (AMS40226)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue CPC_MODE[] = {
+    { "0", "Mode 0 (160 x 200, 16 pens)" },
+    { "1", "Mode 1 (320 x 200, 4 pens)" },
+    { "2", "Mode 2 (640 x 200, 2 pens)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue CPC_OUTPUT[] = {
+    { "cdt", ".CDT (tape)" },
+    { "sna", ".SNA (snapshot)" },
+    { "dsk", ".DSK (disk)" },
     { NULL, NULL },
 };
 
@@ -210,7 +242,8 @@ static const IDESettingInfo SETTINGS[] = {
       "How the program runs: in real mode, or in protected mode through a DOS extender",
       FIXED(DOS_MODE) },
     { "dos.extender", IDE_SETTING_CHOICE, "\"dos4gw\"", IDE_CATEGORY_PLATFORM, "msdos",
-      "DOS extender", "What runs a protected-mode program on DOS", FIXED(DOS_EXTENDER) },
+      "DOS extender", "What runs a protected-mode program on DOS: DOS/4GW, its DOS4GW.EXE "
+      "beside the program, or PMODE/W, bound into it", FIXED(DOS_EXTENDER) },
     { "dos.format", IDE_SETTING_CHOICE, "\"exe\"", IDE_CATEGORY_PLATFORM, "msdos",
       "Program file", "The kind of DOS program built", FIXED(DOS_FORMAT) },
     { "dos.memoryModel", IDE_SETTING_CHOICE, "\"small\"", IDE_CATEGORY_PLATFORM, "msdos",
@@ -242,9 +275,28 @@ static const IDESettingInfo SETTINGS[] = {
       "128K's menu) on the Pentagon; the emulator refuses ROMs the model does not run",
       FIXED(ZX_ROMS) },
     { "zx.output", IDE_SETTING_CHOICE, "\"sna\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
-      "Program file", "The kind of Spectrum program built", FIXED(ZX_OUTPUT) },
+      "Program file", "The kind of Spectrum program built: a snapshot, a tape LOAD \"\" loads, a "
+      "TR-DOS disk the Pentagon boots or a +3DOS disk the +3 boots", FIXED(ZX_OUTPUT) },
     { "zx.org", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
       "Start address", "Where the program's code starts (0x8000 when empty)", NO_CHOICES },
+    /* Amstrad CPC */
+    { "cpc.machine", IDE_SETTING_CHOICE, "\"6128\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Model", "The CPC the program is built for and runs on: the 6128 has 128 KB (the "
+      "PAL's banks) and a disk drive, the 464 64 KB and a tape deck", FIXED(CPC_MACHINE) },
+    { "cpc.crtc", IDE_SETTING_CHOICE, "\"model\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "CRTC", "The CRTC type cpc51 runs the program with (15 §4): CPCs were made with five; "
+      "a program that changes the CRTC's registers as the picture is drawn may only work "
+      "on some. Default: the model's (type 0 on the 464, 1 on the 6128)", FIXED(CPC_CRTC) },
+    { "cpc.mode", IDE_SETTING_CHOICE, "\"1\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
+      "(D-085): 0 160 x 200 with 16 pens, 1 320 x 200 with 4 (the CPC's at power on), 2 640 x "
+      "200 with 2", FIXED(CPC_MODE) },
+    { "cpc.output", IDE_SETTING_CHOICE, "\"cdt\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Program file", "The kind of CPC program built: a tape RUN\" loads (Z51, SjASMPlus), a "
+      "snapshot, started, the firmware not set up (Z51, SjASMPlus), or a disk (Z51, z88dk)",
+      FIXED(CPC_OUTPUT) },
+    { "cpc.org", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Start address", "Where the program's code starts (0x4000 when empty)", NO_CHOICES },
     /* What each tool is given besides */
     { "tool.openwatcom.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
       "Open Watcom: compiler", "Options given to the C and C++ compilers besides the "
@@ -263,24 +315,24 @@ static const IDESettingInfo SETTINGS[] = {
       NO_CHOICES },
     { "tool.nasm.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos", "NASM",
       "Options given to NASM besides the settings' own", NO_CHOICES },
-    { "tool.z51.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum", "Z51",
-      "Options given to z51 besides the settings' own",
+    { "tool.z51.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS, "Z51",
+      "Options given to z51c besides the settings' own",
       NO_CHOICES },
-    { "tool.sjasmplus.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+    { "tool.sjasmplus.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
       "SjASMPlus", "Options given to SjASMPlus besides the settings' own", NO_CHOICES },
     { "tool.z88dk.compiler", IDE_SETTING_CHOICE, "\"sccz80\"", IDE_CATEGORY_FLAGS,
-      "zxspectrum", "z88dk: C compiler", "The compiler zcc runs for C sources",
+      Z80_PLATFORMS, "z88dk: C compiler", "The compiler zcc runs for C sources",
       FIXED(Z88DK_COMPILER) },
     { "tool.z88dk.library", IDE_SETTING_CHOICE, "\"classic\"", IDE_CATEGORY_FLAGS,
-      "zxspectrum", "z88dk: C library", "The C library and start-up code the program is "
+      Z80_PLATFORMS, "z88dk: C library", "The C library and start-up code the program is "
       "built with", FIXED(Z88DK_LIBRARY) },
-    { "tool.z88dk.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+    { "tool.z88dk.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
       "z88dk: compiler", "Options given to zcc for C sources besides the settings' own "
       "(words between blanks; \"quotes\" keep blanks)", NO_CHOICES },
-    { "tool.z88dk.asmflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+    { "tool.z88dk.asmflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
       "z88dk: assembler", "Options given to zcc for assembler sources besides the settings' "
       "own", NO_CHOICES },
-    { "tool.z88dk.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "zxspectrum",
+    { "tool.z88dk.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
       "z88dk: linker", "Options given to zcc's link besides the settings' own", NO_CHOICES },
     /* Run */
     { "run.arguments", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RUN, NULL, "Arguments",
@@ -393,7 +445,7 @@ const char *IDESettingsSchema::typeName(IDESettingType type)
 
 bool IDESettingsSchema::appliesTo(const IDESettingInfo &info, const char *platform)
 {
-    return !info.platform || strcmp(info.platform, platform) == 0;
+    return !info.platform || IDEToolchains::inList(info.platform, platform);
 }
 
 bool IDESettingsSchema::isRunKey(const char *key)

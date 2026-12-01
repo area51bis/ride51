@@ -71,14 +71,15 @@
     ENTRY(EDITOR_MARGIN) ENTRY(EDITOR_BRACE_BG)                   \
     ENTRY(GUTTER_FG) ENTRY(GUTTER_BG) ENTRY(GUTTER_CURRENT)       \
     ENTRY(GUTTER_BREAKPOINT) ENTRY(GUTTER_EXECUTION)              \
-    /* Syntax colours of the code editor, one per UITokenKind. */     \
+    /* Syntax colours of the code editor, one per UITokenKind, and    \
+     * that of the code the preprocessor leaves out (#if). */         \
     ENTRY(SYNTAX_KEYWORD) ENTRY(SYNTAX_TYPE) ENTRY(SYNTAX_COMMENT)    \
     ENTRY(SYNTAX_STRING) ENTRY(SYNTAX_NUMBER)                         \
     ENTRY(SYNTAX_PREPROCESSOR) ENTRY(SYNTAX_DIRECTIVE)               \
     ENTRY(SYNTAX_REGISTER) ENTRY(SYNTAX_LABEL) ENTRY(SYNTAX_OPERATOR) \
     ENTRY(SYNTAX_FUNCTION) ENTRY(SYNTAX_CONSTANT) ENTRY(SYNTAX_FIELD) \
     ENTRY(SYNTAX_ESCAPE) ENTRY(SYNTAX_MACRO) ENTRY(SYNTAX_PARAMETER)  \
-    ENTRY(SYNTAX_LOCAL) ENTRY(SYNTAX_GLOBAL)                          \
+    ENTRY(SYNTAX_LOCAL) ENTRY(SYNTAX_GLOBAL) ENTRY(SYNTAX_INACTIVE)   \
     /* Text of diagnostics (compiler errors, warnings and their notes) \
      * where they are listed: the build output, the problems; and the  \
      * code editor's marks of them (UIProblemSpan). */                 \

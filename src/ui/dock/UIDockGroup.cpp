@@ -176,7 +176,39 @@ void UIDockGroup::setMaximized(bool maximized)
 UIRect UIDockGroup::stripRect() const
 {
     const UILook *l = look();
-    return l ? l->dockStripRect(localRect()) : UIRect();
+    return l ? l->dockStripRect(localRect(), listed()) : UIRect();
+}
+
+bool UIDockGroup::listed() const
+{
+    const UILook *l = look();
+    UIDockPanel **panels;
+    int *widths, n = tabs(&panels, &widths), total = 0, i;
+    for (i = 0; i < n; i++) {
+        total += widths[i];
+    }
+    delete[] panels;
+    delete[] widths;
+    return l && n > 1 && total > l->dockStripRect(localRect(), false).w;
+}
+
+UIRect UIDockGroup::tabRect(const UIDockPanel *p) const
+{
+    UIRect strip = stripRect();
+    UIDockPanel **panels;
+    int *widths, n = tabs(&panels, &widths), last = _strip.lastShown(widths, n, strip.w);
+    int x = strip.x, i;
+    UIRect r;
+    for (i = _strip.first(); i <= last && i < n; i++) {
+        if (panels[i] == p) {
+            r = UIRect(x, strip.y, CORE_MIN(widths[i], strip.right() - x), strip.h);
+            break;
+        }
+        x += widths[i];
+    }
+    delete[] panels;
+    delete[] widths;
+    return r;
 }
 
 UIRect UIDockGroup::clientRect() const
@@ -228,22 +260,6 @@ UIDockPanel *UIDockGroup::tabAt(int x, int y) const
     return found;
 }
 
-UIDockPanel *UIDockGroup::hiddenTabAt(int x, int y) const
-{
-    UIRect strip = stripRect();
-    UIDockPanel **panels, *found = NULL;
-    int *widths, n, i;
-    if (partAt(x, y) != UI_DOCK_PART_STRIP || tabAt(x, y)) {
-        return NULL;
-    }
-    n = tabs(&panels, &widths);
-    i = _strip.hiddenAt(widths, n, strip.w, x - strip.x);
-    found = i >= 0 ? panels[i] : NULL;
-    delete[] panels;
-    delete[] widths;
-    return found;
-}
-
 int UIDockGroup::insertionAt(int x, int *gapX) const
 {
     UIRect strip = stripRect();
@@ -283,8 +299,7 @@ UIDockGroupView UIDockGroup::view() const
     v.titles = NULL;
     v.count = 0;
     v.current = -1;
-    v.moreBefore = false;
-    v.moreAfter = false;
+    v.list = listed();
     v.active = _active;
     v.maximized = _maximized;
     v.floating = floating();
@@ -315,8 +330,6 @@ void UIDockGroup::paint(UIPaintContext &ctx)
     }
     v.titles = titles;
     v.count = shown;
-    v.moreBefore = first > 0;
-    v.moreAfter = last < n - 1;
     ctx.look->paintDockGroup(ctx, localRect(), v);
     delete[] titles;
     delete[] panels;
@@ -355,7 +368,7 @@ bool UIDockGroup::edgeAt(int x, int y, UIDockSide *side) const
             return true;
         }
     }
-    if (partAt(x, y) == UI_DOCK_PART_STRIP && !tabAt(x, y) && !hiddenTabAt(x, y) &&
+    if (partAt(x, y) == UI_DOCK_PART_STRIP && !tabAt(x, y) &&
         UIDockArea::edgeBar(this, UI_DOCK_TOP, &split, &bar)) {
         *side = UI_DOCK_TOP;
         return true;
@@ -394,8 +407,7 @@ PlatCursor UIDockGroup::cursorAt(int x, int y) const
     if (edges) {
         return UIFrameDrag::cursorFor(edges);
     }
-    return partAt(x, y) == UI_DOCK_PART_STRIP && !hiddenTabAt(x, y) ? PLAT_CURSOR_MOVE
-                                                                     : PLAT_CURSOR_ARROW;
+    return partAt(x, y) == UI_DOCK_PART_STRIP ? PLAT_CURSOR_MOVE : PLAT_CURSOR_ARROW;
 }
 
 /* ---- Focus and keys ---------------------------------------------------- */
@@ -460,8 +472,13 @@ UIPoint UIDockGroup::contextMenuPoint() const
 
 UIPoint UIDockGroup::menuPoint() const
 {
+    return buttonPoint(UI_DOCK_PART_MENU);
+}
+
+UIPoint UIDockGroup::buttonPoint(UIDockPart part) const
+{
     const UILook *l = look();
-    UIRect b = l ? l->dockButtonRect(localRect(), UI_DOCK_PART_MENU) : UIRect();
+    UIRect b = l ? l->dockButtonRect(localRect(), part) : UIRect();
     return l ? UIPoint(b.x, b.bottom()) : contextMenuPoint();
 }
 
@@ -524,10 +541,6 @@ bool UIDockGroup::onMouse(const UIMouseEvent &e)
             _frameDrag.begin(rect(), inParent, edges);
             return true;
         }
-        if (!tab && hiddenTabAt(e.x, e.y)) {
-            choose(hiddenTabAt(e.x, e.y));
-            return true;
-        }
         if (part == UI_DOCK_PART_STRIP && e.clicks == 2) {
             _area->toggleMaximized(this);
             return true;
@@ -544,7 +557,7 @@ bool UIDockGroup::onMouse(const UIMouseEvent &e)
             _pressPanel = tab ? tab : _current;
             return true;
         }
-        if (part == UI_DOCK_PART_HIDE || part == UI_DOCK_PART_MENU) {
+        if (part == UI_DOCK_PART_HIDE || part == UI_DOCK_PART_MENU || part == UI_DOCK_PART_LIST) {
             _press = PRESS_BUTTON;
             _button = part;
             _buttonInside = true;
@@ -557,8 +570,10 @@ bool UIDockGroup::onMouse(const UIMouseEvent &e)
         if (_press == PRESS_TAB) {
             UISize t = l->dockDragThreshold();
             int dx = e.x - _pressPoint.x, dy = e.y - _pressPoint.y;
+            UIRect tab = _pressPanel ? tabRect(_pressPanel) : UIRect();
+            UIPoint grab(_pressPoint.x - tab.x, _pressPoint.y - tab.y);
             if ((dx >= t.w || -dx >= t.w || dy >= t.h || -dy >= t.h) && _pressPanel &&
-                _area->beginDrag(_pressPanel)) {
+                _area->beginDrag(_pressPanel, tab.empty() ? UIPoint() : grab)) {
                 _press = PRESS_DRAG;
                 if (floating()) {   /* the floating group goes with the pointer */
                     _frameDrag.begin(rect(), UIPoint(rect().x + _pressPoint.x,
@@ -610,6 +625,8 @@ bool UIDockGroup::onMouse(const UIMouseEvent &e)
             _area->hidePanel(_current);
         } else if (button == UI_DOCK_PART_MENU) {
             _area->openPanelMenu(this, menuPoint());
+        } else if (button == UI_DOCK_PART_LIST) {
+            _area->openPanelList(this, buttonPoint(UI_DOCK_PART_LIST));
         }
         return true;
     }

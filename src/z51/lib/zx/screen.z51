@@ -15,17 +15,68 @@ const WHITE = 7
 /// a cell's attribute: ink, paper, bright, flash
 bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }
 
+/// set_ink, set_paper: the cells drawn in keep that colour (BASIC's INK 8; the default)
+const KEEP = 8
+
+/// the ink and paper graphics.z51 gives the cells it draws in, in their places in an attribute, and
+/// the bits of a cell's attribute it keeps (all of them: the attributes untouched)
+var ink_paper: byte
+var keep_bits: byte = 0xFF
+
+/// the ink of the cells points, lines and shapes are drawn in (KEEP: theirs kept)
+fn set_ink(c: byte) {
+    ink_paper &= 0xF8
+    if c == KEEP {
+        keep_bits |= 0x07
+    } else {
+        keep_bits &= 0xF8
+        ink_paper |= c & 7
+    }
+}
+
+/// their paper (KEEP: theirs kept)
+fn set_paper(c: byte) {
+    ink_paper &= 0xC7
+    if c == KEEP {
+        keep_bits |= 0x38
+    } else {
+        keep_bits &= 0xC7
+        ink_paper |= (c & 7) << 3
+    }
+}
+
+/// the attribute of the cell of the pixel byte p in set_ink's and set_paper's colours (keeps BC,
+/// DE, HL)
+asm fn set_cell_colour(p: *byte in HL) {
+    push hl
+    ld a,h              ; 5800h + the third * 256 + the cell's column and row in it (L)
+    rrca
+    rrca
+    rrca
+    and 3
+    or 0x58
+    ld h,a
+    ld a,(keep_bits)
+    and (hl)
+    ld (hl),a
+    ld a,(ink_paper)
+    or (hl)
+    ld (hl),a
+    pop hl
+    ret
+}
+
 /// the border's colour (the beeper keeps it)
 var border_colour: byte = WHITE
 
 /// the border's colour
-fn border(c: byte) {
+fn set_border(c: byte) {
     border_colour = c & 7
     out(0xFE, border_colour)
 }
 
 /// the address of a cell's attribute (x 0-31, y 0-23)
-asm fn attr_addr(x: byte in C, y: byte in B): *byte in HL {
+asm fn get_attr_addr(x: byte in C, y: byte in B): *byte in HL {
     ld a,b              ; 5800h + y * 32 + x
     rrca
     rrca
@@ -42,7 +93,7 @@ asm fn attr_addr(x: byte in C, y: byte in B): *byte in HL {
 }
 
 /// the address of a cell's first row of pixels (the next rows: 256 bytes further each)
-asm fn screen_addr(x: byte in C, y: byte in B): *byte in HL {
+asm fn get_cell_addr(x: byte in C, y: byte in B): *byte in HL {
     ld a,b              ; 010 y4 y3 000 / y2 y1 y0 x4 x3 x2 x1 x0
     and 0x18
     or 0x40
@@ -58,7 +109,7 @@ asm fn screen_addr(x: byte in C, y: byte in B): *byte in HL {
 }
 
 /// the address of a cell's first row of pixels from its attribute's (the same cell)
-asm fn cell_pixels(a: *byte in HL): *byte in HL {
+asm fn get_cell_pixels(a: *byte in HL): *byte in HL {
     ld a,h              ; 58h + y / 8 -> 40h + (y / 8) * 8; the low byte is the same
     and 3
     rlca
@@ -77,7 +128,7 @@ fn clear_screen(a: Attr) {
 
 /// the attribute of a rectangle of cells: w x h from (x, y)
 fn fill_attr(x: byte, y: byte, w: byte, h: byte, a: Attr) {
-    var p: *byte = attr_addr(x, y)
+    var p: *byte = get_attr_addr(x, y)
     repeat h {
         fill(p, (byte)a, (word)w)
         p += 32
@@ -87,7 +138,7 @@ fn fill_attr(x: byte, y: byte, w: byte, h: byte, a: Attr) {
 /// a rectangle of cells cleared: every pixel off, the attribute a
 fn clear_rect(x: byte, y: byte, w: byte, h: byte, a: Attr) {
     for row in y..y + h - 1 {
-        var p: *byte = screen_addr(x, row)
+        var p: *byte = get_cell_addr(x, row)
         repeat 8 {
             fill(p, 0, (word)w)
             p += 256
@@ -99,8 +150,8 @@ fn clear_rect(x: byte, y: byte, w: byte, h: byte, a: Attr) {
 /// the whole screen up a row of cells (pixels and attributes); the last row cleared with a
 fn scroll_up(a: Attr) {
     for row in 0..22 {
-        var dst: *byte = screen_addr(0, row)
-        var src: *byte = screen_addr(0, row + 1)
+        var dst: *byte = get_cell_addr(0, row)
+        var src: *byte = get_cell_addr(0, row + 1)
         repeat 8 {
             copy(dst, src, 32)
             dst += 256

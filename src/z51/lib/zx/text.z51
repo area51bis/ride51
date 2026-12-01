@@ -24,7 +24,7 @@ const ROM_FONT: *byte = 0x3D00
 
 var _glyphs: *byte = 0x3C00  // the font as if it began at character 0 (ROM_FONT - 256)
 var _attr: byte = 0x38
-var _cell: *byte = 0x5800   // the cursor: its cell's attribute (its pixels: cell_pixels)
+var _cell: *byte = 0x5800   // the cursor: its cell's attribute (its pixels: get_cell_pixels)
 var _scroll: bool
 var _style: byte            // INVERSE in bit 0, OVER in bit 1 (print_codes)
 var _code: byte             // a control code waiting for its values (print_codes); 0: none
@@ -35,7 +35,7 @@ fn set_font(f: *byte) {
 }
 
 /// the 8 bytes of a character in the font (from its top line)
-fn char_gfx(c: byte): *byte {
+fn get_char_gfx(c: byte): *byte {
     return _glyphs + (word)c * 8
 }
 
@@ -45,13 +45,13 @@ fn set_attr(a: Attr) {
 }
 
 /// the attribute the characters get now
-fn text_attr(): Attr {
+fn get_attr(): Attr {
     return (Attr)_attr
 }
 
 /// where the next character goes: column x (0-31), row y (0-23) from the top left
 fn set_cursor_pos(x: byte, y: byte) {
-    _cell = attr_addr(x, y)
+    _cell = get_attr_addr(x, y)
 }
 
 /// a character at the cursor, which moves on: the next row after the last column, the top
@@ -62,9 +62,9 @@ fn print_char(c: byte) {
         return
     }
     if _style == 0 {
-        _put_glyph(_glyphs + (word)c * 8, cell_pixels(_cell))
+        _put_glyph(_glyphs + (word)c * 8, get_cell_pixels(_cell))
     } else {
-        _put_glyph_style(_glyphs + (word)c * 8, cell_pixels(_cell))
+        _put_glyph_style(_glyphs + (word)c * 8, get_cell_pixels(_cell))
     }
     *_cell = _attr
     _cell++   // past the last column: the next row's first
@@ -133,14 +133,7 @@ fn set_scroll(on: bool) {
     _scroll = on
 }
 
-/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
-fn print(s: *byte, n: byte = LEN_Z) {
-    if n == LEN_Z {
-        for c in s while c != 0 { print_char(c) }
-    } else {
-        for c in s[0..<n] { print_char(c) }
-    }
-}
+#include "text_common.inc"
 
 /// a text with the Spectrum's control codes (INK, PAPER, FLASH, BRIGHT, INVERSE, OVER, AT, TAB),
 /// each with its values: "\{INK, RED, AT, 2, 0}HI" (AT a row, then a column, as PRINT). n
@@ -185,58 +178,6 @@ fn _print_code(c: byte) {
     _code = 0
 }
 
-/// a number in decimal
-fn print_num(n: word) {
-    var shown: bool = false
-    for k in 0..4 {
-        var d: byte = _digit(&n, _POW10[k])
-        if d != '0' || shown || k == 4 {
-            print_char(d)
-            shown = true
-        }
-    }
-}
-
-/// the last `count` digits of a number (1-5), with 0s in front: print_digits(120, 5) is 00120
-fn print_digits(n: word, count: byte) {
-    for k in 0..4 {
-        var d: byte = _digit(&n, _POW10[k])
-        if k >= 5 - count { print_char(d) }
-    }
-}
-
-const _POW10: word[5] = [10000, 1000, 100, 10, 1]
-
-/// the digit of *n for the power of ten p (*n below 10 * p), taken out of *n: subtractions, no
-/// division
-fn _digit(n: *word, p: word): byte {
-    var d: byte = '0'
-    var v: word = *n
-    while v >= p {
-        v -= p
-        d++
-    }
-    *n = v
-    return d
-}
-
-/// a byte in hexadecimal, two digits
-fn print_hex(b: byte) {
-    print_char(_hex_digit(b >> 4))
-    print_char(_hex_digit(b & 15))
-}
-
-/// a word in hexadecimal, four digits
-fn print_hex_word(w: word) {
-    print_hex(hi(w))
-    print_hex(lo(w))
-}
-
-fn _hex_digit(d: byte): byte {
-    if d < 10 { return d + '0' }
-    return d + 'A' - 10
-}
-
 var _big_pixels: *byte   // print_tall, print_big: the next character's cell's first pixel row
 var _big_cell: *byte     // and its attribute
 var _big_attr: byte      // the attribute they get
@@ -263,9 +204,9 @@ fn _print_px(x: byte, y: byte, s: *byte, n: byte, xor: bool) {
 /// a character at pixel (x, y); the x of the next
 fn _px_char(x: byte, y: byte, c: byte, xor: bool): byte {
     if xor {
-        draw_xor(x, y, char_gfx(c), 1, 8)
+        draw_xor(x, y, 1, 8, get_char_gfx(c))
     } else {
-        draw_or(x, y, char_gfx(c), 1, 8)
+        draw_or(x, y, 1, 8, get_char_gfx(c))
     }
     return x + 8
 }
@@ -293,20 +234,20 @@ fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
 
 /// where print_tall and print_big begin, and with what attribute
 fn _start(x: byte, y: byte) {
-    _big_pixels = screen_addr(x, y)
-    _big_cell = attr_addr(x, y)
-    _big_attr = (byte)text_attr()
+    _big_pixels = get_cell_addr(x, y)
+    _big_cell = get_attr_addr(x, y)
+    _big_attr = (byte)get_attr()
 }
 
 /// a character twice as tall at _big_pixels, which moves to the next cell
 fn _tall_char(c: byte) {
-    var g: *byte = char_gfx(c)
+    var g: *byte = get_char_gfx(c)
     var p: *byte = _big_pixels
     repeat 8 {
         *p = *g
-        p = next_line(p)
+        p = get_next_line(p)
         *p = *g
-        p = next_line(p)
+        p = get_next_line(p)
         g++
     }
     _big_cell[0] = _big_attr
@@ -317,17 +258,17 @@ fn _tall_char(c: byte) {
 
 /// a character twice as wide and twice as tall at _big_pixels (2 x 2 cells), which moves on two
 fn _big_char(c: byte) {
-    var g: *byte = char_gfx(c)
+    var g: *byte = get_char_gfx(c)
     var p: *byte = _big_pixels
     repeat 8 {
         var left: byte = _DOUBLE[*g >> 4]
         var right: byte = _DOUBLE[*g & 15]
         p[0] = left
         p[1] = right
-        p = next_line(p)
+        p = get_next_line(p)
         p[0] = left
         p[1] = right
-        p = next_line(p)
+        p = get_next_line(p)
         g++
     }
     _big_cell[0] = _big_attr
@@ -337,7 +278,3 @@ fn _big_char(c: byte) {
     _big_pixels += 2
     _big_cell += 2
 }
-
-/// each of 4 bits twice: 0101b is 00110011b
-const _DOUBLE: byte[16] = [0x00, 0x03, 0x0C, 0x0F, 0x30, 0x33, 0x3C, 0x3F,
-                           0xC0, 0xC3, 0xCC, 0xCF, 0xF0, 0xF3, 0xFC, 0xFF]

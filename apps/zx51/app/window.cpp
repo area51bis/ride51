@@ -89,7 +89,7 @@ public:
             return drive() == (unsigned)c->value;
         }
         if ((c = findChoice(id, STEREO, CORE_ARRAY_COUNT(STEREO))) != NULL) {
-            return _f->stereo == (ZxAyStereo)c->value;
+            return _f->stereo == (AyStereo)c->value;
         }
         return EmuWindow::commandChecked(id);
     }
@@ -235,58 +235,25 @@ protected:
 private:
     static const Choice MODELS[6];
     static const Choice ROMS[ZX_ROMS_COUNT];
-    static const Choice STEREO[ZX_AY_STEREO_COUNT];
+    static const Choice STEREO[AY_STEREO_COUNT];
     static const Choice DRIVES[ZX_MAX_DRIVES];
 
     Front   *_f;
     unsigned _drive;      /* the drive Disk's commands act on */
     uint32_t _picture[ZX_PICTURE_WIDTH * ZX_PICTURE_HEIGHT];
     bool notDebugging() { return _f->server == NULL; }
-    bool hasTape() { return zx_tape_loaded(&_f->m->tape); }
+    bool hasTape() { return tape_loaded(&_f->m->tape); }
     /* the Beta 128's drives (the Pentagon) or the +3's; a disk inserted on another model
      * makes the model of its format */
     bool hasDisks() { return zx_machine_drive_count(_f->m) > 0; }
     bool hasBeta() { return (_f->m->model->devices & ZX_DEVICE_BETA) != 0; }
     /* the drive chosen, the first if the model has not that one */
     unsigned drive() { return _drive < zx_machine_drive_count(_f->m) ? _drive : 0u; }
-    bool hasDisk() { return hasDisks() && zx_disk_present(zx_machine_disk(_f->m, drive())); }
+    bool hasDisk() { return hasDisks() && disk_present(zx_machine_disk(_f->m, drive())); }
     bool canInsert() { return notDebugging(); }
     /* the Pentagon's timings do not drift */
     bool hasLateTimings() { return _f->m->model->late != ZX_LATE_NONE; }
     bool hasIssue2() { return !(_f->m->model->devices & ZX_DEVICE_ISSUE3); }
-
-    void showError(const char *title, const CoreError &err)
-    {
-        messageBox(title, err.message, UI_MESSAGE_OK);
-    }
-
-    static void addFile(void *user, const char *name)
-    {
-        CoreStr none = CORE_STR_LIT("");
-        ((UICompletions *)user)->add(core_str_from_cstr(name), none, none, none, -1,
-                                     UI_TOKEN_TEXT, 0);
-    }
-
-    /* A ZIP archive with several files to open: which one (false: none). */
-    bool pickInZip(const char *path, UIString *entry)
-    {
-        UICompletions files;
-        CoreError err;
-        if (!front_zip_files(path, addFile, &files, &err)) {
-            showError("Open", err);
-            return false;
-        }
-        if (files.count() == 1) {
-            entry->set(files.at(0).label, files.at(0).labelLength);
-            return true;
-        }
-        UIPickDialog pick("Open from the archive", files);
-        if (pick.exec(root()) != UI_COMMAND_OK) {
-            return false;
-        }
-        entry->set(files.at(pick.picked()).label, files.at(pick.picked()).labelLength);
-        return true;
-    }
 
     void open()
     {
@@ -301,7 +268,7 @@ private:
         if (dialog.exec(root()) == UI_COMMAND_OK) {
             const char *path = dialog.path().cStr();
             zip = core_path_match(CORE_STR_LIT("*.zip"), core_str_from_cstr(path), true);
-            chosen = !zip || pickInZip(path, &entry);
+            chosen = !zip || pickInArchive("Open", path, front_openable, &entry);
             if (chosen) {
                 bool audio = releaseAudio();
                 bool ok = front_open(_f, path, zip ? entry.cStr() : NULL, NULL, false, &err);
@@ -375,7 +342,7 @@ private:
         if (dialog.exec(root()) == UI_COMMAND_OK) {
             const char *path = dialog.path().cStr();
             bool zip = core_path_match(CORE_STR_LIT("*.zip"), core_str_from_cstr(path), true);
-            if (!zip || pickInZip(path, &entry)) {
+            if (!zip || pickInArchive("Insert disk", path, front_openable, &entry)) {
                 bool audio = releaseAudio();
                 bool ok = front_insert_disk(_f, drive(), path, zip ? entry.cStr() : NULL, &err);
                 machineMade(audio);
@@ -411,7 +378,7 @@ private:
 
     void writeProtect()
     {
-        ZxDisk *disk = zx_machine_disk(_f->m, drive());
+        Disk *disk = zx_machine_disk(_f->m, drive());
         disk->write_protected = !disk->write_protected;
     }
 
@@ -450,10 +417,10 @@ private:
     void romsPlus3v41() { chooseRoms(ZX_ROMS_PLUS3_41); }
     void romsPlus3Spanish() { chooseRoms(ZX_ROMS_PLUS3_SPANISH); }
 
-    void stereo(ZxAyStereo stereo) { front_set_stereo(_f, stereo); }
-    void mono() { stereo(ZX_AY_MONO); }
-    void abc() { stereo(ZX_AY_ABC); }
-    void acb() { stereo(ZX_AY_ACB); }
+    void stereo(AyStereo stereo) { front_set_stereo(_f, stereo); }
+    void mono() { stereo(AY_MONO); }
+    void abc() { stereo(AY_ABC); }
+    void acb() { stereo(AY_ACB); }
 
     /* Bit 6 of port FEh with no tape: 1 (issue 2) or the EAR output. */
     void issue2()
@@ -477,7 +444,7 @@ private:
 
     void rewind()
     {
-        zx_tape_rewind(&_f->m->tape);
+        tape_rewind(&_f->m->tape);
     }
 
     void eject()
@@ -489,14 +456,14 @@ private:
      * it goes on from, stopped. */
     void browse()
     {
-        ZxTape *tape = &_f->m->tape;
+        Tape *tape = &_f->m->tape;
         UICompletions blocks;
         CoreStrBuf label;
-        char text[ZX_TAPE_DESCRIPTION_SIZE];
+        char text[TAPE_DESCRIPTION_SIZE];
         size_t i;
         core_strbuf_init(&label);
         for (i = 0; i < tape->block_count; i++) {
-            zx_tape_describe(tape, i, text, sizeof text);
+            tape_describe(tape, i, text, sizeof text);
             core_strbuf_clear(&label);
             core_strbuf_append_fmt(&label, "%3u  %s", (unsigned)(i + 1), text);
             blocks.add(core_strbuf_view(&label), CORE_STR_LIT(""),
@@ -508,7 +475,7 @@ private:
         hold(true);
         if (pick.exec(root()) == UI_COMMAND_OK) {
             zx_machine_stop_tape(_f->m);
-            zx_tape_seek(tape, (size_t)pick.picked());
+            tape_seek(tape, (size_t)pick.picked());
         }
         hold(false);
     }
@@ -566,10 +533,10 @@ const EmuWindow::Choice Zx51Window::DRIVES[ZX_MAX_DRIVES] = {
     { "disk.driveD", "Drive &D", 3, UI_ACTION(Zx51Window, driveD) },
 };
 
-const EmuWindow::Choice Zx51Window::STEREO[ZX_AY_STEREO_COUNT] = {
-    { "options.ayMono", "&Mono", ZX_AY_MONO, UI_ACTION(Zx51Window, mono) },
-    { "options.ayAbc", "&ABC (A left, B centre, C right)", ZX_AY_ABC, UI_ACTION(Zx51Window, abc) },
-    { "options.ayAcb", "A&CB (A left, C centre, B right)", ZX_AY_ACB, UI_ACTION(Zx51Window, acb) },
+const EmuWindow::Choice Zx51Window::STEREO[AY_STEREO_COUNT] = {
+    { "options.ayMono", "&Mono", AY_MONO, UI_ACTION(Zx51Window, mono) },
+    { "options.ayAbc", "&ABC (A left, B centre, C right)", AY_ABC, UI_ACTION(Zx51Window, abc) },
+    { "options.ayAcb", "A&CB (A left, C centre, B right)", AY_ACB, UI_ACTION(Zx51Window, acb) },
 };
 
 EmuWindow *window_create(Front *front)

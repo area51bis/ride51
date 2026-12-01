@@ -500,6 +500,9 @@ DosShStatus dos_shell_edit_line(Dos *d, DosShell *sh, unsigned lv)
     while (!sh->accept) {
         dos_shell_call(sh, 0x1000, 0, 0, 0);
         DOS_SH_INT(sh, lv, 0x16);
+        if (dos_shell_take_queued(d, sh)) {   /* a key woke it: the queued line instead */
+            DOS_SH_RETURN(sh, lv);
+        }
         sh->key = sh->got.ax;
         sh->tab = 0;
         act(sh, sh->key);

@@ -1,0 +1,42 @@
+/// ay.z51 — the AY-3-8912 sound chip of the 128K and the Pentagon: three channels (A, B, C) of
+/// tone, a noise, an envelope; tunes (notes.z51's) played on the channels.
+///
+/// The functions write what the chip is to get; ay_update() gives it to the chip and moves the
+/// tunes on. It is called 50 times a second: from the program's interrupt fn, or after halt() in
+/// its loop. Nothing else touches the chip's ports, so the interrupt and the program never meet
+/// halfway through one. On a 48K nothing sounds. Pitches are the 128K's (1.7734 MHz): the
+/// Pentagon's are 1% lower.
+import "notes"
+
+/// the chip's period of each note of the octave C1-B1 (1773400 / (16 * its Hz)); an octave up is
+/// half
+const _PERIOD: word[12] = [3389, 3199, 3019, 2850, 2690, 2539, 2397, 2262, 2135, 2015, 1902, 1795]
+
+#include "ay.inc"
+
+/// registers 0-12 to the chip, and 13 after ay_set_envelope
+asm fn _out() {
+    ld hl,_regs
+    ld de,13            ; D: the register, E: those left
+reg:
+    ld bc,0xFFFD
+    out (c),d
+    ld b,0xBF
+    ld a,(hl)
+    out (c),a
+    inc hl
+    inc d
+    dec e
+    jr nz,reg
+    ld a,(_shape)
+    or a
+    ret z
+    xor a
+    ld (_shape),a
+    ld b,0xFF
+    out (c),d
+    ld b,0xBF
+    ld a,(hl)
+    out (c),a
+    ret
+}

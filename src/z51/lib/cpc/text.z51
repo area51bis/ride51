@@ -1,0 +1,347 @@
+/// text.z51 — text on the CPC's screen: at the cursor in the cells (print, numbers), at any pixel,
+/// and twice as tall. The cells are 8 x 8 pixels: 20, 40 or 80 columns by the mode, 25 rows. The
+/// characters are the ROM's (its firmware's, copied from it the first time one is printed, the
+/// ROMs being out) unless set_font gives others: 96 of 8 bytes, from the space. They are drawn
+/// in screen.z51's ink on its paper (set_ink, set_paper).
+import "screen"
+import "graphics"
+import "strings"
+
+#include "_mode.inc"
+
+const COLUMNS = 80 / _CELL_BYTES  // 20, 40, 80 by the mode
+const ROWS = 25
+
+/// a glyph's pixels (a nibble, mode 1; two bits, mode 0) as a byte's mask
+#if CPC_MODE == 0
+const _EXPAND: byte[4] = [0x00, 0x55, 0xAA, 0xFF]
+#elif CPC_MODE == 1
+const _EXPAND: byte[16] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
+#endif
+
+var _font: byte[768]         // the ROM's characters, once copied
+var _glyphs: *byte           // the font as if it began at character 0 (0: the ROM's, not yet)
+var _col: byte
+var _row: byte
+var _scroll: bool
+
+/// another font: 96 characters of 8 bytes, from the space (32)
+fn set_font(f: *byte) {
+    _glyphs = f - 256
+}
+
+/// the 8 bytes of a character in the font (from its top line)
+fn get_char_gfx(c: byte): *byte {
+    if _glyphs == (*byte)0 {
+        _rom_font(&_font[0])
+        _glyphs = &_font[0] - 256
+    }
+    return _glyphs + (word)c * 8
+}
+
+/// the firmware's characters from the space (its ROM's 3900h on) copied to dst: done from the
+/// screen's bytes not shown (C7D0h), the program being under the lower ROM, which is paged in
+/// for the copy with the interrupts held
+asm fn _rom_font(dst: *byte in DE) {
+    push de
+    ld hl,code
+    ld de,0xC7D0
+    ld bc,code_end - code
+    ldir
+    pop de
+    jp 0xC7D0
+code:
+    ; P/V: whether the interrupts were on, read twice and either taken: an NMOS Z80 (the
+    ; CPC's) gives P/V 0 when it takes an interrupt during LD A,I, which then hold them off
+    ld a,i
+    push af
+    pop hl              ; L: the first's flags
+    ld a,i
+    push af
+    ld a,l
+    pop hl              ; L: the second's
+    or l
+    ld l,a
+    push hl             ; popped as AF: F either's
+    di
+#if CPC_MODE == 0
+    ld bc,0x7F88        ; RMR: the lower ROM in, the mode
+#elif CPC_MODE == 1
+    ld bc,0x7F89
+#else
+    ld bc,0x7F8A
+#endif
+    out (c),c
+    ld hl,0x3900
+    ld bc,768
+    ldir
+#if CPC_MODE == 0
+    ld bc,0x7F8C        ; both ROMs out again
+#elif CPC_MODE == 1
+    ld bc,0x7F8D
+#else
+    ld bc,0x7F8E
+#endif
+    out (c),c
+    pop af
+    ret po
+    ei
+    ret
+code_end:
+}
+
+/// where the next character goes: column x, row y (0-24) from the top left
+fn set_cursor_pos(x: byte, y: byte) {
+    _col = x
+    _row = y
+}
+
+#if CPC_MODE != 2
+/// the bytes of the glyph's pixels (by _EXPAND's index) in the ink on the paper, for the ink and
+/// paper they were made for (at first those that make zeros)
+var _cell_bits: byte[len(_EXPAND)] align 16
+var _ink_was: byte
+var _paper_was: byte
+#endif
+
+/// _cell_bits for the ink and paper now
+inline fn _colours() {
+#if CPC_MODE != 2
+    if ink_bits != _ink_was || paper_bits != _paper_was {
+        _ink_was = ink_bits
+        _paper_was = paper_bits
+        for n in 0..<len(_EXPAND) {
+            _cell_bits[n] = ((ink_bits ^ paper_bits) & _EXPAND[n]) ^ paper_bits
+        }
+    }
+#endif
+}
+
+/// a character's 8 lines from g at p, each `times` times (1, or 2 twice as tall), in the ink on
+/// the paper (_colours)
+asm fn _glyph(g: *byte in DE, p: *byte in HL, times: byte in C) {
+    ld a,c              ; the lines: 8 x times, the next glyph byte after each `times`
+    add a,a
+    add a,a
+    add a,a
+    ld (lines+1),a
+    ld a,c
+    dec a
+    ld (each+1),a
+#if CPC_MODE == 2
+    ld a,(paper_bits)   ; C: the paper's bits, B: the ink's XORed with them
+    ld c,a
+    ld a,(ink_bits)
+    xor c
+    ld b,a
+#else
+    ld b,_cell_bits >> 8
+#endif
+line:
+#if CPC_MODE == 2
+    ld a,(de)
+    and b
+    xor c
+    ld (hl),a
+#elif CPC_MODE == 1
+    ld a,(de)           ; the left 4 pixels, then the right 4
+    rrca
+    rrca
+    rrca
+    rrca
+    and 15
+    or _cell_bits & 255
+    ld c,a
+    ld a,(bc)
+    ld (hl),a
+    inc hl
+    ld a,(de)
+    and 15
+    or _cell_bits & 255
+    ld c,a
+    ld a,(bc)
+    ld (hl),a
+    dec hl
+#else
+    ld a,(de)           ; 2 pixels a byte, from the left
+    rlca
+    rlca
+    and 3
+    or _cell_bits & 255
+    ld c,a
+    ld a,(bc)
+    ld (hl),a
+    inc hl
+    ld a,(de)
+    rrca
+    rrca
+    rrca
+    rrca
+    and 3
+    or _cell_bits & 255
+    ld c,a
+    ld a,(bc)
+    ld (hl),a
+    inc hl
+    ld a,(de)
+    rrca
+    rrca
+    and 3
+    or _cell_bits & 255
+    ld c,a
+    ld a,(bc)
+    ld (hl),a
+    inc hl
+    ld a,(de)
+    and 3
+    or _cell_bits & 255
+    ld c,a
+    ld a,(bc)
+    ld (hl),a
+    dec hl
+    dec hl
+    dec hl
+#endif
+    ld a,h              ; the line under
+    add a,8
+    ld h,a
+    jr nc,same
+    ld a,l
+    add a,0x50
+    ld l,a
+    ld a,h
+    adc a,0xC0
+    ld h,a
+same:
+lines:
+    ld a,0
+    dec a
+    ret z
+    ld (lines+1),a
+each:
+    and 0               ; (times - 1: the lines left a multiple of times)
+    jr nz,line
+    inc de
+    jr line
+}
+
+/// a character in the cell (col, row)
+fn _put_char(col: byte, row: byte, c: byte) {
+    _colours()
+    _glyph(get_char_gfx(c), _cell_at(col, row), 1)
+}
+
+/// the first byte of the cell (col, row)
+inline fn _cell_at(col: byte, row: byte): *byte {
+    return (*byte)(_LINE[row * 8] + (word)col * _CELL_BYTES)
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with set_scroll); \n goes to the next row
+fn print_char(c: byte) {
+    if c == 13 {
+        _new_line()
+        return
+    }
+    _put_char(_col, _row, c)
+    _col += 1
+    if _col == COLUMNS { _new_line() }
+}
+
+/// the start of the next row: under the last, the top (or the screen scrolls, with set_scroll)
+fn _new_line() {
+    _col = 0
+    _row += 1
+    if _row < ROWS { return }
+    if _scroll {
+        scroll_up(paper_pen)
+        _row = ROWS - 1
+    } else {
+        _row = 0
+    }
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+fn set_scroll(on: bool) {
+    _scroll = on
+}
+
+#include "text_common.inc"
+
+/// a text at any pixel (x, y: the character's top left), its 1s in the ink over the screen (OR),
+/// its 0s untouched. n characters, or (LEN_Z) up to its 0, as print
+fn print_px(x: Px, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px(x, y, s, n, false)
+}
+
+/// the same with XOR: printed again at the same place, it is gone
+fn print_px_xor(x: Px, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px(x, y, s, n, true)
+}
+
+/// the characters' 1s point by point (faster than a graphic's for 8 x 8), in DRAW_SET or
+/// DRAW_XOR; the draw mode as it was after
+fn _print_px(x: Px, y: byte, s: *byte, n: byte, xor: bool) {
+    var was: byte = get_draw_mode()
+    set_draw_mode(DRAW_SET)
+    if xor { set_draw_mode(DRAW_XOR) }
+    if n == LEN_Z {
+        for c in s while c != 0 { x = _px_char(x, y, c) }
+    } else {
+        for c in s[0..<n] { x = _px_char(x, y, c) }
+    }
+    set_draw_mode(was)
+}
+
+/// a character's 1s at pixel (x, y); the x of the next
+fn _px_char(x: Px, y: byte, c: byte): Px {
+    var g: *byte = get_char_gfx(c)
+    for line in 0..7 {
+        var row: byte = g[line]
+        for i in 0..7 {
+            if row & 0x80 != 0 { draw_pixel(x + (Px)i, y + line) }
+            row = row << 1
+        }
+    }
+    return x + 8
+}
+
+/// a text twice as tall, at the cell (x, y): it takes rows y and y + 1
+fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    if n == LEN_Z {
+        for c in s while c != 0 { _tall_char(x, y, c); x += 1 }
+    } else {
+        for c in s[0..<n] { _tall_char(x, y, c); x += 1 }
+    }
+}
+
+/// a character twice as tall in the cells (col, row) and (col, row + 1)
+fn _tall_char(col: byte, row: byte, c: byte) {
+    _colours()
+    _glyph(get_char_gfx(c), _cell_at(col, row), 2)
+}
+
+/// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
+fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    if n == LEN_Z {
+        for c in s while c != 0 { _big_char(x, y, c); x += 2 }
+    } else {
+        for c in s[0..<n] { _big_char(x, y, c); x += 2 }
+    }
+}
+
+var _left: byte[8]           // print_big: a character's left half, each pixel twice
+var _right: byte[8]
+
+/// a character twice as wide and tall in the cells (col, row) to (col + 1, row + 1)
+fn _big_char(col: byte, row: byte, c: byte) {
+    var g: *byte = get_char_gfx(c)
+    for line in 0..7 {
+        _left[line] = _DOUBLE[g[line] >> 4]
+        _right[line] = _DOUBLE[g[line] & 15]
+    }
+    _colours()
+    _glyph(&_left[0], _cell_at(col, row), 2)
+    _glyph(&_right[0], _cell_at(col + 1, row), 2)
+}

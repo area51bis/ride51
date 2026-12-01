@@ -22,7 +22,7 @@
  * configuration bits 1-2 choose (banks 0-3, 4-7, 4-5-6-3, 4-7-6-3), else
  * bit 2 the ROM's high bit; bit 3 the disk motor, bit 4 the printer's
  * strobe (no printer is attached: its port reads busy, as the floating
- * bus there has bit 0 set). The +3's µPD765A (zx_upd765) at 2FFDh (its
+ * bus there has bit 0 set). The +3's µPD765A (disk_upd765) at 2FFDh (its
  * status) and 3FFDh (its data), its drives' motor 1FFDh's bit 3, reset
  * with the machine.
  * Turbo Sound (NedoPC's, as Unreal Speccy and ZEsarUX have it): FFh
@@ -46,16 +46,18 @@
 #include "core/status.h"
 #include "emu/common/emu_sched.h"
 #include "emu/common/emu_sound.h"
+#include "emu/common/emu_typing.h"
 #include "emu/z80/z80.h"
-#include "emu/zx/zx_ay.h"
+#include "emu/z80/z80_watch.h"
+#include "emu/ay/ay.h"
 #include "emu/zx/zx_beta.h"
 #include "emu/zx/zx_beeper.h"
 #include "emu/zx/zx_keys.h"
 #include "emu/zx/zx_model.h"
 #include "emu/zx/zx_serial.h"
-#include "emu/zx/zx_tape.h"
+#include "emu/tape/tape.h"
 #include "emu/zx/zx_ula.h"
-#include "emu/zx/zx_upd765.h"
+#include "emu/disk/disk_upd765.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -83,44 +85,20 @@ typedef void (*ZxTypedFn)(void *user, ZxMachine *machine);
 #define ZX_KEMPSTON_UP    0x08u
 #define ZX_KEMPSTON_FIRE  0x10u
 
-/* What a debugger watches (zx_machine_set_watches): accesses of memory
- * by the CPU's addresses or a RAM bank's bytes wherever it is paged,
- * ports, interrupts. */
-typedef enum ZxWatchKind {
-    ZX_WATCH_MEMORY,      /* CPU addresses first..last */
-    ZX_WATCH_BANK,        /* RAM bytes bank * 16 KB + offset, first..last */
-    ZX_WATCH_PORT,        /* ports first..last; below 100h by the port's low byte */
-    ZX_WATCH_INTERRUPT    /* vectors first..last (ZX_VECTOR_*) */
-} ZxWatchKind;
-
-#define ZX_WATCH_READ  0x01u   /* memory reads (not opcode fetches), IN */
-#define ZX_WATCH_WRITE 0x02u   /* memory writes, OUT */
-
-/* An interrupt's vector, as watched: RST n and the maskable interrupt in
- * IM 0 (the RST on the bus: the Spectrum's FFh is RST 38h) and IM 1 (38h)
- * by their address; in IM 2, 100h + the data bus's byte (the Spectrum's
- * FFh: 1FFh). Nothing makes an NMI on these models. */
-#define ZX_VECTOR_IM2 0x100u
-
-typedef struct ZxWatch {
-    uint8_t  kind;         /* ZxWatchKind */
-    uint8_t  access;       /* MEMORY, BANK, PORT: ZX_WATCH_READ / _WRITE */
-    uint32_t first, last;
-} ZxWatch;
 
 struct ZxMachine {
     Z80            z;
     const ZxModel *model;
     ZxUla          ula;
     ZxBeeper       beeper;
-    ZxAy           ay[ZX_MAX_AYS];   /* models with ZX_DEVICE_AY: the first; the second
+    Ay             ay[ZX_MAX_AYS];   /* models with ZX_DEVICE_AY: the first; the second
                                       * with ZX_DEVICE_TURBO_SOUND */
     uint8_t        ay_chip;          /* the chip FFFDh and BFFDh reach (Turbo Sound) */
     ZxSerial       serial;           /* models with ZX_DEVICE_SERIAL: what is on the
                                       * RS232/MIDI socket (zx_machine_attach_serial) */
     ZxBeta         beta;             /* models with ZX_DEVICE_BETA: drives, controller and
                                       * whether TR-DOS's ROM is paged in */
-    ZxUpd765       upd;              /* models with ZX_DEVICE_FDC765: the +3's */
+    DiskUpd765     upd;              /* models with ZX_DEVICE_FDC765: the +3's */
     EmuSched       sched;
     EmuSound       sound;
     uint8_t       *rom;              /* rom_count ROMs, 16 KB each */
@@ -148,25 +126,13 @@ struct ZxMachine {
     bool           kempston;         /* a Kempston interface at port 1Fh */
     uint8_t        kempston_bits;
     uint8_t        breaks[65536 / 8];   /* breakpoints, a bit per address */
-    struct {                         /* zx_machine_type */
-        unsigned   event;
-        char      *text;             /* NULL: nothing to type */
-        size_t     next;
-        ZxKey      keys[2];          /* held now (ZX_KEY_COUNT: none) */
-        ZxTypedFn  done;
-        void      *user;
-    } typing;
-    ZxTape         tape;
+    EmuTyping      typing;           /* zx_machine_type */
+    ZxTypedFn      typed;            /* its end, told */
+    void          *typed_user;
+    Tape           tape;
     bool           tape_traps;       /* standard blocks load at once through the ROM */
     uint64_t       tape_sampled;     /* the frame in which EAR was last read while playing */
-    struct {                         /* zx_machine_set_watches */
-        ZxWatch   *list;
-        unsigned   count;
-        uint8_t    pages;            /* bit n: CPU page n holds watched memory */
-        bool       ports, interrupts;   /* some of them are watched */
-        bool       hit;              /* a watch was met in this run */
-        unsigned   index;            /* which */
-    } watch;
+    Z80Watches     watch;            /* zx_machine_set_watches */
     struct {                         /* zx_machine_set_detect_loaders */
         bool       on;
         EmuTime    read;             /* the last read of port FEh */
@@ -272,8 +238,8 @@ void zx_machine_set_snow(ZxMachine *machine, bool on);
  * the sockets on the first's port A see it. */
 void zx_machine_set_ay_reg(ZxMachine *machine, unsigned chip, unsigned index, uint8_t value);
 
-/* Every AY's stereo (zx_ay_set_stereo); nothing on models without one. */
-void zx_machine_set_ay_stereo(ZxMachine *machine, ZxAyStereo stereo);
+/* Every AY's stereo (ay_set_stereo); nothing on models without one. */
+void zx_machine_set_ay_stereo(ZxMachine *machine, AyStereo stereo);
 
 /* Detecting loaders (on by default, as Fuse): a program reading port FEh
  * as a loader's edge loop does (a read every LOADER_GAP T-states or
@@ -290,7 +256,7 @@ void zx_machine_set_detect_loaders(ZxMachine *machine, bool on);
 /* The watches (copied; none: count 0). A run stops after the instruction
  * that meets one (ZX_STOP_WATCH); the pages with watched memory are
  * hooked meanwhile, nothing costs anything without them. */
-void zx_machine_set_watches(ZxMachine *machine, const ZxWatch *watches, unsigned count);
+void zx_machine_set_watches(ZxMachine *machine, const Z80Watch *watches, unsigned count);
 /* After ZX_STOP_WATCH: the watch met (false if none). */
 bool zx_machine_watch_hit(const ZxMachine *machine, unsigned *index);
 
@@ -342,7 +308,7 @@ CORE_INLINE unsigned zx_machine_drive_count(const ZxMachine *machine)
 {
     unsigned devices = machine->model->devices;
     return (devices & ZX_DEVICE_BETA) ? ZX_WD_DRIVES
-           : (devices & ZX_DEVICE_FDC765) ? ZX_UPD_DRIVES
+           : (devices & ZX_DEVICE_FDC765) ? DISK_UPD_DRIVES
                                           : 0u;
 }
 
@@ -355,14 +321,14 @@ void zx_machine_boot_dos(ZxMachine *machine);
 
 /* Drive `drive` (below zx_machine_drive_count) takes `disk` (left empty;
  * the drive's disk before is freed); and empties. */
-void zx_machine_insert_disk(ZxMachine *machine, unsigned drive, ZxDisk *disk);
+void zx_machine_insert_disk(ZxMachine *machine, unsigned drive, Disk *disk);
 void zx_machine_eject_disk(ZxMachine *machine, unsigned drive);
 
-/* The disk in drive `drive` (no disk: zx_disk_present false). */
-CORE_INLINE ZxDisk *zx_machine_disk(ZxMachine *machine, unsigned drive)
+/* The disk in drive `drive` (no disk: disk_present false). */
+CORE_INLINE Disk *zx_machine_disk(ZxMachine *machine, unsigned drive)
 {
     return (machine->model->devices & ZX_DEVICE_FDC765)
-               ? &machine->upd.drives[drive % ZX_UPD_DRIVES].disk
+               ? &machine->upd.drives[drive % DISK_UPD_DRIVES].disk
                : &machine->beta.fdc.drives[drive % ZX_WD_DRIVES].disk;
 }
 

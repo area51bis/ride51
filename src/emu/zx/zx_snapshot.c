@@ -9,13 +9,13 @@
 #include "core/alloc.h"
 #include "core/bytes.h"
 #include "core/inflate.h"
-#include "zxformat/zxformat_sna.h"
+#include "fileformat/zx/fmt_zx_sna.h"
 
 #include <ctype.h>
 #include <string.h>
 
 #define RAM_48K      (3u * ZX_PAGE_SIZE)
-#define SNA_HEADER   ZXFORMAT_SNA_HEADER
+#define SNA_HEADER   FMT_ZX_SNA_HEADER
 #define Z80_V1       30u
 #define Z80_V2_EXTRA 23u
 #define Z80_V3_EXTRA 54u
@@ -177,16 +177,16 @@ bool zx_snapshot_expand(const uint8_t *in, size_t in_size, uint8_t *out, size_t 
 /* The SNA's model by its size. */
 static const ZxModel *sna_model(size_t size)
 {
-    if (size == ZXFORMAT_SNA48_SIZE) {
+    if (size == FMT_ZX_SNA48_SIZE) {
         return &zx_model_48k;
     }
-    if (size == ZXFORMAT_SNA128_SIZE || size == ZXFORMAT_SNA128_MAX) {
+    if (size == FMT_ZX_SNA128_SIZE || size == FMT_ZX_SNA128_MAX) {
         return &zx_model_128k;
     }
     return NULL;
 }
 
-static void regs_from_sna(const ZxFormatSnaRegs *h, State *s)
+static void regs_from_sna(const FmtZxSnaRegs *h, State *s)
 {
     Z80Regs *r = &s->regs;
     r->i = h->i;
@@ -211,7 +211,7 @@ static void regs_from_sna(const ZxFormatSnaRegs *h, State *s)
 /* The 128K's: banks 5, 2 and the paged one, PC, 7FFDh, then the others. */
 static CoreStatus load_sna128(const uint8_t *d, size_t size, State *s, CoreError *error)
 {
-    size_t at = ZXFORMAT_SNA48_SIZE;
+    size_t at = FMT_ZX_SNA48_SIZE;
     uint8_t paged;
     unsigned bank;
     s->regs.pc.w = core_get_le16(d + at);
@@ -241,19 +241,19 @@ static CoreStatus load_sna(const ZxMachine *m, const uint8_t *d, size_t size, St
                            CoreError *error)
 {
     Z80Regs *r = &s->regs;
-    ZxFormatSnaRegs h;
+    FmtZxSnaRegs h;
     s->model = sna_model(size);
     if (s->model == NULL) {
         return core_error_set(error, CORE_STATUS_PARSE_ERROR,
                               "SNA: %zu bytes; a 48K snapshot has %u, a 128K one %u or %u",
-                              size, ZXFORMAT_SNA48_SIZE, ZXFORMAT_SNA128_SIZE,
-                              ZXFORMAT_SNA128_MAX);
+                              size, FMT_ZX_SNA48_SIZE, FMT_ZX_SNA128_SIZE,
+                              FMT_ZX_SNA128_MAX);
     }
-    zxformat_sna_read_header(d, &h);
+    fmt_zx_sna_read_header(d, &h);
     regs_from_sna(&h, s);
     if (s->model->bank_count == 8) {
         /* on a +2A, the 128K's ROMs are its ROM 0 (the editor) and 3 (the 48K BASIC) */
-        if ((m->model->devices & ZX_DEVICE_PAGING_1FFD) && (d[ZXFORMAT_SNA48_SIZE + 2] & 0x10u)) {
+        if ((m->model->devices & ZX_DEVICE_PAGING_1FFD) && (d[FMT_ZX_SNA48_SIZE + 2] & 0x10u)) {
             s->port_1ffd = 0x04u;
         }
         return load_sna128(d, size, s, error);
@@ -759,7 +759,7 @@ static CoreStatus save_szx(const ZxMachine *m, uint8_t **out, size_t *size)
     }
     if (model->devices & ZX_DEVICE_FDC765) {
         b = szx_block(at, "+3\0\0", SZX_PLUS3);
-        b[0] = ZX_UPD_DRIVES;
+        b[0] = DISK_UPD_DRIVES;
         b[1] = m->upd.motor ? 1u : 0u;
         at = b + SZX_PLUS3;
     }
@@ -830,7 +830,7 @@ CoreStatus zx_snapshot_load(ZxMachine *m, ZxSnapshotFormat format, const uint8_t
         }
         zx_machine_set_paging(m, s->port_7ffd, s->port_1ffd);
         if (s->has_plus3 && (m->model->devices & ZX_DEVICE_FDC765)) {
-            zx_upd_set_motor(&m->upd, s->motor, zx_machine_now(m));
+            disk_upd_set_motor(&m->upd, s->motor, zx_machine_now(m));
         }
         zx_machine_page_dos(m, s->dos_paged);
         if (s->has_beta && (m->model->devices & ZX_DEVICE_BETA)) {
@@ -844,13 +844,13 @@ CoreStatus zx_snapshot_load(ZxMachine *m, ZxSnapshotFormat format, const uint8_t
         }
         if (m->model->devices & ZX_DEVICE_AY) {
             for (i = 1; i < zx_machine_ay_count(m); i++) {
-                zx_ay_reset(&m->ay[i], zx_machine_now(m));        /* Turbo Sound's: in none */
+                ay_reset(&m->ay[i], zx_machine_now(m));           /* Turbo Sound's: in none */
             }
             m->ay_chip = 0;
             for (i = 0; i < 16; i++) {
                 zx_machine_set_ay_reg(m, 0, i, s->ay[i]);
             }
-            zx_ay_select(&m->ay[0], s->ay_selected);
+            ay_select(&m->ay[0], s->ay_selected);
         }
         m->kempston = m->kempston || s->kempston;
         m->ula.issue2 = m->ula.issue2 || s->issue2;
@@ -864,7 +864,7 @@ CoreStatus zx_snapshot_load(ZxMachine *m, ZxSnapshotFormat format, const uint8_t
 
 /* ---- Saving --------------------------------------------------------------------------- */
 
-static void regs_to_sna(const ZxMachine *m, uint16_t sp, ZxFormatSnaRegs *h)
+static void regs_to_sna(const ZxMachine *m, uint16_t sp, FmtZxSnaRegs *h)
 {
     const Z80Regs *r = &m->z.r;
     h->i = r->i;
@@ -889,15 +889,15 @@ static void regs_to_sna(const ZxMachine *m, uint16_t sp, ZxFormatSnaRegs *h)
 static CoreStatus save_sna128(const ZxMachine *m, uint8_t **out, size_t *size)
 {
     const uint8_t *banks[8];
-    ZxFormatSnaRegs h;
-    uint8_t *d = (uint8_t *)core_alloc(ZXFORMAT_SNA128_MAX);
+    FmtZxSnaRegs h;
+    uint8_t *d = (uint8_t *)core_alloc(FMT_ZX_SNA128_MAX);
     unsigned i;
     for (i = 0; i < 8; i++) {
         banks[i] = zx_machine_bank(m, i);
     }
     regs_to_sna(m, m->z.r.sp.w, &h);
-    *size = zxformat_sna128_write(&h, m->z.r.pc.w, m->port_7ffd, banks, d);
-    d[ZXFORMAT_SNA48_SIZE + 3] = m->beta.paged ? 1u : 0u;      /* TR-DOS paged in */
+    *size = fmt_zx_sna128_write(&h, m->z.r.pc.w, m->port_7ffd, banks, d);
+    d[FMT_ZX_SNA48_SIZE + 3] = m->beta.paged ? 1u : 0u;      /* TR-DOS paged in */
     *out = d;
     return CORE_STATUS_OK;
 }
@@ -907,7 +907,7 @@ static CoreStatus save_sna(const ZxMachine *m, uint8_t **out, size_t *size, Core
 {
     const Z80Regs *r = &m->z.r;
     uint16_t sp = (uint16_t)(r->sp.w - 2u);
-    ZxFormatSnaRegs h;
+    FmtZxSnaRegs h;
     uint8_t *d;
     if (m->port_1ffd != ((m->port_7ffd & 0x10u) ? 0x04u : 0x00u) &&
         (m->model->devices & ZX_DEVICE_PAGING_1FFD)) {
@@ -925,7 +925,7 @@ static CoreStatus save_sna(const ZxMachine *m, uint8_t **out, size_t *size, Core
     }
     d = (uint8_t *)core_alloc(SNA_HEADER + RAM_48K);
     regs_to_sna(m, sp, &h);
-    zxformat_sna_write_header(&h, d);
+    fmt_zx_sna_write_header(&h, d);
     memcpy(d + SNA_HEADER, m->ram, RAM_48K);
     core_put_le16(d + SNA_HEADER + (sp - ZX_PAGE_SIZE), r->pc.w);
     *out = d;

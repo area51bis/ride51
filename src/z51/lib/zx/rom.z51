@@ -35,7 +35,7 @@ fn rom_print(s: *byte, n: byte = LEN_Z) {
 }
 
 /// where the next character goes: column x (0-31), row y (0-21)
-fn rom_at(x: byte, y: byte) {
+fn rom_set_cursor_pos(x: byte, y: byte) {
     rom_putc(22)
     rom_putc(y)
     rom_putc(x)
@@ -57,25 +57,25 @@ asm fn _rom_print_bc(n: word in BC) {
 }
 
 /// clears the screen with the colours of the system variables (PAPER, INK), as CLS
-asm fn rom_cls() {
+asm fn rom_clear_screen() {
     call 0x0D6B
     ret
 }
 
 /// the border's colour, as BORDER (the ROM keeps it for its own sounds)
-asm fn rom_border(c: byte in A) {
+asm fn rom_set_border(c: byte in A) {
     call 0x229B
     ret
 }
 
 /// a sound through the ROM's BEEPER: each half of a cycle `period` (its HL), `cycles` cycles (DE)
-asm fn rom_beeper(period: word in HL, cycles: word in DE) {
+asm fn rom_beep(period: word in HL, cycles: word in DE) {
     call 0x03B5
     ret
 }
 
 /// the last key pressed since the last call (0: none), as INKEY$ but each key once
-fn rom_inkey(): byte {
+fn rom_get_key(): byte {
     var flags: byte = mem[0x5C3B]
     if flags & 0x20 == 0 { return 0 }
     mem[0x5C3B] = flags & 0xDF

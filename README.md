@@ -1,7 +1,8 @@
 # RIDE51
 
-A retro development environment for **MS-DOS** and the **ZX Spectrum**:
-an IDE, two emulators and a compiler, made to work together.
+A retro development environment for **MS-DOS**, the **ZX Spectrum** and
+the **Amstrad CPC**: an IDE, three emulators and a compiler, made to work
+together.
 
 ![RIDE51 debugging a C program for MS-DOS (DJGPP) in dos51, stopped at a breakpoint](manual/images/ride51-dos-modern-dark.png)
 
@@ -16,8 +17,9 @@ Spectrum (z88dk) in the retro style:*
 |---------|------------|--------|
 | `ride51` | The IDE: projects, an editor that understands the code, building with the toolchains of each platform, running and debugging in the emulators | [RIDE51 manual](manual/ride51/README.md) |
 | `zx51` | ZX Spectrum emulator: 48K, 128K, +2, +2A, +3, Pentagon, Inves | [zx51 manual](manual/zx51/README.md) |
+| `cpc51` | Amstrad CPC emulator: 464 and 6128, the five CRTC types | [cpc51 manual](manual/cpc51/README.md) |
 | `dos51` | MS-DOS PC emulator: a 386/486 with SVGA and Sound Blaster, and a DOS of its own | [dos51 manual](manual/dos51/README.md) |
-| `z51` | Z51, a programming language made for the Z80, and its compiler | [Z51 manual](manual/z51/README.md) |
+| `z51c` | Z51, a programming language made for the Z80, and its compiler | [Z51 manual](manual/z51c/README.md) |
 
 ## Why
 
@@ -44,7 +46,9 @@ and the look of the ones of the time.
   emulator checks as it runs; variables and watches with their types; the
   call stack, the registers, the memory.
 - **Exact emulators.** zx51 is exact to the T-state (contended memory,
-  the floating bus, the picture drawn line by line). dos51 runs real-mode
+  the floating bus, the picture drawn line by line); cpc51 too (the Gate
+  Array's waits, the picture drawn a microsecond at a time, each of the
+  five CRTC types as it behaves). dos51 runs real-mode
   and protected-mode programs (DOS/4GW, DJGPP, PMODE/W) on its own DOS:
   no MS-DOS needed.
 - **A modern editor in a retro look.** Completion, parameter info, go to
@@ -94,5 +98,5 @@ On Linux, `./build.sh --config=release` (GCC or clang, the X11 headers).
 ## Licence
 
 RIDE51 is under the MIT licence ([LICENSE](LICENSE)). It ships the ZX
-Spectrum's ROMs by Amstrad's permission, and installs tools that keep
+Spectrum's and the Amstrad CPC's ROMs by Amstrad's permission, and installs tools that keep
 their own licences: see [THIRD-PARTY.md](THIRD-PARTY.md).

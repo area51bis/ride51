@@ -7,7 +7,9 @@
  *
  * The code editor asks for the names the lexer gave as NAME, FUNCTION,
  * TYPE or CONSTANT (its guess from the line alone); the answer replaces
- * that kind, or returns it unchanged when the name is unknown.
+ * that kind, or returns it unchanged when the name is unknown. It also
+ * asks which lines the preprocessor leaves out (an #if's branch not
+ * taken: inactive code), shown all in one dim colour (SYNTAX_INACTIVE).
  *
  * Thread-safety: nameKind must not change the object.
  */
@@ -22,6 +24,12 @@ public:
     /* The kind of `name` on line `line` (from 0), which the lexer took as
      * `guess`. */
     virtual UITokenKind nameKind(int line, CoreStr name, UITokenKind guess) const = 0;
+    /* Whether line `line` (from 0) is inactive code; none by default. */
+    virtual bool inactiveLine(int line) const
+    {
+        (void)line;
+        return false;
+    }
 };
 
 #endif /* UI_TEXT_TEXT_NAMES_H */

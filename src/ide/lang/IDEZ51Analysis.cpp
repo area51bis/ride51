@@ -404,6 +404,7 @@ IDEZ51Analysis::IDEZ51Analysis(const IDESpecLexer &lexer) : _lexer(lexer)
 {
     core_array_init(&_imported, sizeof(IDEFileIndex *));
     core_array_init(&_functions, sizeof(Function));
+    core_array_init(&_inactive, sizeof(bool));
 }
 
 IDEZ51Analysis::~IDEZ51Analysis()
@@ -411,6 +412,7 @@ IDEZ51Analysis::~IDEZ51Analysis()
     clear();
     core_array_fini(&_imported);
     core_array_fini(&_functions);
+    core_array_fini(&_inactive);
 }
 
 void IDEZ51Analysis::clear()
@@ -420,6 +422,7 @@ void IDEZ51Analysis::clear()
     }
     core_array_clear(&_imported);
     core_array_clear(&_functions);
+    core_array_clear(&_inactive);
     _index.clear();
     _problems.clear(false);
 }
@@ -447,6 +450,10 @@ void IDEZ51Analysis::analyze(const CoreStr *lines, int count, const char *file,
     for (size_t f = 0; f < nfiles; f++) {
         if (strcmp(z51_file_name(r, (int)f), path) == 0) {
             of[f] = &_index;
+            core_array_resize(&_inactive, (size_t)count);
+            for (int i = 0; i < count; i++) {
+                *CORE_ARRAY_AT(&_inactive, bool, (size_t)i) = z51_line_inactive(r, (int)f, i + 1);
+            }
         } else {
             of[f] = new IDEFileIndex;
             of[f]->setPath(z51_file_name(r, (int)f));
@@ -580,6 +587,12 @@ void IDEZ51Analysis::localsAt(int line, CoreArray *out) const
             core_array_append(out, &i);
         }
     }
+}
+
+bool IDEZ51Analysis::inactiveLine(int line) const
+{
+    return line >= 0 && (size_t)line < _inactive.count &&
+           *CORE_ARRAY_AT(&_inactive, bool, (size_t)line);
 }
 
 UITokenKind IDEZ51Analysis::nameKind(int line, CoreStr name, UITokenKind guess) const

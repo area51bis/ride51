@@ -109,6 +109,21 @@ static const IDEToolchainOption DOS51_SETTINGS[] = {
     { "dos.sound", "none", "--sound none", NULL },
     { NULL, NULL, NULL, NULL },
 };
+/* cpc51: a tape's or a disk's program starts at once (--auto-load: binary code put in memory
+ * as RUN" leaves it, another loaded by RUN"), a snapshot starts at once */
+static const char *const CPC51_RUN[] = { "${file}", NULL };
+static const char *const CPC51_DEBUG[] = { "--debug-port", "0", "--debug-token", "${token}",
+                                           "${file}", NULL };
+static const char *const CPC51_LOAD[] = { "--auto-load", NULL };
+static const IDEToolchainOption CPC51_SETTINGS[] = {
+    { "cpc.machine", "464", "--machine 464", NULL },
+    { "cpc.machine", "6128", "--machine 6128", NULL },
+    { "cpc.crtc", "model", "", NULL },
+    { "cpc.crtc", "0", "--crtc 0", NULL },      { "cpc.crtc", "1", "--crtc 1", NULL },
+    { "cpc.crtc", "2", "--crtc 2", NULL },      { "cpc.crtc", "3", "--crtc 3", NULL },
+    { "cpc.crtc", "4", "--crtc 4", NULL },
+    { NULL, NULL, NULL, NULL },
+};
 static const IDEToolchainOption ZX51_SETTINGS[] = {
     { "zx.machine", "48k", "--machine 48k", NULL },
     { "zx.machine", "128k", "--machine 128k", NULL },
@@ -144,6 +159,8 @@ static const struct Emulator {
     { "msdos", "dos51", DOS51_RUN, DOS51_DEBUG, "--headless", NULL, NULL, DOS51_SETTINGS },
     { "zxspectrum", "zx51", ZX51_RUN, ZX51_DEBUG, "--headless", "tap;tzx;trd;scl;dsk", ZX51_LOAD,
       ZX51_SETTINGS },
+    { "amstradcpc", "cpc51", CPC51_RUN, CPC51_DEBUG, "--headless", "cdt;tzx;dsk", CPC51_LOAD,
+      CPC51_SETTINGS },
 };
 
 /* Whether `program` is one of what `emulator` loads (a tape, a disk). */

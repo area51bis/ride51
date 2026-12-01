@@ -269,6 +269,21 @@ static bool gen_through_carry(Z51 *r, Z51Node *a, Z51Node *b)
     return false;
 }
 
+/* A without its sign: negated when its bit 7 is set */
+static void abs_a(Z51 *r)
+{
+    const char *keep = z51_new_label(r);
+    z51_emit(r, "or a"), z51_emit(r, "jp p,%s", keep), z51_emit(r, "neg");
+    z51_label(r, keep);
+}
+
+/* HL = 0 - HL */
+static void neg_hl(Z51 *r)
+{
+    z51_emit(r, "xor a"), z51_emit(r, "sub l"), z51_emit(r, "ld l,a");
+    z51_emit(r, "sbc a,a"), z51_emit(r, "sub h"), z51_emit(r, "ld h,a");
+}
+
 static bool udiv_a_const(Z51 *r, Z51Node *L, int d, bool mod, bool any);
 static void gen_byte_binary(Z51 *r, Z51Node *e)
 {
@@ -334,11 +349,10 @@ static void gen_byte_binary(Z51 *r, Z51Node *e)
             return;
         }
         if (sgn && d > 0 && z51_signed_div_inline(r)) { /* |x| divided, the sign put back: C's */
-            const char *pos = z51_new_label(r), *done = z51_new_label(r);
+            const char *done = z51_new_label(r);
             z51_gen_byte(r, L);
             z51_emit(r, "ld c,a"), z51_emit(r, "push bc"); /* x: its sign */
-            z51_emit(r, "or a"), z51_emit(r, "jp p,%s", pos), z51_emit(r, "neg");
-            z51_label(r, pos);
+            abs_a(r);
             if (udiv_a_const(r, NULL, d, mod, true)) {
                 z51_emit(r, "pop bc"), z51_emit(r, "bit 7,c"), z51_emit(r, "jr z,%s", done),
                     z51_emit(r, "neg");
@@ -750,8 +764,7 @@ void z51_gen_word(Z51 *r, Z51Node *e)
     case Z51_N_UN:
         z51_gen_word(r, e->a);
         if (e->op == '-') {
-            z51_emit(r, "xor a"), z51_emit(r, "sub l"), z51_emit(r, "ld l,a");
-            z51_emit(r, "sbc a,a"), z51_emit(r, "sub h"), z51_emit(r, "ld h,a");
+            neg_hl(r);
         } else {
             z51_emit(r, "ld a,h"), z51_emit(r, "cpl"), z51_emit(r, "ld h,a");
             z51_emit(r, "ld a,l"), z51_emit(r, "cpl"), z51_emit(r, "ld l,a");
@@ -1337,9 +1350,35 @@ static bool gen_handed_on(Z51 *r, Z51Node *e)
     return true;
 }
 
+/* whether working out `e` does something besides its value: a call, ++ or -- */
+static bool has_effects(const Z51Node *e)
+{
+    if (!e) {
+        return false;
+    }
+    if (e->kind == Z51_N_CALL || (e->kind == Z51_N_UN && (e->op == Z51_OP_INC ||
+                                                          e->op == Z51_OP_DEC))) {
+        return true;
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        if (has_effects(e->args[i])) {
+            return true;
+        }
+    }
+    return has_effects(e->a) || has_effects(e->b);
+}
+
 void z51_gen_call(Z51 *r, Z51Node *e)
 {
     Z51Fn *cur = r->cur, *f = e->sym->f;
+    if (f->no_code) { /* no call: only what its arguments do, in their order */
+        for (int i = 0; i < e->nargs; i++) {
+            if (has_effects(e->args[i])) {
+                z51_gen_value(r, e->args[i]);
+            }
+        }
+        return;
+    }
     if (f->is_sig) { /* the pointer into its CALL's address (no register taken), then the call as to
                         any */
         const char *at = z51_new_label(r), *outer = r->icall;
@@ -1779,6 +1818,30 @@ void z51_gen_builtin(Z51 *r, Z51Node *e)
     Z51Node *x = e->nargs > 0 ? e->args[0] : NULL, *y = e->nargs > 1 ? e->args[1] : NULL,
             *z = e->nargs > 2 ? e->args[2] : NULL;
     switch (e->builtin) {
+    case Z51_B_ABS: /* negated when its sign bit is set */
+        if (z51_size_of(r, e->type) == 1) {
+            z51_gen_byte(r, x);
+            abs_a(r);
+        } else {
+            const char *keep = z51_new_label(r);
+            z51_gen_word(r, x);
+            z51_emit(r, "bit 7,h"), z51_emit(r, "jp z,%s", keep);
+            neg_hl(r);
+            z51_label(r, keep);
+        }
+        return;
+    case Z51_B_SIN:
+    case Z51_B_COS: /* (the runtime's: C says which) */
+        z51_gen_word(r, x);
+        z51_emit(r, "ld c,%d", e->builtin == Z51_B_SIN ? 0 : 64);
+        z51_emit(r, "call @sincos");
+        r->use_sincos = true;
+        return;
+    case Z51_B_SQRT:
+        z51_gen_word(r, x);
+        z51_emit(r, "call @sqrtfix");
+        r->use_sqrtfix = true;
+        return;
     case Z51_B_MIN:
     case Z51_B_MAX: { /* compared unsigned (signed ones with their sign bits turned over), the other
                          kept */
@@ -1886,7 +1949,9 @@ void z51_gen_builtin(Z51 *r, Z51Node *e)
             z51_emit(r, "out (c),a");
         }
         return;
-    case Z51_B_HALT: z51_emit(r, "halt"); return;
+    case Z51_B_HALT:   /* the next frame: on the CPC, the interrupt of its VSYNC (@halt) */
+        z51_emit(r, r->profile->family == Z51_CPC ? "call @halt" : "halt");
+        return;
     case Z51_B_DI: z51_emit(r, "di"); return;
     case Z51_B_EI: z51_emit(r, "ei"); return;
     case Z51_B_ROL: z51_gen_byte(r, x), z51_emit(r, "rlca"); return;

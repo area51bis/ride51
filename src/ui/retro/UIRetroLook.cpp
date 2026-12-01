@@ -1141,12 +1141,12 @@ void UIRetroLook::paintPathBar(UIPaintContext &ctx, const UIRect &r,
  *     ╔ Project  Symbols ═════[≡][■]╗
  *     ║ panel                       ║
  *     ╚═════════════════════════════╝ */
-enum { DOCK_HIDE_FROM_RIGHT = 4, DOCK_MENU_FROM_RIGHT = 7 };
+enum { DOCK_HIDE_FROM_RIGHT = 4, DOCK_MENU_FROM_RIGHT = 7, DOCK_LIST_FROM_RIGHT = 10 };
 
-UIRect UIRetroLook::dockStripRect(const UIRect &group) const
+UIRect UIRetroLook::dockStripRect(const UIRect &group, bool list) const
 {
-    return UIRect(group.x + 1, group.y, CORE_MAX(group.w - DOCK_MENU_FROM_RIGHT - 1, 0),
-                  CORE_MIN(group.h, 1));
+    int buttons = list ? DOCK_LIST_FROM_RIGHT : DOCK_MENU_FROM_RIGHT;
+    return UIRect(group.x + 1, group.y, CORE_MAX(group.w - buttons - 1, 0), CORE_MIN(group.h, 1));
 }
 
 int UIRetroLook::dockTabWidth(const UIString &title) const
@@ -1179,6 +1179,10 @@ UIDockPart UIRetroLook::dockPartAt(const UIRect &group, const UIDockGroupView &v
                                                                              group.y)) {
             return UI_DOCK_PART_MENU;
         }
+        if (view.list && dockButtonRect(group, UI_DOCK_PART_LIST).contains(x + group.x,
+                                                                           group.y)) {
+            return UI_DOCK_PART_LIST;
+        }
         return UI_DOCK_PART_STRIP;
     }
     if (x == 0 || x == group.w - 1 || y == group.h - 1) {
@@ -1189,7 +1193,9 @@ UIDockPart UIRetroLook::dockPartAt(const UIRect &group, const UIDockGroupView &v
 
 UIRect UIRetroLook::dockButtonRect(const UIRect &group, UIDockPart part) const
 {
-    int fromRight = part == UI_DOCK_PART_HIDE ? DOCK_HIDE_FROM_RIGHT : DOCK_MENU_FROM_RIGHT;
+    int fromRight = part == UI_DOCK_PART_HIDE   ? DOCK_HIDE_FROM_RIGHT
+                    : part == UI_DOCK_PART_MENU ? DOCK_MENU_FROM_RIGHT
+                                                : DOCK_LIST_FROM_RIGHT;
     return UIRect(group.right() - fromRight, group.y, BUTTON_WIDTH, 1);
 }
 
@@ -1203,7 +1209,7 @@ void UIRetroLook::paintDockGroup(UIPaintContext &ctx, const UIRect &r,
     UIColor bg = t.color(UI_ROLE_WINDOW_BG);
     UIColor line = t.color(lit ? UI_ROLE_FRAME_ACTIVE : UI_ROLE_FRAME_INACTIVE);
     UIColor other = t.color(view.enabled ? UI_ROLE_TITLE_INACTIVE : UI_ROLE_LABEL_DISABLED);
-    UIRect strip = dockStripRect(r);
+    UIRect strip = dockStripRect(r, view.list);
     int x, i;
 
     p.fillRect(dockClientRect(r, view), bg);
@@ -1228,11 +1234,9 @@ void UIRetroLook::paintDockGroup(UIPaintContext &ctx, const UIRect &r,
         }
         x += w;
     }
-    if (view.moreBefore) {
-        p.put(strip.x - 1, r.y, LEFT, line, bg);
-    }
-    if (view.moreAfter) {
-        p.put(strip.right() - 1, r.y, RIGHT, line, bg);
+    if (view.list && r.w > DOCK_LIST_FROM_RIGHT + 1) {
+        paintFrameButton(p, dockButtonRect(r, UI_DOCK_PART_LIST).x, r.y, 0x25BC, line,
+                         t.color(UI_ROLE_FRAME_ICON), bg);
     }
     if (lit && r.w > DOCK_MENU_FROM_RIGHT + 1) {
         UIColor icon = t.color(UI_ROLE_FRAME_ICON);
@@ -1319,4 +1323,19 @@ void UIRetroLook::paintDockDrop(UIPaintContext &ctx, const UIRect &r) const
             }
         }
     }
+}
+
+UISize UIRetroLook::dockDragTabSize(const UIString &title) const
+{
+    return UISize(dockTabWidth(title), 1);
+}
+
+/* " Title ": its letters alone, in the colour of a drag, over what lies under it (cells
+ * cannot be see-through). */
+void UIRetroLook::paintDockDragTab(UIPaintContext &ctx, const UIRect &r,
+                                   const UIString &title) const
+{
+    UICellPainter &p = cells(ctx);
+    putText(p, r.x + 1, r.y, title.cStr(), title.length(),
+            Ink::onParent(ctx.theme->color(UI_ROLE_FRAME_DRAGGING)), r.w - 2);
 }

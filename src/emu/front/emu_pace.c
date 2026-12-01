@@ -21,9 +21,10 @@ void emu_pace_restart(EmuPace *p, EmuTime now)
     p->emulated = now;
 }
 
-uint64_t emu_pace_next_frame_ns(const EmuPace *p, EmuTime now)
+uint64_t emu_pace_next_frame_ns(const EmuPace *p, EmuTime now, EmuTime phase)
 {
-    EmuTime next = (now / p->frame + 1u) * p->frame;
+    EmuTime off = phase % p->frame;
+    EmuTime next = now < off ? off : ((now - off) / p->frame + 1u) * p->frame + off;
     uint64_t due, wall = plat_time_ns();
     if (next <= p->emulated) {
         return 0;

@@ -98,6 +98,8 @@ public:
     const UIString       &output() const { return _output; }
     const UIString       &program() const { return _program; }
     const IDEProgramConversion *conversion() const { return _conversion; }
+    /* Where the conversion's program loads (its `address` setting, or its default). */
+    uint32_t              conversionAddress() const { return _conversionAddress; }
     const UIString       &symbols() const { return _symbols; }   /* "" if none */
     const UIString       &lines() const { return _lines; }       /* "" if none */
     /* The toolchain's runtime for these settings: files that go with the
@@ -123,6 +125,7 @@ private:
     UIString            _output;
     UIString            _program;
     const IDEProgramConversion *_conversion;
+    uint32_t            _conversionAddress;
     UIString            _symbols;
     UIString            _lines;
     UIStringList        _runtime;

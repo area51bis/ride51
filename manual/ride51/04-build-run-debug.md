@@ -21,8 +21,8 @@ What each toolchain builds:
 | Open Watcom | C and C++ for real mode (memory models tiny to huge) or 32-bit protected mode with DOS/4GW; its assembler and NASM's objects with them |
 | DJGPP | C and C++ for 32-bit protected mode, with Allegro, JGMOD or MikMod if chosen |
 | Z51 | A Spectrum program from Z51 sources (see the Z51 manual) |
-| SjASMPlus | A Spectrum program from one assembler file and what it includes |
-| z88dk | C (sccz80 or zsdcc) and z80asm assembler for the Spectrum |
+| SjASMPlus | A Spectrum or CPC program from one assembler file and what it includes |
+| z88dk | C (sccz80 or zsdcc) and z80asm assembler for the Spectrum or the CPC |
 
 Spectrum programs are built as a snapshot (`.sna`), a tape (`.tap`), a
 TR-DOS disk (`.trd`, for the Pentagon) or a +3DOS disk (`.dsk`, for the
@@ -30,19 +30,35 @@ TR-DOS disk (`.trd`, for the Pentagon) or a +3DOS disk (`.dsk`, for the
 the tape the toolchain builds: its files, its BASIC loader's loads made
 the disk system's; the disk boots when the program runs (TR-DOS's
 "boot", the +3's Loader). An assembler's source saves its code alone
-for a disk when `RIDE51_DISK` is defined. Each build copies the program and the resources into `dist/`.
+for a disk when `RIDE51_DISK` is defined.
+
+CPC programs are built as a tape (`.cdt`, which `RUN"` loads) or a
+snapshot (`.sna`, the program in memory: the firmware is not set up in
+it) with SjASMPlus, or as a disk (`.dsk`) with z88dk: RIDE51 puts the
+program z88dk links on an AMSDOS disk, loaded and started at the start
+address (1200h by default). Z51 makes any of the three. z88dk's new
+library has no CPC version: CPC programs use the classic one. Each build
+copies the program and the resources into `dist/`.
+
+The output format is a setting of the build configuration too (Project
+settings ▸ Build, a configuration, its Platform page): a project with a
+`tape` configuration and a `disk` one makes a tape and a disk of the
+same program, each with its build, both in `dist/` side by side; Run
+runs the active configuration's.
 
 ## Running
 
 **Run ▸ Run** (Shift+F10) builds and runs the program in its emulator:
-dos51 for MS-DOS, zx51 for the Spectrum. Its screen shows in the
+dos51 for MS-DOS, zx51 for the Spectrum, cpc51 for the CPC (a tape's or
+a disk's program starts at once). Its screen shows in the
 **Screen** panel (or in the emulator's own window, by the run
 configuration); with the panel focused, keys and the mouse go to the
 program. Ctrl+Alt+G captures them so even the desktop's keys go to it;
 Right Ctrl releases them.
 
 Above the picture: **Rerun**, the settings of the machine that matter
-most (MS-DOS: CPU and clock; the Spectrum: model and ROMs), and the run
+most (MS-DOS: CPU and clock; the Spectrum: model and ROMs; the CPC:
+model and CRTC type), and the run
 settings. The **Run** panel tells what happened: started, stopped, ended
 with its exit code. **Stop** ends the program; **Rerun** starts it again
 from a reset machine.
@@ -108,7 +124,7 @@ other panels are in Window ▸ Panels.
 
 ## Running the emulators alone
 
-zx51 and dos51 are programs of their own, with their own manuals: they
+zx51, cpc51 and dos51 are programs of their own, with their own manuals: they
 run games and programs without the IDE.
 
 **Help ▸ About RIDE51** shows the versions of the IDE and of each

@@ -164,7 +164,8 @@ void z51_imm_weigh(Z51 *r, int file)
     }
     Z51 *plain = z51_create(r->reader, r->reader_user);
     plain->imm_plain = true;
-    plain->org = r->org, plain->optimize = r->optimize, plain->machine = r->machine;
+    plain->org = r->org, plain->optimize = r->optimize, plain->profile = r->profile;
+    plain->org_set = r->org_set;
     for (int i = 0; i < r->npaths; i++) {
         z51_add_path(plain, r->paths[i]);
     }
