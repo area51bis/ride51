@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RIDE51 0.12.0</title>
+<meta name="description" content="What&#x27;s new in RIDE51 0.12.0: Targets; More examples; Instant tape loading on the CPC too.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="RIDE51">
+<meta property="og:title" content="RIDE51 0.12.0">
+<meta property="og:description" content="What&#x27;s new in RIDE51 0.12.0: Targets; More examples; Instant tape loading on the CPC too.">
+<meta property="og:url" content="https://area51bis.github.io/ride51/releases/0.12.0/">
+<meta property="og:image" content="https://area51bis.github.io/ride51/images/release-0.12.0.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../images/social.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body id="top">
+<nav class="menubar"><div class="wrap">
+  <a href="../../" class="home">RIDE51</a><a href="../../#why">Why</a><a href="../../#emulators">Emulators</a>
+  <a href="../../#z51">Z51</a><a href="../../releases/">Releases</a>
+  <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
+</div></nav>
+<article class="release">
+<h1>RIDE51 0.12.0</h1>
+<p class="date">2026-12-04</p>
+<p class="versions">ride51 0.12.0, cpc51 0.10.0, z51c 0.8.0, zx51 1.1.0, dos51 0.10.0.</p>
+<figure><img class="shot" src="../../images/release-0.12.0.png" alt="RIDE51 0.12.0"></figure>
+<h2>ride51</h2>
+<h3>Added</h3>
+<ul>
+<li>Targets: a project can be built for several machines (Spectrum and CPC from one Z51 source), each with its own settings.</li>
+<li>More examples: DOS in C (video modes, mouse, Sound Blaster, Allegro), Spectrum and CPC in SjASMPlus, and Z51 examples for both machines from one source.</li>
+<li>Instant tape loading on the CPC too, optional on both machines (Run setting <b>Fast tape loading</b>, on by default).</li>
+<li>Help (F1): the languages, libraries, instructions and hardware of each platform, with an index and the video modes explained.</li>
+<li>The debugger: a value's context menu (View as, Show in Memory, Copy...) and tracepoints (a breakpoint's Log message, without stopping).</li>
+<li>Clear All in the Output, Find and Run panels.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Set value edits in place, and takes any number or expression.</li>
+<li>The toolbar's buttons change with the state (Build/Cancel, Run/Rerun, Debug/Pause/Resume); F9 starts debugging.</li>
+<li>Smaller changes to the Project panel's menu, the settings dialogs, the T-states margin and the status bar.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>Several fixes in the debugger's values and dialogs, and in the panels' tabs and resizing.</li>
+</ul>
+<h2>cpc51</h2>
+<h3>Added</h3>
+<ul>
+<li>Instant tape loading (<code>--fast-load</code>).</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Faster typing.</li>
+</ul>
+<h2>z51c</h2>
+<h3>Changed</h3>
+<ul>
+<li>The library's color and clearing functions are the same on both machines; <code>colour</code> is <code>color</code>; <code>random</code> is <code>get_random</code>; <code>Px</code> is <code>ScreenX</code>.</li>
+<li>Faster drawing on the CPC.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>A comparison assigned to a <code>bits</code> field; long <code>///</code> comments.</li>
+</ul>
+<h2>dos51</h2>
+<h3>Added</h3>
+<ul>
+<li>Tracepoints.</li>
+<li>More VGA and VESA modes (including VESA's text modes) and smooth text scrolling.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>INT 10h AH=1Bh.</li>
+</ul>
+<h2>zx51</h2>
+<h3>Added</h3>
+<ul>
+<li>Tracepoints.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Tapes load normally unless <code>--fast-load</code> is given (<code>--slow-load</code> is gone).</li>
+<li>Faster typing.</li>
+</ul>
+<div class="buttons">
+  <a class="btn primary" href="https://github.com/area51bis/ride51/releases/tag/v0.12.0">Download 0.12.0</a>
+  <a class="btn secondary" href="../">All releases</a>
+</div>
+</article>
+</body>
+</html>

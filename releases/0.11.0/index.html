@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RIDE51 0.11.0</title>
+<meta name="description" content="What&#x27;s new in RIDE51 0.11.0: The Amstrad CPC as a platform; Document tabs are reordered by dragging them along the row; A group of panels whose tabs do not fit has a list button [▼] to reach them.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="RIDE51">
+<meta property="og:title" content="RIDE51 0.11.0">
+<meta property="og:description" content="What&#x27;s new in RIDE51 0.11.0: The Amstrad CPC as a platform; Document tabs are reordered by dragging them along the row; A group of panels whose tabs do not fit has a list button [▼] to reach them.">
+<meta property="og:url" content="https://area51bis.github.io/ride51/releases/0.11.0/">
+<meta property="og:image" content="https://area51bis.github.io/ride51/images/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../images/social.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body id="top">
+<nav class="menubar"><div class="wrap">
+  <a href="../../" class="home">RIDE51</a><a href="../../#why">Why</a><a href="../../#emulators">Emulators</a>
+  <a href="../../#z51">Z51</a><a href="../../releases/">Releases</a>
+  <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
+</div></nav>
+<article class="release">
+<h1>RIDE51 0.11.0</h1>
+<p class="date">2026-12-01</p>
+<p class="versions">ride51 0.11.0, cpc51 0.9.0 (new), z51c 0.7.0, zx51 1.0.1, dos51 0.9.0.</p>
+
+<h2>ride51</h2>
+<h3>Added</h3>
+<ul>
+<li>The Amstrad CPC as a platform: projects for the CPC 464 and 6128 with Z51, SjASMPlus or z88dk; their tapes (<code>.cdt</code>), snapshots (<code>.sna</code>) and AMSDOS disks (<code>.dsk</code>); Run and Debug in cpc51, its picture in the Screen panel and the Gate Array's registers in the CPU panel. A tape's or a disk's program starts at once.</li>
+<li>Document tabs are reordered by dragging them along the row (Esc cancels).</li>
+<li>A group of panels whose tabs do not fit has a list button [▼] to reach them.</li>
+<li>The lines an <code>#if</code> leaves out are shown in grey.</li>
+<li>Help ▸ About RIDE51: its version and licence.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>The settings' choices have plain labels ("Default", <code>.CDT (tape)</code>...).</li>
+</ul>
+<h2>cpc51</h2>
+<p>The new Amstrad CPC emulator.</p>
+<h3>Added</h3>
+<ul>
+<li>The CPC 464 and 6128 with their ROMs, the five CRTC types (<code>--crtc</code>), the color and green monitors.</li>
+<li>Tapes (<code>.cdt</code>, <code>.tzx</code>), disks (<code>.dsk</code>: the 3" drives, or a 3.5" one for disks of 80 tracks), snapshots (<code>.sna</code>) and ZIP archives of them; <code>--auto-load</code> starts a tape's or a disk's program at once.</li>
+<li>Debugging from RIDE51, and CSL scripts (<code>--csl</code>) for testing.</li>
+</ul>
+<h2>z51c</h2>
+<h3>Added</h3>
+<ul>
+<li>The Amstrad CPC 464 and 6128 (<code>--machine cpc464</code>, <code>cpc6128</code>): the library's screen, text, graphics, sprites, keys and sound on the CPC, <code>import &quot;rom&quot;</code> to keep its firmware, and <code>bank 4..7 { }</code> on the 6128.</li>
+<li>Sound: notes and tunes, the 128K's AY.</li>
+<li><code>sin</code>, <code>cos</code> and <code>sqrt</code> at run time in fixed point; <code>random(n)</code> and <code>get_random_word(n)</code>.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>The library's functions are named with a verb (<code>set_border</code>, <code>is_key_down</code>, <code>get_random</code>, <code>draw_pixel</code>, <code>draw_line</code>...): programs using the old names must be changed.</li>
+<li>A function that makes no code (all left out by <code>#if</code>) costs nothing.</li>
+</ul>
+<h2>dos51</h2>
+<h3>Changed</h3>
+<ul>
+<li>File ▸ Open program... (and <code>--open</code>) runs the program at once, without typing <code>C:</code>, <code>CD</code> and its name at the prompt.</li>
+</ul>
+<h2>zx51</h2>
+<h3>Changed</h3>
+<ul>
+<li>No change in what it does: its chips (Z80, AY, disks, tapes) are now shared with cpc51.</li>
+</ul>
+<div class="buttons">
+  <a class="btn primary" href="https://github.com/area51bis/ride51/releases/tag/v0.11.0">Download 0.11.0</a>
+  <a class="btn secondary" href="../">All releases</a>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RIDE51 0.10.0</title>
+<meta name="description" content="What&#x27;s new in RIDE51 0.10.0: The ZX Spectrum +2A and +3 as machines of a project or a file; Search ▸ Recent files; Files changed by another program are read again when you come back to RIDE51 or show their tab.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="RIDE51">
+<meta property="og:title" content="RIDE51 0.10.0">
+<meta property="og:description" content="What&#x27;s new in RIDE51 0.10.0: The ZX Spectrum +2A and +3 as machines of a project or a file; Search ▸ Recent files; Files changed by another program are read again when you come back to RIDE51 or show their tab.">
+<meta property="og:url" content="https://area51bis.github.io/ride51/releases/0.10.0/">
+<meta property="og:image" content="https://area51bis.github.io/ride51/images/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../images/social.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body id="top">
+<nav class="menubar"><div class="wrap">
+  <a href="../../" class="home">RIDE51</a><a href="../../#why">Why</a><a href="../../#emulators">Emulators</a>
+  <a href="../../#z51">Z51</a><a href="../../releases/">Releases</a>
+  <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
+</div></nav>
+<article class="release">
+<h1>RIDE51 0.10.0</h1>
+<p class="date">2026-11-29</p>
+<p class="versions">ride51 0.10.0, zx51 1.0.0, dos51 0.9.0 (unchanged), z51 0.6.0.</p>
+
+<h2>ride51</h2>
+<h3>Added</h3>
+<ul>
+<li>The ZX Spectrum +2A and +3 as machines of a project or a file, with their ROMs; the +3's disk (<code>.dsk</code>) as an output, made from the toolchain's tape and booted when the program runs.</li>
+<li>Search ▸ Recent files (Ctrl+E): the files you were in, the last one first.</li>
+<li>Files changed by another program are read again when you come back to RIDE51 or show their tab, and File ▸ Reload all from disk (Ctrl+Alt+Y); Undo brings back the text before. With changes of your own it asks which to keep, and it asks before saving over a file changed outside.</li>
+<li>Edit ▸ Extend selection (Ctrl+W) and Shrink selection (Ctrl+Shift+W): the word, the call, the string, the line, the whole function or block...</li>
+<li>The Structure panel (Alt+7): the current file's declarations as a tree.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>The breakpoints and watches of files without a project are kept in <code>config/ride51/workspace.json</code> (with the recent files); those in the old <code>config/ride51/debugger.json</code> are not read.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>The icons are no longer damaged when the source is checked out on Windows.</li>
+</ul>
+<h2>zx51</h2>
+<h3>Added</h3>
+<ul>
+<li>The ZX Spectrum +2A and +3 (<code>--machine plus2a</code>, <code>plus3</code>): port 1FFDh's paging, the gate array's timing, the ROMs 4.0, 4.1 and Spanish (<code>--roms plus3</code>, <code>plus3-41</code>, <code>plus3-spanish</code>).</li>
+<li>The +3's disk drives and <code>.dsk</code> images (standard and extended); <code>--auto-load</code> boots a disk; Z80 and SZX snapshots of both machines.</li>
+</ul>
+<h2>z51</h2>
+<h3>Added</h3>
+<ul>
+<li><code>for ... in ... by n</code>: arrays and slices backwards or every n-th element.</li>
+<li><code>x in [values, ranges]</code> in conditions and as a <code>when</code>'s case.</li>
+<li><code>#assert condition</code>, checked while compiling.</li>
+<li><code>#optimize speed | size | balanced</code> for the function on the next line.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Smaller and faster code: globals kept in registers where safe, loops over arrays walked with pointers, divisions and shifts by constants inline, calls that set their arguments without the stack, a last call as a jump, and a better peephole.</li>
+</ul>
+<div class="buttons">
+  <a class="btn primary" href="https://github.com/area51bis/ride51/releases/tag/v0.10.0">Download 0.10.0</a>
+  <a class="btn secondary" href="../">All releases</a>
+</div>
+</article>
+</body>
+</html>

@@ -15,89 +15,13 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="images/social.png">
-<style>
-:root {
-  --bg: #0e101c; --panel: #161a2b; --line: #2a3150; --text: #e6e8ef; --dim: #9aa3bd;
-  --gold: #ffce40; --blue: #0000aa; --cyan: #55ffff;
-  --mono: "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace;
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 40px; }
-body { margin: 0; background: var(--bg); color: var(--text);
-       font: 17px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; }
-a { color: var(--cyan); }
-.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-
-/* a menu bar as the IDE's retro style */
-.menubar { background: #aaaaaa; color: #000; font: 15px var(--mono);
-           position: sticky; top: 0; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
-.menubar .wrap { display: flex; gap: 22px; padding-top: 4px; padding-bottom: 4px; }
-.menubar a { color: #000; text-decoration: none; }
-.menubar a::first-letter { color: #aa0000; }
-.menubar .right { margin-left: auto; }
-.menubar .home { font-weight: 700; }
-.menubar .home::first-letter { color: #000; }
-
-header.hero { padding: 64px 0 40px; }
-.hero .wrap { display: grid; grid-template-columns: 1fr 1.35fr; gap: 48px; align-items: center; }
-h1 { font: 800 76px/1 var(--mono); color: var(--gold); margin: 0 0 18px; letter-spacing: 1px; }
-.tagline { font-size: 26px; line-height: 1.35; margin: 0 0 14px; }
-.sub { color: var(--dim); margin: 0 0 28px; }
-.buttons { display: flex; flex-wrap: wrap; gap: 12px; }
-.btn { font: 600 16px var(--mono); padding: 12px 20px; text-decoration: none; border: 2px solid var(--gold); }
-.btn.primary { background: var(--gold); color: #111; }
-.btn.secondary { color: var(--gold); }
-.platforms { color: var(--dim); font-size: 14px; margin-top: 14px; }
-.shot { width: 100%; display: block; border: 2px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
-figure { margin: 0; }
-figcaption { color: var(--dim); font-size: 14px; margin-top: 8px; }
-
-section { padding: 56px 0; }
-section.alt { background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-h2 { font: 700 30px var(--mono); margin: 0 0 8px; color: var(--gold); }
-.lead { color: var(--dim); margin: 0 0 32px; max-width: 760px; }
-
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; }
-.card { background: var(--bg); border: 1px solid var(--line); padding: 20px 22px; }
-section:not(.alt) .card { background: var(--panel); }
-.card h3 { font: 700 18px var(--mono); margin: 0 0 6px; color: var(--cyan); }
-.card p { margin: 0; color: var(--dim); font-size: 15.5px; }
-
-.programs { width: 100%; border-collapse: collapse; font-size: 16px; }
-.programs td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.programs td:first-child { font: 700 17px var(--mono); color: var(--cyan); white-space: nowrap; }
-
-.split { display: grid; grid-template-columns: 1.3fr 1fr; gap: 40px; align-items: center; }
-.split.flip { grid-template-columns: 1fr 1.3fr; }
-ul.ticks { padding: 0; margin: 0; list-style: none; }
-ul.ticks li { padding-left: 26px; position: relative; margin-bottom: 10px; }
-ul.ticks li::before { content: "►"; color: var(--gold); position: absolute; left: 0; font-size: 13px; top: 3px; }
-
-.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
-.gallery figure img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block;
-                      image-rendering: pixelated; border: 1px solid var(--line); background: #000; }
-
-pre.z51 { background: #0000aa; color: #ffff55; font: 15px/1.5 var(--mono); padding: 18px 20px;
-          border: 2px solid #55ffff; overflow-x: auto; margin: 0; }
-pre.z51 .k { color: #ffffff; } pre.z51 .c { color: #aaaaaa; } pre.z51 .n { color: #55ff55; }
-
-.download { text-align: center; }
-.download .buttons { justify-content: center; margin-top: 8px; }
-footer { color: var(--dim); font-size: 14px; padding: 28px 0 40px; border-top: 1px solid var(--line); }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; }
-
-@media (max-width: 860px) {
-  .hero .wrap, .split, .split.flip { grid-template-columns: 1fr; }
-  h1 { font-size: 56px; }
-  .menubar .hide { display: none; }
-}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body id="top">
 
 <nav class="menubar"><div class="wrap">
   <a href="#top" class="home">RIDE51</a><a href="#why">Why</a><a href="#debug" class="hide">Debug</a><a href="#emulators">Emulators</a>
-  <a href="#z51">Z51</a><a href="#gallery" class="hide">Gallery</a>
+  <a href="#z51">Z51</a><a href="#gallery" class="hide">Gallery</a><a href="releases/">Releases</a>
   <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
 </div></nav>
 
@@ -110,6 +34,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space
       <a class="btn primary" href="https://github.com/area51bis/ride51/releases/latest">Download</a>
       <a class="btn secondary" href="https://github.com/area51bis/ride51">Source on GitHub</a>
     </div>
+    <p class="latest">Latest: <a href="releases/0.12.0/">RIDE51 0.12.0</a>, 2026-12-04</p>
     <p class="platforms">Windows 10+ and Linux, x64 · free and open source (MIT) · portable: one folder</p>
   </div>
   <figure>
