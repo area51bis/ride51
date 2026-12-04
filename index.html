@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RIDE51 — a retro IDE for MS-DOS, the ZX Spectrum and the Amstrad CPC</title>
+<meta name="description" content="An IDE, three emulators and a compiler made to work together: write, build and debug at source level programs for MS-DOS, the ZX Spectrum and the Amstrad CPC.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RIDE51">
+<meta property="og:title" content="RIDE51 — a retro IDE for MS-DOS, ZX Spectrum and Amstrad CPC">
+<meta property="og:description" content="An IDE, three emulators and a compiler made to work together: write, build and debug at source level, with the compilers of the time.">
+<meta property="og:url" content="https://area51bis.github.io/ride51/">
+<meta property="og:image" content="https://area51bis.github.io/ride51/images/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="images/social.png">
+<style>
+:root {
+  --bg: #0e101c; --panel: #161a2b; --line: #2a3150; --text: #e6e8ef; --dim: #9aa3bd;
+  --gold: #ffce40; --blue: #0000aa; --cyan: #55ffff;
+  --mono: "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 40px; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 17px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; }
+a { color: var(--cyan); }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+/* a menu bar as the IDE's retro style */
+.menubar { background: #aaaaaa; color: #000; font: 15px var(--mono);
+           position: sticky; top: 0; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.menubar .wrap { display: flex; gap: 22px; padding-top: 4px; padding-bottom: 4px; }
+.menubar a { color: #000; text-decoration: none; }
+.menubar a::first-letter { color: #aa0000; }
+.menubar .right { margin-left: auto; }
+.menubar .home { font-weight: 700; }
+.menubar .home::first-letter { color: #000; }
+
+header.hero { padding: 64px 0 40px; }
+.hero .wrap { display: grid; grid-template-columns: 1fr 1.35fr; gap: 48px; align-items: center; }
+h1 { font: 800 76px/1 var(--mono); color: var(--gold); margin: 0 0 18px; letter-spacing: 1px; }
+.tagline { font-size: 26px; line-height: 1.35; margin: 0 0 14px; }
+.sub { color: var(--dim); margin: 0 0 28px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+.btn { font: 600 16px var(--mono); padding: 12px 20px; text-decoration: none; border: 2px solid var(--gold); }
+.btn.primary { background: var(--gold); color: #111; }
+.btn.secondary { color: var(--gold); }
+.platforms { color: var(--dim); font-size: 14px; margin-top: 14px; }
+.shot { width: 100%; display: block; border: 2px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+figure { margin: 0; }
+figcaption { color: var(--dim); font-size: 14px; margin-top: 8px; }
+
+section { padding: 56px 0; }
+section.alt { background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+h2 { font: 700 30px var(--mono); margin: 0 0 8px; color: var(--gold); }
+.lead { color: var(--dim); margin: 0 0 32px; max-width: 760px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; }
+.card { background: var(--bg); border: 1px solid var(--line); padding: 20px 22px; }
+section:not(.alt) .card { background: var(--panel); }
+.card h3 { font: 700 18px var(--mono); margin: 0 0 6px; color: var(--cyan); }
+.card p { margin: 0; color: var(--dim); font-size: 15.5px; }
+
+.programs { width: 100%; border-collapse: collapse; font-size: 16px; }
+.programs td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.programs td:first-child { font: 700 17px var(--mono); color: var(--cyan); white-space: nowrap; }
+
+.split { display: grid; grid-template-columns: 1.3fr 1fr; gap: 40px; align-items: center; }
+.split.flip { grid-template-columns: 1fr 1.3fr; }
+ul.ticks { padding: 0; margin: 0; list-style: none; }
+ul.ticks li { padding-left: 26px; position: relative; margin-bottom: 10px; }
+ul.ticks li::before { content: "►"; color: var(--gold); position: absolute; left: 0; font-size: 13px; top: 3px; }
+
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.gallery figure img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block;
+                      image-rendering: pixelated; border: 1px solid var(--line); background: #000; }
+
+pre.z51 { background: #0000aa; color: #ffff55; font: 15px/1.5 var(--mono); padding: 18px 20px;
+          border: 2px solid #55ffff; overflow-x: auto; margin: 0; }
+pre.z51 .k { color: #ffffff; } pre.z51 .c { color: #aaaaaa; } pre.z51 .n { color: #55ff55; }
+
+.download { text-align: center; }
+.download .buttons { justify-content: center; margin-top: 8px; }
+footer { color: var(--dim); font-size: 14px; padding: 28px 0 40px; border-top: 1px solid var(--line); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; }
+
+@media (max-width: 860px) {
+  .hero .wrap, .split, .split.flip { grid-template-columns: 1fr; }
+  h1 { font-size: 56px; }
+  .menubar .hide { display: none; }
+}
+</style>
+</head>
+<body id="top">
+
+<nav class="menubar"><div class="wrap">
+  <a href="#top" class="home">RIDE51</a><a href="#why">Why</a><a href="#debug" class="hide">Debug</a><a href="#emulators">Emulators</a>
+  <a href="#z51">Z51</a><a href="#gallery" class="hide">Gallery</a>
+  <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <div>
+    <h1>RIDE51</h1>
+    <p class="tagline">A retro development environment for <b>MS-DOS</b>, the <b>ZX&nbsp;Spectrum</b> and the <b>Amstrad&nbsp;CPC</b>.</p>
+    <p class="sub">An IDE, three emulators and a compiler, made to work together: write your program, build it with the compilers of the time and debug it line by line inside the emulator.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/area51bis/ride51/releases/latest">Download</a>
+      <a class="btn secondary" href="https://github.com/area51bis/ride51">Source on GitHub</a>
+    </div>
+    <p class="platforms">Windows 10+ and Linux, x64 · free and open source (MIT) · portable: one folder</p>
+  </div>
+  <figure>
+    <img class="shot" src="images/ide-dos.png" alt="RIDE51 debugging a C program for MS-DOS, stopped at a breakpoint">
+    <figcaption>A C program for MS-DOS (DJGPP) stopped at a breakpoint in the middle of the fire: source, screen, variables and CPU side by side.</figcaption>
+  </figure>
+</div></header>
+
+<section class="alt" id="why"><div class="wrap">
+  <h2>Why</h2>
+  <p class="lead">Writing a program for these machines today means putting together an editor, a cross compiler, an emulator and, with luck, a debugger, each from somewhere else and none aware of the others. When something goes wrong you are back to guessing. RIDE51 is that one tool, with the comfort of a modern IDE and the look of the ones of the time.</p>
+  <div class="cards">
+    <div class="card"><h3>One piece</h3><p>IDE, emulators and compiler written together, from scratch, with no third-party libraries and no external emulators.</p></div>
+    <div class="card"><h3>Debug at source level</h3><p>Breakpoints, watches, the call stack, registers and memory, inside the emulator, on your C, assembly or Z51 lines.</p></div>
+    <div class="card"><h3>Exact emulators</h3><p>The Spectrum and the CPC exact to the T-state; a 386/486 PC with SVGA, Sound Blaster and a DOS of its own.</p></div>
+    <div class="card"><h3>The real compilers</h3><p>Open Watcom, DJGPP, NASM, SjASMPlus, z88dk and Z51, downloaded and installed from the IDE itself.</p></div>
+    <div class="card"><h3>A modern editor</h3><p>Completion, parameter info, go to declaration, find in files, multiple carets, built-in help on F1.</p></div>
+    <div class="card"><h3>Retro or modern</h3><p>A text-mode look like the IDEs of the early nineties, or a modern dark or light one.</p></div>
+  </div>
+</div></section>
+
+<section id="debug"><div class="wrap split">
+  <figure>
+    <img class="shot" src="images/ide-zx.png" alt="RIDE51 in the retro style debugging a C program for the ZX Spectrum">
+    <figcaption>The retro style: a C program for the ZX Spectrum (z88dk), stopped on line 59.</figcaption>
+  </figure>
+  <div>
+    <h2>Debugging, for real</h2>
+    <p class="lead">The emulators speak a debugging protocol of their own to the IDE, so the program runs at full speed until it has to stop.</p>
+    <ul class="ticks">
+      <li>Breakpoints on lines, addresses, data reads and writes, I/O ports and interrupts</li>
+      <li>Conditions and hit counts checked by the emulator as it runs</li>
+      <li>Tracepoints: log values without stopping</li>
+      <li>Variables and watches with their types, edited in place</li>
+      <li>Step into, over and out; the T-states of each line in the margin</li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="alt" id="emulators"><div class="wrap">
+  <h2>Three emulators</h2>
+  <p class="lead">Each one also works on its own, for any program or game.</p>
+  <table class="programs">
+    <tr><td>zx51</td><td>ZX Spectrum: 48K, 128K, +2, +2A, +3, Pentagon and Inves. Contended memory, the floating bus, the picture drawn line by line; tapes, disks and snapshots, with instant loading.</td></tr>
+    <tr><td>cpc51</td><td>Amstrad CPC 464 and 6128, with the five CRTC types as each behaves: rasters, splits and hardware scrolling as on the real machine.</td></tr>
+    <tr><td>dos51</td><td>An MS-DOS PC: 386 or 486, CGA, EGA, VGA and VESA SVGA, Sound Blaster and AdLib, EMS, XMS and DPMI. Runs DOS/4GW, DJGPP and PMODE/W programs on its own DOS; no MS-DOS needed.</td></tr>
+  </table>
+</div></section>
+
+<section id="z51"><div class="wrap split flip">
+  <div>
+    <h2>Z51</h2>
+    <p class="lead">A language designed for the Z80, rather than a general one carried to it. One source can build for the Spectrum and the CPC.</p>
+    <ul class="ticks">
+      <li><b>No hidden cost:</b> every construct has one good translation to Z80 code</li>
+      <li><b>The machine within reach:</b> parameters in registers, <code>mem[addr]</code>, interrupt functions, inline assembly</li>
+      <li><b>Costs in sight:</b> the editor shows each line's T-states as you type</li>
+      <li><b>A full toolchain:</b> its own assembler, optimizer and debug information; tapes, snapshots and disks</li>
+    </ul>
+  </div>
+<pre class="z51"><span class="c">// a hit test: x in B, y in C, the answer in the zero flag</span>
+<span class="k">fn</span> hit(x: byte <span class="k">in</span> B, y: byte <span class="k">in</span> C): bool <span class="k">in</span> zero { ... }
+
+<span class="c">// parameters that live in the instructions themselves</span>
+<span class="k">asm fn</span> fill(dst: *byte <span class="k">in</span> HL, count: byte <span class="k">imm</span>, value: byte <span class="k">imm</span>) {
+    ld b, count        <span class="c">; the call writes this operand</span>
+loop:
+    ld (hl), value     <span class="c">; and this one</span>
+    inc hl
+    djnz loop
+    ret
+}
+
+<span class="c">// a ball one step on, the same source for both machines</span>
+<span class="k">fn</span> move(b: *Ball) {
+    <span class="k">if</span> b-&gt;right {
+        <span class="k">if</span> b-&gt;x &gt;= RIGHT_EDGE - (ScreenX)b-&gt;speed_x {
+            b-&gt;right = <span class="n">false</span>
+        } <span class="k">else</span> {
+            b-&gt;x += (ScreenX)b-&gt;speed_x
+        }
+    }
+    ...
+}</pre>
+</div></section>
+
+<section class="alt" id="gallery"><div class="wrap">
+  <h2>Made with RIDE51</h2>
+  <p class="lead">Some of the examples that come with it, as their emulators show them.</p>
+  <div class="gallery">
+    <figure><img src="images/sjasmplus-rasters-cpc6128.png" alt=""><figcaption>CPC: a color a line behind the text (SjASMPlus)</figcaption></figure>
+    <figure><img src="images/sjasmplus-border-zx48.png" alt=""><figcaption>Spectrum: IM 2, a border color a line (SjASMPlus)</figcaption></figure>
+    <figure><img src="images/watcom32-plasma-dos.png" alt=""><figcaption>DOS: a plasma in mode 13h (Open Watcom, 32-bit)</figcaption></figure>
+    <figure><img src="images/watcom32-vesa-dos.png" alt=""><figcaption>DOS: VESA 640×480 in 16-bit color</figcaption></figure>
+    <figure><img src="images/sprite-cpc-mode0.png" alt=""><figcaption>CPC: a masked sprite in mode 0 (Z51)</figcaption></figure>
+    <figure><img src="images/djgpp-allegro-dos.png" alt=""><figcaption>DOS: a game's skeleton with Allegro (DJGPP)</figcaption></figure>
+    <figure><img src="images/colors-cpc-mode0.png" alt=""><figcaption>CPC: 16 pens in mode 0 (Z51)</figcaption></figure>
+    <figure><img src="images/watcom-textmodes-dos.png" alt=""><figcaption>DOS: text modes up to 132 × 60</figcaption></figure>
+    <figure><img src="images/text-zx48.png" alt=""><figcaption>Spectrum: Z51's text functions</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="download" id="download"><div class="wrap">
+  <h2>Get it</h2>
+  <p class="lead" style="margin: 0 auto 16px">Download, unpack anywhere and run. The compilers install from <b>Tools ▸ Platforms and tools</b>; the Spectrum's and the CPC's ROMs come with it, by Amstrad's permission.</p>
+  <div class="buttons">
+    <a class="btn primary" href="https://github.com/area51bis/ride51/releases/latest">Download for Windows or Linux</a>
+    <a class="btn secondary" href="https://github.com/area51bis/ride51/blob/main/manual/ride51/01-getting-started.md">Getting started</a>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <span>RIDE51 · MIT licence</span>
+  <span><a href="https://github.com/area51bis/ride51">GitHub</a> · <a href="https://github.com/area51bis/ride51/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/area51bis/ride51/tree/main/manual">Manuals</a></span>
+</div></footer>
+
+</body>
+</html>
