@@ -238,10 +238,11 @@ static const uint8_t DISK_PARAMS[] = { 0xDF, 0x02, 0x25, 0x02, 0x12, 0x1B, 0xFF,
 static const uint8_t CONFIG_TABLE[] = { 0x08, 0x00, 0xFC, 0x01, 0x00, 0x70, 0x00, 0x00, 0x00,
                                         0x00 };
 
-/* INT 10h/1Bh's static functionality table: modes 0-3 and 7, 400 scan
- * lines, 8 pages of 80x25 text, cursor emulation, palette and DAC. */
-static const uint8_t VIDEO_FUNCTIONALITY[16] = { 0x8F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                                 0x04, 0x02, 0x08, 0x00, 0x00, 0x30, 0x00,
+/* INT 10h/1Bh's static functionality table (the VGA's): modes 0-7,
+ * 0Dh-13h, 200, 350 and 400 scan lines, 8 pages of 80x25 text, cursor
+ * emulation, palette and DAC. */
+static const uint8_t VIDEO_FUNCTIONALITY[16] = { 0xFF, 0xE0, 0x0F, 0x00, 0x00, 0x00, 0x00,
+                                                 0x07, 0x02, 0x08, 0x00, 0x00, 0x30, 0x00,
                                                  0x00, 0x00 };
 
 static const char IDENTITY[] = "RIDE51 BIOS (HLE)";

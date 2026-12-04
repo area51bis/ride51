@@ -4,6 +4,8 @@
 #include "ui/widgets/UIButton.h"
 #include "ui/widgets/UIGrid.h"
 #include "ui/widgets/UILabel.h"
+#include "ui/widgets/UIMessageBox.h"
+#include "ui/widgets/UIStaticText.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,7 +60,8 @@ static UITextInput *field(const char *text, int chars)
 IDEBreakpointDialog::IDEBreakpointDialog(IDEBreakpoint &b, const char *title,
                                          const RdpDescription *d)
     : UIDialog(title), _b(b), _place(NULL), _count(NULL), _condition(NULL), _hitCount(NULL),
-      _access(NULL), _hitMode(new UIComboBox()), _message(new UIStaticText(""))
+      _logMessage(NULL), _suspend(new UICheckBox("&Suspend")), _access(NULL),
+      _hitMode(new UIComboBox())
 {
     UIGrid *form = new UIGrid();
     char    number[32];
@@ -92,6 +95,8 @@ IDEBreakpointDialog::IDEBreakpointDialog(IDEBreakpoint &b, const char *title,
             form->addRow(new UILabel("&Access:", _access), _access);
         }
     }
+    _suspend->setState(b.suspend ? UI_CHECK_ON : UI_CHECK_OFF);
+    form->add(_suspend, form->rowCount(), 1);
     _condition = field(b.condition.cStr(), FIELD_CHARS);
     form->addRow(new UILabel("&Condition:", _condition), _condition);
     for (size_t i = 0; i < CORE_ARRAY_COUNT(HIT_MODES); i++) {
@@ -101,11 +106,19 @@ IDEBreakpointDialog::IDEBreakpointDialog(IDEBreakpoint &b, const char *title,
     snprintf(number, sizeof(number), "%u", b.hitCount);
     _hitCount = field(b.hitMode != RDP_HITS_ALWAYS ? number : "", NUMBER_CHARS);
     form->addRow(new UILabel("&Hit count:", _hitMode), _hitMode, _hitCount);
+    _logMessage = field(b.message.cStr(), FIELD_CHARS);
+    form->addRow(new UILabel("&Log message:", _logMessage), _logMessage);
     add(form);
-    add(_message);
     addButton(new UIButton("OK", UI_COMMAND_OK))->setDefault(true);
     addButton(new UIButton("Cancel", UI_COMMAND_CANCEL));
     setInitialFocus(_place != NULL ? _place : _condition);
+}
+
+bool IDEBreakpointDialog::refuse(UIWidget *field, const char *text)
+{
+    UIMessageBox::show(this, title().cStr(), text, UI_MESSAGE_OK);
+    field->setFocus();
+    return false;
 }
 
 /* OK: the settings into the breakpoint, if the numbers read. */
@@ -118,21 +131,17 @@ bool IDEBreakpointDialog::canEnd(UICommandId result)
     }
     if (_place != NULL && _b.kind != IDE_BREAK_DATA && !parseNumber(_place->text().cStr(),
                                                                      &place)) {
-        _message->setText(_b.kind == IDE_BREAK_PORT ? "A port is a number." : "A vector is a "
-                                                                              "number.");
-        return false;
+        return refuse(_place, _b.kind == IDE_BREAK_PORT ? "The port must be a number."
+                                                        : "The vector must be a number.");
     }
     if (_place != NULL && _b.kind == IDE_BREAK_DATA && _place->text().empty()) {
-        _message->setText("What to watch: a variable, an address.");
-        return false;
+        return refuse(_place, "Write what to watch: a variable or an address.");
     }
     if (_count != NULL && !parseNumber(_count->text().cStr(), &count)) {
-        _message->setText("How many is a number.");
-        return false;
+        return refuse(_count, "How many must be a number.");
     }
     if (mode != RDP_HITS_ALWAYS && (!parseNumber(_hitCount->text().cStr(), &hits) || hits == 0)) {
-        _message->setText("The hit count is a number from 1.");
-        return false;
+        return refuse(_hitCount, "Write the hit count: a number from 1.");
     }
     if (_b.kind == IDE_BREAK_DATA) {
         _b.expression.set(_place->text().cStr());
@@ -146,6 +155,8 @@ bool IDEBreakpointDialog::canEnd(UICommandId result)
         _b.access = ACCESSES[_access->selected()];
     }
     _b.condition.set(_condition->text().cStr());
+    _b.message.set(_logMessage->text().cStr());
+    _b.suspend = _suspend->checked();
     _b.hitMode = (RdpHitMode)mode;
     _b.hitCount = hits;
     return true;

@@ -23,14 +23,14 @@ public:
     /* Writes a character over what is already painted, keeping that cell's
      * background (e.g. a button shadow or a label on a dialog). */
     void putOver(int x, int y, uint32_t ch, UIColor fg);
-    /* Swaps the colours of an already painted cell (block text cursor). */
+    /* Swaps the colors of an already painted cell (block text cursor). */
     void invert(int x, int y);
 
     /* Fills a rectangle with one character (e.g. a desktop pattern). */
     void fillChar(const UIRect &r, uint32_t ch, UIColor fg, UIColor bg);
 
     /* Classic shadow: the cells already painted under `r` keep their
-     * characters but take the shadow colours. */
+     * characters but take the shadow colors. */
     void shade(const UIRect &r, UIColor fg, UIColor bg);
 
 private:

@@ -1,0 +1,1445 @@
+# The Z51 language (docs/14-z51-language.md, manual/z51c): its keywords, types, constants,
+# built-in functions and the preprocessor's directives. The format: ide/help/IDEHelpBook.h.
+book Z51 language
+shelf Z51
+place 10
+languages z51
+text
+    The words of Z51, RIDE51's language for the Z80 (the ZX Spectrum and the Amstrad CPC),
+    compiled by z51c.
+
+    The library's modules have a book of their own: [[text]], [[screen]], [[keys]]...
+
+# ---------------------------------------------------------------------------------------
+section Declarations
+
+topic var
+syntax
+    var name: type
+    var name: type = value
+    var name = value
+    var name: type @ address
+text
+    Declares a variable.
+
+    - Outside a function it is a global, kept in the program's image: 0 unless given a
+      value.
+    - Inside a function it is a local. It holds no value until it is written: reading it
+      before, on any path, is the error uninit.
+
+    Its type:
+
+    - Without a type it takes the value's. A bare number makes a [[byte]].
+    - A number that does not fit in a byte needs the type written.
+
+    Where it goes:
+
+    - @ puts it at a fixed address.
+    - [[align]] puts it at a multiple of a number.
+
+    A name that starts with _ is private to its file.
+
+    Locals are not on the stack. Each has a fixed place, shared with the locals of functions
+    that never run at the same time. Byte and word locals live in registers where the code
+    leaves one free.
+example
+    var score: word
+    var lives: byte = 3
+    var attrs: Attr[768] @ 0x5800
+    var buffer: byte[256] align 256
+see const, type, align
+
+topic const
+syntax
+    const NAME = value
+    const NAME: type = value
+text
+    A value the compiler computes. Without a type it takes the type of where it is used.
+
+    - Constants may use real numbers while compiling: [[pi]], [[sin]], [[cos]], [[sqrt]].
+    - Arrays of constants are kept in the program's image, as data.
+example
+    const LIVES = 3
+    const SCREEN: *byte = 0x4000
+    const SINE: sbyte[256] = { i => (sbyte)(127 * sin(i * 2 * pi / 256)) }
+    const FONT: byte[768] = embed "font.bin"
+see var, embed
+
+topic type
+syntax
+    type Name = type
+text
+    Gives a type another name.
+example
+    type Score = word
+see struct, enum, bits
+
+topic struct
+syntax
+    struct Name {
+        field: type
+        ...
+    }
+text
+    A type made of fields, one after another, without padding.
+
+    - A value is written with the type's name and its fields; those not given are 0.
+    - There is no = between structs: [[copy]] copies one.
+    - A struct is never passed or returned by value: functions take a pointer.
+example
+    struct Enemy {
+        x: fix
+        kind: Kind
+        hp: byte
+    }
+    var boss = Enemy { x: 10.0, kind: Kind.skull, hp: 50 }
+see enum, bits, sizeof, offset
+
+topic enum
+syntax
+    enum Name { first, second, third = 5 }
+text
+    Names for values, one byte.
+
+    - Where the type is known, the name alone is enough: if k == ghost.
+    - A [[when]] on an enum that leaves out some of its values, with no else, is the warning
+      missing-case.
+example
+    enum Kind { bat, ghost, skull = 5 }
+    var k = Kind.bat
+    if k == ghost { scare() }
+see when, struct
+
+topic bits
+syntax
+    bits Name { field: width, ... }
+text
+    A byte (or a word) with named fields, each with its width in bits, from bit 0 upward.
+
+    - Reading or writing a field compiles to the shifts and masks one would write.
+    - A field of one bit is a [[bool]]: SET, RES and BIT.
+example
+    bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }
+    var a = Attr { ink: 7, paper: 1 }
+    a.bright = true
+see struct, enum
+
+topic align
+syntax
+    var name: type align n
+text
+    Puts a variable (or a constant's data) at an address that is a multiple of n.
+
+    A table of 256 bytes at a multiple of 256 is read with its address's low byte alone.
+example
+    var buffer: byte[256] align 256
+see var
+
+topic embed
+syntax
+    const NAME: byte[n] = embed "file"
+text
+    A file's bytes as an array's values. The file is looked for beside the source.
+example
+    const FONT: byte[768] = embed "font.bin"
+see const
+
+topic import
+syntax
+    import "module"
+    import asm "file.asm"
+text
+    Brings in a module: a .z51 file, read once however many files import it.
+
+    It is looked for, in this order:
+
+    - in the importing file's folder;
+    - in each -I folder (the project's include folders);
+    - in the library.
+
+    Every name of a module is public, but those that start with _. They are used without the
+    module's name. Only what the program uses goes into it.
+
+    import asm joins a file of assembly, in SjASMPlus's syntax. Its routines are declared as
+    [[asm]] fn without a body.
+example
+    import "screen"
+    import asm "routines.asm"
+    asm fn print_at(x: byte in B, y: byte in C, s: *byte in HL)
+see #include, asm
+
+topic bank
+syntax
+    bank n { declarations }
+where
+    zx128 (banks 0-7, at C000h), cpc6128 (banks 4-7, at 4000h)
+text
+    Puts functions and data in a bank of memory, paged in when they are used.
+
+    - A call into a bank goes through a small routine the compiler writes, which pages the
+      bank in and back.
+    - What a bank holds is named only from that bank's own code, or through those calls.
+example
+    bank 3 {
+        const LEVEL2: byte[4096] = embed "level2.bin"
+        fn load_level2() { ... }
+    }
+see embed
+
+# ---------------------------------------------------------------------------------------
+section Types
+
+topic byte
+syntax
+    byte
+text
+    8 bits, unsigned (0-255): the natural type.
+
+    - Arithmetic is done in the operands' type: two bytes make a byte, with no promotion to
+      16 bits, and it wraps (250 + 10 is 4).
+    - A byte used where a word is needed is the warning widen, unless written as a cast:
+      (word)count.
+see sbyte, word, bool
+
+topic sbyte
+syntax
+    sbyte
+text
+    8 bits, signed (-128 to 127). [[abs]] of an sbyte is a byte.
+see byte, sword
+
+topic word
+syntax
+    word
+    word(high, low)
+text
+    16 bits, unsigned (0-65535). Pointers are words too.
+
+    There is no 32-bit type: the library's BCD numbers count past 65535.
+
+    word(high, low) makes a word of two bytes; [[hi]] and [[lo]] take them apart.
+see sword, byte, hi, lo
+
+topic sword
+syntax
+    sword
+text
+    16 bits, signed (-32768 to 32767).
+see word, sbyte
+
+topic bool
+syntax
+    bool
+text
+    [[true]] or [[false]], one byte.
+
+    - Conditions take only a bool: if count is an error; if count != 0 is the test.
+    - A function's bool result can come back in the carry or the zero flag (in carry, in
+      zero): if hit(x, y) is then one jump.
+see true, false, if
+
+topic fix
+syntax
+    fix
+text
+    8.8 fixed point, unsigned: a byte of whole part and a byte of fraction (0 to 255.996).
+
+    [[int]] and [[frac]] take its parts.
+example
+    var x: fix = 10.5
+    x += 0.25
+    var column = int(x)
+see sfix, sqrt
+
+topic sfix
+syntax
+    sfix
+text
+    8.8 fixed point, signed (-128.0 to 127.996): what [[sin]] and [[cos]] take and give.
+see fix
+
+topic void
+syntax
+    fn name(): void
+text
+    No value: the result of a function that gives none (the same as writing no result).
+see fn
+
+# ---------------------------------------------------------------------------------------
+section Constants
+
+topic true
+syntax
+    true
+text
+    The [[bool]] that holds.
+see false, bool
+
+topic false
+syntax
+    false
+text
+    The [[bool]] that does not hold.
+
+    A function whose body is all under if false costs nothing: it has no code, and its calls
+    are gone.
+see true, bool
+
+topic null
+syntax
+    null
+text
+    A pointer to no address.
+example
+    var target: *Enemy = null
+    if target != null { target->hp -= 1 }
+
+topic pi
+syntax
+    pi
+text
+    The real number π, for constants the compiler computes.
+example
+    const SINE: sbyte[256] = { i => (sbyte)(127 * sin(i * 2 * pi / 256)) }
+see sin, cos, const
+
+# ---------------------------------------------------------------------------------------
+section Functions
+
+topic fn
+syntax
+    fn name(parameter: type, ...): result { statements }
+    fn name(parameter: type = default) { statements }
+    fn name(x: byte in B): bool in carry { statements }
+    fn name(s: *Sprite) keeps BC, DE { statements }
+text
+    A function. The program starts in fn main().
+
+    Its parameters go in registers, each in the first one free:
+
+    - bytes in A, B, C, D, E;
+    - words and pointers in HL, DE, BC.
+
+    Its result comes back in:
+
+    - A, a byte;
+    - HL, a word or a pointer;
+    - the carry flag, a [[bool]].
+
+    A signature may choose its own registers with [[in]], and say with [[keeps]] the
+    registers the function leaves as it found them.
+
+    Recursion needs no keyword: the compiler finds it. A function in a cycle of calls saves
+    its locals around the calls that can come back to it.
+param parameter
+    a name and its type; = value gives it a default, which a call may leave out
+param result
+    the type of what it gives with [[return]]; none (or [[void]]): it gives nothing
+example
+    fn add(a: byte, b: byte): byte {
+        return a + b
+    }
+see return, inline, interrupt, imm, asm, keeps
+
+topic return
+syntax
+    return
+    return value
+text
+    Leaves the function, giving value as its result.
+see fn
+
+topic inline
+syntax
+    inline fn name(parameters): result { statements }
+text
+    A function copied into each call.
+
+    - It has no registers: its parameters and its result go where the code that uses them
+      needs them.
+    - When its body is one call or one returned expression, the arguments go straight where
+      its parameters are used.
+see fn
+
+topic interrupt
+syntax
+    interrupt fn name() { statements }
+text
+    The program's interrupt: it runs 50 times a second, with the screen's frame. It saves
+    and restores every register it may change.
+
+    - A program has one at most.
+    - Without one, the ROM's interrupt runs (IM 1): the library's rom module needs it.
+    - A function called both from the interrupt and from the program is an error.
+where
+    - ZX Spectrum: IM 2, with the table made by the program.
+    - Amstrad CPC: IM 1 with the ROMs out, on the first of the frame's six interrupts (the
+      VSYNC).
+example
+    var ticks: byte
+
+    interrupt fn frame() {
+        ticks += 1
+    }
+see halt, fn
+
+topic imm
+syntax
+    fn name(parameter: type imm)
+text
+    A parameter that lives in the code, in the immediate operand of the instructions that use
+    it (self-modifying code).
+
+    - The call writes the value there; the body reads no memory and no register for it.
+    - When every call passes the same constant, nothing is written.
+
+    The compiler tells whether it pays. It compares the function with and without imm and
+    says what a call and a loop's turn cost; slower both ways is the warning imm-slower.
+
+    It is not allowed in a function that is:
+
+    - recursive;
+    - called through a pointer, or from assembly;
+    - inline, or in a [[bank]];
+    - given the same parameter in a register too.
+example
+    asm fn fill_bytes(dst: *byte in HL, count: byte imm, value: byte imm) {
+        ld b, count
+    again:
+        ld (hl), value
+        inc hl
+        djnz again
+        ret
+    }
+see fn, asm
+
+topic keeps
+syntax
+    fn name(parameters) keeps BC, DE { statements }
+text
+    The registers a function leaves as it found them, for its callers: it saves those it
+    changes.
+see fn, in
+
+topic asm
+syntax
+    asm { instructions }
+    asm fn name(parameters in registers): result in register { instructions }
+text
+    Assembly among the statements, in SjASMPlus's syntax, using the program's names. Its
+    labels are its function's own.
+
+    The compiler reads what each instruction does (the registers and flags it changes, the
+    memory it touches), so the code around the block stays correct.
+
+    asm fn is a whole function in assembly:
+
+    - its parameters come in the registers its signature says;
+    - it ends with its own ret;
+    - without a body, it declares a routine of a file joined with import asm.
+example
+    fn border_flash(n: byte) {
+        asm {
+            ld a, (n)
+            ld b, a
+        again:
+            ld a, b
+            and 7
+            out (0xFE), a
+            djnz again
+        }
+    }
+see import, imm
+
+# ---------------------------------------------------------------------------------------
+section Statements
+
+topic if
+syntax
+    if condition { statements }
+    if condition { statements } else { statements }
+    if condition { statements } else if condition { statements }
+text
+    Runs the statements when the condition, a [[bool]], holds.
+
+    The condition takes no parentheses; the braces are always written.
+example
+    if lives == 0 {
+        game_over()
+    } else if lives == 1 {
+        warn()
+    } else {
+        play()
+    }
+see else, when, bool
+
+topic else
+syntax
+    if condition { ... } else { ... }
+    when value { ... else: statement }
+text
+    What runs when the [[if]]'s condition does not hold, or in a [[when]], when no case takes
+    the value.
+see if, when
+
+topic while
+syntax
+    while condition { statements }
+    for x in pointer while condition { statements }
+text
+    Repeats the statements while the condition holds, testing it first.
+
+    - After a [[for]] on a pointer, it says where the loop ends.
+    - After the } of a [[do]], it is the test at the end.
+example
+    while x < 10 {
+        x += 1
+    }
+see do, loop, repeat, for, break
+
+topic do
+syntax
+    do { statements } while condition
+text
+    Runs the statements once, then again while the condition holds. The while is written on
+    the line of the }.
+example
+    do {
+        halt()
+    } while is_key_down(KEY_SPACE)
+see while, loop
+
+topic loop
+syntax
+    loop { statements }
+text
+    Repeats the statements for ever; [[break]] leaves it.
+see while, break
+
+topic repeat
+syntax
+    repeat count { statements }
+text
+    Runs the statements count times; repeat 0 runs them 256 times.
+
+    A repeat whose body leaves B alone compiles to a DJNZ.
+example
+    repeat 8 {
+        scroll_up()
+    }
+see for, loop
+
+topic for
+syntax
+    for i in first..last { statements }
+    for i in first..<end { statements }
+    for i in first..last by step { statements }
+    for e in array { statements }
+    for e, i in &array { statements }
+    for c in pointer while condition { statements }
+    for c in pointer[first..<end] { statements }
+text
+    Goes through a range, the elements of an array, or memory from a pointer. Its variable is
+    read-only; its type may be written (for i: word in 0..767).
+
+    - a..b includes b; a..<b stops before it (no turn when they are equal).
+    - [[by]] gives a step; below 0 it goes down.
+    - An array of structs goes by address (&enemies): its variable is then a pointer.
+    - A pointer has no length, so the loop says where it ends: with [[while]], or a slice
+      (p[a..<b]).
+    - ", i" counts the turns from 0.
+example
+    for i in 0..31 { mem[0x5800 + i] = 0x38 }
+    for e in &enemies { e->hp -= 1 }
+    for c in s while c != 0 { print_char(c) }
+see in, by, while, break, continue, repeat
+
+topic in
+syntax
+    for x in range { statements }
+    value in [values, first..last]
+    fn name(x: byte in B)
+    in(port)
+text
+    in has four uses:
+
+    - In a [[for]]: what it goes through.
+    - As a condition: whether a value is one of a list of values and ranges, read once
+      (Pascal's in). x in 8..247 is one compare.
+    - In a function's signature: the register a parameter or a result goes in.
+    - in(port): reads a port of 16 bits, as IN A,(C) with BC.
+example
+    if key in ['Q', 'O', 'P'] { move(key) }
+    var k = in(0xFEFE)
+see for, when, out
+
+topic by
+syntax
+    for i in first..last by step { statements }
+text
+    The step of a [[for]]: its variable goes step at a time; below 0, it goes down.
+
+    A slice going down writes its start first.
+example
+    for i in 10..1 by -1 { ... }
+    for e in &enemies by -1 { ... }
+see for
+
+topic break
+syntax
+    break
+    break name
+text
+    Leaves the innermost loop, or the loop of that name.
+example
+    search: for y in 0..23 {
+        for x in 0..31 {
+            if map[y][x] == DOOR { break search }
+        }
+    }
+see continue, loop
+
+topic continue
+syntax
+    continue
+    continue name
+text
+    Goes on with the next turn of the innermost loop, or of the loop of that name.
+see break, for
+
+topic when
+syntax
+    when value {
+        case: statement
+        case, case: statement
+        first..last: statement
+        else: statement
+    }
+text
+    Runs the case that takes the value.
+
+    - No case falls into the next one, unless it ends with [[fall]].
+    - A value in two cases is an error.
+    - On an [[enum]], a value without a case is the warning missing-case, unless there is an
+      else.
+    - Close values compile to a jump table.
+example
+    when key {
+        'Q': up()
+        'O', 'P': turn(key)
+        '0'..'9': digit(key - '0')
+        else: idle()
+    }
+see fall, if, in
+
+topic fall
+syntax
+    fall
+text
+    The last statement of a [[when]]'s case: it goes on into the next case, without testing
+    it.
+example
+    when key {
+        FIRE: {
+            fire()
+            fall
+        }
+        JUMP: jump()
+    }
+see when
+
+# ---------------------------------------------------------------------------------------
+section Machine access
+
+topic mem
+syntax
+    mem[address]
+text
+    The byte at an address, to read or to write.
+example
+    mem[0x5800] = 0x38
+    mem[addr] |= 0x80
+see memw
+
+topic memw
+syntax
+    memw[address]
+text
+    The word at an address (its low byte first), to read or to write.
+example
+    var w = memw[0x5C78]
+see mem
+
+topic out
+syntax
+    out(port, value)
+text
+    Writes a byte to a port.
+param port
+    the port's 16 bits
+param value
+    the byte written
+example
+    out(0xFE, 2)
+see in
+
+topic halt
+syntax
+    halt()
+text
+    Waits for the next interrupt: the screen's frame, 50 times a second.
+see interrupt, di, ei
+
+topic di
+syntax
+    di()
+text
+    Interrupts off.
+see ei, halt
+
+topic ei
+syntax
+    ei()
+text
+    Interrupts on.
+see di, halt
+
+topic copy
+syntax
+    copy(to, from, count)
+text
+    Copies count bytes, from from to to.
+example
+    copy(&saved, &boss, sizeof(Enemy))
+see fill, clear
+
+topic fill
+syntax
+    fill(to, value, count)
+text
+    Fills count bytes with value.
+example
+    fill(0x5800, 0x38, 768)
+see copy, clear
+
+topic clear
+syntax
+    clear(array, value)
+text
+    Every element of the array set to value.
+see fill
+
+# ---------------------------------------------------------------------------------------
+section Built-in functions
+
+topic len
+syntax
+    len(array)
+returns
+    The array's count of elements.
+see sizeof
+
+topic sizeof
+syntax
+    sizeof(type)
+returns
+    The type's size in bytes.
+example
+    #assert sizeof(Enemy) == 6
+see len, offset
+
+topic offset
+syntax
+    offset(type, field)
+returns
+    The field's offset in the struct, in bytes.
+see sizeof, struct
+
+topic hi
+syntax
+    hi(w)
+returns
+    A word's high byte.
+see lo, word
+
+topic lo
+syntax
+    lo(w)
+returns
+    A word's low byte.
+see hi, word
+
+topic int
+syntax
+    int(f)
+returns
+    A [[fix]]'s whole part.
+see frac, fix
+
+topic frac
+syntax
+    frac(f)
+returns
+    A [[fix]]'s fraction, a byte of 256ths.
+see int, fix
+
+topic rol
+syntax
+    rol(x)
+returns
+    The byte rotated one bit to the left.
+see ror, swap
+
+topic ror
+syntax
+    ror(x)
+returns
+    The byte rotated one bit to the right.
+see rol, swap
+
+topic swap
+syntax
+    swap(x)
+returns
+    The byte with its two halves exchanged.
+see rol
+
+topic min
+syntax
+    min(a, b)
+returns
+    The smaller.
+see max
+
+topic max
+syntax
+    max(a, b)
+returns
+    The larger.
+see min
+
+topic abs
+syntax
+    abs(x)
+returns
+    A signed number without its sign, in its unsigned type, so that abs(-128) is 128:
+
+    - an sbyte gives a byte;
+    - an sword gives a word;
+    - an sfix gives a fix.
+see sbyte, sword, sfix
+
+topic sin
+syntax
+    sin(x)
+text
+    The sine of an [[sfix]] in radians, as an sfix: -1.0 to 1.0, within 2/256.
+
+    - It uses a table of a quarter turn (130 bytes), and a straight line between two of its
+      values.
+    - It takes about 1650 T-states.
+    - With a number the compiler knows, it is computed while compiling, as a real number.
+see cos, sqrt, pi
+
+topic cos
+syntax
+    cos(x)
+text
+    The cosine of an [[sfix]] in radians, as [[sin]] computes it.
+see sin, pi
+
+topic sqrt
+syntax
+    sqrt(x)
+returns
+    Of a [[fix]], the largest fix whose square is x or less.
+
+    It takes about 2650 T-states. With a number the compiler knows, it is computed while
+    compiling.
+see sin
+
+# ---------------------------------------------------------------------------------------
+section Preprocessor
+
+topic #define
+syntax
+    #define NAME
+    #define NAME number
+text
+    Gives a name (or a number) to the conditions of [[#if]].
+
+    - It is not text substitution: for values in the code, use [[const]].
+    - A project's defines (-D NAME[=N]) are #defines.
+    - Defining a name again is the warning redefine.
+see #if, #ifdef
+
+topic #if
+syntax
+    #if condition
+    #elif condition
+    #else
+    #endif
+text
+    Leaves lines out of the program unless the condition holds. A condition has numbers,
+    defined(NAME), comparisons, && || and !.
+
+    The editor shows the lines left out dimmed.
+
+    These defines say which machine the program is built for:
+
+    - ZX or CPC;
+    - the machine's name in capitals: ZX48, CPC6128...
+example
+    #if CPC
+    const TOP = 200
+    #else
+    const TOP = 192
+    #endif
+see #ifdef, #ifndef, #elif, #else, #endif, #define
+
+topic #ifdef
+syntax
+    #ifdef NAME
+text
+    [[#if]] defined(NAME).
+see #if, #ifndef
+
+topic #ifndef
+syntax
+    #ifndef NAME
+text
+    [[#if]] !defined(NAME).
+see #if, #ifdef
+
+topic #elif
+syntax
+    #elif condition
+text
+    The next branch of an [[#if]], when no branch before it was taken.
+see #if
+
+topic #else
+syntax
+    #else
+text
+    The last branch of an [[#if]].
+see #if
+
+topic #endif
+syntax
+    #endif
+text
+    Ends an [[#if]].
+see #if
+
+topic #include
+syntax
+    #include "file"
+text
+    Puts a file's text in place, every time it is included (16 levels at most).
+
+    [[import]] is the way to share code.
+see import
+
+topic #error
+syntax
+    #error "text"
+text
+    Stops the build with the text.
+see #warning, #if
+
+topic #warning
+syntax
+    #warning "text"
+text
+    A warning of the program's own.
+see #error
+
+topic #allow
+syntax
+    #allow name, ...
+text
+    Turns the named diagnostics off, on the next line only. The names:
+
+        uninit       widen        short-list   local-init   missing-case
+        never-runs   imm-slower   imm-unread   contended    redefine
+
+    - An unknown name is an error.
+    - An #allow that turns nothing off is a warning.
+example
+    #allow widen
+    total = count
+
+topic #assert
+syntax
+    #assert condition
+text
+    Stops the build when the condition does not hold. The compiler must know its value:
+    sizes, offsets, constants.
+example
+    #assert sizeof(Enemy) == 6
+    #assert len(TABLE) <= 256
+see sizeof, len
+
+topic #optimize
+syntax
+    #optimize speed
+    #optimize size
+    #optimize balanced
+text
+    Gives the function on the next line its own mode:
+
+    - speed: the fewest T-states;
+    - size: the fewest bytes;
+    - balanced: the default's fixed rules.
+
+    The rest of the program keeps the project's mode.
+example
+    #optimize speed
+    fn draw_sprites() { ... }
+
+# ---------------------------------------------------------------------------------------
+section Operators
+
+topic Operators
+text
+    Z51's operators, from those that bind tightest to the loosest:
+
+        f(x)  a[i]  s.f  p->f        calls, elements, members
+        -x  ~x  !x  &x  *p  (type)x  unary, and the casts
+        *  /  %
+        +  -
+        <<  >>
+        &
+        ^
+        |
+        ==  !=  <  <=  >  >=
+        &&
+        ||
+
+    - Arithmetic is done in the operands' type, with no promotion: two bytes make a byte,
+      and it wraps.
+    - The bitwise operators bind tighter than the comparisons, unlike C's: x & 1 == 0 is
+      (x & 1) == 0.
+    - Comparisons are not chained.
+
+    The [[Casts]] have a topic of their own.
+see Arithmetic operators, Bitwise operators, Shift operators, Comparison operators, Logical operators, Assignment, Members and pointers, Ranges
+
+topic Arithmetic operators
+syntax
+    a + b    a - b    a * b    a / b    a % b    -a
+text
+    Sum, difference, product, quotient and remainder, in the operands' type.
+
+    - Two bytes give a byte, which wraps: 250 + 10 is 4.
+    - A byte with a word is the warning widen, unless written (word)b.
+    - Division by a constant 0 is an error.
+    - On a [[fix]], * and / are fixed point.
+
+    *p before a pointer is what it points at ([[Members and pointers]]).
+see Operators, Assignment, Shift operators, +, -, *, /, %
+
+topic +
+syntax
+    a + b
+text
+    The sum, in the operands' type: two bytes give a byte, which wraps (250 + 10 is 4).
+
+    On a pointer, + moves by elements.
+see Arithmetic operators
+
+topic -
+syntax
+    a - b
+    -a
+text
+    The difference, in the operands' type: below 0, an unsigned one wraps.
+
+    -a changes the sign.
+see Arithmetic operators
+
+topic *
+syntax
+    a * b
+    *p
+text
+    The product, in the operands' type. On a [[fix]], fixed point.
+
+    *p before a pointer is what it points at ([[Members and pointers]]).
+see Arithmetic operators
+
+topic /
+syntax
+    a / b
+text
+    The quotient, in the operands' type. Whole numbers round towards 0; on a [[fix]] it is
+    fixed point.
+
+    Division by a constant 0 is an error.
+see Arithmetic operators
+
+topic %
+syntax
+    a % b
+text
+    The remainder of the division.
+see Arithmetic operators
+
+topic Shift operators
+syntax
+    a << n    a >> n
+text
+    Shift a's bits n places left or right.
+
+    - << brings 0s in.
+    - >> on a signed type keeps the sign (SRA); on an unsigned one, 0s come in (SRL).
+see Bitwise operators, rol, ror, <<, >>
+
+topic <<
+syntax
+    a << n
+text
+    Shifts a's bits n places left (0s in): × 2 each.
+see Shift operators
+
+topic >>
+syntax
+    a >> n
+text
+    Shifts a's bits n places right.
+
+    A signed type keeps its sign (SRA); an unsigned one takes 0s (SRL).
+see Shift operators
+
+topic Bitwise operators
+syntax
+    a & b    a | b    a ^ b    ~a
+text
+    AND, OR, XOR of each bit, and every bit inverted.
+
+    They bind tighter than the comparisons: x & 0x80 != 0 is (x & 0x80) != 0.
+
+    &x before a name is its address ([[Members and pointers]]).
+see Shift operators, Logical operators, &, |, ^, ~
+
+topic &
+syntax
+    a & b
+    &x
+text
+    AND of each bit. It binds tighter than the comparisons: x & 0x80 != 0 is
+    (x & 0x80) != 0.
+
+    &x before a name is its address ([[Members and pointers]]).
+see Bitwise operators
+
+topic |
+syntax
+    a | b
+text
+    OR of each bit.
+see Bitwise operators
+
+topic ^
+syntax
+    a ^ b
+text
+    XOR of each bit.
+see Bitwise operators
+
+topic ~
+syntax
+    ~a
+text
+    Every bit inverted.
+see Bitwise operators
+
+topic Comparison operators
+syntax
+    a == b    a != b    a < b    a <= b    a > b    a >= b
+text
+    Compare two values of a type, giving a [[bool]]. They compare signed or unsigned by the
+    type.
+
+    - They are not chained: a < b < c is an error.
+    - [[in]] tests a value against a list or a range.
+see Logical operators, in, if, ==, !=, <, <=, >, >=
+
+topic ==
+syntax
+    a == b
+text
+    Whether two values are equal: a [[bool]].
+see Comparison operators
+
+topic !=
+syntax
+    a != b
+text
+    Whether two values differ: a [[bool]].
+see Comparison operators
+
+topic <
+syntax
+    a < b
+text
+    Whether a is less than b (signed or not by the type).
+see Comparison operators
+
+topic <=
+syntax
+    a <= b
+text
+    Whether a is less than b or equal.
+see Comparison operators
+
+topic >
+syntax
+    a > b
+text
+    Whether a is greater than b (signed or not by the type).
+see Comparison operators
+
+topic >=
+syntax
+    a >= b
+text
+    Whether a is greater than b or equal.
+see Comparison operators
+
+topic Logical operators
+syntax
+    a && b    a || b    !a
+text
+    AND, OR and NOT of [[bool]] values.
+
+    && and || test the second value only when the first does not decide: if p != null &&
+    p->hp > 0 reads p->hp only when there is a pointer.
+see Comparison operators, if, &&, ||, !
+
+topic &&
+syntax
+    a && b
+text
+    Whether both [[bool]] values hold; the second is tested only when the first does.
+see Logical operators
+
+topic ||
+syntax
+    a || b
+text
+    Whether either [[bool]] value holds; the second is tested only when the first does not.
+see Logical operators
+
+topic !
+syntax
+    !a
+text
+    The [[bool]] that does not hold when a does.
+see Logical operators
+
+topic Assignment
+syntax
+    x++
+    x--
+text
+    Gives x a value. It is a statement, not an expression.
+
+    - x += v is x = x + v, with x read once. -=, *=, /=, %=, &=, |=, ^=, <<= and >>= too.
+    - x++ and x-- add and take 1.
+    - Several at once (a, b = b, a) take every value first.
+
+    mem[addr] |= 0x80 compiles to one SET.
+see Arithmetic operators, var, =, ++, --, +=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
+
+topic =
+syntax
+    x = value
+    a, b = b, a
+text
+    Gives x a value. It is a statement, not an expression.
+
+    Several at once (a, b = b, a) take every value first.
+see Assignment
+
+topic ++
+syntax
+    x++
+text
+    Adds 1 to x (a statement).
+see Assignment
+
+topic --
+syntax
+    x--
+text
+    Takes 1 from x (a statement).
+see Assignment
+
+topic +=
+syntax
+    x += value
+text
+    x += v is x = x + v, x read once (a statement, not an expression).
+see Assignment
+
+topic -=
+syntax
+    x -= value
+text
+    x -= v is x = x - v, x read once (a statement, not an expression).
+see Assignment
+
+topic *=
+syntax
+    x *= value
+text
+    x *= v is x = x * v, x read once (a statement, not an expression).
+see Assignment
+
+topic /=
+syntax
+    x /= value
+text
+    x /= v is x = x / v, x read once (a statement, not an expression).
+see Assignment
+
+topic %=
+syntax
+    x %= value
+text
+    x %= v is x = x % v, x read once (a statement, not an expression).
+see Assignment
+
+topic &=
+syntax
+    x &= value
+text
+    x &= v is x = x & v, x read once (a statement, not an expression).
+see Assignment
+
+topic |=
+syntax
+    x |= value
+text
+    x |= v is x = x | v, x read once (a statement, not an expression).
+see Assignment
+
+topic ^=
+syntax
+    x ^= value
+text
+    x ^= v is x = x ^ v, x read once (a statement, not an expression).
+see Assignment
+
+topic <<=
+syntax
+    x <<= value
+text
+    x <<= v is x = x << v, x read once (a statement, not an expression).
+see Assignment
+
+topic >>=
+syntax
+    x >>= value
+text
+    x >>= v is x = x >> v, x read once (a statement, not an expression).
+see Assignment
+
+topic Members and pointers
+syntax
+    s.field    p->field    &x    *p    p[i]    p + n
+text
+        s.field     a field of a struct or bits value
+        Enum.value  a value of an enum
+        p->field    a field through a pointer (. on a pointer is an error)
+        &x          x's address
+        *p          what p points at
+        p[i]        the ith element from p
+        p + n       n elements on, not n bytes
+see struct, null, Arithmetic operators, ->, .
+
+topic ->
+syntax
+    p->field
+text
+    A field through a pointer: p->field.
+see Members and pointers
+
+topic .
+syntax
+    s.field
+    Enum.value
+text
+    A field of a struct or bits value, or a value of an enum (Kind.bat).
+
+    On a pointer it is an error: use ->.
+see Members and pointers
+
+topic Fixed address
+also @
+syntax
+    var name: type @ address
+text
+    Puts a variable at a fixed address: the screen's memory, a system variable.
+
+    No cast is needed.
+example
+    var attrs: Attr[768] @ 0x5800
+see var
+
+topic Ranges
+syntax
+    first..last
+    first..<end
+text
+    - first..last: the values from first to last, both included.
+    - first..<end: from first up to end, without it; none when they are equal.
+
+    They are used in a [[for]], in a slice (p[a..<b]), in a [[when]]'s case and after
+    [[in]].
+see for, in, when, .., ..<
+
+topic ..
+syntax
+    first..last
+text
+    From first to last, both included.
+see Ranges
+
+topic ..<
+syntax
+    first..<end
+text
+    From first up to end, without it: none when they are equal (0..<n runs n times).
+see Ranges
+
+topic Array values
+also =>
+syntax
+    { i => expression }
+text
+    An array's values computed by the compiler: element i gets the expression's value.
+example
+    const SQUARES: byte[16] = { i => i * i }
+see const
+
+topic Casts
+syntax
+    (type)value
+text
+    A conversion, as in C:
+
+        (byte)w        the low byte
+        (word)b        widened
+        (sbyte)b       as a signed byte
+        (fix)b         as fixed point
+        (Kind)b        a number as an enum's value
+        (*Ship)addr    an address as a pointer
+
+    A cast binds tighter than any operator: (byte)w >> 1 is ((byte)w) >> 1.
+
+    The parts of a value are taken by functions: [[hi]], [[lo]], [[int]], [[frac]],
+    [[word]].
+see byte, word

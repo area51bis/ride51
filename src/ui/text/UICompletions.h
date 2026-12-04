@@ -2,7 +2,7 @@
  * ui/text/UICompletions.h - What may complete the word at the cursor of a
  * code editor (04 §2, D-047): the candidates a language service offers
  * (UICodeAssist), each with what it shows (its name, a dimmed tail such
- * as the parameters, its type at the right, the colour of its kind) and
+ * as the parameters, its type at the right, the color of its kind) and
  * what accepting it inserts.
  *
  * The candidates replace the bytes of the line from start() to the
@@ -27,7 +27,7 @@ struct UICompletion {
     const char *detail;   /* shown at the right: "int"; "" */
     const char *insert;   /* what accepting puts in place of the word */
     int         caret;    /* where the cursor goes in `insert`, in bytes */
-    UITokenKind kind;     /* its colour and badge */
+    UITokenKind kind;     /* its color and badge */
     int         rank;     /* lower first among names that match alike */
     int         order;    /* when it was added */
 };

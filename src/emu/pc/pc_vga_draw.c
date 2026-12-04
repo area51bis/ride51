@@ -1,6 +1,6 @@
 /*
- * emu/pc/pc_vga_draw.c - What the VGA shows: text, 16-colour planar and
- * 256-colour pictures, from the registers and the planes.
+ * emu/pc/pc_vga_draw.c - What the VGA shows: text, 16-color planar and
+ * 256-color pictures, from the registers and the planes.
  */
 #include "emu/pc/pc_vga.h"
 
@@ -129,13 +129,13 @@ static unsigned line_repeat(const PcVga *v)
 bool pc_vga_text(const PcVga *v, PcVideoText *out)
 {
     unsigned height = (v->crtc[9] & 0x1F) + 1u;
-    unsigned start = start_address(v);
+    unsigned start = start_address(v) + ((v->crtc[8] >> 5) & 3u);   /* byte panning */
     unsigned cursor = (unsigned)v->crtc[0x0E] << 8 | v->crtc[0x0F];
     if (v->gc[6] & 0x01) {
         return false;
     }
     out->columns = pc_vga_display_chars(v);
-    out->rows = pc_vga_display_lines(v) / height;
+    out->rows = pc_vga_display_lines(v) / (height * ((v->crtc[9] & 0x80) ? 2u : 1u));
     out->char_height = height;
     out->start = start;
     out->pitch = row_pitch(v);
@@ -165,8 +165,9 @@ void pc_vga_text_cell(const PcVga *v, const PcVideoText *t, unsigned index, uint
 /* What a run of lines is drawn with, worked out once for the run. */
 typedef struct Span {
     Kind      kind;
-    uint32_t  palette[256];   /* the 16 attribute colours, or the 256 of the DAC */
+    uint32_t  palette[256];   /* the 16 attribute colors, or the 256 of the DAC */
     PcVideoText text;
+    unsigned  cursor_at;      /* text: the cursor's CRTC address, or UINT_MAX (off) */
     unsigned  shift;          /* address_shift */
     unsigned  map_a, map_b;   /* character maps */
     bool      chars_on, cursor_on;   /* blinking */
@@ -179,7 +180,7 @@ static uint32_t dac_color(const PcVga *v, unsigned index)
            (uint32_t)(rgb[2] * 255 / 63);
 }
 
-/* The EGA's colour of a palette value: rgbRGB on a 350-line display (the
+/* The EGA's color of a palette value: rgbRGB on a 350-line display (the
  * misc register's negative vertical sync tells it), else IRGB with dark
  * yellow as brown. */
 static uint32_t ega_color(const PcVga *v, unsigned value)
@@ -201,7 +202,7 @@ static uint32_t ega_color(const PcVga *v, unsigned value)
     return (uint32_t)r << 16 | (uint32_t)g << 8 | b;
 }
 
-/* The 16 colours of attributes and planar pixels: the attribute
+/* The 16 colors of attributes and planar pixels: the attribute
  * controller's palette, then the DAC (on the EGA, the palette's value). */
 static void palette16(const PcVga *v, uint32_t out[16])
 {
@@ -215,7 +216,7 @@ static void palette16(const PcVga *v, uint32_t out[16])
     for (i = 0; i < 16; i++) {
         unsigned index = v->attr[i] & 0x3F;
         if (v->attr[0x10] & 0x80) {
-            index = (index & 0x0F) | (v->attr[0x14] & 0x03u) << 4;   /* P5-P4 from colour select */
+            index = (index & 0x0F) | (v->attr[0x14] & 0x03u) << 4;   /* P5-P4 from color select */
         }
         out[i] = dac_color(v, index | (v->attr[0x14] & 0x0Cu) << 4);
     }
@@ -236,6 +237,8 @@ static void span_init(const PcVga *v, Span *s)
     }
     if (s->kind == KIND_TEXT) {
         pc_vga_text(v, &s->text);
+        s->cursor_at = (v->crtc[0x0A] & 0x20) ? UINT_MAX
+                                              : (unsigned)v->crtc[0x0E] << 8 | v->crtc[0x0F];
     }
     s->map_a = ((v->seq[3] >> 3) & 4) | ((v->seq[3] >> 2) & 3);
     s->map_b = ((v->seq[3] >> 2) & 4) | (v->seq[3] & 3);
@@ -261,21 +264,44 @@ static void draw_none(const PcVga *v, const Span *s, int y, uint32_t *out, int w
     memset(out, 0, (size_t)width * sizeof(uint32_t));
 }
 
+/* The dots a text line is moved left by (attribute register 13h): 0-7
+ * with 8-dot characters; 8 is none and 0-7 one more with 9-dot ones. */
+static unsigned text_pan(const PcVga *v, unsigned char_width)
+{
+    unsigned pan = v->attr[0x13] & 0x0Fu;
+    if (char_width == 9) {
+        return pan >= 8 ? 0 : pan + 1;
+    }
+    return pan & 7u;
+}
+
+/* A line of text: rows start at the preset row scan's line (CRTC 08h)
+ * and dots at the pel panning, so a row and a column more are reached;
+ * below the line compare (the split screen) from address 0, its first
+ * row whole, panned unless attribute 10h bit 5 says not. */
 static void draw_text(const PcVga *v, const Span *s, int y, uint32_t *out, int width)
 {
     const PcVideoText *t = &s->text;
     unsigned char_width = (v->seq[1] & 0x01) ? 8 : 9;
     unsigned wide = (v->seq[1] & 0x08) ? 2 : 1, tall = (v->crtc[9] & 0x80) ? 2 : 1;
-    unsigned text_line = (unsigned)y / tall;
-    unsigned row = text_line / t->char_height, line = text_line % t->char_height, col;
+    unsigned split = line_compare(v) + 1, base = t->start;
+    unsigned text_line = (unsigned)y / tall + (v->crtc[8] & 0x1Fu), row, line, col;
+    unsigned skip = text_pan(v, char_width) * wide;
     bool blink = (v->attr[0x10] & 0x08) != 0;
     bool line_graphics = (v->attr[0x10] & 0x04) != 0;
     int x = 0;
-    for (col = 0; row < t->rows && col < t->columns && x < width; col++) {
-        uint8_t ch, a;
+    if ((unsigned)y >= split && split < pc_vga_display_lines(v)) {
+        base = 0;
+        text_line = ((unsigned)y - split) / tall;
+        skip = (v->attr[0x10] & 0x20) ? 0 : skip;
+    }
+    row = text_line / t->char_height;
+    line = text_line % t->char_height;
+    for (col = 0; row <= t->rows && col <= t->columns && x < width; col++) {
+        unsigned at = base + row * t->pitch + col;
+        uint8_t ch = pc_vga_plane(v, 0, at << s->shift), a = pc_vga_plane(v, 1, at << s->shift);
         uint32_t fg, bg;
         unsigned bits, dot, map, k;
-        pc_vga_text_cell(v, t, row * t->columns + col, &ch, &a);
         map = (a & 0x08) && s->map_a != s->map_b ? s->map_a : s->map_b;
         bits = pc_vga_plane(v, 2, font_base(map) + ch * PC_VGA_GLYPH_BYTES + line);
         fg = s->palette[a & 0x0F];
@@ -286,7 +312,7 @@ static void draw_text(const PcVga *v, const Span *s, int y, uint32_t *out, int w
         if (t->mono && (a & 0x77) == 0x01 && line == (v->crtc[0x14] & 0x1Fu)) {
             bits = 0xFF;   /* underline */
         }
-        if (row * t->columns + col == t->cursor && s->cursor_on && line >= t->cursor_start &&
+        if (at == s->cursor_at && s->cursor_on && line >= t->cursor_start &&
             line <= t->cursor_end) {
             bits = 0x1FF;
         } else if (char_width == 9) {
@@ -297,7 +323,11 @@ static void draw_text(const PcVga *v, const Span *s, int y, uint32_t *out, int w
         for (dot = 0; dot < char_width; dot++) {
             uint32_t c = (bits >> (8 - dot)) & 1 ? fg : bg;
             for (k = 0; k < wide && x < width; k++) {
-                out[x++] = c;
+                if (skip > 0) {
+                    skip--;
+                } else {
+                    out[x++] = c;
+                }
             }
         }
     }

@@ -1,7 +1,7 @@
 /*
  * ide/lang/IDESymbolTable.h - Names and what they are (D-046): the
  * symbols an analysis found in a file (its types, functions, macros,
- * constants, global variables), as token kinds the editor colours.
+ * constants, global variables), as token kinds the editor colors.
  *
  * Built by adding names in any order, then sealed (sorted) once; looked
  * up by binary search. A name added twice keeps the kind added first

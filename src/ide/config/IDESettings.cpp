@@ -239,7 +239,8 @@ struct IDEResolvedConfig::Entry {
 };
 
 static const char *const ORIGIN_NAMES[IDE_ORIGIN_COUNT] = {
-    "default", "platform", "project", "build configuration", "run configuration",
+    "default", "platform", "project", "build configuration", "target",
+    "target's build configuration", "run configuration",
 };
 
 IDEResolvedConfig::IDEResolvedConfig()
@@ -272,6 +273,7 @@ void IDEResolvedConfig::start(const char *platform, bool editor, unsigned editor
     core_arena_fini(&_arena);
     core_arena_init(&_arena, LAYER_BLOCK);
     _platform.set(platform);
+    _shared.clear();
     _problems.clear();
     _editor = editor;
     _editorOrigins = editorOrigins;
@@ -285,10 +287,14 @@ void IDEResolvedConfig::start(const char *platform, bool editor, unsigned editor
 }
 
 void IDEResolvedConfig::resolve(const char *platform,
-                                const IDESettingsLayer *const layers[IDE_ORIGIN_COUNT])
+                                const IDESettingsLayer *const layers[IDE_ORIGIN_COUNT],
+                                const UIStringList *shared)
 {
     int i;
     start(platform, false, 0);
+    if (shared) {
+        _shared.assign(*shared);
+    }
     for (i = IDE_ORIGIN_PLATFORM; i < IDE_ORIGIN_COUNT; i++) {
         if (layers[i]) {
             take(*layers[i], i);
@@ -343,6 +349,15 @@ static CoreJsonValue *appended(CoreArena *arena, const CoreJsonValue &below,
     return list;
 }
 
+/* Whether a key of another platform, `info`'s, comes from a layer every target shares
+ * (`origin`) and belongs to the platform of another of the project's targets. */
+bool IDEResolvedConfig::sharedKey(const IDESettingInfo &info, int origin) const
+{
+    bool sharedLayer = origin == IDE_ORIGIN_PROJECT || origin == IDE_ORIGIN_CONFIG ||
+                       origin == IDE_ORIGIN_RUN;
+    return !_editor && sharedLayer && info.platform && _shared.find(info.platform) >= 0;
+}
+
 bool IDEResolvedConfig::refused(const IDESettingInfo *info, const char *key, int origin,
                                 CoreStrBuf *why) const
 {
@@ -354,6 +369,9 @@ bool IDEResolvedConfig::refused(const IDESettingInfo *info, const char *key, int
                                        : "%s is the editor's: Settings, Code Style (not used)",
                                key);
     } else if (!IDESettingsSchema::appliesTo(*info, _platform.cStr())) {
+        if (sharedKey(*info, origin)) {
+            return true;   /* another target's: not used here, and nothing wrong */
+        }
         core_strbuf_append_fmt(why, "%s is a setting of other platforms (not used)", key);
     } else if (!_editor && origin == IDE_ORIGIN_RUN && !IDESettingsSchema::isRunKey(key)) {
         core_strbuf_append_fmt(why, "a run configuration cannot give %s (not used)", key);

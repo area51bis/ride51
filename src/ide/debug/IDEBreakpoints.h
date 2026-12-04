@@ -15,8 +15,12 @@
  *   interrupt  on vectors [number, number + length)
  * Each may have a condition (an expression: it stops only where it holds,
  * evaluated by the emulator: IDEExpression::compile) and a hit rule (stop
- * at the Nth hit, from the Nth on, at every Nth: RdpHitMode); disabled
- * ones stay in the list and are not given to the emulator.
+ * at the Nth hit, from the Nth on, at every Nth: RdpHitMode), and a
+ * message said in the Run panel when it is met (IDETraceMessage: "x =
+ * {x}"). Suspend (IntelliJ's, on by default) stops the program there; one
+ * without it does not stop: the emulator counts its hits, captures its
+ * message's values and goes on (a tracepoint, Visual Studio's word).
+ * Disabled ones stay in the list and are not given to the emulator.
  *
  * place() puts them in the program debugged: a line by the line it was
  * when the program was built (IDESourceEdits), on its first code or the
@@ -30,6 +34,7 @@
  * .ride51/workspace.json (or of its own file for loose sources): lines by
  * their source's path relative to `base`:
  *   [{"file": "src/rec.c", "line": 7, "condition": "n == 0"},
+ *    {"file": "src/rec.c", "line": 9, "message": "n = {n}", "suspend": false},
  *    {"symbol": "main_+12h", "enabled": false},
  *    {"data": "counter", "length": 2, "access": "write", "hitMode": "multiple", "hitCount": 3},
  *    {"port": 96, "access": "read"}, {"interrupt": 33, "condition": "ah == 0x4C"}]
@@ -42,6 +47,7 @@
 #include "ide/debug/IDEFrames.h"
 #include "ide/debug/IDESourceEdits.h"
 #include "ide/debug/IDESymbols.h"
+#include "ide/debug/IDETraceMessage.h"
 #include "rdp/rdp_client.h"
 
 enum IDEBreakpointKind {
@@ -64,6 +70,8 @@ struct IDEBreakpoint {
     unsigned          length;      /* DATA: bytes (0: its size); PORT, INTERRUPT: how many */
     unsigned          access;      /* DATA, PORT: RDP_ACCESS_* */
     UIString          condition;   /* "" for none */
+    UIString          message;     /* said where it is met; "" for none */
+    bool              suspend;     /* met, the program stops (IntelliJ's Suspend) */
     RdpHitMode        hitMode;
     uint32_t          hitCount;
     uint32_t          hits;        /* the emulator's count, as of the last stop */
@@ -71,6 +79,7 @@ struct IDEBreakpoint {
     bool              placed;      /* it has an address in the program debugged */
     UIString          problem;     /* why it is not placed, when there is a reason */
     CoreArray         code;        /* uint8_t: its condition compiled */
+    IDETraceMessage   log;         /* its message (placed without Suspend: compiled) */
     unsigned          size;        /* DATA placed: its bytes */
 
     IDEBreakpoint();

@@ -9,7 +9,7 @@ A CPC 464 or 6128 (15), on the shared chips of `emuchips` (the Z80, the AY).
 | `cpc_model.h/.c` | Models as data (464, 6128): RAM banks, ROM files, the CRTC type by default, devices |
 | `cpc_machine.h/.c` | The machine: memory map (ROMs over RAM, the 6128's PAL), the 6128's µPD765A and drives (FA7Eh-FB7Fh), the tape deck (PLAY and the motor), ports as a table of devices by address lines, the Gate Array's wait states, the video a character at a time, the interrupt, the run against the scheduler, keys, typing |
 | `cpc_crtc.h/.c` | The 6845: counters, sync and display, the five types' differences as data |
-| `cpc_ga.h/.c` | The Gate Array: pens and inks, the mode taken at HSYNC, ROM enabling, the interrupt counter, a byte's pixels in each mode, the 27 colours (and the green monitor's) |
+| `cpc_ga.h/.c` | The Gate Array: pens and inks, the mode taken at HSYNC, ROM enabling, the interrupt counter, a byte's pixels in each mode, the 27 colors (and the green monitor's) |
 | `cpc_monitor.h/.c` | The monitor: lines from HSYNC, fields from VSYNC, free-running without them; the picture being drawn and the last complete |
 | `cpc_ppi.h/.c` | The 8255 in mode 0: directions, latches, port C's bit set/reset |
 | `cpc_keys.h/.c` | The 80 keys and the joystick: matrix positions, names, the keys of each character |

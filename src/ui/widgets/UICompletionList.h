@@ -1,7 +1,7 @@
 /*
  * ui/widgets/UICompletionList.h - A list of names (D-047): the rows of a
  * completion popup or of a list of symbols, each a badge and the name in
- * the colour of its kind, a dimmed tail and a detail at the right
+ * the color of its kind, a dimmed tail and a detail at the right
  * (UILook::paintCompletionRow).
  *
  * It shows some of the items of a UICompletions in a given order (the

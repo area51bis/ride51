@@ -1,10 +1,15 @@
 {
   "format": 1,
   "name": "plasma",
-  "platform": "msdos",
   "settings": {
     "toolchain": "openwatcom",
     "cpu": "386",
     "dos.mode": "protected"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
   }
 }

@@ -14,66 +14,114 @@
 enum { FIELD_CHARS = 40, NAME_CHARS = 32, DESCRIPTION_CHARS = 72, TEXT_MAX = 1024 };
 
 static const char GENERAL_NOTE[] =
-    "The project's own members, the same for every configuration. Lists: items separated "
-    "by ';'.";
+    "The project's own members, the same for every configuration and target. Lists: items "
+    "separated by ';'.";
 static const char PAGES_NOTE[] =
     "Each value is set here or inherited from where it says; Reset takes back the "
     "inherited one.";
 
-/* ---- Names of configurations ---------------------------------------------------- */
+/* ---- Names of entries ---------------------------------------------------------- */
 
-/* Whether `name` may name a new configuration of the kind `run` says
- * (`except`: the index of the one being renamed); why not in `why`. */
-static bool freeName(const IDEProject &project, bool run, const char *name, int except,
-                     CoreError *why)
+/* Whether `name` may name a new entry of `list` (`except`: the index of the one being
+ * renamed); why not in `why`. */
+static bool freeName(const IDEProject &project, IDEProjectList list, const char *name,
+                     int except, CoreError *why)
 {
     int at;
     if (!IDEProject::validName(name, why)) {
         return false;
     }
-    at = run ? project.findRun(name) : project.findConfig(name);
+    at = project.find(list, name);
     if (at >= 0 && at != except) {
-        core_error_set(why, CORE_STATUS_ALREADY_EXISTS, "The project has a %s configuration "
-                       "named %s", run ? "run" : "build", name);
+        core_error_set(why, CORE_STATUS_ALREADY_EXISTS, "The project has a %s named %s",
+                       IDEProject::what(list), name);
         return false;
     }
     return true;
 }
 
-/* New configuration: its name and what it copies. */
-class IDENewConfigDialog : public UIDialog {
+/* "zx48: ZX Spectrum": a target as the lists show it. */
+static void targetText(const IDEProject &project, int target, CoreStrBuf *out)
+{
+    core_strbuf_append_fmt(out, "%s: %s", project.name(IDE_LIST_TARGET, target),
+                           IDEToolchains::platformName(project.targetPlatform(target)));
+}
+
+/* New build configuration, target or run configuration: its name, a target's platform
+ * (those with toolchains) and whose settings it copies. */
+class IDENewEntryDialog : public UIDialog {
 public:
-    IDENewConfigDialog(const IDEProject &project, bool run)
-        : UIDialog(run ? "New run configuration" : "New build configuration"),
-          _project(project), _run(run), _name(new UITextInput(NAME_CHARS)),
+    IDENewEntryDialog(const IDEProject &project, IDEProjectList list, const char *title)
+        : UIDialog(title), _project(project), _list(list), _name(new UITextInput(NAME_CHARS)),
+          _platform(list == IDE_LIST_TARGET ? new UIComboBox() : NULL),
           _from(new UIComboBox())
     {
-        UIGrid *grid = new UIGrid();
-        int     i, n = run ? _project.runCount() : _project.configCount();
+        UIGrid    *grid = new UIGrid();
+        CoreStrBuf text;
+        int        i;
         _name->setTextSize(NAME_CHARS, 1);
         grid->addRow(new UILabel("&Name:", _name), _name);
+        if (_platform) {
+            for (i = 0; i < IDEToolchains::platformCount(); i++) {
+                const char         *id = IDEToolchains::platformId(i);
+                const IDEToolchain *any[1];
+                if (IDEToolchains::platformToolchains(id, any, 1) > 0) {
+                    _platformIds.add(id);
+                    _platform->addItem(IDEToolchains::platformName(id));
+                }
+            }
+            _platform->setSelected(0);
+            grid->addRow(new UILabel("&Platform:", _platform), _platform);
+        }
         grid->addRow(new UILabel("&Copy settings from:", _from), _from);
         add(grid);
         addButton(new UIButton("OK", UI_COMMAND_OK))->setDefault(true);
         addButton(new UIButton("Cancel", UI_COMMAND_CANCEL));
         setInitialFocus(_name);
         _from->addItem("Nothing");
-        for (i = 0; i < n; i++) {
-            _from->addItem(run ? _project.runName(i) : _project.configName(i));
+        core_strbuf_init(&text);
+        for (i = 0; i < _project.count(list); i++) {
+            core_strbuf_clear(&text);
+            if (list == IDE_LIST_TARGET) {
+                targetText(_project, i, &text);
+            } else {
+                core_strbuf_append_cstr(&text, _project.name(list, i));
+            }
+            _from->addItem(core_strbuf_cstr(&text));
         }
+        core_strbuf_fini(&text);
         _from->setSelected(0);
     }
 
-    const UIString &name() const { return _name->text(); }
-    int  from() const { return _from->selected() - 1; }
+    void entry(IDENewEntry *out) const
+    {
+        out->name = _name->text();
+        out->from = _from->selected() - 1;
+        out->platform.set(_platform ? _platformIds.at(_platform->selected()).cStr() : "");
+    }
+
+    virtual bool onNotify(const UINotification &n)
+    {
+        /* a target copied: its platform */
+        if (n.source == _from && n.kind == UI_NOTIFY_CHANGED && _platform &&
+            _from->selected() > 0) {
+            int at = _platformIds.find(_project.targetPlatform(_from->selected() - 1));
+            if (at >= 0) {
+                _platform->setSelected(at);
+            }
+            return true;
+        }
+        return UIDialog::onNotify(n);
+    }
 
 protected:
     virtual bool canEnd(UICommandId result)
     {
         CoreError why;
         core_error_clear(&why);
-        if (result == UI_COMMAND_OK && !freeName(_project, _run, name().cStr(), -1, &why)) {
-            UIMessageBox::show(this, "New configuration", why.message, UI_MESSAGE_OK);
+        if (result == UI_COMMAND_OK &&
+            !freeName(_project, _list, _name->text().cStr(), -1, &why)) {
+            UIMessageBox::show(this, title().cStr(), why.message, UI_MESSAGE_OK);
             return false;
         }
         return true;
@@ -81,18 +129,20 @@ protected:
 
 private:
     const IDEProject &_project;
-    bool              _run;
+    IDEProjectList    _list;
     UITextInput      *_name;
+    UIComboBox       *_platform;
+    UIStringList      _platformIds;
     UIComboBox       *_from;
 };
 
-/* Rename: a name no other configuration of its kind has. */
-class IDERenameConfigDialog : public UIInputDialog {
+/* Rename: a name no other entry of its list has. */
+class IDERenameEntryDialog : public UIInputDialog {
 public:
-    IDERenameConfigDialog(const IDEProject &project, bool run, int index, const char *current)
-        : UIInputDialog(run ? "Rename run configuration" : "Rename build configuration",
-                        "&Name:", current, NAME_CHARS, NAME_CHARS),
-          _project(project), _run(run), _index(index)
+    IDERenameEntryDialog(const IDEProject &project, IDEProjectList list, int index,
+                         const char *title, const char *current)
+        : UIInputDialog(title, "&Name:", current, NAME_CHARS, NAME_CHARS), _project(project),
+          _list(list), _index(index)
     {
     }
 
@@ -101,7 +151,7 @@ protected:
     {
         CoreError why;
         core_error_clear(&why);
-        if (!freeName(_project, _run, text, _index, &why)) {
+        if (!freeName(_project, _list, text, _index, &why)) {
             UIMessageBox::show(this, "Rename", why.message, UI_MESSAGE_OK);
             return false;
         }
@@ -110,46 +160,77 @@ protected:
 
 private:
     const IDEProject &_project;
-    bool              _run;
+    IDEProjectList    _list;
     int               _index;
 };
 
 /* ---- The dialog ---------------------------------------------------------------- */
 
-/* The buttons' commands of the two selectors. */
-#define CMD_NEW_CONFIG    "project.settings.newConfig"
-#define CMD_RENAME_CONFIG "project.settings.renameConfig"
-#define CMD_REMOVE_CONFIG "project.settings.removeConfig"
-#define CMD_NEW_RUN       "project.settings.newRun"
-#define CMD_RENAME_RUN    "project.settings.renameRun"
-#define CMD_REMOVE_RUN    "project.settings.removeRun"
+/* Each list's selector: its label, "All ..." (NULL: none, a run configuration is always
+ * one), its buttons' labels and commands, and the titles of its questions. */
+static const struct {
+    const char *label;
+    const char *all;
+    const char *buttons[3];    /* New..., Rename..., Remove */
+    const char *commands[3];
+    const char *newTitle;
+    const char *renameTitle;
+} SELECTORS[IDE_LIST_COUNT] = {
+    { "C&onfiguration:", "All configurations", { "N&ew...", "Re&name...", "Remo&ve" },
+      { "project.settings.newConfig", "project.settings.renameConfig",
+        "project.settings.removeConfig" },
+      "New build configuration", "Rename build configuration" },
+    { "&Target:", "All targets", { "Ne&w...", "Ren&ame...", "R&emove" },
+      { "project.settings.newTarget", "project.settings.renameTarget",
+        "project.settings.removeTarget" },
+      "New target", "Rename target" },
+    { "Run &configuration:", NULL, { "N&ew...", "Re&name...", "Remo&ve" },
+      { "project.settings.newRun", "project.settings.renameRun",
+        "project.settings.removeRun" },
+      "New run configuration", "Rename run configuration" },
+};
+
+/* The tab each category's page is on. */
+static IDEProjectSettingsDialog::Tab tabOf(int category)
+{
+    return category == IDE_CATEGORY_TOOLS ? IDEProjectSettingsDialog::TAB_GENERAL
+           : category == IDE_CATEGORY_RUN ? IDEProjectSettingsDialog::TAB_RUN
+                                          : IDEProjectSettingsDialog::TAB_BUILD;
+}
 
 static const char RUN_NOTE[] =
     "How the program runs, in the run configuration chosen, over the active build "
-    "configuration.";
+    "configuration and target.";
 
-IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project, int config,
-                                                   int run, const IDESettingsLayer *globals,
+IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project,
+                                                   const int active[IDE_LIST_COUNT],
+                                                   IDEPlatformGlobals *globals,
                                                    const IDEEditorLayers *editor)
     : UIDialog("Project settings"), _globals(globals), _editor(editor),
-      _configs(new UIComboBox()),
-      _runs(new UIComboBox()),
-      _renameConfig(new UITextButton("Re&name...", CMD_RENAME_CONFIG)),
-      _removeConfig(new UITextButton("Remo&ve", CMD_REMOVE_CONFIG)),
-      _renameRun(new UITextButton("Re&name...", CMD_RENAME_RUN)),
-      _removeRun(new UITextButton("Remo&ve", CMD_REMOVE_RUN)), _tabs(new UITabControl()),
-      _codeStyle(new IDECodeStylePage(this)),
-      _name(new UITextInput(TEXT_MAX)), _main(new UITextInput(TEXT_MAX)),
-      _sources(new UITextInput(TEXT_MAX)), _resources(new UITextInput(TEXT_MAX)),
-      _dist(new UITextInput(TEXT_MAX)), _description(new UIStaticText(""))
+      _tabs(new UITabControl()), _platforms(IDEToolchains::platformCount()),
+      _pages(new IDESettingsPage *[IDEToolchains::platformCount() * IDE_BUILD_CATEGORY_COUNT]),
+      _codeStyle(new IDECodeStylePage(this)), _name(new UITextInput(TEXT_MAX)),
+      _main(new UITextInput(TEXT_MAX)), _sources(new UITextInput(TEXT_MAX)),
+      _resources(new UITextInput(TEXT_MAX)), _dist(new UITextInput(TEXT_MAX)),
+      _description(new UIStaticText(""))
 {
-    int c;
+    int l, p, c;
     _project.assign(project);
-    _activeConfig.set(_project.configName(config >= 0 ? config : 0));
-    _activeRun.set(_project.runName(run >= 0 ? run : 0));
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        _active[l].set(_project.name((IDEProjectList)l, active[l] >= 0 ? active[l] : 0));
+        _selectors[l] = new UIComboBox();
+        _rename[l] = new UITextButton(SELECTORS[l].buttons[1], SELECTORS[l].commands[1]);
+        _remove[l] = new UITextButton(SELECTORS[l].buttons[2], SELECTORS[l].commands[2]);
+    }
+    for (p = 0; p < _platforms; p++) {
+        for (c = 0; c < IDE_BUILD_CATEGORY_COUNT; c++) {
+            pageOf(p, c) = new IDESettingsPage((IDESettingCategory)c,
+                                               IDEToolchains::platformId(p));
+            pageOf(p, c)->setListener(this);
+        }
+    }
     for (c = 0; c < IDE_BUILD_CATEGORY_COUNT; c++) {
-        _pages[c] = new IDESettingsPage((IDESettingCategory)c, _project.platform().cStr());
-        _pages[c]->setListener(this);
+        _shown[c] = -1;
     }
     _tabs->addTab("&General", makeGeneral());
     _tabs->addTab("&Build", makeBuild());
@@ -162,15 +243,42 @@ IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project, in
     addButton(new UIButton("OK", UI_COMMAND_OK))->setDefault(true);
     addButton(new UIButton("Cancel", UI_COMMAND_CANCEL));
     fillSelectors();
-    _configs->setSelected(1 + activeConfigIndex());
-    _runs->setSelected(CORE_MAX(_project.findRun(_activeRun.cStr()), 0));
+    _selectors[IDE_LIST_CONFIG]->setSelected(1 + activeIndex(IDE_LIST_CONFIG));
+    _selectors[IDE_LIST_TARGET]->setSelected(0);
+    _selectors[IDE_LIST_RUN]->setSelected(activeIndex(IDE_LIST_RUN));
     showLayers();
     _description->setText(GENERAL_NOTE);
 }
 
-IDEProjectSettingsDialog::~IDEProjectSettingsDialog() {}
+IDEProjectSettingsDialog::~IDEProjectSettingsDialog()
+{
+    delete[] _pages;   /* the pages are the holders' */
+}
 
-/* What the project is, then its tools: the same for every configuration. */
+IDESettingsPage *&IDEProjectSettingsDialog::pageOf(int platform, int category) const
+{
+    return _pages[platform * IDE_BUILD_CATEGORY_COUNT + category];
+}
+
+IDESettingsPage *IDEProjectSettingsDialog::page(IDESettingCategory category) const
+{
+    return pageOf(_shown[category] >= 0 ? _shown[category] : 0, category);
+}
+
+/* The pages of `category`, one per platform, in one place: the platform's shown. */
+UIWidget *IDEProjectSettingsDialog::categoryHolder(IDESettingCategory category)
+{
+    UIGrid *holder = new UIGrid(UI_SPACING_NONE);
+    int     p;
+    for (p = 0; p < _platforms; p++) {
+        pageOf(p, category)->setVisible(false);
+        holder->add(pageOf(p, category), p, 0);
+    }
+    holder->setColumnStretch(0, 1);
+    return holder;
+}
+
+/* What the project is, then its tools: the same for every configuration and target. */
 UIWidget *IDEProjectSettingsDialog::makeGeneral()
 {
     UIBox      *page = new UIBox(UI_VERTICAL, UI_SPACING_GROUP);
@@ -193,28 +301,27 @@ UIWidget *IDEProjectSettingsDialog::makeGeneral()
     _resources->setText(core_strbuf_cstr(&list));
     core_strbuf_fini(&list);
     grid->addRow(new UILabel("N&ame:", _name), _name);
-    grid->addRow(new UILabel("Platform:"),
-                 new UIStaticText(IDEToolchains::platformName(_project.platform().cStr())));
     grid->addRow(new UILabel("&Main file:", _main), _main);
     grid->addRow(new UILabel("Sour&ces:", _sources), _sources);
     grid->addRow(new UILabel("Reso&urces:", _resources), _resources);
     grid->addRow(new UILabel("&Dist:", _dist), _dist);
     grid->setColumnStretch(1, 1);
     page->add(grid);
-    page->add(_pages[IDE_CATEGORY_TOOLS]);
+    page->add(categoryHolder(IDE_CATEGORY_TOOLS));
     return page;
 }
 
-/* "<label> [selector] New... Rename... Remove". */
-UIWidget *IDEProjectSettingsDialog::selectorRow(const char *label, UIComboBox *box, bool run)
+/* "<label> [selector] New... Rename... Remove", a row of `grid`. */
+void IDEProjectSettingsDialog::addSelector(UIGrid *grid, IDEProjectList list)
 {
-    UIBox *row = new UIBox(UI_HORIZONTAL);
-    row->add(new UILabel(label, box));
-    row->add(box, 1);
-    row->add(new UITextButton("N&ew...", run ? CMD_NEW_RUN : CMD_NEW_CONFIG));
-    row->add(run ? _renameRun : _renameConfig);
-    row->add(run ? _removeRun : _removeConfig);
-    return row;
+    int row = grid->rowCount();
+    grid->add(new UILabel(SELECTORS[list].label, _selectors[list]), row, 0);
+    grid->add(_selectors[list], row, 1, 1, 1, UI_ALIGN_FILL);
+    grid->add(new UITextButton(SELECTORS[list].buttons[0], SELECTORS[list].commands[0]), row,
+              2);
+    grid->add(_rename[list], row, 3);
+    grid->add(_remove[list], row, 4);
+    grid->setColumnStretch(1, 1);
 }
 
 UIWidget *IDEProjectSettingsDialog::makeBuild()
@@ -223,122 +330,206 @@ UIWidget *IDEProjectSettingsDialog::makeBuild()
                                                 IDE_CATEGORY_FLAGS };
     static const char *const LABELS[] = { "B&uild", "&Platform", "Tool &options" };
     UIBox        *page = new UIBox(UI_VERTICAL);
+    UIGrid       *selectors = new UIGrid();
     UITabControl *inner = new UITabControl();
     size_t        i;
     for (i = 0; i < CORE_ARRAY_COUNT(PAGES); i++) {
-        inner->addTab(LABELS[i], _pages[PAGES[i]]);
+        inner->addTab(LABELS[i], categoryHolder(PAGES[i]));
     }
-    page->add(selectorRow("C&onfiguration:", _configs, false));
+    addSelector(selectors, IDE_LIST_CONFIG);
+    addSelector(selectors, IDE_LIST_TARGET);
+    page->add(selectors);
     page->add(inner, 1);
     return page;
 }
 
 UIWidget *IDEProjectSettingsDialog::makeRun()
 {
-    UIBox *page = new UIBox(UI_VERTICAL);
-    page->add(selectorRow("Run &configuration:", _runs, true));
-    page->add(_pages[IDE_CATEGORY_RUN], 1);
+    UIBox  *page = new UIBox(UI_VERTICAL);
+    UIGrid *selector = new UIGrid();
+    addSelector(selector, IDE_LIST_RUN);
+    page->add(selector);
+    page->add(categoryHolder(IDE_CATEGORY_RUN), 1);
     return page;
 }
 
-int IDEProjectSettingsDialog::activeConfigIndex() const
+int IDEProjectSettingsDialog::activeIndex(IDEProjectList list) const
 {
-    int i = _project.findConfig(_activeConfig.cStr());
-    return i >= 0 ? i : 0;
+    return CORE_MAX(_project.find(list, _active[list].cStr()), 0);
+}
+
+int IDEProjectSettingsDialog::platformIndex(const char *platform) const
+{
+    int p;
+    for (p = 0; p < _platforms; p++) {
+        if (strcmp(IDEToolchains::platformId(p), platform) == 0) {
+            return p;
+        }
+    }
+    return 0;
+}
+
+int IDEProjectSettingsDialog::chosen(IDEProjectList list) const
+{
+    return _selectors[list]->selected() - (SELECTORS[list].all ? 1 : 0);
 }
 
 void IDEProjectSettingsDialog::fillSelectors()
 {
     CoreStrBuf text;
-    int        i, config = _configs->selected(), run = _runs->selected();
+    int        l, i;
 
-    _configs->clearItems();
-    _configs->addItem("All configurations");
-    _runs->clearItems();
     core_strbuf_init(&text);
-    for (i = 0; i < _project.configCount(); i++) {
-        core_strbuf_clear(&text);
-        core_strbuf_append_fmt(&text, "%s%s", _project.configName(i),
-                               _activeConfig.equals(_project.configName(i)) ? " (active)" : "");
-        _configs->addItem(core_strbuf_cstr(&text));
-    }
-    for (i = 0; i < _project.runCount(); i++) {
-        core_strbuf_clear(&text);
-        core_strbuf_append_fmt(&text, "%s%s", _project.runName(i),
-                               _activeRun.equals(_project.runName(i)) ? " (active)" : "");
-        _runs->addItem(core_strbuf_cstr(&text));
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        IDEProjectList list = (IDEProjectList)l;
+        UIComboBox    *box = _selectors[l];
+        int            was = box->selected(), first = SELECTORS[l].all ? 1 : 0;
+        box->clearItems();
+        if (SELECTORS[l].all) {
+            box->addItem(SELECTORS[l].all);
+        }
+        for (i = 0; i < _project.count(list); i++) {
+            core_strbuf_clear(&text);
+            if (list == IDE_LIST_TARGET) {
+                targetText(_project, i, &text);
+            } else {
+                core_strbuf_append_cstr(&text, _project.name(list, i));
+            }
+            if (_active[l].equals(_project.name(list, i))) {
+                core_strbuf_append_cstr(&text, " (active)");
+            }
+            box->addItem(core_strbuf_cstr(&text));
+        }
+        box->setSelected(CORE_CLAMP(was, 0, first + _project.count(list) - 1));
     }
     core_strbuf_fini(&text);
-    _configs->setSelected(CORE_CLAMP(config, 0, _project.configCount()));
-    _runs->setSelected(CORE_CLAMP(run, 0, _project.runCount() - 1));
+}
+
+/* The pages of `tab` become those of `platform`'s settings. */
+void IDEProjectSettingsDialog::showPlatform(Tab tab, const char *platform)
+{
+    int p = platformIndex(platform), c;
+    for (c = 0; c < IDE_BUILD_CATEGORY_COUNT; c++) {
+        if (tabOf(c) != tab || _shown[c] == p) {
+            continue;
+        }
+        if (_shown[c] >= 0) {
+            pageOf(_shown[c], c)->setVisible(false);
+        }
+        pageOf(p, c)->setVisible(true);
+        _shown[c] = p;
+    }
 }
 
 /* Each page edits its tab's layer over the ones below it: General the project's own, Build
- * the configuration chosen (or the project's), Run the run configuration chosen. */
+ * what the configuration and the target chosen say, Run the run configuration chosen over
+ * the active configuration and target. */
 void IDEProjectSettingsDialog::showLayers()
 {
-    const IDESettingsLayer *layers[IDE_ORIGIN_COUNT] = { NULL, NULL, NULL, NULL, NULL };
-    int                     config = chosenConfig(), c;
+    const IDESettingsLayer *layers[IDE_ORIGIN_COUNT];
+    IDESettingsLayer       *edited[TAB_CODE_STYLE];
+    UIStringList            shared;
+    int config = chosen(IDE_LIST_CONFIG), target = chosen(IDE_LIST_TARGET);
+    int activeConfig = activeIndex(IDE_LIST_CONFIG), activeTarget = activeIndex(IDE_LIST_TARGET);
+    int buildTarget = target >= 0 ? target : activeTarget;
+    int t, o, c, l;
 
-    _originNames[IDE_ORIGIN_DEFAULT].set("default");
-    _originNames[IDE_ORIGIN_PLATFORM].set("platform");
-    _originNames[IDE_ORIGIN_PROJECT].set("project");
-    _originNames[IDE_ORIGIN_CONFIG].set(_project.configName(activeConfigIndex()));
-    _originNames[IDE_ORIGIN_RUN].set("run");
-    for (c = 0; c < IDE_ORIGIN_COUNT; c++) {
-        _origins[c] = _originNames[c].cStr();
+    _project.targetPlatforms(&shared);
+    for (t = 0; t < TAB_CODE_STYLE; t++) {
+        int         tabTarget = t == TAB_BUILD ? buildTarget : activeTarget;
+        int         tabConfig = t == TAB_BUILD ? config : activeConfig;
+        const char *platform = _project.targetPlatform(tabTarget);
+        CoreStrBuf  pair;
+
+        for (o = 0; o < IDE_ORIGIN_COUNT; o++) {
+            layers[o] = NULL;
+        }
+        layers[IDE_ORIGIN_PLATFORM] = _globals ? &_globals->layer(platform) : NULL;
+        core_strbuf_init(&pair);
+        core_strbuf_append_fmt(&pair, "%s | %s", _project.name(IDE_LIST_TARGET, tabTarget),
+                               _project.name(IDE_LIST_CONFIG, CORE_MAX(tabConfig, 0)));
+        _originNames[t][IDE_ORIGIN_DEFAULT].set("default");
+        _originNames[t][IDE_ORIGIN_PLATFORM].set("platform");
+        _originNames[t][IDE_ORIGIN_PROJECT].set("project");
+        _originNames[t][IDE_ORIGIN_CONFIG].set(
+            _project.name(IDE_LIST_CONFIG, CORE_MAX(tabConfig, 0)));
+        _originNames[t][IDE_ORIGIN_TARGET].set(_project.name(IDE_LIST_TARGET, tabTarget));
+        _originNames[t][IDE_ORIGIN_TARGET_CONFIG].set(core_strbuf_cstr(&pair));
+        _originNames[t][IDE_ORIGIN_RUN].set("run");
+        core_strbuf_fini(&pair);
+        for (o = 0; o < IDE_ORIGIN_COUNT; o++) {
+            _origins[t][o] = _originNames[t][o].cStr();
+        }
+        if (t == TAB_GENERAL) {
+            edited[t] = &_project.settings();
+        } else if (t == TAB_RUN) {
+            layers[IDE_ORIGIN_PROJECT] = &_project.settings();
+            layers[IDE_ORIGIN_CONFIG] = &_project.layer(IDE_LIST_CONFIG, activeConfig);
+            layers[IDE_ORIGIN_TARGET] = &_project.layer(IDE_LIST_TARGET, activeTarget);
+            layers[IDE_ORIGIN_TARGET_CONFIG] =
+                _project.findTargetConfig(activeTarget, activeConfig);
+            edited[t] = &_project.layer(IDE_LIST_RUN, chosen(IDE_LIST_RUN));
+        } else if (config < 0 && target < 0) {
+            edited[t] = &_project.settings();
+        } else {
+            layers[IDE_ORIGIN_PROJECT] = &_project.settings();
+            if (config >= 0 && target >= 0) {
+                layers[IDE_ORIGIN_CONFIG] = &_project.layer(IDE_LIST_CONFIG, config);
+                layers[IDE_ORIGIN_TARGET] = &_project.layer(IDE_LIST_TARGET, target);
+                edited[t] = &_project.targetConfig(target, config);
+            } else {
+                edited[t] = config >= 0 ? &_project.layer(IDE_LIST_CONFIG, config)
+                                        : &_project.layer(IDE_LIST_TARGET, target);
+            }
+        }
+        _inherited[t].resolve(platform, layers, &shared);
+        showPlatform((Tab)t, platform);
     }
-    layers[IDE_ORIGIN_PLATFORM] = _globals;
-    _inherited[TAB_GENERAL].resolve(_project.platform().cStr(), layers);
-    layers[IDE_ORIGIN_PROJECT] = config >= 0 ? &_project.settings() : NULL;
-    _inherited[TAB_BUILD].resolve(_project.platform().cStr(), layers);
-    layers[IDE_ORIGIN_PROJECT] = &_project.settings();
-    layers[IDE_ORIGIN_CONFIG] = &_project.config(activeConfigIndex());
-    _inherited[TAB_RUN].resolve(_project.platform().cStr(), layers);
     for (c = 0; c < IDE_BUILD_CATEGORY_COUNT; c++) {
-        Tab tab = c == IDE_CATEGORY_TOOLS ? TAB_GENERAL
-                  : c == IDE_CATEGORY_RUN ? TAB_RUN
-                                          : TAB_BUILD;
-        IDESettingsLayer *layer = tab == TAB_GENERAL ? &_project.settings()
-                                  : tab == TAB_RUN   ? &_project.run(chosenRun())
-                                  : config >= 0      ? &_project.config(config)
-                                                     : &_project.settings();
-        _pages[c]->setLayer(layer, true, &_inherited[tab], _origins);
+        Tab tab = tabOf(c);
+        IDESettingsPage *shown = page((IDESettingCategory)c);
+        UIWidget        *holder = shown->parent();
+        shown->setLayer(edited[tab], true, &_inherited[tab], _origins[tab]);
+        /* laid out with what it shows now (a platform's page shown, its origins' widths):
+         * each level, as one of the same size is not laid out by its parent */
+        if (holder && holder->parent()) {
+            holder->parent()->layout();
+        }
+        if (holder) {
+            holder->layout();
+        }
+        shown->layout();
     }
-    _renameConfig->setEnabled(config >= 0);
-    _removeConfig->setEnabled(config >= 0 && _project.configCount() > 1);
-    _removeRun->setEnabled(_project.runCount() > 1);
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        _rename[l]->setEnabled(chosen((IDEProjectList)l) >= 0);
+        _remove[l]->setEnabled(chosen((IDEProjectList)l) >= 0 &&
+                               _project.count((IDEProjectList)l) > 1);
+    }
 }
 
-void IDEProjectSettingsDialog::selectConfig(int index)
+void IDEProjectSettingsDialog::select(IDEProjectList list, int index)
 {
-    _configs->setSelected(index + 1);
+    _selectors[list]->setSelected(index + (SELECTORS[list].all ? 1 : 0));
     showLayers();
 }
 
-void IDEProjectSettingsDialog::selectRun(int index)
-{
-    _runs->setSelected(index);
-    showLayers();
-}
+/* ---- Entries ----------------------------------------------------------------------- */
 
-/* ---- Configurations ------------------------------------------------------------ */
-
-bool IDEProjectSettingsDialog::askNew(bool run, UIString *name, int *copyFrom)
+bool IDEProjectSettingsDialog::askNew(IDEProjectList list, IDENewEntry *entry)
 {
-    IDENewConfigDialog ask(_project, run);
+    IDENewEntryDialog ask(_project, list, SELECTORS[list].newTitle);
     if (ask.exec(this) != UI_COMMAND_OK) {
         return false;
     }
-    *name = ask.name();
-    *copyFrom = ask.from();
+    ask.entry(entry);
     return true;
 }
 
-bool IDEProjectSettingsDialog::askRename(const char *current, bool run, UIString *name)
+bool IDEProjectSettingsDialog::askRename(IDEProjectList list, const char *current,
+                                         UIString *name)
 {
-    int index = run ? _project.findRun(current) : _project.findConfig(current);
-    IDERenameConfigDialog ask(_project, run, index, current);
+    IDERenameEntryDialog ask(_project, list, _project.find(list, current),
+                             SELECTORS[list].renameTitle, current);
     if (ask.exec(this) != UI_COMMAND_OK) {
         return false;
     }
@@ -356,80 +547,66 @@ void IDEProjectSettingsDialog::tell(const char *title, const char *text)
     UIMessageBox::show(this, title, text, UI_MESSAGE_OK);
 }
 
-void IDEProjectSettingsDialog::addConfiguration(bool run)
+void IDEProjectSettingsDialog::addEntry(IDEProjectList list)
 {
-    UIString name;
-    int      from = -1, at;
+    IDENewEntry entry;
+    int         at;
 
-    if (!askNew(run, &name, &from)) {
+    if (!askNew(list, &entry)) {
         return;
     }
-    at = run ? _project.addRun(name.cStr(), from) : _project.addConfig(name.cStr(), from);
+    at = _project.add(list, entry.name.cStr(), entry.from,
+                      list == IDE_LIST_TARGET ? entry.platform.cStr() : NULL);
     if (at < 0) {
         CoreError why;
         core_error_clear(&why);
-        freeName(_project, run, name.cStr(), -1, &why);
-        tell("New configuration", why.message);
+        freeName(_project, list, entry.name.cStr(), -1, &why);
+        tell(SELECTORS[list].newTitle, why.message);
         return;
     }
     fillSelectors();
-    if (run) {
-        selectRun(at);
-    } else {
-        selectConfig(at);
-    }
+    select(list, at);
 }
 
-void IDEProjectSettingsDialog::renameConfiguration(bool run)
+void IDEProjectSettingsDialog::renameEntry(IDEProjectList list)
 {
-    int       index = run ? chosenRun() : chosenConfig();
-    UIString  old, name;
-    UIString &active = run ? _activeRun : _activeConfig;
+    int      index = chosen(list);
+    UIString old, name;
 
     if (index < 0) {
         return;
     }
-    old.set(run ? _project.runName(index) : _project.configName(index));
-    if (!askRename(old.cStr(), run, &name) ||
-        !(run ? _project.renameRun(index, name.cStr())
-              : _project.renameConfig(index, name.cStr()))) {
+    old.set(_project.name(list, index));
+    if (!askRename(list, old.cStr(), &name) || !_project.rename(list, index, name.cStr())) {
         return;
     }
-    if (active.equals(old.cStr())) {
-        active = name;
+    if (_active[list].equals(old.cStr())) {
+        _active[list] = name;
     }
     fillSelectors();
     showLayers();
 }
 
-void IDEProjectSettingsDialog::removeConfiguration(bool run)
+void IDEProjectSettingsDialog::removeEntry(IDEProjectList list)
 {
-    int      index = run ? chosenRun() : chosenConfig();
+    int      index = chosen(list);
     UIString old;
     char     text[TEXT_MAX];
 
     if (index < 0) {
         return;
     }
-    old.set(run ? _project.runName(index) : _project.configName(index));
-    snprintf(text, sizeof text, "Remove the %s configuration %s and its settings?",
-             run ? "run" : "build", old.cStr());
-    if (!confirm("Remove", text) ||
-        !(run ? _project.removeRun(index) : _project.removeConfig(index))) {
+    old.set(_project.name(list, index));
+    snprintf(text, sizeof text, "Remove the %s %s and its settings?", IDEProject::what(list),
+             old.cStr());
+    if (!confirm("Remove", text) || !_project.remove(list, index)) {
         return;
     }
-    if (run && _activeRun.equals(old.cStr())) {
-        _activeRun.set(_project.runName(0));
-    }
-    if (!run && _activeConfig.equals(old.cStr())) {
-        _activeConfig.set(_project.configName(0));
+    if (_active[list].equals(old.cStr())) {
+        _active[list].set(_project.name(list, 0));
     }
     fillSelectors();
-    if (run) {
-        selectRun(0);
-    } else {
-        selectConfig(-1);
-    }
+    select(list, SELECTORS[list].all ? -1 : 0);
 }
 
 /* ---- Notifications ----------------------------------------------------------- */
@@ -459,22 +636,22 @@ static const char *const NOTES[IDEProjectSettingsDialog::TAB_COUNT] = {   /* by 
 
 bool IDEProjectSettingsDialog::onNotify(const UINotification &n)
 {
-    static const struct {
-        const char *command;
-        void (IDEProjectSettingsDialog::*act)(bool run);
-        bool        run;
-    } ACTIONS[] = {
-        { CMD_NEW_CONFIG, &IDEProjectSettingsDialog::addConfiguration, false },
-        { CMD_RENAME_CONFIG, &IDEProjectSettingsDialog::renameConfiguration, false },
-        { CMD_REMOVE_CONFIG, &IDEProjectSettingsDialog::removeConfiguration, false },
-        { CMD_NEW_RUN, &IDEProjectSettingsDialog::addConfiguration, true },
-        { CMD_RENAME_RUN, &IDEProjectSettingsDialog::renameConfiguration, true },
-        { CMD_REMOVE_RUN, &IDEProjectSettingsDialog::removeConfiguration, true },
+    static void (IDEProjectSettingsDialog::*const ACTIONS[3])(IDEProjectList list) = {
+        &IDEProjectSettingsDialog::addEntry, &IDEProjectSettingsDialog::renameEntry,
+        &IDEProjectSettingsDialog::removeEntry,
     };
-    size_t i;
-    if ((n.source == _configs || n.source == _runs) && n.kind == UI_NOTIFY_CHANGED) {
-        showLayers();
-        return true;
+    int l, a;
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        if (n.source == _selectors[l] && n.kind == UI_NOTIFY_CHANGED) {
+            showLayers();
+            return true;
+        }
+        for (a = 0; n.kind == UI_NOTIFY_COMMAND && a < 3; a++) {
+            if (n.command == UICommandId(SELECTORS[l].commands[a])) {
+                (this->*ACTIONS[a])((IDEProjectList)l);
+                return true;
+            }
+        }
     }
     if (n.kind == UI_NOTIFY_CHANGED && (n.source == _name || n.source == _main ||
                                         n.source == _sources || n.source == _resources)) {
@@ -483,12 +660,6 @@ bool IDEProjectSettingsDialog::onNotify(const UINotification &n)
     }
     if (n.source == _tabs && n.kind == UI_NOTIFY_CHANGED) {
         _description->setText(NOTES[CORE_CLAMP(_tabs->current(), 0, TAB_COUNT - 1)]);
-    }
-    for (i = 0; n.kind == UI_NOTIFY_COMMAND && i < CORE_ARRAY_COUNT(ACTIONS); i++) {
-        if (n.command == UICommandId(ACTIONS[i].command)) {
-            (this->*ACTIONS[i].act)(ACTIONS[i].run);
-            return true;
-        }
     }
     return UIDialog::onNotify(n);
 }
@@ -500,6 +671,13 @@ void IDEProjectSettingsDialog::settingFocused(IDESettingsPage &page, const IDESe
     CORE_UNUSED(page);
     IDESettingsPage::describe(info, problem, &text);
     _description->setText(text.cStr());
+}
+
+/* Nothing described once the focus leaves the settings: the note again. */
+void IDEProjectSettingsDialog::settingLeft(IDESettingsPage &page)
+{
+    CORE_UNUSED(page);
+    _description->setText(NOTES[CORE_CLAMP(_tabs->current(), 0, TAB_COUNT - 1)]);
 }
 
 void IDEProjectSettingsDialog::showTab(Tab tab)

@@ -11,7 +11,7 @@
 
 void cpc_monitor_reset(CpcMonitor *m)
 {
-    memset(m->pictures, CPC_COLOUR_BLACK, sizeof m->pictures);
+    memset(m->pictures, CPC_COLOR_BLACK, sizeof m->pictures);
     m->drawing = 0;
     m->x = 0;
     m->y = 0;
@@ -52,13 +52,13 @@ static void new_field(CpcMonitor *m, bool late)
     m->interlaced = late != m->late;
     m->late = late;
     if (!m->interlaced) {
-        memset(m->pictures[m->drawing], CPC_COLOUR_BLACK, sizeof m->pictures[0]);
+        memset(m->pictures[m->drawing], CPC_COLOR_BLACK, sizeof m->pictures[0]);
         return;
     }
     /* the last field stays on its rows; this one's start black */
     memcpy(m->pictures[m->drawing], cpc_monitor_picture(m), sizeof m->pictures[0]);
     for (y = 0; y < CPC_PICTURE_LINES; y++) {
-        memset(m->pictures[m->drawing][row_of(m, y)], CPC_COLOUR_BLACK, CPC_PICTURE_WIDTH);
+        memset(m->pictures[m->drawing][row_of(m, y)], CPC_COLOR_BLACK, CPC_PICTURE_WIDTH);
     }
 }
 

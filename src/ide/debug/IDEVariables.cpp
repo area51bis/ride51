@@ -439,8 +439,138 @@ void ideFormatString(unsigned count, const uint8_t *bytes, UIString *out)
     core_strbuf_fini(&text);
 }
 
+/* The kinds whose bits a format other than the default shows as a number. */
+static bool numeric(IDETypeKind kind)
+{
+    static const IDETypeKind KINDS[] = { IDE_TYPE_INTEGER, IDE_TYPE_CHAR, IDE_TYPE_ENUM,
+                                         IDE_TYPE_POINTER, IDE_TYPE_FIXED };
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(KINDS); i++) {
+        if (KINDS[i] == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void appendHex(uint64_t raw, unsigned digits, CoreStrBuf *out)
+{
+    for (unsigned i = digits; i > 0; i--) {
+        core_strbuf_append_char(out, "0123456789ABCDEF"[(raw >> (4 * (i - 1))) & 15]);
+    }
+}
+
+/* A nibble a decimal digit, the leading zeros left out; false when one is no digit. */
+static bool appendBcd(uint64_t raw, unsigned digits, CoreStrBuf *out)
+{
+    bool started = false;
+    for (unsigned i = digits; i > 0; i--) {
+        if (((raw >> (4 * (i - 1))) & 15) > 9) {
+            return false;
+        }
+    }
+    for (unsigned i = digits; i > 0; i--) {
+        unsigned d = (unsigned)(raw >> (4 * (i - 1))) & 15;
+        if (d != 0 || started || i == 1) {
+            core_strbuf_append_char(out, (char)('0' + d));
+            started = true;
+        }
+    }
+    return true;
+}
+
+void ideFormatBits(uint64_t raw, unsigned bits, bool isSigned, IDEValueFormat format,
+                   CoreStrBuf *out)
+{
+    unsigned bytes = (bits + 7) / 8, digits = (bits + 3) / 4;
+    raw &= bits >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << bits) - 1);
+    if (format == IDE_FORMAT_DEFAULT) {
+        format = isSigned ? IDE_FORMAT_SIGNED : IDE_FORMAT_UNSIGNED;
+    }
+    switch (format) {
+    case IDE_FORMAT_SIGNED:
+        appendInteger(signExtend(raw, bytes), out);
+        break;
+    case IDE_FORMAT_HEX:   /* a 0 before a letter, as the disassembler: read back as a number */
+        if (((raw >> (4 * (digits - 1))) & 15) > 9) {
+            core_strbuf_append_char(out, '0');
+        }
+        appendHex(raw, digits, out);
+        core_strbuf_append_char(out, 'h');
+        break;
+    case IDE_FORMAT_BINARY:
+        for (unsigned i = bits; i > 0; i--) {
+            core_strbuf_append_char(out, (char)('0' + (int)((raw >> (i - 1)) & 1)));
+        }
+        core_strbuf_append_char(out, 'b');
+        break;
+    case IDE_FORMAT_CHAR:
+        core_strbuf_append_char(out, '\'');
+        for (unsigned i = 0; i < bytes; i++) {
+            appendChar((unsigned)(raw >> (8 * i)) & 0xFF, '\'', out);
+        }
+        core_strbuf_append_char(out, '\'');
+        break;
+    case IDE_FORMAT_BCD:
+        if (!appendBcd(raw, digits, out)) {
+            appendHex(raw, digits, out);
+            core_strbuf_append_cstr(out, "h (not BCD)");
+        }
+        break;
+    default:
+        ideAppendNumber(raw, false, out);
+        break;
+    }
+}
+
+enum { EDIT_CHARS = 200 };   /* what Set value's input holds */
+
+void ideEditBits(uint64_t raw, unsigned bits, bool isSigned, IDEValueFormat format,
+                 CoreStrBuf *out)
+{
+    ideFormatBits(raw, bits, isSigned, format == IDE_FORMAT_BCD ? IDE_FORMAT_HEX : format, out);
+}
+
+void IDEVariables::editText(int index, const uint8_t *bytes, size_t size, IDEValueFormat as,
+                            UIString *out) const
+{
+    const IDEType &t = type(index);
+    bool           number = t.kind == IDE_TYPE_INTEGER || t.kind == IDE_TYPE_CHAR ||
+                  (t.kind == IDE_TYPE_POINTER && !t.far) ||
+                  (numeric(t.kind) && as != IDE_FORMAT_DEFAULT);
+    if (!number || size < t.size || t.size == 0 || t.size > 8) {
+        format(index, bytes, size, EDIT_CHARS, out, as);
+        return;
+    }
+    uint64_t   raw = 0;
+    CoreStrBuf b;
+    for (unsigned k = t.size; k > 0; k--) {
+        raw = raw << 8 | bytes[k - 1];
+    }
+    if (as == IDE_FORMAT_DEFAULT && t.kind == IDE_TYPE_POINTER) {
+        as = IDE_FORMAT_HEX;
+    }
+    core_strbuf_init(&b);
+    ideEditBits(raw, t.size * 8, t.isSigned, as, &b);
+    out->set(core_strbuf_cstr(&b), b.len);
+    core_strbuf_fini(&b);
+}
+
+bool IDEVariables::takesFormat(int index) const
+{
+    const IDEType &t = type(index);
+    if (t.kind == IDE_TYPE_ARRAY) {
+        return takesFormat(t.element);
+    }
+    for (int i = 0; t.kind == IDE_TYPE_STRUCT && i < t.members; i++) {
+        if (takesFormat(field(t.first + i).type)) {
+            return true;
+        }
+    }
+    return numeric(t.kind);
+}
+
 void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int depth,
-                              CoreStrBuf *out) const
+                              IDEValueFormat as, CoreStrBuf *out) const
 {
     const IDEType &t = type(index);
     if (size < t.size || depth > MAX_DEPTH) {
@@ -449,6 +579,10 @@ void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int 
     }
     uint64_t raw = t.size <= 8 ? littleEndian(bytes, t.size) : 0;
     int64_t  number = t.isSigned ? signExtend(raw, t.size) : (int64_t)raw;
+    if (as != IDE_FORMAT_DEFAULT && numeric(t.kind) && t.size > 0 && t.size <= 8) {
+        ideFormatBits(raw, t.size * 8, t.isSigned, as, out);
+        return;
+    }
     switch (t.kind) {
     case IDE_TYPE_INTEGER:
         appendInteger(number, out);
@@ -503,14 +637,14 @@ void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int 
         break;
     case IDE_TYPE_ARRAY: {
         const IDEType &e = type(t.element);
-        if (e.kind == IDE_TYPE_CHAR && e.size == 1) {
+        if (e.kind == IDE_TYPE_CHAR && e.size == 1 && as == IDE_FORMAT_DEFAULT) {
             appendString(t.count, bytes, out);
             break;
         }
         core_strbuf_append_char(out, '[');
         for (unsigned i = 0; i < t.count && i < MAX_ELEMENTS; i++) {
             core_strbuf_append_cstr(out, i ? ", " : "");
-            formatInto(t.element, bytes + i * e.size, size - i * e.size, depth + 1, out);
+            formatInto(t.element, bytes + i * e.size, size - i * e.size, depth + 1, as, out);
         }
         core_strbuf_append_cstr(out, t.count > MAX_ELEMENTS ? ", ...]" : "]");
         break;
@@ -523,9 +657,9 @@ void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int 
             core_strbuf_append_fmt(out, "%s%s: ", i ? ", " : "", f.name);
             if (f.bitSize > 0 && type(f.type).size <= sizeof(part) &&
                 fieldBytes(f, bytes, size, part)) {
-                formatInto(f.type, part, type(f.type).size, depth + 1, out);
+                formatInto(f.type, part, type(f.type).size, depth + 1, as, out);
             } else {
-                formatInto(f.type, bytes + f.offset, size - f.offset, depth + 1, out);
+                formatInto(f.type, bytes + f.offset, size - f.offset, depth + 1, as, out);
             }
         }
         core_strbuf_append_char(out, '}');
@@ -534,11 +668,11 @@ void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int 
 }
 
 void IDEVariables::format(int index, const uint8_t *bytes, size_t size, size_t chars,
-                          UIString *out) const
+                          UIString *out, IDEValueFormat as) const
 {
     CoreStrBuf text;
     core_strbuf_init(&text);
-    formatInto(index, bytes, size, 0, &text);
+    formatInto(index, bytes, size, 0, as, &text);
     if (text.len > chars && chars > 3) {
         core_strbuf_truncate(&text, chars - 3);
         core_strbuf_append_cstr(&text, "...");

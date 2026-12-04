@@ -50,6 +50,7 @@ static void free_breaks(RdpGoalBreak *list, unsigned count)
     unsigned i;
     for (i = 0; i < count; i++) {
         core_free((void *)list[i].b.condition);
+        core_free((void *)list[i].b.trace);
     }
     core_free(list);
 }
@@ -68,6 +69,12 @@ bool rdp_goals_set_breakpoints(RdpGoals *g, const RdpBreak *list, unsigned count
             uint8_t *copy = (uint8_t *)core_alloc(list[i].condition_size);
             memcpy(copy, list[i].condition, list[i].condition_size);
             made[i].b.condition = copy;
+        }
+        made[i].b.trace = NULL;
+        if (list[i].trace_size > 0) {
+            uint8_t *copy = (uint8_t *)core_alloc(list[i].trace_size);
+            memcpy(copy, list[i].trace, list[i].trace_size);
+            made[i].b.trace = copy;
         }
         if (list[i].kind == RDP_BREAK_EXEC) {
             ok = g->ops->code_address(g->user, &list[i].at, &made[i].code);
@@ -123,12 +130,57 @@ static int break_of_watch(const RdpGoals *g, int watch)
     return -1;
 }
 
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+/* Tracepoint `index` met: its record (when there is room for it). */
+static void record(RdpGoals *g, int index)
+{
+    const RdpGoalBreak *b = &g->breaks[index];
+    size_t start;
+    uint8_t *p;
+    if (g->traces_taken) {
+        core_array_clear(&g->traces);
+        g->traces_taken = false;
+    }
+    if (g->traces.count >= RDP_GOALS_MAX_TRACES) {
+        return;
+    }
+    start = g->traces.count;
+    core_array_push_n(&g->traces, 12);
+    if (!rdp_trace_capture(b->b.trace, b->b.trace_size, g->target, &g->traces)) {
+        core_array_resize(&g->traces, start);
+        return;
+    }
+    p = (uint8_t *)g->traces.data + start;
+    put_u32(p, (uint32_t)(g->traces.count - start - 4));
+    put_u32(p + 4, (uint32_t)index);
+    put_u32(p + 8, b->hits);
+}
+
+const uint8_t *rdp_goals_traces(RdpGoals *g, size_t *size)
+{
+    if (g->traces_taken) {
+        core_array_clear(&g->traces);
+        g->traces_taken = false;
+    }
+    *size = g->traces.count;
+    if (*size == 0) {
+        return NULL;
+    }
+    g->traces_taken = true;
+    return (const uint8_t *)g->traces.data;
+}
+
 /* Whether breakpoint `index`, met, stops: its condition (one that cannot be evaluated stops,
- * and says so) and its hits. */
+ * and says so) and its hits; a tracepoint that would stop is recorded instead. */
 static bool stops(RdpGoals *g, int index, RdpStopInfo *info)
 {
     RdpGoalBreak *b = &g->breaks[index];
-    bool holds = true;
+    bool holds = true, stop;
     info->condition_error = false;
     if (b->b.condition != NULL &&
         !rdp_condition_eval(b->b.condition, b->b.condition_size, g->target, &holds)) {
@@ -142,11 +194,16 @@ static bool stops(RdpGoals *g, int index, RdpStopInfo *info)
     b->hits++;
     info->hits = b->hits;
     switch (b->b.hit_mode) {
-    case RDP_HITS_EQUAL:    return b->hits == b->b.hit_count;
-    case RDP_HITS_AT_LEAST: return b->hits >= b->b.hit_count;
-    case RDP_HITS_MULTIPLE: return b->b.hit_count != 0 && b->hits % b->b.hit_count == 0;
-    default:                return true;
+    case RDP_HITS_EQUAL:    stop = b->hits == b->b.hit_count; break;
+    case RDP_HITS_AT_LEAST: stop = b->hits >= b->b.hit_count; break;
+    case RDP_HITS_MULTIPLE: stop = b->b.hit_count != 0 && b->hits % b->b.hit_count == 0; break;
+    default:                stop = true; break;
     }
+    if (stop && b->b.trace != NULL) {
+        record(g, index);
+        return false;
+    }
+    return stop;
 }
 
 static uint64_t here(const RdpGoals *g)
@@ -406,6 +463,9 @@ static RdpStop run_steps(RdpGoals *g, RdpStopInfo *info)
             g->mode = MODE_STOPPED;
             return RDP_STOP_BREAK;
         }
+        if (n > 0 && g->traces.count > 0 && !g->traces_taken) {
+            return RDP_STOP_NONE;   /* a tracepoint met: told at once */
+        }
         flow = g->ops->flow(g->user, &length);
         if (flow == RDP_FLOW_CALL && (g->mode == MODE_OUT || g->over)) {
             over_call(g, length, go_on);
@@ -455,6 +515,7 @@ void rdp_goals_init(RdpGoals *g, const RdpGoalOps *ops, void *user, const RdpTar
     g->user = user;
     g->target = target;
     g->mode = MODE_STOPPED;
+    core_array_init(&g->traces, 1);
 }
 
 void rdp_goals_fini(RdpGoals *g)
@@ -467,4 +528,5 @@ void rdp_goals_fini(RdpGoals *g)
     g->breaks = NULL;
     g->break_count = 0;
     g->watch_count = 0;
+    core_array_fini(&g->traces);
 }

@@ -52,7 +52,7 @@ UICodeEditor::UICodeEditor()
       _matchBraces(false),
       _rightMargin(0),
       _bracesStale(true),
-      _braceCursor(uiTextPos(-1, -1)),
+      _braceCursor(uiTextPos(-1, -1)), _lastTip(uiTextPos(0, 0)),
       _braceCount(0)
 {
     core_array_init(&_tokens, sizeof(UIToken));
@@ -317,7 +317,7 @@ void UICodeEditor::lineStyle(int line, UITextLineView &v, bool *showSelection) c
     }
 }
 
-/* ---- Syntax colours ------------------------------------------------------ */
+/* ---- Syntax colors ------------------------------------------------------ */
 
 void UICodeEditor::setLexer(const UITextLexer *lexer)
 {
@@ -398,7 +398,7 @@ void UICodeEditor::lineColors(int line, int columns, CoreArray *out)
     }
     for (k = 0; k < _highlights.count; k++) {
         if (CORE_ARRAY_AT(&_highlights, LineHighlight, k)->line == line) {
-            return;   /* a highlighted line is all in its colour */
+            return;   /* a highlighted line is all in its color */
         }
     }
     text = buffer().line(line);
@@ -749,29 +749,16 @@ bool UICodeEditor::nameAt(UITextPos pos, int *begin, int *end) const
     return true;
 }
 
-void UICodeEditor::colourCode(UITooltipContent *content) const
+void UICodeEditor::colorCode(UITooltipContent *content) const
 {
-    CoreArray tokens, roles;
-    size_t    i, k;
-
+    CoreArray roles;
     if (!_lexer || content->code.empty()) {
         return;
     }
-    core_array_init(&tokens, sizeof(UIToken));
     core_array_init(&roles, sizeof(UIRole));
-    _lexer->lexLine(core_str_make(content->code.cStr(), content->code.length()), 0, &tokens);
-    core_array_resize(&roles, content->code.length());
-    for (i = 0; i < roles.count; i++) {
-        *CORE_ARRAY_AT(&roles, UIRole, i) = UITokenStyle::role(UI_TOKEN_TEXT);
-    }
-    for (k = 0; k < tokens.count; k++) {
-        const UIToken *t = CORE_ARRAY_AT(&tokens, UIToken, k);
-        for (i = (size_t)t->start; i < (size_t)(t->start + t->length) && i < roles.count; i++) {
-            *CORE_ARRAY_AT(&roles, UIRole, i) = UITokenStyle::role(t->kind);
-        }
-    }
+    UITokenStyle::lineRoles(*_lexer, core_str_make(content->code.cStr(), content->code.length()),
+                            0, &roles);
     content->setRoles(CORE_ARRAY_DATA(&roles, UIRole), roles.count);
-    core_array_fini(&tokens);
     core_array_fini(&roles);
 }
 
@@ -784,6 +771,8 @@ bool UICodeEditor::tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *
     named = named && _assist && _assist->describe(uiTextPos(pos.line, *begin), out);
     if (!named) {
         out->clear();
+    } else {
+        _lastTip = uiTextPos(pos.line, *begin);
     }
     if (problem) {
         CoreStrBuf text;
@@ -799,7 +788,7 @@ bool UICodeEditor::tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *
             *begin = *end = pos.column;
         }
     }
-    colourCode(out);
+    colorCode(out);
     return named || problem;
 }
 
@@ -1056,7 +1045,7 @@ void UICodeEditor::updateParameterInfo(bool open)
         closeParameterInfo();
         return;
     }
-    colourCode(&content);
+    colorCode(&content);
     if (_hint) {
         _hint->setContent(content);
     } else {

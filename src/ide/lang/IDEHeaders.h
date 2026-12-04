@@ -45,6 +45,9 @@ public:
     /* The arguments the build gives the compiler of `file` (the step that compiles it, or the
      * program's step), the program first, appended to `out`; none when nothing builds it. */
     virtual void compileArguments(const char *file, UIStringList *out) = 0;
+    /* The tool that step runs (an IDEToolInfo id: "sjasmplus", "z88dk"); "" when nothing
+     * builds it. Default: "". */
+    virtual void compileTool(const char *file, UIString *out);
     /* The sources the build of `file` compiles with it (a project's, a loose file alone),
      * appended to `out`: where the definitions of what a header declares are. Default:
      * none. */
@@ -63,6 +66,14 @@ public:
     {
         if (_provider != NULL) {
             _provider->includeDirs(file, out);
+        }
+    }
+    /* The tool that compiles `file` (IDEBuildContext::compileTool; "" without a provider). */
+    void compileTool(const char *file, UIString *out) const
+    {
+        out->set("");
+        if (_provider != NULL) {
+            _provider->compileTool(file, out);
         }
     }
     /* The provider's sources built with `file` (none without one), appended to `out`. */

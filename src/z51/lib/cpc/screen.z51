@@ -1,9 +1,11 @@
-/// screen.z51 — the CPC's screen: its colours (the firmware's 27, by their numbers), the pens'
-/// palette, the border, clearing it. Points and shapes are graphics.z51's, text text.z51's.
-/// The start-up gives the pens the firmware's colours (pen 0 BLUE, 1 BRIGHT_YELLOW, 2
-/// BRIGHT_CYAN, 3 BRIGHT_RED...) and the border BLUE.
+/// screen.z51 — the CPC's screen: its colors (the firmware's 27, by their numbers), its pens
+/// (each pixel keeps a pen; set_pen_color says the pen's color, and what was drawn with it
+/// changes at once), the border, clearing it. Points and shapes are graphics.z51's, text
+/// text.z51's. They draw with the pen set_pen chose (pen 1 at the start) on the background's
+/// (set_background_pen: pen 0). The start-up gives the pens the firmware's colors (pen 0 BLUE,
+/// 1 BRIGHT_YELLOW, 2 BRIGHT_CYAN, 3 BRIGHT_RED...) and the border BLUE.
 
-/// the colours, as BASIC's INK numbers them
+/// the colors, as BASIC's INK numbers them
 const BLACK = 0
 const BLUE = 1
 const BRIGHT_BLUE = 2
@@ -32,34 +34,29 @@ const BRIGHT_YELLOW = 24
 const PASTEL_YELLOW = 25
 const BRIGHT_WHITE = 26
 
-/// each colour as the Gate Array takes it
+/// each color as the Gate Array takes it
 const _HARDWARE: byte[27] = [0x14, 0x04, 0x15, 0x1C, 0x18, 0x1D, 0x0C, 0x05, 0x0D, 0x16, 0x06, 0x17, 0x1E, 0x00, 0x1F, 0x0E, 0x07, 0x0F, 0x12, 0x02, 0x13, 0x1A, 0x19, 0x1B, 0x0A, 0x03, 0x0B]
 
 #include "_mode.inc"
 
-/// set_ink, set_paper: pen 1 to draw, pen 0 to clear, the palette untouched (the default)
-const KEEP = 255
-
-/// the ink's pen in every pixel of a byte (graphics.z51 and text.z51 draw with it), and the paper's
+/// the pen's in every pixel of a byte (graphics.z51 and text.z51 draw with it), and the
+/// background's
 var ink_bits: byte = _PEN1
 var paper_bits: byte = 0
-var paper_pen: byte = 0      // the paper's pen (text.z51's new row when it scrolls)
 
-/// the pen points, lines, shapes and text are drawn in (KEEP: pen 1)
-fn set_ink(pen: byte) {
-    if pen == KEEP { pen = 1 }
+/// the pen points, lines, shapes and text are drawn with (BASIC's PEN; pen 1 at the start)
+fn set_pen(pen: byte) {
     ink_bits = _FILL[pen & (len(_FILL) - 1)]
 }
 
-/// the pen text's background and DRAW_RESET are in (KEEP: pen 0)
-fn set_paper(pen: byte) {
-    if pen == KEEP { pen = 0 }
-    paper_pen = pen & (len(_FILL) - 1)
-    paper_bits = _FILL[paper_pen]
+/// the pen of the background: text's, DRAW_RESET's, what clear_screen, clear_rect and scroll_up
+/// leave (BASIC's PAPER; pen 0 at the start)
+fn set_background_pen(pen: byte) {
+    paper_bits = _FILL[pen & (len(_FILL) - 1)]
 }
 
-/// pen `pen`'s colour (0-15; 16 the border)
-asm fn set_palette(pen: byte in E, colour: byte in A) {
+/// pen `pen`'s color (0-15; 16 the border): what was drawn with it changes at once (BASIC's INK)
+asm fn set_pen_color(pen: byte in E, color: byte in A) {
     ld hl,_HARDWARE
     add a,l
     ld l,a
@@ -70,18 +67,18 @@ near:
     out (c),e           ; the pen
     ld a,(hl)
     or 0x40
-    out (c),a           ; its colour
+    out (c),a           ; its color
     ret
 }
 
-/// the border's colour
-fn set_border(colour: byte) {
-    set_palette(16, colour)
+/// the border's color
+fn set_border(color: byte) {
+    set_pen_color(16, color)
 }
 
-/// every pixel in pen `pen`
-fn clear_screen(pen: byte) {
-    _fill_screen(_FILL[pen & (len(_FILL) - 1)])
+/// every pixel in the background's pen
+fn clear_screen() {
+    _fill_screen(paper_bits)
 }
 
 /// the screen's 16 KB filled with b: pushed, 2 KB at a time with the interrupts held (the stack
@@ -142,19 +139,18 @@ off:
     ret
 }
 
-/// a rectangle of cells (x, y: its top left cell; w x h cells) in pen `pen`
-fn clear_rect(x: byte, y: byte, w: byte, h: byte, pen: byte) {
-    var fill_bits: byte = _FILL[pen & (len(_FILL) - 1)]
+/// a rectangle of cells (x, y: its top left cell; w x h cells) in the background's pen
+fn clear_rect(x: byte, y: byte, w: byte, h: byte) {
     for line in y * 8..<(y + h) * 8 {
-        fill((*byte)(_LINE[line] + (word)x * _CELL_BYTES), fill_bits, (word)w * _CELL_BYTES)
+        fill((*byte)(_LINE[line] + (word)x * _CELL_BYTES), paper_bits, (word)w * _CELL_BYTES)
     }
 }
 
-/// the screen up a row of cells; the new last row in pen `pen`
-fn scroll_up(pen: byte) {
+/// the screen up a row of cells; the new last row in the background's pen
+fn scroll_up() {
     for line in 0..7 {
         var base: *byte = (*byte)(0xC000 + (word)line * 0x800)
         copy(base, base + 80, 24 * 80)
     }
-    clear_rect(0, 24, 80 / _CELL_BYTES, 1, pen)
+    clear_rect(0, 24, 80 / _CELL_BYTES, 1)
 }

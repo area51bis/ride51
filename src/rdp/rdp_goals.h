@@ -24,7 +24,9 @@
  * with the watch's index). A breakpoint with a condition (rdp_cond.h)
  * stops only when it holds, and one with a hit rule when its hits (counted
  * while the condition holds) say so; otherwise the goal goes on as if it
- * had not been met.
+ * had not been met. A tracepoint (a breakpoint with a trace) that would
+ * stop does not: what its trace captures is kept (rdp_goals_traces) and
+ * the goal goes on, the slice ending there so that it is told at once.
  *
  * Code addresses are the target's own numbers (a PC's physical address, a
  * Z80's 16-bit address): one per instruction, the same however the
@@ -76,6 +78,7 @@ typedef struct RdpGoalOps {
 } RdpGoalOps;
 
 #define RDP_GOALS_MAX_RANGES 256u
+#define RDP_GOALS_MAX_TRACES 0x10000u   /* bytes of traces kept per slice; more are dropped */
 
 /* A breakpoint as the goals keep it. */
 typedef struct RdpGoalBreak {
@@ -104,6 +107,8 @@ typedef struct RdpGoals {
     uint64_t          range_start[RDP_GOALS_MAX_RANGES];
     uint64_t          range_end[RDP_GOALS_MAX_RANGES];
     unsigned          range_count;
+    CoreArray         traces;        /* uint8_t: the records not taken yet */
+    bool              traces_taken;  /* rdp_goals_traces gave them: cleared at the next */
 } RdpGoals;
 
 void rdp_goals_init(RdpGoals *goals, const RdpGoalOps *ops, void *user,
@@ -117,6 +122,10 @@ void    rdp_goals_hits(const RdpGoals *goals, uint32_t *out, unsigned count);
 void    rdp_goals_start(RdpGoals *goals, const RdpGoal *goal);
 RdpStop rdp_goals_run(RdpGoals *goals, RdpStopInfo *info);
 void    rdp_goals_pause(RdpGoals *goals);
+/* The tracepoints met since the last call, taken (valid until the next run or call; NULL and
+ * 0: none): records of u32 size (of the rest), u32 the breakpoint's index, u32 its hits, what
+ * its trace captured (rdp_cond.h). */
+const uint8_t *rdp_goals_traces(RdpGoals *goals, size_t *size);
 
 CORE_EXTERN_C_END
 

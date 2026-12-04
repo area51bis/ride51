@@ -2,16 +2,16 @@
  * emu/cpc/cpc_ga.h - The CPC's Gate Array (15 §1, §3, §5; D-083).
  *
  * Port 7Fxxh, by the data's bits 7-6: 00 selects a pen (bit 4: the
- * border, else bits 0-3), 01 gives it a colour (bits 0-4, one of the 32
- * hardware numbers, 27 colours), 10 is the mode and ROM register (bits
+ * border, else bits 0-3), 01 gives it a color (bits 0-4, one of the 32
+ * hardware numbers, 27 colors), 10 is the mode and ROM register (bits
  * 0-1 the mode, taken from a HSYNC's 3rd µs to its end (9.3.4); bit 2 the lower ROM off, bit 3
  * the upper ROM off; bit 4 clears the interrupt counter), 11 is the 6128's
  * RAM banking (a PAL beside the chip: the machine's).
  *
  * The syncs (16.2.3 of Longshot's CRTC Compendium): when the CRTC's HSYNC
- * starts the colour is blanked (black) until it ends, and the monitor's
+ * starts the color is blanked (black) until it ends, and the monitor's
  * C-HSYNC is sent from its 3rd µs for 4 µs at most (or until it ends);
- * when the CRTC's VSYNC starts the colour is blanked for 26 HSYNCs and
+ * when the CRTC's VSYNC starts the color is blanked for 26 HSYNCs and
  * the monitor's C-VSYNC sent from the end of the 2nd HSYNC to the end of
  * the 6th, whatever the CRTC's VSYNC does then (on the CRTC types 3 and 4,
  * the ASIC and pre-ASIC's, only while it lasts).
@@ -24,7 +24,7 @@
  * Pixels (§5): two bytes a character, 16 pixels of mode 2's width: mode 0
  * two pixels of 4 bits a byte (bits 1-5-3-7, 0-4-2-6), mode 1 four of 2
  * bits (3-7, 2-6, 1-5, 0-4), mode 2 eight of one, mode 3 mode 0's with
- * the low two bits only. A pixel is its pen's hardware colour.
+ * the low two bits only. A pixel is its pen's hardware color.
  *
  * Thread-safety: none; on the machine's thread. Tables: constant data.
  */
@@ -37,8 +37,8 @@ CORE_EXTERN_C_BEGIN
 
 #define CPC_GA_PENS     16
 #define CPC_GA_BORDER   16        /* the border's pen */
-#define CPC_COLOURS     32        /* hardware colour numbers */
-#define CPC_COLOUR_BLACK 20       /* what the Gate Array sends during the syncs */
+#define CPC_COLORS     32        /* hardware color numbers */
+#define CPC_COLOR_BLACK 20       /* what the Gate Array sends during the syncs */
 
 /* What a write to port 7Fxxh was (the data's bits 7-6). */
 typedef enum CpcGaFunction {
@@ -54,7 +54,7 @@ typedef enum CpcGaFunction {
 
 typedef struct CpcGa {
     uint8_t pen;                  /* selected: 0-15, or CPC_GA_BORDER */
-    uint8_t ink[CPC_GA_PENS + 1]; /* each pen's hardware colour, the border last */
+    uint8_t ink[CPC_GA_PENS + 1]; /* each pen's hardware color, the border last */
     uint8_t mode_register;        /* as last written (its bits 0-3) */
     uint8_t mode;                 /* the mode drawn now (taken in a HSYNC from its 3rd µs) */
     uint8_t counter;              /* the interrupt counter, 0-51 */
@@ -65,7 +65,7 @@ typedef struct CpcGa {
     uint8_t h06;                  /* characters since the CRTC's HSYNC started */
     uint8_t v26;                  /* HSYNCs ended since its VSYNC started */
     bool    vsync_on;             /* counting them */
-    bool    blank_h, blank_v;     /* the colour blanked for the HSYNC, the VSYNC */
+    bool    blank_h, blank_v;     /* the color blanked for the HSYNC, the VSYNC */
     uint16_t blank_mask;          /* the pixels of this µs blanked (bit n: pixel n) */
     bool    c_hsync, c_vsync;     /* the signals to the monitor */
 } CpcGa;
@@ -75,8 +75,8 @@ void cpc_ga_reset(CpcGa *ga);
 /* Port 7Fxxh written: what it was (CPC_GA_RAM's value is the machine's). */
 CpcGaFunction cpc_ga_write(CpcGa *ga, uint8_t value);
 
-/* Where, inside the µs, a CRTC's syncs blank the colour (Longshot's 14.7,
- * 16.2.1): the pixel the HSYNC's black starts at, the one the colour
+/* Where, inside the µs, a CRTC's syncs blank the color (Longshot's 14.7,
+ * 16.2.1): the pixel the HSYNC's black starts at, the one the color
  * comes back at when it ends, the one the VSYNC's black starts at; and
  * whether the monitor's C-VSYNC needs the CRTC's VSYNC (the ASICs). */
 typedef struct CpcGaSyncs {
@@ -105,13 +105,13 @@ unsigned cpc_ga_pens(unsigned mode, uint8_t byte, uint8_t pens[8]);
 /* A character's 16 pixels from its two bytes, in the mode drawn now. */
 void cpc_ga_draw(const CpcGa *ga, uint8_t *pixels, uint8_t first, uint8_t second);
 
-/* 16 pixels of one colour (the border, black). */
-void cpc_ga_fill(uint8_t *pixels, uint8_t colour);
+/* 16 pixels of one color (the border, black). */
+void cpc_ga_fill(uint8_t *pixels, uint8_t color);
 
-/* A hardware colour as 0x00RRGGBB (each gun 0, 50% or 100%), and as the
+/* A hardware color as 0x00RRGGBB (each gun 0, 50% or 100%), and as the
  * green monitor shows it (its luminance). */
-uint32_t cpc_colour_rgb(unsigned colour);
-uint32_t cpc_colour_green(unsigned colour);
+uint32_t cpc_color_rgb(unsigned color);
+uint32_t cpc_color_green(unsigned color);
 
 CORE_EXTERN_C_END
 

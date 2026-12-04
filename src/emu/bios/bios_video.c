@@ -9,15 +9,15 @@
  * of the page they name, with the geometry kept in the data area
  * (programs that change it there are followed).
  *
- * Modes of the VGA: text 0 and 1 (40x25), 2 and 3 (80x25 colour), 7
+ * Modes of the VGA: text 0 and 1 (40x25), 2 and 3 (80x25 color), 7
  * (80x25 mono), with 8, 14 and 16-line fonts (25, 28 or 50 rows: INT
  * 10h/11h); graphics 0Dh (320x200), 0Eh (640x200), 10h (640x350), 11h
- * (640x480 mono), 12h (640x480) in 16 colours, 13h (320x200, 256 colours,
- * IBM's default palette) and the CGA's 4 and 5 (320x200, 4 colours) and 6
- * (640x200, 2 colours) at B8000h with their interleaved scan lines, with
+ * (640x480 mono), 12h (640x480) in 16 colors, 13h (320x200, 256 colors,
+ * IBM's default palette) and the CGA's 4 and 5 (320x200, 4 colors) and 6
+ * (640x200, 2 colors) at B8000h with their interleaved scan lines, with
  * pixels (AH=0Ch/0Dh), characters, teletype and scrolling drawn in them
  * (bios_graphics.c). The 200-line modes (4, 5, 6, 0Dh, 0Eh) get the DAC
- * of the CGA's 16 colours, as IBM's VGA BIOS loads them. The EGA's: text
+ * of the CGA's 16 colors, as IBM's VGA BIOS loads them. The EGA's: text
  * 0-3 in 350 lines with the 8x14 font, 4-6, 0Dh, 0Eh, 10h. The CGA's:
  * 0-6. Asking for a mode the adapter lacks leaves the mode unchanged.
  *
@@ -35,7 +35,7 @@
  * drawn for their sizes; one font in the generator (no font blocks).
  * AH=12h/30h (scan lines) is accepted but text keeps the mode's lines (400
  * on the VGA). The EGA's BIOS is for an enhanced
- * colour display (no monochrome EGA). AH=1Ch (save and restore state) is not supported.
+ * color display (no monochrome EGA). AH=1Ch (save and restore state) is not supported.
  * The bell (07h) sounds 896 Hz for a quarter of a second without making
  * the caller wait, where a BIOS would.
  */
@@ -240,28 +240,31 @@ static PcVideoAdapter adapter(const Bios *b)
     return b->m->video;
 }
 
-static const BiosVideoMode *find_mode(const Bios *b, unsigned mode)
+/* The scan lines the next text mode gets (data area 89h: bit 7 200, bit
+ * 4 400, neither 350; INT 10h/12h BL=30h sets them). */
+static unsigned selected_lines(const Bios *b)
 {
-    return bios_video_mode(adapter(b), mode);
+    unsigned flags = bios_bda8(b, BDA_VGA_FLAGS);
+    return (flags & 0x80) ? 200u : (flags & 0x10) ? 400u : 350u;
 }
 
 /* The current mode's entry (NULL if a program set one the BIOS lacks). */
 static const BiosVideoMode *current_mode(const Bios *b)
 {
-    return find_mode(b, bios_bda8(b, BDA_VIDEO_MODE));
+    return bios_video_mode(adapter(b), bios_bda8(b, BDA_VIDEO_MODE), b->text_lines);
 }
 
 unsigned bios_video_kind(const Bios *b)
 {
     const BiosVideoMode *vm = current_mode(b);
     if (b->vbe_mode != 0) {
-        return BIOS_VBE;
+        return bios_vbe_kind(b);
     }
     return vm != NULL ? vm->kind : BIOS_TEXT;
 }
 
 /* The DAC's first 64 entries for the attribute values: the EGA's 64
- * colours (rgbRGB), the CGA's 16 (bit 4 the intensity; dark yellow is
+ * colors (rgbRGB), the CGA's 16 (bit 4 the intensity; dark yellow is
  * brown), or grey levels for the monochrome attributes. */
 void bios_video_load_dac(Bios *b, unsigned dac)
 {
@@ -325,7 +328,7 @@ static void program_vga(Bios *b, const BiosVideoMode *vm)
 
 /* The CGA's 6845 from the table INT 1Dh points at (four sets of 16
  * registers: 40 and 80-column text, graphics, monochrome), then its mode
- * and colour select registers, as the AT's BIOS does it. */
+ * and color select registers, as the AT's BIOS does it. */
 static void program_cga(Bios *b, const BiosVideoMode *vm)
 {
     static const uint8_t SET[8] = { 0, 0, 1, 1, 2, 2, 2, 3 };
@@ -391,76 +394,98 @@ static void set_char_height(Bios *b, unsigned height)
 /* INT 43h: the ROM font that graphics modes draw with: of the mode's
  * height, or in the CGA's modes characters 00h-7Fh where the AT has them
  * (INT 1Fh points at the rest). */
-static void set_font_vector(Bios *b, const BiosVideoMode *vm)
+static void set_font_vector(Bios *b, unsigned kind, unsigned height)
 {
-    bool cga = vm->kind == BIOS_CGA4 || vm->kind == BIOS_CGA2;
-    x86_cpu_poke16(b->cpu, 0x43 * 4, cga ? BIOS_FONT_8X8 : bios_rom_font(vm->char_height));
+    bool cga = kind == BIOS_CGA4 || kind == BIOS_CGA2;
+    x86_cpu_poke16(b->cpu, 0x43 * 4, cga ? BIOS_FONT_8X8 : bios_rom_font(height));
     x86_cpu_poke16(b->cpu, 0x43 * 4 + 2, BIOS_SEG);
 }
 
 /* The data area's bytes 87h-8Ah: the EGA's and VGA's state (none on the
- * CGA): EGA switches 9 (enhanced colour display), the VGA's 400 lines and
- * its display combination (VGA with a colour display). */
+ * CGA): EGA switches 9 (enhanced color display), the VGA's 400 lines and
+ * its display combination (VGA with a color display). */
 static void set_state_bytes(Bios *b, unsigned request)
 {
     static const uint8_t SWITCHES[PC_VIDEO_ADAPTER_COUNT] = { 0x09, 0x09, 0x00, 0x09 };
-    static const uint8_t FLAGS[PC_VIDEO_ADAPTER_COUNT] = { 0x11, 0x00, 0x00, 0x11 };
+    static const uint8_t FLAGS[PC_VIDEO_ADAPTER_COUNT] = { 0x01, 0x00, 0x00, 0x01 };
     static const uint8_t DCC[PC_VIDEO_ADAPTER_COUNT] = { 0x08, 0x00, 0x00, 0x08 };
     unsigned control = (bios_bda8(b, BDA_VIDEO_CONTROL) & 0x01) | 0x60 | (request & 0x80);
+    unsigned lines = FLAGS[adapter(b)] != 0 ? bios_bda8(b, BDA_VGA_FLAGS) & 0x90u : 0;
     bios_set_bda8(b, BDA_VIDEO_CONTROL, adapter(b) == PC_VIDEO_CGA ? 0 : control);
     bios_set_bda8(b, BDA_VIDEO_SWITCHES, SWITCHES[adapter(b)]);
-    bios_set_bda8(b, BDA_VGA_FLAGS, FLAGS[adapter(b)]);
+    bios_set_bda8(b, BDA_VGA_FLAGS, (uint8_t)(FLAGS[adapter(b)] | lines));
     bios_set_bda8(b, BDA_DCC, DCC[adapter(b)]);
 }
 
-static bool set_mode(Bios *b, unsigned request)
+/* The data area and the screen after a mode set of `kind` in `columns` x
+ * `rows` characters of `height` lines: the font (text) and INT 43h, the
+ * pages and cursors, the screen cleared unless `keep`, the cursor at the
+ * top left. */
+static void screen_state(Bios *b, unsigned kind, unsigned columns, unsigned rows,
+                         unsigned height, uint16_t page_size, bool mono, bool keep)
 {
-    const BiosVideoMode *vm = find_mode(b, request & 0x7F);
     unsigned i;
-    if (vm == NULL) {
-        return false;
+    if (kind == BIOS_TEXT && adapter(b) != PC_VIDEO_CGA) {
+        load_rom_font(b, height);   /* the CGA's characters are its own ROM */
     }
-    program_registers(b, vm);
-    bios_vbe_leave(b);
-    bios_set_bda8(b, BDA_VIDEO_MODE, vm->mode);
-    if (vm->dac == DAC_256) {
-        bios_gfx_load_dac256(b);
-    } else if (vm->dac != DAC_NONE) {
-        bios_video_load_dac(b, vm->dac);
-    }
-    if (vm->kind == BIOS_TEXT && adapter(b) != PC_VIDEO_CGA) {
-        load_rom_font(b, vm->char_height);   /* the CGA's characters are its own ROM */
-    }
-    set_font_vector(b, vm);
-    bios_set_bda16(b, BDA_COLUMNS, vm->columns);
-    bios_set_bda16(b, BDA_PAGE_SIZE, vm->page_size);
+    set_font_vector(b, kind, height);
+    bios_set_bda16(b, BDA_COLUMNS, columns);
+    bios_set_bda16(b, BDA_PAGE_SIZE, page_size);
     bios_set_bda16(b, BDA_PAGE_START, 0);
     for (i = 0; i < 8; i++) {
         bios_set_bda16(b, BDA_CURSOR_POS + i * 2, 0);
     }
     bios_set_bda8(b, BDA_ACTIVE_PAGE, 0);
-    bios_set_bda16(b, BDA_CRTC_PORT, vm->mono ? 0x3B4 : 0x3D4);
-    bios_set_bda8(b, BDA_MODE_CONTROL, vm->mode_control);
-    bios_set_bda8(b, BDA_PALETTE, vm->kind == BIOS_CGA2 ? 0x3F : 0x30);
-    bios_set_bda8(b, BDA_ROWS, (uint8_t)(vm->rows - 1));
-    bios_set_bda16(b, BDA_CHAR_HEIGHT, vm->char_height);
-    set_state_bytes(b, request);
+    bios_set_bda16(b, BDA_CRTC_PORT, mono ? 0x3B4 : 0x3D4);
+    bios_set_bda8(b, BDA_ROWS, (uint8_t)(rows - 1));
+    bios_set_bda16(b, BDA_CHAR_HEIGHT, height);
     bios_set_bda16(b, BDA_EQUIPMENT,
-                   (bios_bda16(b, BDA_EQUIPMENT) & ~0x30u) | (vm->mono ? 0x30u : 0x20u));
-    if (!(request & 0x80) && vm->kind != BIOS_TEXT) {
+                   (bios_bda16(b, BDA_EQUIPMENT) & ~0x30u) | (mono ? 0x30u : 0x20u));
+    if (!keep && kind != BIOS_TEXT) {
         bios_gfx_clear(b);
-    } else if (!(request & 0x80)) {
+    } else if (!keep) {
         for (i = 0; i < 0x8000; i += 2) {
             x86_cpu_poke16(b->cpu, text_base(b) + i, 0x0720);
         }
     }
     cursor_shape(b, 6, 7);
     cursor_set(b, 0, 0, 0);
+}
+
+static bool set_mode(Bios *b, unsigned request)
+{
+    const BiosVideoMode *vm = bios_video_mode(adapter(b), request & 0x7F, selected_lines(b));
+    if (vm == NULL) {
+        return false;
+    }
+    program_registers(b, vm);
+    bios_vbe_leave(b);
+    bios_set_bda8(b, BDA_VIDEO_MODE, vm->mode);
+    b->text_lines = (uint16_t)(vm->rows * vm->char_height);
+    if (vm->dac == DAC_256) {
+        bios_gfx_load_dac256(b);
+    } else if (vm->dac != DAC_NONE) {
+        bios_video_load_dac(b, vm->dac);
+    }
+    bios_set_bda8(b, BDA_MODE_CONTROL, vm->mode_control);
+    bios_set_bda8(b, BDA_PALETTE, vm->kind == BIOS_CGA2 ? 0x3F : 0x30);
+    set_state_bytes(b, request);
+    screen_state(b, vm->kind, vm->columns, vm->rows, vm->char_height, vm->page_size, vm->mono,
+                 (request & 0x80) != 0);
     return true;
+}
+
+void bios_video_text_mode(Bios *b, unsigned columns, unsigned rows, unsigned height, bool keep)
+{
+    unsigned bytes = columns * rows * 2;
+    bios_set_bda8(b, BDA_MODE_CONTROL, 0x29);
+    screen_state(b, BIOS_TEXT, columns, rows, height, (uint16_t)((bytes + 0xFF) & ~0xFFu), false,
+                 keep);
 }
 
 void bios_video_init(Bios *b)
 {
+    bios_set_bda8(b, BDA_VGA_FLAGS, 0x10);   /* 400 lines on the VGA */
     set_mode(b, 0x03);
 }
 
@@ -529,10 +554,10 @@ static void f_write_cells(Bios *b, X86State *s)
                 bios_r8(s, X86_AH) == 0x09 ? (int)bios_r8(s, X86_BL) : -1, bios_r16(s, X86_ECX));
 }
 
-/* The CGA's colour select (data area 66h: bits 0-3 the background, or
+/* The CGA's color select (data area 66h: bits 0-3 the background, or
  * the border in text modes; bit 4 intensity; bit 5 the palette) through
  * the attribute controller, as a VGA BIOS emulates it: in modes 4 and 5
- * colour 0 is the background and 1-3 green, red, brown (palette 0) or
+ * color 0 is the background and 1-3 green, red, brown (palette 0) or
  * cyan, magenta, white (palette 1). */
 static void attr_write(Bios *b, unsigned index, unsigned value);
 
@@ -594,7 +619,7 @@ void bios_teletype(Bios *b, uint8_t ch)
     teletype(b, bios_bda8(b, BDA_ACTIVE_PAGE), ch, -1);
 }
 
-/* AH=0Eh: in graphics modes BL is the colour. */
+/* AH=0Eh: in graphics modes BL is the color. */
 static void f_teletype(Bios *b, X86State *s)
 {
     int color = bios_video_kind(b) != BIOS_TEXT ? (int)bios_r8(s, X86_BL) : -1;
@@ -791,7 +816,17 @@ static void f_alternate(Bios *b, X86State *s)
         bios_set_r8(s, X86_AL, 0x12);
         break;
     }
-    case 0x30: case 0x31: case 0x32: case 0x33: case 0x35:
+    case 0x30: {   /* the text modes' scan lines from the next mode set: AL=0 200, 1 350, 2 400 */
+        static const uint8_t LINES[3] = { 0x80, 0x00, 0x10 };
+        unsigned al = bios_r8(s, X86_AL);
+        if (al < 3) {
+            bios_set_bda8(b, BDA_VGA_FLAGS,
+                          (uint8_t)((bios_bda8(b, BDA_VGA_FLAGS) & ~0x90u) | LINES[al]));
+            bios_set_r8(s, X86_AL, 0x12);
+        }
+        break;
+    }
+    case 0x31: case 0x32: case 0x33: case 0x35:
         bios_set_r8(s, X86_AL, 0x12);   /* accepted (the VGA's) */
         break;
     default:
@@ -821,13 +856,22 @@ static void f_write_string(Bios *b, X86State *s)
     }
 }
 
-/* AH=1Ah: display combination: VGA with a colour (or mono) display. */
+/* AH=1Ah: display combination: VGA with a color (or mono) display. */
 static void f_combination(Bios *b, X86State *s)
 {
     if (bios_r8(s, X86_AL) == 0) {
         bios_set_r16(s, X86_EBX, bios_bda16(b, BDA_CRTC_PORT) == 0x3B4 ? 0x0007 : 0x0008);
     }
     bios_set_r8(s, X86_AL, 0x1A);
+}
+
+/* The current mode's scan lines as AH=1Bh gives them: 0 200, 1 350, 2
+ * 400, 3 480. */
+static uint8_t scan_lines_code(const Bios *b)
+{
+    const BiosVideoMode *vm = current_mode(b);
+    unsigned lines = vm != NULL && b->vbe_mode == 0 ? vm->rows * vm->char_height : 400u;
+    return lines <= 200 ? 0 : lines <= 350 ? 1 : lines <= 400 ? 2 : 3;
 }
 
 /* AH=1Bh: functionality and state, 64 bytes at ES:DI. */
@@ -846,10 +890,10 @@ static void f_state(Bios *b, X86State *s)
     }
     info[0x22] = (uint8_t)rows(b);
     info[0x23] = (uint8_t)bios_bda16(b, BDA_CHAR_HEIGHT);
-    info[0x25] = 0x08;      /* display combination: VGA colour */
-    info[0x27] = 16;        /* colours */
+    info[0x25] = 0x08;      /* display combination: VGA color */
+    info[0x27] = 16;        /* colors */
     info[0x29] = 8;         /* pages */
-    info[0x2A] = 2;         /* 400 scan lines */
+    info[0x2A] = scan_lines_code(b);
     info[0x31] = 3;         /* 256 KB */
     for (i = 0; i < sizeof(info); i++) {
         x86_cpu_poke8(b->cpu, at + i, info[i]);

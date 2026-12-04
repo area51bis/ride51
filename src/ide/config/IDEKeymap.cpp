@@ -36,6 +36,9 @@ static const Binding BORLAND[] = {
     { "ui.document.next", "F6" },
     { "ui.document.previous", "Shift+F6" },
     { "menu.activate", "F10" },
+    { "help.contents", "F1" },
+    { "help.topicSearch", "Ctrl+F1" },
+    { "help.previousTopic", "Alt+F1" },
     { NULL, NULL },
 };
 

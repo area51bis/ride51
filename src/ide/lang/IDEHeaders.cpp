@@ -21,6 +21,12 @@ struct IDEHeaders::Entry {
 
 IDEBuildContext::~IDEBuildContext() {}
 
+void IDEBuildContext::compileTool(const char *file, UIString *out)
+{
+    (void)file;
+    out->set("");
+}
+
 void IDEBuildContext::sources(const char *file, UIStringList *out)
 {
     CORE_UNUSED(file);

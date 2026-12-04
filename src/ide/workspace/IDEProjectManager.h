@@ -9,6 +9,7 @@
  *   project.open       Open project...       the file chooser on ride51.json
  *   project.close      Close project
  *   project.buildConfig.<name>               the active build configuration
+ *   project.target.<name>                    the active target (D-093)
  *   project.runConfig.<name>                 the active run configuration
  *                                            (checked: the active one; one
  *                                            command per name, made when a
@@ -16,8 +17,8 @@
  *   project.settings   Project settings...   IDEProjectSettingsDialog; OK
  *                                            writes ride51.json
  * createMenu() makes the Project menu: New, Open, Close, Build
- * configuration ▸, Run configuration ▸, Project settings. The two
- * submenus hold the open project's configurations, filled again whenever
+ * configuration ▸, Target ▸, Run configuration ▸, Project settings. The
+ * submenus hold the open project's entries of their lists, filled again whenever
  * the project changes ("No project open" without one).
  *
  * Opening, making or closing a project closes the documents open first
@@ -79,15 +80,14 @@ private:
     UIDockArea      *_dock;
     UICommandTable  &_commands;
     IDEProjectPanel *_panel;
-    UIMenu          *_configMenu;   /* the menu's, while the menu lives */
-    UIMenu          *_runMenu;
+    UIMenu          *_listMenus[IDE_LIST_COUNT];   /* the menu's, while the menu lives */
     UIString         _lastLocation;
 
     static const Command *find(UICommandId id);
     void fillMenus();
-    /* The configuration a "project.buildConfig."/"project.runConfig."
-     * command names, or -1. */
-    int  configOf(UICommandId id, bool *run) const;
+    /* The entry a "project.buildConfig."/"project.target."/"project.runConfig." command
+     * names, its list in `list`; or -1. */
+    int  entryOf(UICommandId id, IDEProjectList *list) const;
 
     virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what);
 

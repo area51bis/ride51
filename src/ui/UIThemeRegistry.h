@@ -14,7 +14,7 @@
  * supports.
  * Roles and options not listed keep the base's values; options are
  * integers in their range, true/false, or a choice's name (UI_OPTION_LIST).
- * A file with an invalid colour or option value, an unknown base, or a
+ * A file with an invalid color or option value, an unknown base, or a
  * built-in theme's id is rejected as a whole;
  * unknown role and option names are ignored with a warning (a newer
  * program may know them). Corrupt files are set aside as the configuration

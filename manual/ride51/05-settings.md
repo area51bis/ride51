@@ -5,7 +5,7 @@ Part of the [RIDE51 manual](README.md).
 **File ▸ Settings...** (Ctrl+Alt+S) has the IDE's settings, a page each:
 
 - **Appearance**: the style, *retro* (text mode, as the IDEs of the time)
-  or *modern*, the colour theme, and the zoom: everything twice, three or
+  or *modern*, the color theme, and the zoom: everything twice, three or
   four times as large (the font stays sharp), or *Auto*: as the desktop says.
   In the modern style, **Font** is *System*, RIDE51's own (the default),
   or a monospaced font installed in the system (JetBrains Mono, Consolas,
@@ -41,7 +41,7 @@ In `config/` inside RIDE51's folder:
 | `config/ride51/tools.json` | Where your own tools are (Locate...) |
 | `config/ride51/workspace.json` | Breakpoints, watches and recent files of files without a project |
 | `config/zx51/`, `config/cpc51/`, `config/dos51/` | The emulators' |
-| `config/themes/` | Your own colour themes, for RIDE51 and the emulators |
+| `config/themes/` | Your own color themes, for RIDE51 and the emulators |
 
 A project's settings are in its `ride51.json`, and your state of it
 (active configurations, breakpoints, watches, recent files) in its `.ride51/`.
@@ -49,9 +49,9 @@ A project's settings are in its `ride51.json`, and your state of it
 ## Your own themes
 
 The built-in themes are in `data/themes/` (Borland, Dark, Light,
-Monochrome), one JSON file each: a name and a colour for every part of the
+Monochrome), one JSON file each: a name and a color for every part of the
 screen. To make one of your own, copy one of them into `config/themes/`
-under another file name and change its `name` and its colours; RIDE51,
+under another file name and change its `name` and its colors; RIDE51,
 zx51, cpc51 and dos51 list it with the others from their next start. Leave the
 files in `data/` as they are: RIDE51 stops at the start, saying which
 file, when one is missing or damaged.

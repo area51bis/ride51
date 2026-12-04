@@ -12,9 +12,10 @@
  * Evaluate (Enter) shows the result as Watches shows a value (a tree: a
  * struct's fields, an array's elements open as in Variables); Modify sets
  * the new value (an expression too) and evaluates again; Watch adds the
- * expression to the Watches panel and closes.
+ * expression to the Watches panel and closes. The result's values show as
+ * `formats` say (View as, IDEValueFormats).
  * Ownership: owns its controls; borrows the frames (read again after
- * Modify). Thread-safety: UI thread only.
+ * Modify) and the formats. Thread-safety: UI thread only.
  */
 #ifndef IDE_DEBUG_EVALUATE_DIALOG_H
 #define IDE_DEBUG_EVALUATE_DIALOG_H
@@ -29,7 +30,8 @@
 
 class IDEEvaluateDialog : public UIDialog {
 public:
-    IDEEvaluateDialog(IDEFrames &frames, int frame, const char *expression);
+    IDEEvaluateDialog(IDEFrames &frames, int frame, const char *expression,
+                      IDEValueFormats *formats = NULL);
 
     UITextInput  *expression() const { return _expression; }
     UITextInput  *newValue() const { return _newValue; }

@@ -1,10 +1,10 @@
 /*
- * ui/UITheme.h - Colour roles, options and themes (03 §4, D-016, D-026,
+ * ui/UITheme.h - Color roles, options and themes (03 §4, D-016, D-026,
  * D-034).
  *
- * Widgets never use literal colours: they ask the theme for a role. A
+ * Widgets never use literal colors: they ask the theme for a role. A
  * theme applies to both styles (retro and modern, chosen apart): besides
- * colours it holds options (corners, tab style, shadow…), and each style
+ * colors it holds options (corners, tab style, shadow…), and each style
  * uses the roles and options it supports and ignores the others. Themes
  * are JSON files (UIThemeRegistry): the built-in ones, which list every
  * role, and the user's, which start from another and change some roles
@@ -63,15 +63,19 @@
      * matches found, the shown whitespaces, the indent guides, the     \
      * right margin, the matched braces' background, and the gutter of  \
      * line numbers (the current line's number apart) with its marks:   \
-     * breakpoints and the debugger's stop. */                          \
+     * breakpoints (one that does not suspend in a color of its own)   \
+     * and the debugger's stop, and its notes' column (a line's         \
+     * T-states) in colors of its own. */                              \
     ENTRY(EDITOR_FG) ENTRY(EDITOR_BG)                \
     ENTRY(EDITOR_SELECTED_FG) ENTRY(EDITOR_SELECTED_BG) \
     ENTRY(EDITOR_CURRENT_LINE) ENTRY(EDITOR_MATCH_BG)             \
     ENTRY(EDITOR_WHITESPACE) ENTRY(EDITOR_INDENT_GUIDE)           \
     ENTRY(EDITOR_MARGIN) ENTRY(EDITOR_BRACE_BG)                   \
     ENTRY(GUTTER_FG) ENTRY(GUTTER_BG) ENTRY(GUTTER_CURRENT)       \
-    ENTRY(GUTTER_BREAKPOINT) ENTRY(GUTTER_EXECUTION)              \
-    /* Syntax colours of the code editor, one per UITokenKind, and    \
+    ENTRY(GUTTER_BREAKPOINT) ENTRY(GUTTER_NO_SUSPEND)             \
+    ENTRY(GUTTER_EXECUTION)                                       \
+    ENTRY(GUTTER_NOTE_FG) ENTRY(GUTTER_NOTE_BG)                   \
+    /* Syntax colors of the code editor, one per UITokenKind, and    \
      * that of the code the preprocessor leaves out (#if). */         \
     ENTRY(SYNTAX_KEYWORD) ENTRY(SYNTAX_TYPE) ENTRY(SYNTAX_COMMENT)    \
     ENTRY(SYNTAX_STRING) ENTRY(SYNTAX_NUMBER)                         \
@@ -90,6 +94,10 @@
     ENTRY(DEBUG_EXEC_FG) ENTRY(DEBUG_EXEC_BG)                         \
     ENTRY(DEBUG_BREAK_FG) ENTRY(DEBUG_BREAK_BG) ENTRY(DEBUG_CHANGED)   \
     ENTRY(DEBUG_FRAME_FG) ENTRY(DEBUG_FRAME_BG)                       \
+    /* Help (D-090), on the editor's background: a topic's headings,   \
+     * its links (the one chosen in the editor's selection colors),   \
+     * the background of its code (Markdown's code blocks). */          \
+    ENTRY(HELP_HEADING) ENTRY(HELP_LINK) ENTRY(HELP_CODE_BG)          \
     /* Retro only: DESKTOP_FG, BUTTON_SHADOW, BUTTON_DEFAULT_FG, CLUSTER_BG, \
      * SPLITTER_BG, SHADOW_FG. Modern only: outlines of fields, buttons    \
      * and popups; the focus ring; the accent of checked marks, default   \

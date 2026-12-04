@@ -25,6 +25,9 @@ const IDEBuilder::Command IDEBuilder::COMMANDS[] = {
     { "build.rebuild", "&Rebuild", PLAT_KEY_NONE, 0, &IDEBuilder::runRebuild,
       &IDEBuilder::canBuild },
     { "build.clean", "C&lean", PLAT_KEY_NONE, 0, &IDEBuilder::runClean, &IDEBuilder::canBuild },
+    /* Visual Studio's Batch Build, of the active configuration */
+    { "build.buildAllTargets", "Build all &targets", PLAT_KEY_NONE, 0,
+      &IDEBuilder::runBuildAllTargets, &IDEBuilder::canBuildAllTargets },
     { "build.cancel", "&Cancel build", PLAT_KEY_FROM_SCANCODE(PLAT_SCANCODE_PAUSE), PLAT_MOD_CTRL,
       &IDEBuilder::runCancel,
       &IDEBuilder::isRunning },
@@ -38,7 +41,7 @@ IDEBuilder::IDEBuilder(IDEDocuments *documents, IDEWorkspace *workspace, UIDockA
                        UICommandTable &commands, AppLoop *loop, IDETools &tools)
     : _documents(documents), _workspace(workspace), _dock(dock), _tools(tools), _loop(loop),
       _build(loop, tools), _output(new IDEOutputPanel(this)),
-      _problems(new IDEProblemsPanel(this)), _current(-1), _follower(NULL)
+      _problems(new IDEProblemsPanel(this)), _current(-1), _follower(NULL), _batch(-1)
 {
     size_t i;
     for (i = 0; i < CORE_ARRAY_COUNT(COMMANDS); i++) {
@@ -53,11 +56,13 @@ IDEBuilder::IDEBuilder(IDEDocuments *documents, IDEWorkspace *workspace, UIDockA
     _dock->addPanel(_problems);
     _documents->headers().setProvider(this);
     _documents->addListener(this);
+    _workspace->addListener(this);
     documentShown(_documents->current());
 }
 
 IDEBuilder::~IDEBuilder()
 {
+    _workspace->removeListener(this);
     _documents->removeListener(this);
     _documents->headers().setProvider(NULL);
 }
@@ -66,6 +71,19 @@ IDEBuilder::~IDEBuilder()
 void IDEBuilder::documentShown(IDEEditorPage *page)
 {
     _workspace->setLooseFile(page ? page->path().cStr() : "");
+}
+
+void IDEBuilder::workspaceChanged(IDEWorkspace &workspace, unsigned what)
+{
+    int i;
+    CORE_UNUSED(workspace);
+    if (!(what & (IDE_WORKSPACE_ACTIVE | IDE_WORKSPACE_CONTENTS))) {
+        return;
+    }
+    for (i = 0; i < _documents->count(); i++) {
+        _documents->page(i)->analyzeNow();
+        _documents->page(i)->annotateNow();
+    }
 }
 
 void IDEBuilder::includeDirs(const char *file, UIStringList *out)
@@ -128,27 +146,46 @@ void IDEBuilder::includeDirs(const char *file, UIStringList *out)
     }
 }
 
+/* The step of `plan` (made for `file`) that compiles `file`, or the program's; -1: none. */
+static int compileStepOf(const IDEBuildPlan &plan, const char *file)
+{
+    for (int i = 0; i < plan.count(); i++) {
+        if (plan.at(i).source.equals(file)) {
+            return i;
+        }
+    }
+    for (int i = 0; i < plan.count(); i++) {
+        if (plan.at(i).step->kind == IDE_STEP_PROGRAM) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 void IDEBuilder::compileArguments(const char *file, UIStringList *out)
 {
     IDEBuildRequest request;
     IDEBuildPlan    plan;
-    int             step = -1;
+    int             step;
 
     this->request(file, &request);
     plan.make(request, _tools);
-    for (int i = 0; i < plan.count() && step < 0; i++) {
-        if (plan.at(i).source.equals(file)) {
-            step = i;
-        }
-    }
-    for (int i = 0; i < plan.count() && step < 0; i++) {
-        if (plan.at(i).step->kind == IDE_STEP_PROGRAM) {
-            step = i;
-        }
-    }
+    step = compileStepOf(plan, file);
     for (int i = 0; step >= 0 && i < plan.at(step).arguments.count(); i++) {
         out->add(plan.at(step).arguments.at(i).cStr());
     }
+}
+
+void IDEBuilder::compileTool(const char *file, UIString *out)
+{
+    IDEBuildRequest request;
+    IDEBuildPlan    plan;
+    int             step;
+
+    this->request(file, &request);
+    plan.make(request, _tools);
+    step = compileStepOf(plan, file);
+    out->set(step >= 0 ? plan.at(step).step->tool : "");
 }
 
 /* The sources the plan that builds `file` compiles. */
@@ -213,13 +250,19 @@ bool IDEBuilder::saveForBuild()
 
 void IDEBuilder::request(const char *loose, IDEBuildRequest *out) const
 {
-    const IDEProject *project = _workspace->project();
-    if (project) {
-        out->forProject(*project, _workspace->activeConfig(), _workspace->globals(platform()));
+    if (_workspace->project()) {
+        targetRequest(_workspace->active(IDE_LIST_TARGET), out);
     } else {
         const char *platform = _workspace->platformOf(loose);
         out->forFile(loose, platform, _workspace->globals(platform));
     }
+}
+
+void IDEBuilder::targetRequest(int target, IDEBuildRequest *out) const
+{
+    const IDEProject *project = _workspace->project();
+    out->forProject(*project, _workspace->active(IDE_LIST_CONFIG), target,
+                    _workspace->globals(project->targetPlatform(target)));
 }
 
 /* A line of the builder's own in the output. */
@@ -334,6 +377,27 @@ bool IDEBuilder::buildActive(IDEBuildFollower *then, bool cleanFirst)
     return true;
 }
 
+bool IDEBuilder::canBuildAllTargets() const
+{
+    return _workspace->project() && !_build.running();
+}
+
+/* Each target in the active configuration, in their order, stopping at the first that
+ * fails; the output and the diagnostics of all of them together. */
+void IDEBuilder::runBuildAllTargets()
+{
+    IDEBuildRequest request;
+    if (!canBuildAllTargets() || !saveForBuild()) {
+        return;
+    }
+    startOutput();
+    _batch = 0;
+    targetRequest(0, &request);
+    if (!_build.start(request, this)) {
+        _batch = -1;
+    }
+}
+
 bool IDEBuilder::offerTool(const IDEToolInfo &tool)
 {
     char            text[512];
@@ -363,7 +427,16 @@ void IDEBuilder::buildLine(IDEBuild &build, int index, CoreStr text, IDESeverity
 
 void IDEBuilder::buildFinished(IDEBuild &build)
 {
-    IDEBuildFollower *follower = _follower;
+    IDEBuildFollower *follower;
+    if (_batch >= 0 && build.state() == IDE_BUILD_SUCCEEDED &&
+        _batch + 1 < _workspace->project()->count(IDE_LIST_TARGET)) {
+        IDEBuildRequest request;
+        targetRequest(++_batch, &request);
+        _build.start(request, this, true);
+        return;
+    }
+    _batch = -1;
+    follower = _follower;
     _follower = NULL;
     _problems->setDiagnostics(build.diagnostics());
     if (build.diagnostics().count() > 0) {

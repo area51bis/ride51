@@ -825,12 +825,18 @@ EmuTime tape_next_edge(const Tape *t)
     return t->playing ? machine_time(t, t->edge_tape) : EMU_TIME_NEVER;
 }
 
+bool tape_block_unstarted(const Tape *t)
+{
+    return t->cursor.block < t->block_count &&
+           (t->cursor.stage == STAGE_START || t->cursor.stage == STAGE_PILOT ||
+            tape_block_quiet(t, t->cursor.block));
+}
+
 bool tape_standard_block(const Tape *t, const uint8_t **bytes, size_t *length)
 {
     DataBlock d;
     const TapeBlock *b;
-    if (t->cursor.block >= t->block_count ||
-        (t->cursor.stage != STAGE_START && t->cursor.stage != STAGE_PILOT)) {
+    if (!tape_block_unstarted(t)) {
         return false;
     }
     b = &t->blocks[t->cursor.block];
@@ -866,11 +872,9 @@ bool tape_block_quiet(const Tape *t, size_t index)
     return false;
 }
 
-void tape_next_block(Tape *t, EmuTime now)
+void tape_go_to_block(Tape *t, size_t index, EmuTime now)
 {
-    if (t->cursor.block < t->block_count) {
-        next_block(t);
-    }
+    enter_block(t, CORE_MIN(index, t->block_count));
     t->level = false;
     t->edge_tape = 0;
     t->tape_time = 0;

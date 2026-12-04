@@ -4,6 +4,76 @@ What changed in each release of RIDE51, for its users. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); each program has its
 own version ([Semantic Versioning](https://semver.org/)).
 
+## [0.12.0] - 2026-12-04
+
+ride51 0.12.0, cpc51 0.10.0, z51c 0.8.0, zx51 1.1.0, dos51 0.10.0.
+
+### ride51
+
+#### Added
+- Targets: a project can be built for several machines (Spectrum and CPC
+  from one Z51 source), each with its own settings.
+- More examples: DOS in C (video modes, mouse, Sound Blaster, Allegro),
+  Spectrum and CPC in SjASMPlus, and Z51 examples for both machines
+  from one source.
+- Instant tape loading on the CPC too, optional on both machines (Run
+  setting **Fast tape loading**, on by default).
+- Help (F1): the languages, libraries, instructions and hardware of each
+  platform, with an index and the video modes explained.
+- The debugger: a value's context menu (View as, Show in Memory, Copy...)
+  and tracepoints (a breakpoint's Log message, without stopping).
+- Clear All in the Output, Find and Run panels.
+
+#### Changed
+- Set value edits in place, and takes any number or expression.
+- The toolbar's buttons change with the state (Build/Cancel,
+  Run/Rerun, Debug/Pause/Resume); F9 starts debugging.
+- Smaller changes to the Project panel's menu, the settings dialogs,
+  the T-states margin and the status bar.
+
+#### Fixed
+- Several fixes in the debugger's values and dialogs, and in the panels'
+  tabs and resizing.
+
+### cpc51
+
+#### Added
+- Instant tape loading (`--fast-load`).
+
+#### Changed
+- Faster typing.
+
+### z51c
+
+#### Changed
+- The library's color and clearing functions are the same on both
+  machines; `colour` is `color`; `random` is `get_random`; `Px` is
+  `ScreenX`.
+- Faster drawing on the CPC.
+
+#### Fixed
+- A comparison assigned to a `bits` field; long `///` comments.
+
+### dos51
+
+#### Added
+- Tracepoints.
+- More VGA and VESA modes (including VESA's text modes) and smooth text
+  scrolling.
+
+#### Fixed
+- INT 10h AH=1Bh.
+
+### zx51
+
+#### Added
+- Tracepoints.
+
+#### Changed
+- Tapes load normally unless `--fast-load` is given (`--slow-load` is
+  gone).
+- Faster typing.
+
 ## [0.11.0] - 2026-12-01
 
 ride51 0.11.0, cpc51 0.9.0 (new), z51c 0.7.0, zx51 1.0.1, dos51 0.9.0.
@@ -32,7 +102,7 @@ The new Amstrad CPC emulator.
 
 #### Added
 - The CPC 464 and 6128 with their ROMs, the five CRTC types (`--crtc`),
-  the colour and green monitors.
+  the color and green monitors.
 - Tapes (`.cdt`, `.tzx`), disks (`.dsk`: the 3" drives, or a 3.5" one for
   disks of 80 tracks), snapshots (`.sna`) and ZIP archives of them;
   `--auto-load` starts a tape's or a disk's program at once.

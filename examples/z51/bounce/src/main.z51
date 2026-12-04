@@ -1,0 +1,98 @@
+// bounce — balls that bounce off the screen's edges. Each one is drawn with XOR, so drawing it
+// again where it was rubs it out and leaves the screen as it was.
+// The same source for the ZX Spectrum and the Amstrad CPC: an x is a ScreenX (a byte on the
+// Spectrum, a word in the CPC's mode 1), the screen's size SCREEN_W and SCREEN_H; behind #if
+// CPC only the colors and the ball's bytes, each machine's and mode's own.
+
+import "screen"
+import "graphics"
+import "math"
+
+/// the ball, 8 x 8 pixels in pen 1 / the ink, in each machine's and mode's own bytes: BALL_W
+/// bytes a line
+#if CPC && CPC_MODE == 0
+const BALL_W = 4                        // 2 pixels a byte: pen 1 in bits 7 and 6
+const BALL: byte[BALL_W * 8] = [
+    0x00, 0xC0, 0xC0, 0x00, 0x40, 0xC0, 0xC0, 0x80,
+    0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0,
+    0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0,
+    0x40, 0xC0, 0xC0, 0x80, 0x00, 0xC0, 0xC0, 0x00]
+#elif CPC && CPC_MODE == 1
+const BALL_W = 2                        // 4 pixels a byte: pen 1 in bits 7-4
+const BALL: byte[BALL_W * 8] = [
+    0x30, 0xC0, 0x70, 0xE0, 0xF0, 0xF0, 0xF0, 0xF0,
+    0xF0, 0xF0, 0xF0, 0xF0, 0x70, 0xE0, 0x30, 0xC0]
+#else
+const BALL_W = 1                        // 8 pixels a byte (the Spectrum, the CPC's mode 2)
+const BALL: byte[BALL_W * 8] = [0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C]
+#endif
+const BALLS = 6
+const RIGHT_EDGE: ScreenX = (ScreenX)(SCREEN_W - 8)    // the last x a ball fits at
+const BOTTOM_EDGE = SCREEN_H - 8
+
+struct Ball {
+    x: ScreenX
+    y: byte
+    speed_x: byte                       // pixels a frame
+    speed_y: byte
+    right: bool                         // going right; else left
+    down: bool
+}
+
+var balls: Ball[BALLS]
+var moves: word                         // frames moved
+
+/// a ball one step on, turning at the edges
+fn move(b: *Ball) {
+    if b->right {
+        if b->x >= RIGHT_EDGE - (ScreenX)b->speed_x {
+            b->right = false
+        } else {
+            b->x += (ScreenX)b->speed_x
+        }
+    } else if b->x < (ScreenX)b->speed_x {
+        b->right = true
+    } else {
+        b->x -= (ScreenX)b->speed_x
+    }
+    if b->down {
+        if b->y >= BOTTOM_EDGE - b->speed_y {
+            b->down = false
+        } else {
+            b->y += b->speed_y
+        }
+    } else if b->y < b->speed_y {
+        b->down = true
+    } else {
+        b->y -= b->speed_y
+    }
+}
+
+fn main() {
+#if CPC
+    set_pen_color(0, BLUE)
+    set_pen_color(1, BRIGHT_YELLOW)
+#else
+    set_attr(Attr { ink: YELLOW, paper: BLUE, bright: true })
+#endif
+    set_border(BLUE)
+    clear_screen()
+    for b in &balls {
+        b->x = (ScreenX)(get_random() & 127) + 40
+        b->y = (get_random() & 63) + 40
+        b->speed_x = (get_random() & 3) + 1
+        b->speed_y = (get_random() & 1) + 1
+        b->right = get_random() & 1 == 1
+        b->down = get_random() & 1 == 1
+        draw_xor(b->x, b->y, BALL_W, 8, BALL)
+    }
+    loop {
+        halt()
+        for b in &balls {
+            draw_xor(b->x, b->y, BALL_W, 8, BALL)    // gone
+            move(b)
+            draw_xor(b->x, b->y, BALL_W, 8, BALL)    // drawn where it is now
+        }
+        moves++
+    }
+}

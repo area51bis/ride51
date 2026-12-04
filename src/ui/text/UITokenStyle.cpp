@@ -36,3 +36,23 @@ uint32_t UITokenStyle::badge(UITokenKind kind)
 {
     return STYLES[kind].badge;
 }
+
+int UITokenStyle::lineRoles(const UITextLexer &lexer, CoreStr line, int state, CoreArray *roles)
+{
+    CoreArray tokens;
+    size_t    i, k;
+    core_array_init(&tokens, sizeof(UIToken));
+    state = lexer.lexLine(line, state, &tokens);
+    core_array_resize(roles, line.len);
+    for (i = 0; i < roles->count; i++) {
+        *CORE_ARRAY_AT(roles, UIRole, i) = role(UI_TOKEN_TEXT);
+    }
+    for (k = 0; k < tokens.count; k++) {
+        const UIToken *t = CORE_ARRAY_AT(&tokens, UIToken, k);
+        for (i = (size_t)t->start; i < (size_t)(t->start + t->length) && i < roles->count; i++) {
+            *CORE_ARRAY_AT(roles, UIRole, i) = role(t->kind);
+        }
+    }
+    core_array_fini(&tokens);
+    return state;
+}

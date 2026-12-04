@@ -76,6 +76,7 @@ struct Bios {
     unsigned   bell_event;      /* the end of a beep */
     uint16_t   vbe_mode;        /* the VBE mode set (bit 14: linear), 0 in the others */
     uint16_t   vbe_x, vbe_y;    /* VBE's display start as set (4F07h) */
+    uint16_t   text_lines;      /* the scan lines of the text mode set (200, 350, 400) */
     const BiosLayout *layout;   /* the keyboard's (KEYB); US after the POST */
     uint16_t   dead;            /* a dead key pressed (BIOS_DK_*), 0: none */
     uint8_t    dead_code;       /* its scan code */
@@ -206,15 +207,23 @@ void    bios_cmos_write(Bios *bios, unsigned index, uint8_t value);
 BiosResult bios_int10(Bios *bios, X86State *s, bool again);   /* bios_video.c */
 
 /* VBE (bios_vbe.c): INT 10h AH=4Fh; its window function's trap; leaving
- * VBE's modes (a standard mode set); its tables in the ROM. */
-void bios_vbe(Bios *bios, X86State *s);
-void bios_vbe_window(Bios *bios, X86State *s);
-void bios_vbe_leave(Bios *bios);
-void bios_vbe_rom(uint8_t *rom);
+ * VBE's modes (a standard mode set); the kind of the VBE mode set
+ * (BIOS_TEXT or BIOS_VBE); its tables in the ROM. */
+void     bios_vbe(Bios *bios, X86State *s);
+void     bios_vbe_window(Bios *bios, X86State *s);
+void     bios_vbe_leave(Bios *bios);
+unsigned bios_vbe_kind(const Bios *bios);
+void     bios_vbe_rom(uint8_t *rom);
 
 /* The DAC's first 64 entries for a mode's attribute values (DAC_EGA,
  * DAC_CGA, DAC_MONO; bios_video.c). */
 void bios_video_load_dac(Bios *bios, unsigned dac);
+/* The BIOS's state for a text mode the registers already have (VBE's):
+ * the ROM font of `height` lines, the data area for `columns` x `rows`,
+ * the screen cleared unless `keep`, the cursor at the top left
+ * (bios_video.c). */
+void bios_video_text_mode(Bios *bios, unsigned columns, unsigned rows, unsigned height,
+                          bool keep);
 BiosResult bios_int16(Bios *bios, X86State *s, bool again);   /* bios_keyboard.c */
 BiosResult bios_int1a(Bios *bios, X86State *s, bool again);   /* bios_time.c */
 BiosResult bios_int15(Bios *bios, X86State *s, bool again);   /* bios_system.c */
@@ -257,14 +266,14 @@ void bios_time_init(Bios *bios);                    /* bios_time.c */
  * bios_video.c). */
 unsigned bios_video_kind(const Bios *bios);
 
-/* The 256-colour default palette of mode 13h into the DAC. */
+/* The 256-color default palette of mode 13h into the DAC. */
 void     bios_gfx_load_dac256(Bios *bios);
 /* Clears the screen of the current graphics mode. */
 void     bios_gfx_clear(Bios *bios);
-/* A pixel (bit 7 of `color`: XOR, but in the 256-colour mode), and reading one back. */
+/* A pixel (bit 7 of `color`: XOR, but in the 256-color mode), and reading one back. */
 void     bios_gfx_pixel(Bios *bios, unsigned x, unsigned y, unsigned color);
 unsigned bios_gfx_read_pixel(Bios *bios, unsigned x, unsigned y);
-/* Character `ch` at a text cell, in `color` on black (bit 7: XOR, but in the 256-colour mode). */
+/* Character `ch` at a text cell, in `color` on black (bit 7: XOR, but in the 256-color mode). */
 void     bios_gfx_char(Bios *bios, unsigned row, unsigned col, unsigned ch, unsigned color);
 /* Scrolls the cell window by `lines` (0: clears it), filling with `color`. */
 void     bios_gfx_scroll(Bios *bios, unsigned top, unsigned left, unsigned bottom,

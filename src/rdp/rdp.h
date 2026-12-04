@@ -28,7 +28,7 @@
 
 CORE_EXTERN_C_BEGIN
 
-#define RDP_VERSION 5
+#define RDP_VERSION 6
 
 typedef struct RdpAddress {
     uint8_t  space;
@@ -224,6 +224,9 @@ typedef struct RdpBreak {
     uint32_t       hit_count;
     const uint8_t *condition;       /* a condition program (rdp_cond.h), or NULL: none */
     uint32_t       condition_size;
+    const uint8_t *trace;           /* a tracepoint's trace (rdp_cond.h), or NULL: none; met,
+                                     * it is captured and the goal goes on (TRACE) */
+    uint32_t       trace_size;
 } RdpBreak;
 
 /* An execution breakpoint at `at`, without a condition. */
@@ -238,6 +241,8 @@ CORE_INLINE RdpBreak rdp_break_exec(RdpAddress at)
     b.hit_count = 0;
     b.condition = NULL;
     b.condition_size = 0;
+    b.trace = NULL;
+    b.trace_size = 0;
     return b;
 }
 
@@ -340,6 +345,9 @@ typedef struct RdpTarget {
     RdpStop (*run)(void *user, RdpStopInfo *info);
     /* The debugger paused it: forget the goal. */
     void (*pause)(void *user);
+    /* The tracepoints met since the last run (rdp_goals_traces' records), taken: valid until
+     * the next run; NULL: none (a target without tracepoints may leave it NULL). */
+    const uint8_t *(*traces)(void *user, size_t *size);
 } RdpTarget;
 
 CORE_EXTERN_C_END

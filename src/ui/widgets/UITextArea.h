@@ -105,7 +105,7 @@ protected:
      * their first column); none by default. */
     virtual void lineProblems(int line, CoreArray *out);
     /* The text role of each display column of `line` (UIRole appended to
-     * `out`, at least `columns` of them, or none for the plain colour). */
+     * `out`, at least `columns` of them, or none for the plain color). */
     virtual void lineColors(int line, int columns, CoreArray *out);
     /* The guides of `line` (-1: a row below the text): display columns of
      * indent guides and of matched braces (int appended to `guides`,
@@ -132,14 +132,14 @@ private:
     CoreArray    _decoded;      /* uint32_t: a line being painted */
     CoreArray    _marks;        /* int: the marks of a line being painted */
     CoreArray    _problems;     /* UIProblemSpan: the problems of a line being painted */
-    CoreArray    _colors;       /* UIRole: the colours of a line being painted */
+    CoreArray    _colors;       /* UIRole: the colors of a line being painted */
     CoreArray    _lineSels;     /* int pairs: the selections of a line being painted */
     CoreArray    _lineCursors;  /* int: the cursors' columns on a line being painted */
     CoreArray    _blanks;       /* int: columns of shown whitespaces of a line being painted */
     CoreArray    _guides;       /* int: its indent guides' columns */
     CoreArray    _braces;       /* int: its matched braces' columns */
 
-    /* The roles of the shown whitespaces over the line's colours (v's fg where it has none). */
+    /* The roles of the shown whitespaces over the line's colors (v's fg where it has none). */
     void colorBlanks(UITextLineView *v);
 
     void lineSelections(int line, int len, bool showSelection, UITextLineView *v);

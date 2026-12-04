@@ -1,6 +1,6 @@
 /*
  * ui/text/UITextLexer.h - What the code editor needs from a language to
- * colour its text (04 §3, D-040): the tokens of one line, restartable per
+ * color its text (04 §3, D-040): the tokens of one line, restartable per
  * line. The IDE's language services implement it (ide/lang); the ui
  * knows no language.
  *
@@ -21,10 +21,10 @@
 #include "core/array.h"
 #include "core/str.h"
 
-/* What a token is, as far as colouring goes (one theme role each,
+/* What a token is, as far as coloring goes (one theme role each,
  * SYNTAX_*). */
 enum UITokenKind {
-    UI_TOKEN_TEXT,           /* identifiers, spaces: the editor's colour */
+    UI_TOKEN_TEXT,           /* identifiers, spaces: the editor's color */
     UI_TOKEN_KEYWORD,
     UI_TOKEN_TYPE,
     UI_TOKEN_COMMENT,

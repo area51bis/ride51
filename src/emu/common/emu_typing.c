@@ -25,16 +25,38 @@ static void stop(EmuTyping *t)
     t->text = NULL;
 }
 
+/* Whether the next character that has keys presses one of those held now. */
+static bool repeats(const EmuTyping *t)
+{
+    const char *text = t->text;
+    size_t next = t->next;
+    int keys[2];
+    unsigned i, j;
+    while (text[next] != '\0' && !t->keys_of(text[next], keys)) {
+        next++;
+    }
+    for (i = 0; text[next] != '\0' && i < 2; i++) {
+        for (j = 0; j < 2; j++) {
+            if (keys[i] != EMU_TYPING_NO_KEY && keys[i] == t->keys[j]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* Presses the next character's keys, or releases them. */
 static void step(void *user, EmuTime when)
 {
     EmuTyping *t = (EmuTyping *)user;
-    EmuTime later = when + t->hold;
     const char *text = t->text;
     unsigned i;
     if (t->keys[0] != EMU_TYPING_NO_KEY) {
+        EmuTime up = t->text[t->next - 1] == '\r' ? t->times.enter
+                     : repeats(t)                    ? t->times.repeat
+                                                     : t->times.release;
         release(t);
-        emu_sched_at(t->sched, t->event, later);
+        emu_sched_at(t->sched, t->event, when + up);
         return;
     }
     while (text[t->next] != '\0' && !t->keys_of(text[t->next], t->keys)) {
@@ -55,15 +77,15 @@ static void step(void *user, EmuTime when)
             t->press(t->machine, t->keys[i], true);
         }
     }
-    emu_sched_at(t->sched, t->event, later);
+    emu_sched_at(t->sched, t->event, when + t->times.hold);
 }
 
-void emu_typing_init(EmuTyping *t, EmuSched *sched, EmuTime hold, EmuKeysOfFn keys_of,
-                     EmuPressFn press, void *machine)
+void emu_typing_init(EmuTyping *t, EmuSched *sched, const EmuTypingTimes *times,
+                     EmuKeysOfFn keys_of, EmuPressFn press, void *machine)
 {
     t->sched = sched;
     t->event = emu_sched_add(sched, "typing", step, t);
-    t->hold = hold;
+    t->times = *times;
     t->keys_of = keys_of;
     t->press = press;
     t->machine = machine;

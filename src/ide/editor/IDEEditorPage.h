@@ -8,7 +8,7 @@
  * bar (UIFindBar) shows above the editor while open.
  *
  * When its language analyses what names mean (C, C++: D-046; Z51), the
- * page keeps that analysis and the editor colours names by it, notes its
+ * page keeps that analysis and the editor colors names by it, notes its
  * lines and marks the problems it finds (Z51's compiler's messages): it
  * runs when the text is loaded, the language or the file name changes,
  * and ANALYSIS_DELAY_MS after the user stops changing the text (until
@@ -77,6 +77,21 @@ public:
     virtual bool hasDeclaration(IDEEditorPage *page, UITextPos at) = 0;
 };
 
+/* What documents a word the analysis knows nothing of (the help's books: Z51's keywords, the
+ * Z80's instructions, an assembler's directives), for the tooltip (D-090). */
+class IDEWordDocumentation {
+public:
+    virtual ~IDEWordDocumentation();
+    /* `word` of `page`'s text: its declaration or syntax (code, unless `out` has one: the
+     * analysis's), what it is (text), where it is told (footer, after `out`'s); false:
+     * nothing (`out` unchanged). */
+    virtual bool describeWord(IDEEditorPage *page, CoreStr word, UITooltipContent *out) = 0;
+    /* The signature of a call of `name` in `page`'s text, the parameter after `commas` commas
+     * emphasized (Parameter info); false: none. */
+    virtual bool signatureOf(IDEEditorPage *page, CoreStr name, int commas,
+                             UITooltipContent *out) = 0;
+};
+
 class IDEEditorPage : public UIWidget, private UITimerClient, private UICodeAssist {
 public:
     enum { ANALYSIS_DELAY_MS = 300, NOTES_DELAY_MS = 1000 };
@@ -98,7 +113,7 @@ public:
     void                  setLineEnding(CoreLineEnding eol);
     void                  setEncoding(CoreTextEncoding encoding);
 
-    /* The language its text is coloured as. Loading and saving under a new
+    /* The language its text is colored as. Loading and saving under a new
      * name choose it by the file's name, unless the user chose one
      * (`chosen`). */
     const IDELanguageService &language() const { return *_language; }
@@ -119,6 +134,8 @@ public:
     void                       indexesElsewhere(CoreArray *out);
     /* Where Ctrl+click goes (not owned; NULL: nowhere). */
     void setNavigator(IDEDeclarationNavigator *navigator) { _navigator = navigator; }
+    /* What documents the words its analysis does not (NULL: none). */
+    void setWordDocumentation(IDEWordDocumentation *words) { _words = words; }
     /* Where the tooltip's values come from while debugging (not owned; NULL: none). */
     void setValueSource(IDEValueSource *values) { _values = values; }
     /* Who hears that the text was analysed again (not owned; NULL: nobody). */
@@ -178,6 +195,7 @@ private:
     UITimer                  _analyzeTimer;
     UITimer                  _notesTimer;
     IDEDeclarationNavigator *_navigator;
+    IDEWordDocumentation    *_words;
     IDEValueSource          *_values;
     IDEAnalysisListener     *_analysisListener;
     const IDEEditorSettingsSource *_settings;

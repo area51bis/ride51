@@ -30,10 +30,23 @@
 #define IDE_DEBUG_DEBUG_PANELS_H
 
 #include "ide/debug/IDEDebugSession.h"
+#include "ide/debug/IDEValueFormats.h"
 #include "ui/UITheme.h"
 #include "ui/dock/UIDockPanel.h"
 #include "ui/widgets/UICodeEditor.h"
+#include "ui/widgets/UIInlineEdit.h"
 #include "ui/widgets/UITextInput.h"
+
+class IDEDebugView;
+
+/* Who gives a view's context menu at its cursor, before the editor's (the CPU panel's on a
+ * register). */
+class IDEDebugViewMenu {
+public:
+    virtual ~IDEDebugViewMenu() {}
+    /* The menu over `view` at (x, y), the cursor already there; false: the editor's. */
+    virtual bool viewMenu(IDEDebugView *view, int x, int y) = 0;
+};
 
 /* Text a line at a time, each line in a role. */
 class IDEDebugView : public UICodeEditor {
@@ -56,10 +69,19 @@ public:
     /* Lines that are items chosen, not text read (the CPU's registers, the breakpoints): the
      * arrow pointer over them. Default: text (an I-beam). */
     void        setItems(bool items) { _items = items; }
+    /* Who gives its context menu first (not owned; NULL: the editor's). */
+    void        setMenu(IDEDebugViewMenu *menu) { _menu = menu; }
+    /* Edits the text of line `line` from byte `column` in place (UIInlineEdit: a register's
+     * value), holding `text`; false when it is not shown. New content, a press and the wheel
+     * leave it. */
+    bool        editAt(int line, int column, const char *text, UIInlineEdit::Listener *listener);
+    /* The input while editing; NULL otherwise. */
+    UITextInput *inlineInput() const { return _edit.input(); }
 
     virtual bool onKey(const UIKeyEvent &e);
     virtual bool onMouse(const UIMouseEvent &e);
     virtual PlatCursor cursorAt(int x, int y) const;
+    virtual bool onContextMenu(int x, int y, bool keyboard);
 
 protected:
     virtual void lineStyle(int line, UITextLineView &v, bool *showSelection) const;
@@ -73,6 +95,8 @@ private:
     CoreStrBuf _text;
     CoreArray  _starts;  /* size_t: where each line starts in _text */
     bool       _items;
+    IDEDebugViewMenu *_menu;
+    UIInlineEdit      _edit;
 };
 
 /* A key of a panel's command: it runs while the panel has the focus, when the command can. */
@@ -86,7 +110,7 @@ struct IDEPanelKey {
  * takes it), and its context menu (each once, in the order of the keys). */
 class IDEPanelCommands {
 public:
-    IDEPanelCommands() : _table(NULL), _keys(NULL), _count(0) {}
+    IDEPanelCommands() : _table(NULL), _keys(NULL), _count(0), _activate(NULL), _activateCount(0) {}
     void set(UICommandTable *table, const IDEPanelKey *keys, int count)
     {
         _table = table, _keys = keys, _count = count;
@@ -95,11 +119,42 @@ public:
     bool key(const UIKeyEvent &e) const;
     /* The context menu over `widget`; false without commands. */
     bool contextMenu(UIWidget *widget, int x, int y) const;
+    /* What a row's activation (Enter, a double click) runs where the panel has nothing of its
+     * own to do (a value without parts): the first of `commands` enabled (none: NULL). */
+    void setActivate(const char *const *commands, int count)
+    {
+        _activate = commands, _activateCount = count;
+    }
+    /* Runs it, if one can; false otherwise. */
+    bool activate() const;
 
 private:
     UICommandTable    *_table;
     const IDEPanelKey *_keys;
     int                _count;
+    const char *const *_activate;
+    int                _activateCount;
+};
+
+class IDEValuePanel;
+
+/* Where a value's context menu opens: a value panel's row (Variables, Evaluate's result),
+ * a watch's, the editor's tooltip's, a register's (the CPU panel). */
+enum IDEValueMenuPlace {
+    IDE_VALUE_IN_PANEL,
+    IDE_VALUE_IN_WATCHES,
+    IDE_VALUE_IN_TOOLTIP,
+    IDE_VALUE_IN_REGISTERS
+};
+
+/* Who opens a value's context menu: the debugger's value commands act on it. */
+class IDEValueMenus {
+public:
+    virtual ~IDEValueMenus() {}
+    /* The menu over `owner` at (x, y) for `value`, of `panel` (NULL: a register's); false when
+     * it opens none. */
+    virtual bool openValueMenu(UIWidget *owner, int x, int y, IDEValueMenuPlace place,
+                               const IDEValueRef &value, IDEValuePanel *panel) = 0;
 };
 
 /* "1234:0010" or "0010": as the address's space writes it. */
@@ -114,6 +169,9 @@ uint64_t ideRegisterBits(const RdpValue *values, unsigned reg, unsigned bit, uns
  * description is; false when it has none of that name. */
 bool ideRegisterSlot(const RdpDescription *d, const char *name, unsigned *reg, unsigned *bit,
                      unsigned *width);
+/* `value` as an address where the program stopped (its space and segment: an offset there);
+ * false when it does not fit the space's offsets. */
+bool ideAddressFromNumber(const IDEDebugSession &session, uint64_t value, RdpAddress *out);
 /* The description's space named `name` ("linear"), or -1. */
 int ideSpaceNamed(const RdpDescription *d, const char *name);
 /* A hex number of all of `text`'s `n` bytes (optionally ending in 'h'). */
@@ -131,8 +189,13 @@ public:
     IDEDisassemblyPanel();
     virtual ~IDEDisassemblyPanel();
     IDEDebugView *view() const { return _view; }
-    /* Shows the code where the session stopped; `breakpoints` are marked. */
+    /* Shows the code where the session stopped (or from where showAt() asked, until it stops
+     * again); `breakpoints` are marked. */
     void update(IDEDebugSession &session, const RdpBreakpoint *breakpoints, unsigned count);
+    /* Shows the code from `at`, its line chosen, until the program stops again (Follow in
+     * Disassembly). */
+    void showAt(IDEDebugSession &session, const RdpAddress &at,
+                const RdpBreakpoint *breakpoints, unsigned count);
     /* The address of the instruction on the cursor's line; false if none. */
     bool addressAtCursor(RdpAddress *out) const;
 
@@ -141,6 +204,7 @@ private:
     CoreArray     _addresses;   /* RdpAddress per line; space 0xFF: a label */
     RdpAddress    _start;       /* the first instruction shown */
     bool          _shown;
+    unsigned      _followedStop;   /* showAt()'s stop: its window kept while it lasts; 0 */
 };
 
 class IDEMemoryPanel : public UIDockPanel {
@@ -164,16 +228,25 @@ private:
 
 class IDERunPanel : public UIDockPanel {
 public:
+    enum { MAX_LINES = 10000 };   /* the last ones kept (tracepoints say many) */
+
     IDERunPanel();
     virtual ~IDERunPanel();
     IDEDebugView *view() const { return _view; }
     void clear();
     void say(const char *text, UIRole role = UI_ROLE_EDITOR_FG);
+    /* Many lines at once (shown once). */
+    void say(const UIStringList &lines, UIRole role = UI_ROLE_EDITOR_FG);
+
+    virtual bool onNotify(const UINotification &n);
 
 private:
     IDEDebugView *_view;
     UIStringList  _lines;
     CoreArray     _lineRoles;   /* UIRole */
+
+    void add(const char *text, UIRole role);
+    void show();
 };
 
 #endif /* IDE_DEBUG_DEBUG_PANELS_H */

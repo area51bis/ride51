@@ -111,6 +111,7 @@ typedef struct CpcMachine {
                                       * socket) */
     bool            tape_pressed;    /* PLAY is down */
     bool            tape_motor;      /* the motor's relay (PPI port C bit 4) */
+    bool            tape_traps;      /* fast load: the firmware's records at once */
     DiskUpd765      upd;             /* models with CPC_DEVICE_FDC: the 6128's */
     EmuTime         slice_start;     /* master time of the CPU's T-state 0 */
     uint32_t        video_t;         /* T-state of the next character to show */
@@ -170,7 +171,7 @@ CpcStop cpc_machine_run_frame(CpcMachine *machine);
 /* From a callback during a run: stops after the current instruction. */
 void cpc_machine_request_stop(CpcMachine *machine);
 
-/* The last complete picture (hardware colours, CPC_PICTURE_WIDTH x
+/* The last complete picture (hardware colors, CPC_PICTURE_WIDTH x
  * CPC_PICTURE_HEIGHT rows of half lines), and how many there have been. */
 CORE_INLINE const uint8_t *cpc_machine_picture(const CpcMachine *machine)
 {
@@ -248,10 +249,18 @@ void cpc_machine_eject_tape(CpcMachine *machine);
  * motor runs). */
 void cpc_machine_press_play(CpcMachine *machine, bool down);
 
-/* The tape is turning (a program loading): front ends run at full speed. */
+/* Fast load (on from cpc_machine_create): each record the firmware reads from the tape
+ * (CAS READ's routine in the OS, the model's tape_read; headers and data, of BASIC and
+ * binary files, a program's own loads through the firmware) goes to memory at once, the
+ * tape on at the next block; blocks the firmware cannot read (a custom loader's) play as
+ * pulses. Off: everything plays as pulses, as on the machine. */
+void cpc_machine_set_tape_traps(CpcMachine *machine, bool on);
+
+/* A program loading: typed in (cpc_machine_type: RUN", the tape's key) or the tape
+ * turning. Front ends with fast load run at full speed meanwhile. */
 CORE_INLINE bool cpc_machine_loading(const CpcMachine *machine)
 {
-    return machine->tape.playing;
+    return machine->tape.playing || emu_typing_active(&machine->typing);
 }
 
 /* On a machine at BASIC's prompt: the tape's first file from where it is, if a binary one

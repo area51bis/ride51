@@ -125,7 +125,7 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-/* Samples a pixel has, by colour type (0 grey, 2 RGB, 3 palette, 4 grey and alpha, 6 RGBA). */
+/* Samples a pixel has, by color type (0 grey, 2 RGB, 3 palette, 4 grey and alpha, 6 RGBA). */
 static int channels_of(unsigned type)
 {
     static const int CHANNELS[7] = { 1, 0, 3, 1, 2, 0, 4 };

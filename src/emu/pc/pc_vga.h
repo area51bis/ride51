@@ -12,7 +12,7 @@
  * VGA's own logic: chain-4 (mode 13h: the address's low bits choose the
  * plane), odd/even (text: even addresses to planes 0 and 2, odd to 1 and
  * 3), or planar (each plane enabled by the map mask); reads fill the four
- * latches and give a plane (read mode 0) or a colour compare (read mode
+ * latches and give a plane (read mode 0) or a color compare (read mode
  * 1); writes go through write modes 0-3 (rotate, set/reset, logical
  * operation with the latches, bit mask). The character generator is
  * plane 2, where the BIOS and programs load fonts.
@@ -20,11 +20,11 @@
  * Picture (pc_vga_render): text modes (glyphs from plane 2's character
  * maps, the attribute palette and the DAC, the ninth dot column of line
  * characters, blinking characters and cursor by frames of emulated time,
- * 40 columns, mono underline); 16-colour planar modes (0Dh, 0Eh, 10h,
- * 11h, 12h and their tweaks); 256-colour modes, chained (13h) or not
+ * 40 columns, mono underline); 16-color planar modes (0Dh, 0Eh, 10h,
+ * 11h, 12h and their tweaks); 256-color modes, chained (13h) or not
  * ("mode X": 320x240, 360x480, any CRTC timings). Start address, line
  * offset, byte/word/doubleword addressing, line repeat and double scan,
- * pel panning, line compare (split screen) and the colour plane enable
+ * pel panning, line compare (split screen) and the color plane enable
  * are applied. Input status 1 (display enable, vertical retrace) comes
  * from the CRTC timings and the dot clock in emulated time.
  *
@@ -61,11 +61,11 @@ CORE_EXTERN_C_BEGIN
 #define PC_VGA_GLYPH_BYTES 32u   /* a character in the generator: up to 32 scan lines */
 
 /* The cards built on this core. The EGA is the VGA without what the VGA
- * added: no DAC (the attribute palette's 6 bits are the colour: rgbRGB
+ * added: no DAC (the attribute palette's 6 bits are the color: rgbRGB
  * on a 350-line display, IRGB on a 200-line one, told by the sync
  * polarity of the misc register's bit 7), registers write-only but the
- * CRTC's 0Ch-11h, no chain-4, 256-colour shift, double scan or doubleword
- * mode, no write mode 3 nor colour select; dot clocks 14.318 and 16.257
+ * CRTC's 0Ch-11h, no chain-4, 256-color shift, double scan or doubleword
+ * mode, no write mode 3 nor color select; dot clocks 14.318 and 16.257
  * MHz and a horizontal total of register 0 plus 2. The S3 Trio64 is the
  * VGA with S3's extensions (pc_s3.c): 4 MB, the CPU's 64 KB bank, the
  * enhanced mapping of all its memory, the linear frame buffer, 8, 15, 16

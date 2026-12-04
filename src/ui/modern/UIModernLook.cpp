@@ -18,7 +18,7 @@ static void drawMaskIn(UIPixelPainter &p, const UIRect &r, UIModernMark mark, UI
     drawMaskIn(p, r, UIModernIcons::mark(mark), color);
 }
 
-/* An icon centred in `r`, in its colour role, or in `override` when not 0
+/* An icon centred in `r`, in its color role, or in `override` when not 0
  * (a selected row, a disabled item). */
 static void drawIcon(UIPixelPainter &p, const UITheme &t, const UIRect &r, UIIcon icon,
                      UIColor override = 0, bool useOverride = false)
@@ -40,7 +40,7 @@ static int chars(const char *text, size_t len)
 }
 
 /* Text whose letter `hotkey` (index, -1 = none) is underlined in the
- * text's colour, as modern UIs do. Returns the x after the text. */
+ * text's color, as modern UIs do. Returns the x after the text. */
 static int drawHotkeyText(UIPixelPainter &p, int x, int y, const char *text, size_t len,
                           int hotkey, UIColor fg, int maxChars = 0x7FFFFFFF)
 {
@@ -201,7 +201,7 @@ void UIModernLook::paintFrame(UIPaintContext &ctx, const UIRect &frame,
     bool active = info.state != UI_FRAME_INACTIVE;
     int th = titleHeight(), room, shown, x;
     UIColor body = t.color(dialog ? UI_ROLE_DIALOG_BG : UI_ROLE_WINDOW_BG);
-    UIColor bar = body;   /* the title on the window's own colour */
+    UIColor bar = body;   /* the title on the window's own color */
     UIColor border = t.color(info.state == UI_FRAME_DRAGGING ? UI_ROLE_FRAME_DRAGGING
                              : dialog                        ? UI_ROLE_DIALOG_FRAME
                              : active                        ? UI_ROLE_FRAME_ACTIVE
@@ -345,7 +345,8 @@ void UIModernLook::paintMenuPopup(UIPaintContext &ctx, const UIRect &frame,
     for (i = 0; i < count; i++) {
         const UIMenuItemView &it = items[i];
         UIRect row(frame.x + POPUP_PAD, y, frame.w - 2 * POPUP_PAD, it.label ? _line : 0);
-        bool sel = i == selected && it.label && it.enabled;
+        bool chosen = i == selected && it.label != NULL;   /* by the keyboard too */
+        bool sel = chosen && it.enabled;
         UIColor fg, key;
         if (!it.label) {
             p.fillRect(UIRect(frame.x + 10, y + separatorHeight() / 2, frame.w - 20, 1),
@@ -353,7 +354,7 @@ void UIModernLook::paintMenuPopup(UIPaintContext &ctx, const UIRect &frame,
             y += separatorHeight();
             continue;
         }
-        if (sel) {
+        if (chosen) {   /* a disabled one too, its text still dimmed (as the retro look) */
             p.fillRounded(row, _control, t.color(UI_ROLE_MENU_SELECTED_BG));
         }
         fg = t.color(!it.enabled ? UI_ROLE_MENU_DISABLED
@@ -565,7 +566,7 @@ void UIModernLook::paintText(UIPaintContext &ctx, const UIRect &r, const UITextV
 }
 
 /* A titled separator: the title, then a line to the right end. */
-/* The dialog's colour with a separator line under it. */
+/* The dialog's color with a separator line under it. */
 void UIModernLook::paintControlBar(UIPaintContext &ctx, const UIRect &r) const
 {
     UIPixelPainter &p = pixels(ctx);
@@ -633,7 +634,7 @@ void UIModernLook::paintTextInput(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
-/* As in IntelliJ: no track of its own (the owner's colour shows through)
+/* As in IntelliJ: no track of its own (the owner's color shows through)
  * and nothing at all while there is nothing to scroll; a rounded thumb,
  * and arrows only when the theme asks. */
 void UIModernLook::paintScrollBar(UIPaintContext &ctx, const UIRect &r,
@@ -678,7 +679,7 @@ void UIModernLook::paintScrollBar(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
-/* Colours of a list or tree row. */
+/* Colors of a list or tree row. */
 static void rowColors(const UITheme &t, bool selected, bool focused, bool enabled, UIColor *fg,
                       UIColor *bg)
 {
@@ -803,7 +804,7 @@ void UIModernLook::paintComboArrow(UIPaintContext &ctx, const UIRect &r,
  * a gap of COMPLETION_GAP characters, the detail, a margin. */
 enum { BADGE_W = 16, ROW_PAD = 6, COMPLETION_GAP = 3 };
 
-/* A kind's letter in a circle of its colour, at `x` in row `r` (completion's, a tree's). */
+/* A kind's letter in a circle of its color, at `x` in row `r` (completion's, a tree's). */
 void UIModernLook::drawBadge(UIPixelPainter &p, const UITheme &t, int x, const UIRect &r,
                              uint32_t badge, UIRole role) const
 {
@@ -851,6 +852,15 @@ void UIModernLook::paintCompletionRow(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
+int UIModernLook::treeTextX(const UITreeRowView &view) const
+{
+    int x = treeExpanderX(view.depth) + treeExpanderWidth() + 2;
+    if (view.icon != UI_ICON_NONE) {
+        x += UIModernIcons::ICON_SIZE + 6;
+    }
+    return view.badge ? x + BADGE_W + ROW_PAD : x;
+}
+
 void UIModernLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
                                 const UITreeRowView &view) const
 {
@@ -880,8 +890,8 @@ void UIModernLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
     }
     if (view.badge && x + BADGE_W < r.right()) {
         drawBadge(p, t, x, r, view.badge, view.badgeRole);
-        x += BADGE_W + ROW_PAD;
     }
+    x = r.x + treeTextX(view);
     if (x < r.right()) {
         x = p.drawTextOver(x, textY(r), view.text, view.accentFrom, fg, (r.right() - x) / _glyphW);
     }
@@ -974,6 +984,11 @@ void UIModernLook::paintProblemWave(UIPixelPainter &p, const UIRect &r, const UI
  * room before the text. */
 enum { GUTTER_MARK_CHARS = 2, GUTTER_DOT = 12 };
 
+/* The '?' in a conditional breakpoint's dot. */
+static const uint16_t QUESTION_ROWS[] = { 0x7000, 0x8800, 0x0800, 0x3000, 0x2000, 0x0000,
+                                          0x2000 };
+static const UIMask   QUESTION = { 5, 7, QUESTION_ROWS };
+
 int UIModernLook::gutterWidth(int digits, int noteChars) const
 {
     return (GUTTER_MARK_CHARS + digits + 1 + (noteChars > 0 ? noteChars + 1 : 0)) * _glyphW;
@@ -999,19 +1014,28 @@ void UIModernLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
     int d = CORE_MIN((int)GUTTER_DOT, _line - 4);
 
     p.fillRect(r, bg);
-    if (view.note != NULL && notes > 0) { /* right-aligned in its column (ASCII) */
-        int w = CORE_MIN((int)strlen(view.note), view.noteChars);
-        p.drawText(r.right() - (1 + w) * _glyphW, textY(line), view.note, (size_t)w,
-                   t.color(UI_ROLE_GUTTER_FG), bg);
+    if (notes > 0) {   /* the notes' column in its colors, a note right-aligned (ASCII) */
+        UIColor nbg = t.color(UI_ROLE_GUTTER_NOTE_BG);
+        p.fillRect(UIRect(r.right() - (1 + notes) * _glyphW, r.y, notes * _glyphW, r.h), nbg);
+        if (view.note != NULL) {
+            int w = CORE_MIN((int)strlen(view.note), view.noteChars);
+            p.drawText(r.right() - (1 + w) * _glyphW, textY(line), view.note, (size_t)w,
+                       t.color(UI_ROLE_GUTTER_NOTE_FG), nbg);
+        }
     }
     for (; n > 0 && x >= r.x + GUTTER_MARK_CHARS * _glyphW; n /= 10, x -= _glyphW) {
         p.drawGlyphOver(x, textY(line), (uint32_t)('0' + n % 10), fg);
     }
     if (view.marks & (UI_GUTTER_BREAKPOINT | UI_GUTTER_BREAKPOINT_UNPLACED)) {
         UIRect dot(r.x + (GUTTER_MARK_CHARS * _glyphW - d) / 2, r.y + (_line - d) / 2, d, d);
-        p.fillRounded(dot, d / 2, t.color(UI_ROLE_GUTTER_BREAKPOINT));
-        if (view.marks & UI_GUTTER_BREAKPOINT_UNPLACED && !(view.marks & UI_GUTTER_BREAKPOINT)) {
+        UIRole role = view.marks & UI_GUTTER_NO_SUSPEND ? UI_ROLE_GUTTER_NO_SUSPEND
+                                                        : UI_ROLE_GUTTER_BREAKPOINT;
+        p.fillRounded(dot, d / 2, t.color(role));
+        if (!(view.marks & UI_GUTTER_BREAKPOINT)) {   /* a ring */
             p.fillRounded(UIRect(dot.x + 2, dot.y + 2, d - 4, d - 4), d / 2 - 2, bg);
+        } else if (view.marks & UI_GUTTER_CONDITIONAL && d >= QUESTION.height + 2) {
+            p.drawMask(dot.x + (d - QUESTION.width) / 2, dot.y + (d - QUESTION.height) / 2,
+                       QUESTION, bg);
         }
     }
     if (view.marks & UI_GUTTER_EXECUTION) {
@@ -1020,7 +1044,7 @@ void UIModernLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
-/* Between a text area's bars: the text's colour, as the bars show it. */
+/* Between a text area's bars: the text's color, as the bars show it. */
 void UIModernLook::paintScrollCorner(UIPaintContext &ctx, const UIRect &r) const
 {
     pixels(ctx).fillRect(r, ctx.theme->color(UI_ROLE_INPUT_BG));
@@ -1053,8 +1077,8 @@ UIRect UIModernLook::tabPageRect(const UIRect &control) const
     return UIRect(control.x, control.y + top, control.w, CORE_MAX(control.h - top, 0));
 }
 
-/* Text colours of tabs by what they lie on: a tab control on a dialog, or
- * a panel's header on the list colour. The marks are the same on both. */
+/* Text colors of tabs by what they lie on: a tab control on a dialog, or
+ * a panel's header on the list color. The marks are the same on both. */
 struct TabRoles {
     UIRole current, other;
 };
@@ -1170,7 +1194,7 @@ UISize UIModernLook::tooltipSize(const UITooltipView &view) const
                   CORE_MAX(rows, 1) * _line + 2 * padY + CORE_MAX(n - 1, 0) * (2 * TIP_GAP + 1));
 }
 
-/* A line of code: each character in its role's colour, the emphasized
+/* A line of code: each character in its role's color, the emphasized
  * ones bold (drawn twice, a pixel apart). */
 static void drawCodeLine(UIPixelPainter &p, const UITheme &t, int x, int y,
                          const UITooltipView &view, UITextSpan line, UIColor plain)

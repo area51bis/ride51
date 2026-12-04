@@ -156,7 +156,7 @@ static uint8_t status1(const PcVga *v)
 
 /* What the EGA lacks of the VGA's registers: bits its registers do not
  * have (overflow and maximum scan line bits 5-7, doubleword mode, chain-4,
- * the 256-colour shift, the attribute mode's VGA bits). */
+ * the 256-color shift, the attribute mode's VGA bits). */
 static uint8_t ega_value(const PcVga *v, uint8_t group, unsigned index, uint8_t value)
 {
     static const struct { uint8_t group, index, keep; } MASKS[] = {
@@ -316,7 +316,7 @@ uint8_t pc_vga_read(PcVga *v, uint16_t port, bool take)
     switch (port) {
     case 0x3C0: return v->attr_index;
     case 0x3C1: return (v->attr_index & 0x1F) < sizeof(v->attr) ? v->attr[v->attr_index & 0x1F] : 0;
-    case 0x3C2: return 0x10;   /* input status 0: switch sense (colour monitor) */
+    case 0x3C2: return 0x10;   /* input status 0: switch sense (color monitor) */
     case 0x3C4: return v->seq_index;
     case 0x3C5:
         return v->seq_index < v->seq_count && pc_s3_seq_open(v, v->seq_index)
@@ -416,7 +416,7 @@ uint8_t pc_vga_mem_read(PcVga *v, uint32_t address, bool take)
     if (!(v->gc[5] & 0x08)) {
         return latch[plane];
     }
-    /* read mode 1: the bits whose colour matches the colour compare */
+    /* read mode 1: the bits whose color matches the color compare */
     result = 0xFF;
     for (p = 0; p < 4; p++) {
         if (v->gc[7] & (1u << p)) {

@@ -12,7 +12,7 @@ RIDE51 or show their tab (File ▸ Reload all from disk does it at once);
 Undo brings back the text before. If you had changes there too, RIDE51 asks
 which to keep, and it asks before saving over a file changed outside.
 
-**Languages** with syntax colouring: C, C++, x86 assembly (NASM and MASM
+**Languages** with syntax coloring: C, C++, x86 assembly (NASM and MASM
 syntax), Z80 assembly (SjASMPlus, z88dk), Z51, DOS batch, INI (and
 `CONFIG.SYS`), JSON. The language comes from the file's name; File ▸
 File properties ▸ Language chooses another.
@@ -72,3 +72,36 @@ structures, and those of the files included):
 - **Select in project view** and **Open containing folder**.
 
 All of them are in the Search menu.
+
+## Help
+
+The **Help** panel is a reference at hand, as Borland C++'s help was:
+
+- **F1** (Help ▸ Topic search) on a word shows its topic: a C keyword or
+  a function of the C library (with which toolchains have it) or of
+  Open Watcom's or DJGPP's DOS headers (the compiler's own), of Allegro or
+  of z88dk's library, a keyword,
+  type, built-in function or directive of Z51 (`while`, `fix`, `#if`),
+  a name of the Z51 library (the one of the machine the program is for),
+  a Z80 instruction (its forms with their bytes, T-states and flags) or
+  an x86 one (its forms, opcodes and the 386's and 486's cycles), a
+  directive of SjASMPlus, z80asm, NASM or wasm (the assembler that builds
+  the file), an interrupt of DOS or the BIOS (`int 21h`, `0x10`), or the
+  hardware: a port, a system variable or a ROM routine of the Spectrum,
+  the CPC or the PC (`0FEh`, `#7F00`, `0x3DA`, `5C78h`, `rst 10h`), or an operator (`<<=`, `!=`, `->`). With a tooltip
+  shown, F1 gives the help of what the tooltip shows. A word without a
+  topic opens the Index at it.
+- Resting the pointer on such a word (or Ctrl+Q) shows a summary of its
+  topic, and Parameter info (Ctrl+P) its parameters.
+- **Help ▸ Index** (Shift+F1): every topic, found by typing part of its
+  name.
+- **Help ▸ Contents**: the books by subject (Z51; Z80 assembly; C; x86
+  assembly; MS-DOS; ZX Spectrum; Amstrad CPC), each
+  with its sections and topics.
+- A topic shows its syntax, what it does, its parameters, what it gives,
+  where it exists, an example and other topics to see. **Tab** chooses a
+  link, **Enter** or a click follows it, **Backspace** goes back; *Copy*
+  puts the example on the clipboard.
+
+With Borland's keymap the keys are Borland's: F1 Contents, Ctrl+F1 Topic
+search, Shift+F1 Index, Alt+F1 Previous topic.

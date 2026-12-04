@@ -5,7 +5,7 @@ import "strings"
 var _open: bool
 
 /// a character through the screen's channel, as PRINT does: the ROM keeps the position and the
-/// colours; its control codes work (13 a new line, 16 INK, 17 PAPER, 22 AT, 23 TAB)
+/// colors; its control codes work (13 a new line, 16 INK, 17 PAPER, 22 AT, 23 TAB)
 fn rom_putc(c: byte) {
     if !_open {
         _rom_channel(2)
@@ -56,13 +56,13 @@ asm fn _rom_print_bc(n: word in BC) {
     ret
 }
 
-/// clears the screen with the colours of the system variables (PAPER, INK), as CLS
+/// clears the screen with the colors of the system variables (PAPER, INK), as CLS
 asm fn rom_clear_screen() {
     call 0x0D6B
     ret
 }
 
-/// the border's colour, as BORDER (the ROM keeps it for its own sounds)
+/// the border's color, as BORDER (the ROM keeps it for its own sounds)
 asm fn rom_set_border(c: byte in A) {
     call 0x229B
     ret

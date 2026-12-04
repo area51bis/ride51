@@ -3,7 +3,7 @@
  * the left): the open project's files, as IntelliJ's and Visual Studio's
  * project views show them.
  *
- *   [▣ debug ▾] [► Default ▾]
+ *   ⚒[debug ▾] ⌨[zx48 ▾] ►[Defa ▾]
  *   cosmic (MS-DOS)
  *   ├ Sources
  *   │ └ src
@@ -19,10 +19,12 @@
  * again on Refresh, when the panel takes the focus and when the project
  * changes. A directory that is missing says so.
  *
- * Above the tree, while a project is open, two drop-down lists choose its
- * active build and run configurations (as Visual Studio's toolbar and
- * IntelliJ's run configuration list do), the same choice as Project ▸
- * Build configuration and Run configuration.
+ * Above the tree, while a project is open, three drop-down lists in a row,
+ * sharing the panel's width, choose its active build configuration, target
+ * and run configuration (as Visual Studio's toolbar, Configuration and
+ * Platform, and IntelliJ's run configuration list do), the same choice as
+ * Project ▸ Build configuration, Target and Run configuration. The project's node says the active
+ * target's platform.
  *
  * Enter or a double-click on a file opens it in the editor. Its commands,
  * in its context menu (the right button, Shift+F10), act on the node
@@ -87,9 +89,8 @@ public:
     void detach();
 
     UITreeView *tree() const { return _tree; }
-    /* The active build and run configurations' lists. */
-    UIComboBox *buildConfigs() const { return _build; }
-    UIComboBox *runConfigs() const { return _run; }
+    /* The list of the active entry of `list`. */
+    UIComboBox *list(IDEProjectList list) const { return _lists[list]; }
     /* Reads the tree again, keeping what was open and chosen. */
     void        refresh();
     /* Chooses the node of `path` (a file or folder in the tree), opening
@@ -124,8 +125,8 @@ private:
     IDEWorkspace *_workspace;
     IDEDocuments *_documents;
     UITreeView   *_tree;
-    UIWidget     *_configs;   /* the row of the two lists */
-    UIComboBox   *_build, *_run;
+    UIWidget     *_configs;   /* the row of the lists */
+    UIComboBox   *_lists[IDE_LIST_COUNT];
     UIStringList  _skip;   /* absolute: the project's build and dist directories */
     UIString      _main;   /* absolute: its main file, "" if none */
 

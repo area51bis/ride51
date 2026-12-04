@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "sb16",
+  "settings": {
+    "toolchain": "openwatcom"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
+  }
+}

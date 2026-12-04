@@ -2,13 +2,12 @@
 
 #include "core/path.h"
 #include "ide/debug/IDEVariables.h"
-#include "ui/widgets/UIInputDialog.h"
 #include "ui/widgets/UIMessageBox.h"
 
 #include <stdio.h>
 #include <string.h>
 
-/* The roles of the panel's text: the theme's syntax colours. */
+/* The roles of the panel's text: the theme's syntax colors. */
 static const UIRole NAME = UI_ROLE_SYNTAX_REGISTER;
 static const UIRole NUMBER = UI_ROLE_SYNTAX_NUMBER;
 static const UIRole DIM = UI_ROLE_SYNTAX_COMMENT;
@@ -40,7 +39,7 @@ static void hex(uint64_t v, unsigned width, char *out, size_t size)
     snprintf(out, size, "%s", text);
 }
 
-/* ---- A row being made: its text and its coloured, clickable pieces ---------- */
+/* ---- A row being made: its text and its colored, clickable pieces ---------- */
 
 class IDECpuPanel::Row {
 public:
@@ -110,13 +109,16 @@ void IDECpuPanel::emit(Row &row)
 
 IDECpuPanel::IDECpuPanel()
     : UIDockPanel("cpu", "&CPU", UI_DOCK_RIGHT), _view(new IDEDebugView()), _listener(NULL),
-      _session(NULL), _count(0), _beforeCount(0), _stopSeen(0), _chosenView(-1), _shownView(0)
+      _formats(NULL), _menus(NULL), _session(NULL), _count(0), _beforeCount(0), _stopSeen(0),
+      _chosenView(-1), _shownView(0), _editKind(ITEM_FIELD),
+      _editIndex(0)
 {
     core_array_init(&_shown, sizeof(Shown));
     core_array_init(&_items, sizeof(Item));
     core_array_init(&_later, sizeof(Row *));
     setContent(_view);
     _view->setItems(true);
+    _view->setMenu(this);
     _view->begin();
     _view->add("Not debugging.");
     _view->end();
@@ -311,7 +313,7 @@ void IDECpuPanel::registers(const RdpDescription *d)
             }
             row->put(s->name, NAME, ITEM_FIELD, (int)i);
             row->column((int)row->text.len + nameWidth - (int)strlen(s->name) + 1);
-            hex(value(_now, s->reg, s->bit, s->width), s->width, text, sizeof(text));
+            fieldText(*s, _now, text, sizeof(text));
             row->put(text, changed(s->reg, s->bit, s->width) ? CHANGED : NUMBER, ITEM_FIELD,
                      (int)i);
             if (changed(s->reg, s->bit, s->width)) {   /* gathered below the registers */
@@ -327,7 +329,7 @@ void IDECpuPanel::registers(const RdpDescription *d)
                     was->put("  ", DIM);
                 }
                 was->put(s->name, NAME, ITEM_FIELD, (int)i);
-                hex(value(_before, s->reg, s->bit, s->width), s->width, text, sizeof(text));
+                fieldText(*s, _before, text, sizeof(text));
                 was->put(" ", DIM);
                 was->put(text, DIM, ITEM_FIELD, (int)i);
                 changes++;
@@ -339,8 +341,7 @@ void IDECpuPanel::registers(const RdpDescription *d)
                     row->put("  ", DIM);
                     row->put(part->name, NAME, ITEM_FIELD, (int)p);
                     row->put(" ", DIM);
-                    hex(value(_now, part->reg, part->bit, part->width), part->width, text,
-                        sizeof(text));
+                    fieldText(*part, _now, text, sizeof(text));
                     row->put(text, changed(part->reg, part->bit, part->width) ? CHANGED : NUMBER,
                              ITEM_FIELD, (int)p);
                 }
@@ -369,7 +370,7 @@ void IDECpuPanel::registers(const RdpDescription *d)
 }
 
 /* The flags, a few a row: set ones as numbers, clear ones dim, changed
- * ones in the changed colour. */
+ * ones in the changed color. */
 void IDECpuPanel::flags(const RdpDescription *d)
 {
     unsigned i, inRow = 0;
@@ -494,7 +495,7 @@ void IDECpuPanel::pointer(const RdpDescription *d, unsigned index)
     if (!pointerAddress(d, index, &at)) {
         return;
     }
-    ideFormatAddress(d, at, &address);
+    pointerText(d, index, at, &address);
     symbols.describe(at, &symbol, p.kind == RDP_POINT_CODE ? NEAR_CODE : NEAR_DATA);
     head.put(p.name, NAME, ITEM_POINTER, (int)index);
     head.put(" ", DIM);
@@ -609,85 +610,127 @@ const IDECpuPanel::Item *IDECpuPanel::itemAtCursor() const
     return first;   /* the row's first, when the cursor is between */
 }
 
-/* A new value for a register or part: hex that fits. */
-class RegisterDialog : public UIInputDialog {
-public:
-    RegisterDialog(const UIString &title, const char *now, unsigned width)
-        : UIInputDialog(title.cStr(), "&Value (hex):", now, 20, 20), _width(width), _value(0)
-    {
-    }
-    uint64_t value() const { return _value; }
-
-protected:
-    virtual bool accept(const char *text)
-    {
-        return ideParseHex(text, strlen(text), &_value) && (_value & ~ideWidthMask(_width)) == 0;
-    }
-
-private:
-    unsigned _width;
-    uint64_t _value;
-};
-
-bool IDECpuPanel::edit(const char *name, unsigned reg, unsigned bit, unsigned width)
+bool IDECpuPanel::editAtCursor()
 {
-    char now[24], text[48];
-    snprintf(text, sizeof(text), "Set %s", name);
-    UIString title(text);
-    hex(value(_now, reg, bit, width), width, now, sizeof(now));
-    RegisterDialog ask(title, now, width);
-    return ask.exec(this) == UI_COMMAND_OK && write(reg, bit, width, ask.value());
+    const Item           *it = itemAtCursor();
+    const RdpDescription *d = _session != NULL ? _session->description() : NULL;
+    UIString              text;
+    int                   column = -1, pieces = 0;
+    if (it == NULL || d == NULL || _session->state() != IDE_DEBUG_STOPPED) {
+        return false;
+    }
+    for (size_t i = 0; i < _items.count && pieces < 2; i++) {   /* its value: after its name */
+        const Item *other = CORE_ARRAY_AT(&_items, Item, i);
+        if (other->line == it->line && other->kind == it->kind && other->index == it->index) {
+            column = other->from;
+            pieces++;
+        }
+    }
+    switch (it->kind) {
+    case ITEM_FIELD:
+        editText(*CORE_ARRAY_AT(&_shown, Shown, (size_t)it->index), _now, &text);
+        break;
+    case ITEM_FLOAT: {
+        const Shown &s = *CORE_ARRAY_AT(&_shown, Shown, (size_t)it->index);
+        CoreStrBuf   now;
+        core_strbuf_init(&now);
+        ideFormatFloat(_now[s.reg].bytes, (d->registers[s.reg].bits + 7u) / 8u, &now);
+        text.set(core_strbuf_cstr(&now), now.len);
+        core_strbuf_fini(&now);
+        break;
+    }
+    case ITEM_POINTER: {   /* of one register (SP): that register */
+        UIString expression;
+        if (!pointerRegister(d, (unsigned)it->index, &expression)) {
+            return false;
+        }
+        unsigned reg = d->pointers[it->index].offset;
+        Shown    whole = { d->registers[reg].name, reg, 0, d->registers[reg].bits };
+        editText(whole, _now, &text);
+        break;
+    }
+    case ITEM_FLAG: {
+        const RdpFlag &f = d->flags[it->index];
+        char           now[24];
+        if (f.width == 1) {
+            return false;   /* toggled, not edited */
+        }
+        snprintf(now, sizeof(now), "%lu", (unsigned long)value(_now, f.reg, f.bit, f.width));
+        text.set(now);
+        column += (int)strlen(f.name) + 1;   /* "IOPL 0" */
+        break;
+    }
+    default:
+        return false;
+    }
+    _editKind = it->kind;
+    _editIndex = it->index;
+    return _view->editAt(it->line, column, text.cStr(), this);
 }
 
-/* Asks for a floating-point register's value as a number, read exactly into its format. */
-class FloatDialog : public UIInputDialog {
-public:
-    FloatDialog(const UIString &title, const char *now, CoreFloatKind kind)
-        : UIInputDialog(title.cStr(), "&Value:", now, 30, 40), _kind(kind)
-    {
-        memset(_value, 0, sizeof(_value));
+void IDECpuPanel::inlineEdited(const char *text)
+{
+    const RdpDescription *d = _session != NULL ? _session->description() : NULL;
+    if (d == NULL || _session->state() != IDE_DEBUG_STOPPED) {
+        return;
     }
-    const uint8_t *value() const { return _value; }
-
-protected:
-    virtual bool accept(const char *text)
-    {
-        size_t n = strlen(text);
-        while (n > 0 && text[n - 1] == ' ') {
-            n--;
-        }
-        while (n > 0 && *text == ' ') {
-            text++, n--;
-        }
-        return core_float_parse(_kind, text, n, _value);
+    if (_editKind == ITEM_FLAG) {
+        const RdpFlag &f = d->flags[_editIndex];
+        setField(f.reg, f.bit, f.width, text);
+        return;
     }
+    if (_editKind == ITEM_POINTER) {
+        unsigned reg = d->pointers[_editIndex].offset;
+        setField(reg, 0, d->registers[reg].bits, text);
+        return;
+    }
+    const Shown &s = *CORE_ARRAY_AT(&_shown, Shown, (size_t)_editIndex);
+    if (_editKind == ITEM_FLOAT) {
+        setFloat(s.reg, text);
+    } else {
+        setField(s.reg, s.bit, s.width, text);
+    }
+}
 
-private:
-    CoreFloatKind _kind;
-    uint8_t       _value[10];
-};
+/* Bits [bit, bit + width) of register `reg` to the number `text` gives, if it fits. */
+bool IDECpuPanel::setField(unsigned reg, unsigned bit, unsigned width, const char *text)
+{
+    UIString why;
+    int64_t  n = 0;
+    uint64_t mask = ideWidthMask(width);
+    if (_listener == NULL || !_listener->number(text, &n, &why)) {
+        UIMessageBox::show(this, "CPU", why.empty() ? "not a number" : why.cStr(),
+                           UI_MESSAGE_OK);
+        return false;
+    }
+    /* a negative one as its bits (-1: all of them), but no more bits than it has */
+    if (((uint64_t)n & ~mask) != 0 && (n >= 0 || ((uint64_t)n | mask) != ~(uint64_t)0)) {
+        char tooWide[48];
+        snprintf(tooWide, sizeof(tooWide), "%s does not fit in %u bits", text, width);
+        UIMessageBox::show(this, "CPU", tooWide, UI_MESSAGE_OK);
+        return false;
+    }
+    return write(reg, bit, width, (uint64_t)n & mask);
+}
 
-bool IDECpuPanel::editFloat(const char *name, unsigned reg)
+/* Floating-point register `reg` to the number `text` says, read exactly into its format. */
+bool IDECpuPanel::setFloat(unsigned reg, const char *text)
 {
     const RdpDescription *d = _session->description();
-    unsigned      size = (d->registers[reg].bits + 7u) / 8u;
-    char          text[48];
-    CoreStrBuf    now;
-    RdpValue      next = _now[reg];
-    CoreFloatKind kind;
-    if (!ideFloatKind(size, &kind)) {
+    unsigned              size = (d->registers[reg].bits + 7u) / 8u;
+    RdpValue              next = _now[reg];
+    CoreFloatKind         kind;
+    size_t                n = strlen(text);
+    while (n > 0 && text[n - 1] == ' ') {
+        n--;
+    }
+    while (n > 0 && *text == ' ') {
+        text++, n--;
+    }
+    if (!ideFloatKind(size, &kind) || !core_float_parse(kind, text, n, next.bytes)) {
+        UIMessageBox::show(this, "CPU", "not a number", UI_MESSAGE_OK);
         return false;
     }
-    snprintf(text, sizeof(text), "Set %s", name);
-    UIString title(text);
-    core_strbuf_init(&now);
-    ideFormatFloat(_now[reg].bytes, size, &now);
-    FloatDialog ask(title, now.data, kind);
-    core_strbuf_fini(&now);
-    if (ask.exec(this) != UI_COMMAND_OK) {
-        return false;
-    }
-    memcpy(next.bytes, ask.value(), size);
     return store(reg, next);
 }
 
@@ -735,20 +778,15 @@ bool IDECpuPanel::actOnCursor()
     case ITEM_VIEW:
         nextView();
         return true;
-    case ITEM_FIELD: {
-        const Shown s = *CORE_ARRAY_AT(&_shown, Shown, (size_t)it->index);
-        return edit(s.name, s.reg, s.bit, s.width);
-    }
-    case ITEM_FLOAT: {
-        const Shown s = *CORE_ARRAY_AT(&_shown, Shown, (size_t)it->index);
-        return editFloat(s.name, s.reg);
-    }
+    case ITEM_FIELD:
+    case ITEM_FLOAT:
+        return editAtCursor();
     case ITEM_FLAG: {
         const RdpFlag &f = d->flags[it->index];
         if (f.width == 1) {
             return write(f.reg, f.bit, 1, value(_now, f.reg, f.bit, 1) ^ 1u);
         }
-        return edit(f.name, f.reg, f.bit, f.width);
+        return editAtCursor();
     }
     case ITEM_POINTER:
         if (_listener != NULL && pointerAddress(d, (unsigned)it->index, &at)) {
@@ -757,6 +795,130 @@ bool IDECpuPanel::actOnCursor()
         return true;
     }
     return false;
+}
+
+void IDECpuPanel::registerExpression(const char *name, UIString *out)
+{
+    CoreStrBuf text;
+    core_strbuf_init(&text);
+    core_strbuf_append_char(&text, '$');
+    for (const char *c = name; *c != '\0'; c++) {
+        core_strbuf_append_char(&text, (char)(*c >= 'A' && *c <= 'Z' ? *c - 'A' + 'a' : *c));
+    }
+    out->set(core_strbuf_cstr(&text), text.len);
+    core_strbuf_fini(&text);
+}
+
+void IDECpuPanel::fieldText(const Shown &s, const RdpValue *values, char *out,
+                            size_t size) const
+{
+    UIString       expression;
+    IDEValueFormat format = IDE_FORMAT_DEFAULT;
+    uint64_t       v = value(values, s.reg, s.bit, s.width);
+    if (_formats != NULL && s.width <= 64) {
+        registerExpression(s.name, &expression);
+        format = _formats->of(expression.cStr());
+    }
+    if (format == IDE_FORMAT_DEFAULT) {   /* a register's: hex */
+        hex(v, s.width, out, size);
+        return;
+    }
+    CoreStrBuf text;
+    core_strbuf_init(&text);
+    ideFormatBits(v, s.width, false, format, &text);
+    snprintf(out, size, "%s", core_strbuf_cstr(&text));
+    core_strbuf_fini(&text);
+}
+
+/* What Set value starts from for field `s`: its value as it shows, a default's in hexadecimal
+ * (0FFFEh). */
+void IDECpuPanel::editText(const Shown &s, const RdpValue *values, UIString *out) const
+{
+    UIString       expression;
+    IDEValueFormat format = IDE_FORMAT_HEX;
+    CoreStrBuf     text;
+    if (_formats != NULL) {
+        registerExpression(s.name, &expression);
+        format = _formats->resolve(expression.cStr(), IDE_FORMAT_HEX);
+    }
+    core_strbuf_init(&text);
+    ideEditBits(value(values, s.reg, s.bit, s.width), s.width, false, format, &text);
+    out->set(core_strbuf_cstr(&text), text.len);
+    core_strbuf_fini(&text);
+}
+
+/* A pointer of one register (no segment) is that register: "$sp". */
+bool IDECpuPanel::pointerRegister(const RdpDescription *d, unsigned index,
+                                  UIString *expression) const
+{
+    const RdpPointer &p = d->pointers[index];
+    if (p.segment != RDP_NO_REGISTER || p.offset >= d->register_count) {
+        return false;
+    }
+    registerExpression(d->registers[p.offset].name, expression);
+    return true;
+}
+
+/* A pointer's address as its register's format shows it (its address by default). */
+void IDECpuPanel::pointerText(const RdpDescription *d, unsigned index, const RdpAddress &at,
+                              UIString *out) const
+{
+    UIString       expression;
+    IDEValueFormat format = IDE_FORMAT_DEFAULT;
+    if (_formats != NULL && pointerRegister(d, index, &expression)) {
+        format = _formats->of(expression.cStr());
+    }
+    if (format == IDE_FORMAT_DEFAULT) {
+        ideFormatAddress(d, at, out);
+        return;
+    }
+    CoreStrBuf text;
+    core_strbuf_init(&text);
+    ideFormatBits(at.offset, d->registers[d->pointers[index].offset].bits, false, format, &text);
+    out->set(core_strbuf_cstr(&text), text.len);
+    core_strbuf_fini(&text);
+}
+
+bool IDECpuPanel::valueAtCursor(IDEValueRef *out) const
+{
+    const Item           *it = itemAtCursor();
+    const RdpDescription *d = _session != NULL ? _session->description() : NULL;
+    char                  text[80];
+    out->clear();
+    if (it == NULL || d == NULL || _session->state() != IDE_DEBUG_STOPPED) {
+        return false;
+    }
+    if (it->kind == ITEM_FIELD) {
+        const Shown &s = *CORE_ARRAY_AT(&_shown, Shown, (size_t)it->index);
+        registerExpression(s.name, &out->expression);
+        out->name.set(s.name);
+        fieldText(s, _now, text, sizeof(text));
+        out->value.set(text);
+        editText(s, _now, &out->edit);
+        out->settable = out->formats = true;
+        out->view = _formats;
+        out->isAddress = s.width >= 16 &&
+                         ideAddressFromNumber(*_session, value(_now, s.reg, s.bit, s.width),
+                                              &out->target);
+        return true;
+    }
+    if (it->kind == ITEM_POINTER && pointerAddress(d, (unsigned)it->index, &out->target)) {
+        out->name.set(d->pointers[it->index].name);
+        pointerText(d, (unsigned)it->index, out->target, &out->value);
+        out->isAddress = true;
+        out->settable = out->formats = pointerRegister(d, (unsigned)it->index, &out->expression);
+        out->view = _formats;
+        return true;
+    }
+    return false;
+}
+
+/* The context menu of the register or pointer clicked on: the debugger's value menu. */
+bool IDECpuPanel::viewMenu(IDEDebugView *view, int x, int y)
+{
+    IDEValueRef value;
+    return _menus != NULL && valueAtCursor(&value) &&
+           _menus->openValueMenu(view, x, y, IDE_VALUE_IN_REGISTERS, value, NULL);
 }
 
 bool IDECpuPanel::onNotify(const UINotification &n)

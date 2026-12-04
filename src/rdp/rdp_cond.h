@@ -20,11 +20,21 @@
  * zero, a stack too short or too deep, an unknown opcode): the breakpoint
  * stops, and says so.
  *
+ * A trace (a tracepoint's message, 08 §4) is what is captured each time
+ * the tracepoint is met, for the debugger to show (it knows their types):
+ *   u8 count, then each: u8 kind (RdpCapture), u16 size, a program as a
+ *   condition's of `size` bytes, and for BYTES: u8 space, u16 length
+ * VALUE takes the number its program leaves, BYTES the `length` bytes at
+ * the address it leaves. What was captured: for each, u8 ok, then VALUE's
+ * 8 bytes (the number, little-endian) or BYTES' `length` (zeros when not
+ * ok: a read the target refused...).
+ *
  * Thread-safety: none (on the emulation thread, between runs).
  */
 #ifndef RDP_RDP_COND_H
 #define RDP_RDP_COND_H
 
+#include "core/array.h"
 #include "rdp/rdp.h"
 
 CORE_EXTERN_C_BEGIN
@@ -41,9 +51,21 @@ typedef enum RdpOp {
 
 #define RDP_COND_STACK 32u
 
+typedef enum RdpCapture {
+    RDP_CAPTURE_VALUE,
+    RDP_CAPTURE_BYTES
+} RdpCapture;
+
+#define RDP_CAPTURE_MAX 1024u   /* BYTES' length at most */
+
 /* Runs `code` on `target` (its registers and memory as they are): true and *holds when it
  * could be evaluated. */
 bool rdp_condition_eval(const uint8_t *code, size_t size, const RdpTarget *target, bool *holds);
+
+/* Appends to `out` (of uint8_t) what `trace` captures on `target`; false (nothing appended)
+ * when it is malformed. */
+bool rdp_trace_capture(const uint8_t *trace, size_t size, const RdpTarget *target,
+                       CoreArray *out);
 
 CORE_EXTERN_C_END
 

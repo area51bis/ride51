@@ -539,6 +539,11 @@ static void pause(void *user)
     rdp_goals_pause(&((PcDebug *)user)->goals);
 }
 
+static const uint8_t *traces(void *user, size_t *size)
+{
+    return rdp_goals_traces(&((PcDebug *)user)->goals, size);
+}
+
 /* ---- Object ------------------------------------------------------------------- */
 
 PcDebug *pc_debug_create(PcMachine *m, PcDebugEnded ended, void *user)
@@ -562,6 +567,7 @@ PcDebug *pc_debug_create(PcMachine *m, PcDebugEnded ended, void *user)
     d->target.start = start;
     d->target.run = run;
     d->target.pause = pause;
+    d->target.traces = traces;
     rdp_goals_init(&d->goals, &GOAL_OPS, d, &d->target);
     return d;
 }

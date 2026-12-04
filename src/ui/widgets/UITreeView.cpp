@@ -1,5 +1,7 @@
 #include "ui/widgets/UITreeView.h"
 
+#include "ui/UILook.h"
+
 /* Whether `node` is `ancestor` or lies below it. */
 static bool within(const UITreeNode *node, const UITreeNode *ancestor)
 {
@@ -11,7 +13,8 @@ static bool within(const UITreeNode *node, const UITreeNode *ancestor)
     return false;
 }
 
-UITreeView::UITreeView() : _root(new UITreeNode(""))
+UITreeView::UITreeView() : _root(new UITreeNode("")), _expandAllLevels(-1), _editNode(NULL),
+      _editor(NULL)
 {
     core_array_init(&_rows, sizeof(Row));
     _root->_view = this;
@@ -20,6 +23,7 @@ UITreeView::UITreeView() : _root(new UITreeNode(""))
 
 UITreeView::~UITreeView()
 {
+    _edit.cancel();
     _root->_view = NULL;   /* no updates while the nodes go */
     delete _root;
     core_array_fini(&_rows);
@@ -68,6 +72,7 @@ void UITreeView::addRows(const UITreeNode *parent, int depth, uint32_t guides)
 
 void UITreeView::rebuild(UITreeNode *keep)
 {
+    cancelEdit();   /* its row may be gone or elsewhere */
     core_array_clear(&_rows);
     addRows(_root, 0, 0);
     while (keep && keep != _root && rowOf(keep) < 0) {
@@ -80,7 +85,7 @@ void UITreeView::rebuild(UITreeNode *keep)
 void UITreeView::expandByUser(UITreeNode *node, bool open, bool all)
 {
     if (all) {
-        node->expandAll();
+        node->expandAll(_expandAllLevels);
     } else {
         node->setExpanded(open);
     }
@@ -117,8 +122,16 @@ void UITreeView::toggle(UITreeNode *node)
 
 void UITreeView::paintRow(UIPaintContext &ctx, const UIRect &r, int row)
 {
-    const Row &rw = rowAt(row);
     UITreeRowView v;
+    rowView(row, &v);
+    ctx.look->paintTreeRow(ctx, r, v);
+}
+
+/* What the look draws of row `row`. */
+void UITreeView::rowView(int row, UITreeRowView *out) const
+{
+    const Row &rw = rowAt(row);
+    UITreeRowView &v = *out;
     v.text = rw.node->text().cStr();
     v.len = rw.node->text().length();
     v.icon = rw.node->icon();
@@ -134,7 +147,56 @@ void UITreeView::paintRow(UIPaintContext &ctx, const UIRect &r, int row)
     v.selected = row == selected();
     v.focused = hasFocus();
     v.enabled = effectivelyEnabled();
-    ctx.look->paintTreeRow(ctx, r, v);
+}
+
+/* ---- Editing in place ---------------------------------------------------- */
+
+bool UITreeView::editRow(int row, int from, const char *text, RowEditor *editor)
+{
+    const UILook *l = look();
+    UIRect        rows = rowsRect();
+    UITreeRowView v;
+    if (!l || row < 0 || row >= rowCount()) {
+        return false;
+    }
+    cancelEdit();
+    setSelected(row);
+    scroller().jumpTo(scroller().target());   /* the row where it is going: no glide under it */
+    rowView(row, &v);
+    int y = rows.y + row * l->lineHeight() - scroller().position();
+    if (y < rows.y || y + l->lineHeight() > rows.bottom() ||
+        !_edit.open(this, rows.x + l->treeTextX(v) + from * l->charWidth(), y, rows.right(),
+                    text, this)) {
+        return false;
+    }
+    _editNode = rowAt(row).node;
+    _editor = editor;
+    return true;
+}
+
+UITextInput *UITreeView::rowEditor() const
+{
+    return _edit.input();
+}
+
+void UITreeView::cancelEdit()
+{
+    _edit.cancel();
+}
+
+void UITreeView::inlineEdited(const char *text)
+{
+    if (_editor != NULL) {
+        _editor->rowEdited(_editNode, text);
+    }
+}
+
+bool UITreeView::onMouse(const UIMouseEvent &e)
+{
+    if (e.kind == UI_MOUSE_WHEEL || e.kind == UI_MOUSE_DOWN) {
+        cancelEdit();   /* the row would move under it, or another is chosen */
+    }
+    return UIListControl::onMouse(e);
 }
 
 const UIString &UITreeView::rowText(int row) const

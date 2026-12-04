@@ -368,7 +368,10 @@ bool UIDockGroup::edgeAt(int x, int y, UIDockSide *side) const
             return true;
         }
     }
-    if (partAt(x, y) == UI_DOCK_PART_STRIP && !tabAt(x, y) &&
+    /* The row of tabs as the top edge only where it is the line between groups (the retro
+     * look's frame: no splitter bar between them); elsewhere the bar is the edge. */
+    if (partAt(x, y) == UI_DOCK_PART_STRIP && !tabAt(x, y) && look() &&
+        look()->splitterThickness(true) == 0 &&
         UIDockArea::edgeBar(this, UI_DOCK_TOP, &split, &bar)) {
         *side = UI_DOCK_TOP;
         return true;
@@ -407,7 +410,9 @@ PlatCursor UIDockGroup::cursorAt(int x, int y) const
     if (edges) {
         return UIFrameDrag::cursorFor(edges);
     }
-    return partAt(x, y) == UI_DOCK_PART_STRIP ? PLAT_CURSOR_MOVE : PLAT_CURSOR_ARROW;
+    /* a tab drags; the row away from them moves only a floating group */
+    return partAt(x, y) == UI_DOCK_PART_STRIP && (tabAt(x, y) || floating()) ? PLAT_CURSOR_MOVE
+                                                                             : PLAT_CURSOR_ARROW;
 }
 
 /* ---- Focus and keys ---------------------------------------------------- */
@@ -536,6 +541,10 @@ bool UIDockGroup::onMouse(const UIMouseEvent &e)
         if (e.button != PLAT_MOUSE_LEFT) {
             return part != UI_DOCK_PART_CLIENT;
         }
+        if (part == UI_DOCK_PART_STRIP) {   /* a press on its row of tabs chooses it, also
+                                             * where it resizes or moves the group */
+            choose(tab ? tab : _current);
+        }
         if (edges) {
             _press = PRESS_FRAME;
             _frameDrag.begin(rect(), inParent, edges);
@@ -550,12 +559,19 @@ bool UIDockGroup::onMouse(const UIMouseEvent &e)
             _edgeAt = uiDockSideOrientation(_edgeSide) == UI_HORIZONTAL ? at.x : at.y;
             return true;
         }
-        if (part == UI_DOCK_PART_STRIP) {
-            choose(tab ? tab : _current);
+        if (part == UI_DOCK_PART_STRIP && !tab && floating()) {   /* the row, not a tab: */
+            _press = PRESS_FRAME;                                 /* only moved, never docked */
+            _frameDrag.begin(rect(), inParent, 0);
+            return true;
+        }
+        if (part == UI_DOCK_PART_STRIP && tab) {   /* docked, only a tab is dragged */
             _press = PRESS_TAB;
             _pressPoint = UIPoint(e.x, e.y);
-            _pressPanel = tab ? tab : _current;
+            _pressPanel = tab;
             return true;
+        }
+        if (part == UI_DOCK_PART_STRIP) {
+            return true;   /* the row away from the tabs: chosen, nothing more */
         }
         if (part == UI_DOCK_PART_HIDE || part == UI_DOCK_PART_MENU || part == UI_DOCK_PART_LIST) {
             _press = PRESS_BUTTON;

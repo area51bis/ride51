@@ -9,7 +9,8 @@
 
 IDEBreakpoint::IDEBreakpoint()
     : id(0), kind(IDE_BREAK_LINE), line(0), number(0), length(0), access(RDP_ACCESS_WRITE),
-      hitMode(RDP_HITS_ALWAYS), hitCount(0), hits(0), enabled(true), placed(false), size(0)
+      suspend(true), hitMode(RDP_HITS_ALWAYS), hitCount(0), hits(0), enabled(true), placed(false),
+      size(0)
 {
     memset(&at, 0, sizeof(at));
     core_array_init(&code, 1);
@@ -163,22 +164,35 @@ void IDEBreakpoints::placeData(IDEBreakpoint *b, const IDEFrames &frames)
     b->placed = true;
 }
 
-/* Its condition for the emulator, compiled where it is: its memory read in the space of its
- * address (a line's, an address's, a data breakpoint's), or `space` (a port's, an
- * interrupt's: the program's). */
+/* Its condition and its message (without Suspend) for the emulator, compiled where it is: its
+ * memory read in the space of its address (a line's, an address's, a data breakpoint's), or
+ * `space` (a port's, an interrupt's: the program's). */
 void IDEBreakpoints::compile(IDEBreakpoint *b, const IDESymbols &symbols,
                              const RdpDescription *d, unsigned space)
 {
     IDEExpression e;
     UIString      why;
     core_array_clear(&b->code);
-    if (b->condition.empty() || !b->placed) {
+    b->log.set(b->message.cStr());
+    if (!b->placed) {
         return;
     }
     bool code = b->kind == IDE_BREAK_LINE || b->kind == IDE_BREAK_ADDRESS;
     int  scope = code ? symbols.variables().scopeAt(b->at) : -1;
     if (code || b->kind == IDE_BREAK_DATA) {
         space = b->at.space;
+    }
+    if (!b->suspend && !b->log.compile(symbols.variables(), d, scope, space, &why)) {
+        CoreStrBuf text;
+        core_strbuf_init(&text);
+        core_strbuf_append_fmt(&text, "its message: %s", why.cStr());
+        b->problem.set(core_strbuf_cstr(&text));
+        core_strbuf_fini(&text);
+        b->placed = false;
+        return;
+    }
+    if (b->condition.empty()) {
+        return;
     }
     if (!e.parse(b->condition.cStr(), &symbols.variables(), &why) ||
         !e.compile(symbols.variables(), d, scope, space, &b->code, &why)) {
@@ -284,6 +298,8 @@ void IDEBreakpoints::collect(CoreArray *out, const RdpDescription *d) const
         r->b.hit_count = b.hitCount;
         r->b.condition = b.code.count > 0 ? CORE_ARRAY_DATA(&b.code, const uint8_t) : NULL;
         r->b.condition_size = (uint32_t)b.code.count;
+        r->b.trace = !b.suspend && b.log.traceSize() > 0 ? b.log.trace() : NULL;
+        r->b.trace_size = r->b.trace != NULL ? (uint32_t)b.log.traceSize() : 0;
     }
 }
 
@@ -392,6 +408,13 @@ void IDEBreakpoints::write(CoreJsonWriter *w, const char *base) const
         if (!b.condition.empty()) {
             writeText(w, "condition", b.condition.cStr());
         }
+        if (!b.message.empty()) {
+            writeText(w, "message", b.message.cStr());
+        }
+        if (!b.suspend) {
+            core_json_write_key(w, CORE_STR_LIT("suspend"));
+            core_json_write_bool(w, false);
+        }
         if (b.hitMode != RDP_HITS_ALWAYS) {
             writeText(w, "hitMode", HIT_NAMES[b.hitMode]);
             writeNumber(w, "hitCount", b.hitCount);
@@ -442,6 +465,8 @@ void IDEBreakpoints::read(const CoreJsonValue *list, const char *base)
         const CoreJsonValue *length = member(o, "length", CORE_JSON_NUMBER);
         const CoreJsonValue *enabled = member(o, "enabled", CORE_JSON_BOOL);
         const CoreJsonValue *condition = member(o, "condition", CORE_JSON_STRING);
+        const CoreJsonValue *message = member(o, "message", CORE_JSON_STRING);
+        const CoreJsonValue *suspend = member(o, "suspend", CORE_JSON_BOOL);
         const CoreJsonValue *hitCount = member(o, "hitCount", CORE_JSON_NUMBER);
         IDEBreakpoint       *b = NULL;
         if (file != NULL && line != NULL && line->as.number.integer > 0) {
@@ -476,6 +501,10 @@ void IDEBreakpoints::read(const CoreJsonValue *list, const char *base)
         if (condition != NULL) {
             b->condition.set(condition->as.string.ptr, condition->as.string.len);
         }
+        if (message != NULL) {
+            b->message.set(message->as.string.ptr, message->as.string.len);
+        }
+        b->suspend = suspend == NULL || suspend->as.boolean;
         if (enabled != NULL) {
             b->enabled = enabled->as.boolean;
         }

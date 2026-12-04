@@ -1,0 +1,505 @@
+# The Z80's instructions: what each does. Their forms, bytes, T-states and the flags they
+# change come from z80isa (forms z80: IDEHelpZ80). The format: ide/help/IDEHelpBook.h.
+book Z80 instructions
+shelf Z80 assembly
+place 20
+languages z80asm z51
+ignorecase
+forms z80
+text
+    The Z80's instructions, for every assembler (SjASMPlus, z88dk's z80asm) and for Z51's asm
+    blocks.
+
+    Each topic lists the instruction's forms as Zilog's manual writes them:
+
+        r    A, B, C, D, E, H or L
+        n    a byte
+        nn   a word
+        d    an index's displacement, -128 to 127
+        e    a relative jump's target
+        cc   a condition
+        b    a bit, 0-7
+
+    The T-states:
+
+    - They do not count the waits of contended memory.
+    - Two values are a jump not taken and taken, or the last turn of a repeat and the others.
+
+    The flags, a letter for each flag the instruction changes:
+
+        S  sign     Z  zero     H  half carry     P  parity or overflow
+        N  subtract     C  carry
+
+    These are undocumented, but every Z80 runs them (some assemblers name them otherwise):
+    IXH, IXL, IYH, IYL, SLL, IN F,(C), OUT (C),0, and the forms that also load a register
+    (LD r,RLC (IX+d)).
+
+# ---------------------------------------------------------------------------------------
+section Load and exchange
+
+topic ld
+text
+    Copies a byte or a word: from a register, a number or memory, into a register or memory.
+
+    The flags do not change, except with LD A,I and LD A,R: P is then IFF2, whether
+    interrupts were on.
+example
+    ld hl,4000h
+    ld a,(hl)
+    ld (ix+3),a
+see push, ex, ldi, ldir
+
+topic push
+text
+    Puts a register pair on the stack: SP goes down by 2 and the pair is written there (its
+    high byte at the higher address).
+example
+    push af
+    push hl
+    call work
+    pop hl
+    pop af
+see pop, call
+
+topic pop
+text
+    Takes a register pair from the stack: read from SP, then SP goes up by 2. POP AF loads the
+    flags.
+see push, ret
+
+topic ex
+text
+    Exchanges two registers, or a register pair and the word at the top of the stack. EX
+    AF,AF' swaps A and the flags with their shadow copies.
+see exx
+
+topic exx
+text
+    Exchanges BC, DE and HL with their shadow copies BC', DE' and HL': six registers in 4
+    T-states, often kept for an interrupt or a fast inner loop.
+see ex
+
+# ---------------------------------------------------------------------------------------
+section Block transfer and search
+
+topic ldi
+text
+    Copies the byte at (HL) to (DE), then HL and DE go up by 1 and BC down by 1. P is set
+    while BC is not 0.
+see ldir, ldd
+
+topic ldir
+text
+    LDI again until BC is 0: copies BC bytes from (HL) to (DE), upwards.
+
+    - Each byte takes 21 T-states; the last one 16.
+    - With BC 0 it copies 65536 bytes.
+    - Interrupts are served between bytes.
+example
+    ld hl,source
+    ld de,destination
+    ld bc,768
+    ldir
+see ldi, lddr
+
+topic ldd
+text
+    Copies the byte at (HL) to (DE), then HL, DE and BC go down by 1. P is set while BC is not
+    0.
+see lddr, ldi
+
+topic lddr
+text
+    LDD again until BC is 0: copies BC bytes downwards, for areas that overlap with the
+    destination above the source.
+see ldd, ldir
+
+topic cpi
+text
+    Compares A with (HL) (Z when equal), then HL goes up by 1 and BC down by 1. P is set while
+    BC is not 0.
+see cpir, cpd
+
+topic cpir
+text
+    CPI again until A is found (Z) or BC is 0: a search upwards.
+example
+    ld hl,text
+    ld bc,32
+    ld a,' '
+    cpir
+    jr z,found
+see cpi, cpdr
+
+topic cpd
+text
+    Compares A with (HL), then HL and BC go down by 1.
+see cpdr, cpi
+
+topic cpdr
+text
+    CPD again until A is found (Z) or BC is 0: a search downwards.
+see cpd, cpir
+
+# ---------------------------------------------------------------------------------------
+section Arithmetic
+
+topic add
+text
+    Adds to A a byte (a register, (HL), an index's byte, a number), or to HL, IX or IY a
+    register pair. The 16-bit forms change only H, N and C.
+see adc, sub, inc
+
+topic adc
+text
+    Adds a byte and the carry to A, or a pair and the carry to HL: the high part of numbers of
+    several bytes.
+example
+    ld a,(lo)
+    add a,e
+    ld (lo),a
+    ld a,(hi)
+    adc a,d
+    ld (hi),a
+see add, sbc
+
+topic sub
+text
+    Subtracts a byte from A.
+see sbc, cp, add
+
+topic sbc
+text
+    Subtracts a byte and the carry from A, or a pair and the carry from HL. There is no 16-bit
+    SUB: OR A (or AND A) clears the carry before SBC HL,rr.
+example
+    or a
+    sbc hl,de
+see sub, adc
+
+topic cp
+text
+    Compares a byte with A: subtracts it from A for the flags only; A does not change.
+
+    - Z set: they are equal.
+    - C set: A is lower (unsigned).
+example
+    cp 10
+    jr c,below_ten
+see sub, cpi, jr
+
+topic inc
+text
+    Adds 1 to a register, a pair or a byte of memory. The 8-bit forms change every flag but C;
+    the 16-bit forms none.
+see dec, add
+
+topic dec
+text
+    Subtracts 1 from a register, a pair or a byte of memory.
+
+    - The 8-bit forms change every flag but C.
+    - The 16-bit forms change none: test a pair for 0 with DEC BC / LD A,B / OR C.
+see inc, djnz
+
+topic neg
+text
+    A = 0 - A: changes its sign.
+see cpl
+
+topic daa
+text
+    Adjusts A to binary coded decimal after an ADD, ADC, SUB, SBC, INC or DEC of BCD numbers
+    (two digits a byte), by N and H.
+see add, sub
+
+topic cpl
+text
+    Inverts every bit of A (one's complement).
+see neg, xor
+
+topic scf
+text
+    Sets the carry.
+see ccf
+
+topic ccf
+text
+    Inverts the carry.
+see scf
+
+# ---------------------------------------------------------------------------------------
+section Logic
+
+topic and
+text
+    A = A AND a byte: keeps the bits set in both. C is cleared, H set. AND A clears the carry
+    and tests A.
+see or, xor
+
+topic or
+text
+    A = A OR a byte: sets the bits set in either. C and H are cleared. OR A tests A and clears
+    the carry.
+see and, xor
+
+topic xor
+text
+    A = A XOR a byte: inverts the bits set in the byte. XOR A makes A 0 in one byte.
+see and, or, cpl
+
+# ---------------------------------------------------------------------------------------
+section Rotate and shift
+
+topic rlca
+text
+    Rotates A one bit left; bit 7 goes to bit 0 and to the carry. Faster than RLC A, it changes
+    only H, N and C.
+see rlc, rla
+
+topic rla
+text
+    Rotates A one bit left through the carry: the carry goes to bit 0, bit 7 to the carry.
+see rl, rlca
+
+topic rrca
+text
+    Rotates A one bit right; bit 0 goes to bit 7 and to the carry.
+see rrc, rra
+
+topic rra
+text
+    Rotates A one bit right through the carry: the carry goes to bit 7, bit 0 to the carry.
+see rr, rrca
+
+topic rlc
+text
+    Rotates a byte one bit left; bit 7 goes to bit 0 and to the carry.
+see rl, rlca
+
+topic rl
+text
+    Rotates a byte one bit left through the carry.
+see rlc, rla
+
+topic rrc
+text
+    Rotates a byte one bit right; bit 0 goes to bit 7 and to the carry.
+see rr, rrca
+
+topic rr
+text
+    Rotates a byte one bit right through the carry.
+see rrc, rra
+
+topic sla
+text
+    Shifts a byte one bit left: bit 7 to the carry, 0 into bit 0 (times 2).
+see sra, srl, sll
+
+topic sra
+text
+    Shifts a byte one bit right keeping bit 7 (the sign): bit 0 to the carry (a signed
+    division by 2).
+see srl, sla
+
+topic srl
+text
+    Shifts a byte one bit right: 0 into bit 7, bit 0 to the carry (an unsigned division by 2).
+see sra, sla
+
+topic sll
+also sl1
+text
+    Undocumented: shifts a byte one bit left with 1 into bit 0. Some assemblers call it SL1.
+see sla
+
+topic rld
+text
+    Rotates 4 bits left through A's low half and (HL): (HL)'s high half goes to its low half,
+    its low half to A's low half, A's low half to (HL)'s high half. For BCD digits.
+see rrd
+
+topic rrd
+text
+    Rotates 4 bits right through A's low half and (HL): A's low half goes to (HL)'s high half,
+    (HL)'s high half to its low half, its low half to A's low half.
+see rld
+
+# ---------------------------------------------------------------------------------------
+section Bits
+
+topic bit
+text
+    Tests a bit of a register or of a byte of memory: Z when it is 0. The byte does not
+    change.
+example
+    bit 7,(hl)
+    jr nz,negative
+see set, res
+
+topic set
+text
+    Sets a bit of a register or of a byte of memory to 1.
+see res, bit
+
+topic res
+text
+    Resets a bit of a register or of a byte of memory to 0.
+see set, bit
+
+# ---------------------------------------------------------------------------------------
+section Jumps, calls and returns
+
+topic jp
+text
+    Jumps to an address, if the condition holds (NZ, Z, NC, C, PO, PE, P, M). JP (HL) jumps
+    to the address in HL (not to the word at it).
+see jr, call, djnz
+
+topic jr
+text
+    Jumps up to 126 bytes back or 129 forward, if the condition holds. The target, e, is an
+    address: the assembler turns it into the offset.
+
+    - Only the conditions NZ, Z, NC and C.
+    - It is shorter than JP; when taken, slower.
+see jp, djnz
+
+topic djnz
+text
+    B goes down by 1; a jump (as JR) unless B is then 0: a loop of B turns (256 with B 0).
+example
+            ld b,8
+    again:  rlca
+            djnz again
+see jr, dec
+
+topic call
+text
+    Pushes the address after it and jumps, if the condition holds: a call to a routine that
+    returns with RET.
+see ret, rst, push
+
+topic ret
+text
+    Takes the return address from the stack and jumps to it, if the condition holds.
+see call, reti, retn
+
+topic reti
+text
+    Returns from an interrupt (as RET; devices of the Z80's family see it on the bus).
+see ret, retn, ei
+
+topic retn
+text
+    Returns from a non-maskable interrupt: as RET, and IFF1 gets IFF2 back.
+see reti
+
+topic rst
+text
+    A call in one byte to one of eight addresses: 00h, 08h, 10h ... 38h.
+
+    - The ZX Spectrum's ROM has routines there: RST 10h prints a character.
+    - IM 1's interrupt is RST 38h.
+see call, im
+
+# ---------------------------------------------------------------------------------------
+section Input and output
+
+topic in
+text
+    Reads a port.
+
+    - IN A,(n): A is the port address's high byte, n its low byte. The flags do not change.
+    - IN r,(C): BC is the address, and the flags change. IN F,(C), undocumented, changes only
+      the flags.
+
+    The ZX Spectrum's keyboard is read with IN A,(FEh), a half-row chosen in A.
+example
+    ld a,0FEh
+    in a,(0FEh)
+see out, ini
+
+topic out
+text
+    Writes a port: OUT (n),A with A on the address's high byte, OUT (C),r with BC on the
+    address. OUT (C),0 is undocumented (some Z80s write FFh).
+example
+    ld a,2
+    out (0FEh),a
+see in, outi
+
+topic ini
+text
+    Reads port (C) (with B on the address's high byte) into (HL), then HL goes up and B down.
+see inir, ind, in
+
+topic inir
+text
+    INI again until B is 0.
+see ini
+
+topic ind
+text
+    Reads port (C) into (HL), then HL and B go down.
+see indr, ini
+
+topic indr
+text
+    IND again until B is 0.
+see ind
+
+topic outi
+text
+    B goes down, then the byte at (HL) is written to port (C) (with the new B on the
+    address's high byte) and HL goes up.
+see otir, outd, out
+
+topic otir
+text
+    OUTI again until B is 0.
+see outi
+
+topic outd
+text
+    B goes down, then (HL) is written to port (C) and HL goes down.
+see otdr, outi
+
+topic otdr
+text
+    OUTD again until B is 0.
+see outd
+
+# ---------------------------------------------------------------------------------------
+section CPU control
+
+topic nop
+text
+    Does nothing for 4 T-states.
+
+topic halt
+text
+    Waits for an interrupt, running NOPs (the refresh goes on). On the ZX Spectrum and the
+    Amstrad CPC it waits for the screen's next frame (or the CPC's next interrupt).
+see ei, im
+
+topic di
+text
+    Interrupts off (IFF1 and IFF2 reset).
+see ei
+
+topic ei
+text
+    Interrupts on, after the next instruction: EI then RET returns before one is served.
+see di, halt, reti
+
+topic im
+text
+    The interrupt mode:
+
+    - IM 0: runs the instruction a device puts on the bus.
+    - IM 1: calls 38h, the Spectrum's and the CPC's ROM interrupt.
+    - IM 2: calls the address read from the table at I × 256 plus the byte on the bus: the
+      program's own handler.
+see ei, rst

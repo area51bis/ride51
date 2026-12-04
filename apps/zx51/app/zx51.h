@@ -25,7 +25,7 @@ typedef struct Options {
     bool           roms_given;
     const char    *file;        /* a snapshot, a tape or a disk; NULL: BASIC */
     double         seconds;     /* headless: how long the machine runs */
-    bool           slow_load;   /* tapes as pulses only, no fast load */
+    bool           fast_load;   /* --fast-load: standard blocks at once through the ROM */
     bool           auto_load;   /* a tape: typed what loads it when the ROM is ready; a
                                  * disk: TR-DOS started, which runs its "boot" */
     bool           issue2;      /* an issue 2 board (bit 6 of port FEh) */

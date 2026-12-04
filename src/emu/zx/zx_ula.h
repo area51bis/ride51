@@ -8,14 +8,14 @@
  * anything that changes it (a write to screen memory, a new border), in
  * blocks of 4 T-states (8 pixels), the unit the ULA reads the screen and
  * changes the border in. Mid-line changes of attributes and border
- * (multicolour, border effects) come out where they happen, with no work
+ * (multicolor, border effects) come out where they happen, with no work
  * per T-state.
  *
  * The picture is the whole visible frame, 352x296: 48 pixels of border
  * left and right, 48 lines above and 56 below the 256x192 screen (a
  * frame too short for them, the Pentagon's with 48 lines of border below,
  * shows the rest black, as its retrace is). Pixels
- * are colour indices 0-15 (8-15 bright); zx_ula_palette gives RGB.
+ * are color indices 0-15 (8-15 bright); zx_ula_palette gives RGB.
  *
  * Thread-safety: none; on the machine's thread.
  */
@@ -115,7 +115,7 @@ CORE_INLINE void zx_ula_screen_write(ZxUla *ula, uint32_t t)
 
 /* Port FEh: a write at `t` (the I/O cycle's second T-state, where the
  * ULA latches it), and a read (`high` the port's high byte). A new border
- * colour shows from the 8-pixel block being shown at `t`. */
+ * color shows from the 8-pixel block being shown at `t`. */
 void    zx_ula_write(ZxUla *ula, uint32_t t, uint8_t value);
 uint8_t zx_ula_read(const ZxUla *ula, uint8_t high);
 
@@ -130,7 +130,7 @@ uint8_t zx_ula_floating(const ZxUla *ula, uint32_t t);
  * it is now. */
 uint8_t zx_ula_last_fetch(const ZxUla *ula, uint32_t t, int64_t *when);
 
-/* The 16 colours as 0x00RRGGBB. */
+/* The 16 colors as 0x00RRGGBB. */
 extern const uint32_t zx_ula_palette[16];
 
 /* The picture (0x00RRGGBB, `stride` pixels per row), the last complete

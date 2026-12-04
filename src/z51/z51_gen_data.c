@@ -598,7 +598,7 @@ static void loads_cpc(Z51 *r)
     z51_out_line(r, "@load.size\tequ 18");
 }
 
-/* the firmware's inks for pens 0-15 and the border, as hardware colours */
+/* the firmware's inks for pens 0-15 and the border, as hardware colors */
 static const char CPC_INKS[] = "\tdb 0x04,0x0A,0x13,0x0C,0x0B,0x14,0x15,0x0D,0x06,0x1E,0x1F,0x07,"
                                "0x12,0x19,0x04,0x07,0x04";
 
@@ -623,7 +623,7 @@ static void start_cpc(Z51 *r)
     z51_out_line(r, "\tout (c),e");                  /* the pen (16: the border) */
     z51_out_line(r, "\tld a,(hl)");
     z51_out_line(r, "\tor 0x40");
-    z51_out_line(r, "\tout (c),a");                  /* its colour */
+    z51_out_line(r, "\tout (c),a");                  /* its color */
     z51_out_line(r, "\tinc hl");
     z51_out_line(r, "\tinc e");
     z51_out_line(r, "\tld a,e");

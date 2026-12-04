@@ -73,6 +73,15 @@ struct IDEExprValue {
     uint8_t    bytes[16];
 };
 
+/* What a tracepoint captures of an expression each time it is met (compileCapture), and how
+ * it shows (showCapture). */
+struct IDECapture {
+    bool         bytes;    /* an object's bytes (else a number or a pointer: 8 bytes) */
+    unsigned     space;    /* bytes: where they are read */
+    unsigned     length;   /* bytes: how many */
+    IDEExprValue shape;    /* OBJECT (type), NUMBER (isUnsigned) or POINTER (type, levels, far) */
+};
+
 class IDEExpression {
 public:
     /* The largest object show() reads for its text (a struct, an array). */
@@ -88,6 +97,9 @@ public:
     bool evaluate(const IDEFrames &frames, int frame, IDEExprValue *out, UIString *why) const;
     /* Writes `text`'s value (an expression too) into what this one names. */
     bool assign(const IDEFrames &frames, int frame, const char *text, UIString *why) const;
+    /* Its value as a whole number (a real's whole part, a pointer's offset); false (with why)
+     * when it is none. */
+    bool evaluateNumber(const IDEFrames &frames, int frame, int64_t *out, UIString *why) const;
 
     /* A condition program for the emulator (rdp_cond.h) of the CPU `d` describes, for code in
      * scope `scope` (-1: globals and registers only), its memory in space `space`: the bytes
@@ -95,13 +107,22 @@ public:
     bool compile(const IDEVariables &vars, const RdpDescription *d, int scope, unsigned space,
                  CoreArray *code, UIString *why) const;
 
+    /* A capture of a trace (rdp_cond.h) of its value, compiled as a condition is (a struct,
+     * an array, floating point too: their bytes), its program to *code; false (with why). */
+    bool compileCapture(const IDEVariables &vars, const RdpDescription *d, int scope,
+                        unsigned space, CoreArray *code, IDECapture *out, UIString *why) const;
+    /* What capture `c` took (its data, without the ok byte) as the debugger shows it. */
+    static void showCapture(const IDEFrames &frames, const IDECapture &c, const uint8_t *data,
+                            UIString *text);
+
     int                nodeCount() const { return (int)_nodes.count; }
     const IDEExprNode &node(int i) const;
     int                root() const { return _root; }
 
-    /* A value as the debugger shows it: its type's name (empty for numbers) and its text. */
+    /* A value as the debugger shows it: its type's name (empty for numbers) and its text, its
+     * numbers as `as` shows them. */
     static void show(const IDEFrames &frames, const IDEExprValue &v, UIString *type,
-                     UIString *text);
+                     UIString *text, IDEValueFormat as = IDE_FORMAT_DEFAULT);
     /* Reads an object's bytes when they are not read yet; false if they cannot be. */
     static bool load(const IDEFrames &frames, IDEExprValue *v);
 

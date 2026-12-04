@@ -26,7 +26,7 @@ MC_WAIT_FLYBACK EQU $BD19
 
 start:
         ld      a, 1
-        call    SCR_SET_MODE        ; 40 columns, 4 colours; clears the screen
+        call    SCR_SET_MODE        ; 40 columns, 4 colors; clears the screen
 
         ld      a, 2
         call    TXT_SET_PEN
@@ -44,14 +44,14 @@ start:
 
 main_loop:
         call    MC_WAIT_FLYBACK     ; sync with the frame (50 Hz)
-        ld      a, (colour)
+        ld      a, (color)
         inc     a
-        cp      27                  ; the hardware's 27 colours
+        cp      27                  ; the hardware's 27 colors
         jr      c, .set
         xor     a
-.set:   ld      (colour), a
+.set:   ld      (color), a
         ld      b, a
-        ld      c, a                ; both of the border's flashing colours
+        ld      c, a                ; both of the border's flashing colors
         call    SCR_SET_BORDER
         jr      main_loop
 
@@ -63,7 +63,7 @@ print:  ld      a, (hl)
         inc     hl
         jr      print
 
-colour: db      0
+color: db      0
 message:
         db      "Hello from RIDE51!", 0
 signature:

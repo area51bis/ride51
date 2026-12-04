@@ -100,7 +100,7 @@ struct UIButtonView {
     UIControlState       state;
     bool                 isDefault;   /* runs on Enter in its dialog */
     bool                 onDialog;    /* on a dialog's face, else on a panel or a window (a text
-                                       * button takes that surface's colours) */
+                                       * button takes that surface's colors) */
 };
 
 enum UICheckState {
@@ -175,7 +175,7 @@ struct UIScrollBarView {
     int            thumbLen;   /* 0 = no thumb (nothing to scroll) */
     UIScrollPart   pressed;
     bool           enabled;
-    UIRole         background;   /* what the bar lies on (its owner's colour) */
+    UIRole         background;   /* what the bar lies on (its owner's color) */
 };
 
 struct UIListRowView {
@@ -193,9 +193,9 @@ struct UITreeRowView {
     const char *text;         /* UTF-8 */
     size_t      len;
     UIIcon      icon;         /* before the text, in looks that draw icons */
-    uint32_t    badge;        /* a letter before the text in `badgeRole`'s colour; 0: none */
+    uint32_t    badge;        /* a letter before the text in `badgeRole`'s color; 0: none */
     UIRole      badgeRole;
-    size_t      accentFrom;   /* the text from this byte on in `accent`'s colour (unless
+    size_t      accentFrom;   /* the text from this byte on in `accent`'s color (unless
                                * selected with the focus); `len`: none */
     UIRole      accent;
     int         depth;        /* 0 = top level */
@@ -210,12 +210,12 @@ struct UITreeRowView {
 };
 
 /* One row of a list of names (completion, symbols; D-047): a badge (a
- * letter in the colour of the name's kind), the name in that colour, a
+ * letter in the color of the name's kind), the name in that color, a
  * dimmed tail after it ("(int x, int y)") and a dimmed detail at the
  * right edge ("int"). */
 struct UICompletionRowView {
     uint32_t    badge;       /* a letter; 0 = none */
-    UIRole      role;        /* the kind's colour (SYNTAX_*) */
+    UIRole      role;        /* the kind's color (SYNTAX_*) */
     const char *label;
     size_t      labelLen;
     const char *tail;
@@ -239,7 +239,7 @@ UIRole uiProblemRole(UIProblemSeverity severity);
 
 /* A problem the code editor marks in a line: display columns [begin, end)
  * and its severity (the modern look waves a line under it, the retro look
- * colours its text). */
+ * colors its text). */
 struct UIProblemSpan {
     int               begin, end;
     UIProblemSeverity severity;
@@ -283,7 +283,10 @@ struct UITextLineView {
 enum UIGutterMark {
     UI_GUTTER_BREAKPOINT = 1,          /* a breakpoint on the line */
     UI_GUTTER_BREAKPOINT_UNPLACED = 2, /* one where no code is (hollow) */
-    UI_GUTTER_EXECUTION = 4            /* where the program stopped */
+    UI_GUTTER_EXECUTION = 4,           /* where the program stopped */
+    UI_GUTTER_CONDITIONAL = 8,         /* the breakpoint has a condition (retro: a diamond; */
+                                       /* modern: a '?' in the dot) */
+    UI_GUTTER_NO_SUSPEND = 16          /* it does not stop the program (GUTTER_NO_SUSPEND) */
 };
 
 /* One line's row of the code editor's gutter: its marks, its number and
@@ -315,7 +318,7 @@ struct UISplitterView {
     bool          active;    /* focused or being dragged */
     bool          enabled;
     bool          lined;     /* a line between sections (UISections), in the panel's frame
-                              * colour, not a bar */
+                              * color, not a bar */
 };
 
 /* The header row of sections side by side (UISections): each section's title at its start,
@@ -515,6 +518,9 @@ public:
     /* Where the expander of a tree row at `depth` lies (x and width). */
     virtual int    treeExpanderX(int depth) const = 0;
     virtual int    treeExpanderWidth() const = 0;
+    /* Where a tree row's text starts, from the row's left (after its expander, icon and
+     * badge): what paintTreeRow draws it at (an editor over it starts there). */
+    virtual int    treeTextX(const UITreeRowView &view) const = 0;
     /* Tab control: tabs are laid out left to right from tabStripStart(),
      * each tabWidth() wide, within tabStripRect(); the current page fills
      * tabPageRect(). */
@@ -683,8 +689,8 @@ public:
 
     /* `theme` as a dock panel's content is painted with: every panel, and
      * the document area without documents, has the editor's background,
-     * so lists and trees get it and the editor's text colour; every panel
-     * looks alike whatever it holds, and text is in the colours made for
+     * so lists and trees get it and the editor's text color; every panel
+     * looks alike whatever it holds, and text is in the colors made for
      * that background. */
     void panelTheme(const UITheme &theme, UITheme *out) const;
 };

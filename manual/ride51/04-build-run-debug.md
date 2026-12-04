@@ -9,7 +9,7 @@ configuration, or the current file when no project is open; **Rebuild**
 builds everything again; **Clean** removes what was built; **Cancel
 build** stops it. Documents with changes are saved first.
 
-What the tools print goes to the **Output** panel, coloured; errors and
+What the tools print goes to the **Output** panel, colored; errors and
 warnings, by file, to the **Problems** panel. Either one takes you to the
 line, and Next problem and Previous problem go through them.
 
@@ -56,7 +56,7 @@ configuration); with the panel focused, keys and the mouse go to the
 program. Ctrl+Alt+G captures them so even the desktop's keys go to it;
 Right Ctrl releases them.
 
-Above the picture: **Rerun**, the settings of the machine that matter
+Above the picture: the settings of the machine that matter
 most (MS-DOS: CPU and clock; the Spectrum: model and ROMs; the CPC:
 model and CRTC type), and the run
 settings. The **Run** panel tells what happened: started, stopped, ended
@@ -94,7 +94,13 @@ breakpoints** removes every one.
 
 Any of them can have a **condition** (an expression such as
 `lives == 0 && x > 100`) and a **hit count** (stop always, on the Nth
-hit, from the Nth, every Nth). The right button on a breakpoint in the
+hit, from the Nth, every Nth), and a **log message** with expressions
+in braces (`lives = {lives}, ship = {ship}`) written in the Run panel.
+**Suspend** (checked by default) stops the program there; without it the
+program goes on: the breakpoint writes its message, if it has one, and
+counts its hits. In the gutter a breakpoint is red, yellow when it does
+not suspend; one with a condition is a diamond (in the modern style, a
+dot with a `?`). The right button on a breakpoint in the
 gutter edits, disables or removes it. The **Breakpoints** panel lists them
 all: a click goes to one; the right button enables, disables, edits or
 removes it. They are kept with the project.
@@ -118,6 +124,31 @@ removes it. They are kept with the project.
   names.
 - **Memory**: bytes from an address or a symbol, also of the machine's
   other spaces (ports, the Spectrum 128's banks, the AY's registers).
+
+The right button on a value (in Variables, Watches, Evaluate's result,
+the editor's tooltip, or a register in CPU) opens its menu:
+
+- **View as**: Default, Signed decimal, Unsigned decimal, Hexadecimal,
+  Binary, Character or BCD; a struct's or an array's numbers follow it,
+  and it is kept with the project. Each place has its own: a variable
+  can show in hexadecimal in Watches and in decimal in Variables.
+  **View as Array...** shows a
+  pointer as that many elements.
+- **Show in Memory View**: the Memory panel where the value is;
+  **Follow in Memory**, **Follow in Disassembly** and **Jump to Source**:
+  the address the value holds (a pointer, a word; not a byte).
+- **Copy Value**, **Copy Name**, **Copy Address**; **Set value...**,
+  **Add to Watches**, **Break when value changes**; **Expand All** and
+  **Collapse All**.
+
+**Set value** (F2; Enter or a double click on a value without parts)
+edits the value in its place: its own row in Variables, Watches and
+Evaluate's result, its value in CPU (there Enter or a double click on a
+register, a part or a wider flag; a one-bit flag toggles). Enter sets
+it, Esc leaves it as it was. It starts from the value as it shows (BCD
+in hexadecimal, `42h`), and takes any expression: `42`, `-1`, `2Ah`,
+`0x2A`, `101010b`, `0b101010`, `'A'`, `40 + 2`, `$sp - 2`. The tooltip's
+values are set in a dialog.
 
 Debug, Call Stack, Variables and Watches show when debugging starts; the
 other panels are in Window ▸ Panels.

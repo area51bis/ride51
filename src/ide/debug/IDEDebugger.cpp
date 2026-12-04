@@ -28,8 +28,8 @@ const IDEDebugger::Command IDEDebugger::COMMANDS[] = {
       &IDEDebugger::canRun },
     { "run.debug", "&Debug", F_KEY(9), PLAT_MOD_SHIFT, &IDEDebugger::runDebug,
       &IDEDebugger::canRun },
-    { "run.resume", "Resume pro&gram", F_KEY(9), 0, &IDEDebugger::runResume,
-      &IDEDebugger::stopped },
+    { "run.resume", "Resume pro&gram", F_KEY(9), 0, &IDEDebugger::runDebug,
+      &IDEDebugger::canRun },
     { "run.pause", "&Pause", PLAT_KEY_NONE, 0, &IDEDebugger::runPause, &IDEDebugger::running },
     { "run.stop", "&Stop", F_KEY(2), PLAT_MOD_CTRL, &IDEDebugger::runStop,
       &IDEDebugger::active },
@@ -120,6 +120,10 @@ static const IDEPanelKey WATCHES_KEYS[] = {
     { PLAT_KEY_NONE, 0, "run.breakOnChange" },
 };
 
+/* Enter and a double click on a value without parts, as F2 */
+static const char *const VARIABLES_ACTIVATE[] = { "run.setValue" };
+static const char *const WATCHES_ACTIVATE[] = { "run.editWatch", "run.setValue" };
+
 enum { ARGUMENT_CHARS = 48, ARGUMENT_MAX = 126 };   /* a DOS command tail holds 126 */
 enum { EXPRESSION_CHARS = 48, EXPRESSION_MAX = 200 };
 
@@ -143,7 +147,9 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
       _after(AFTER_NOTHING), _starts(0), _rerun(AFTER_NOTHING), _startGoal(START_FREE),
       _starting(false), _temporary(false), _temporaryWhy("at a breakpoint"),
       _cursorInDisassembly(false), _cursorLine(0), _lineStep(false), _stepFile(-1), _stepLine(0),
-      _stepRounds(0), _stepOver(false), _frame(0), _framesStop(0)
+      _stepRounds(0), _stepOver(false), _frame(0), _framesStop(0),
+      _values(commands, &_session, this, dock), _evaluating(NULL),
+      _tracedPosted(false)
 {
     size_t i;
     core_array_init(&_followers, sizeof(Follower *));
@@ -156,6 +162,9 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
     commands.setIcon("run.run", UI_ICON_RUN);
     commands.setIcon("run.debug", UI_ICON_DEBUG);
     commands.setIcon("run.stop", UI_ICON_STOP);
+    commands.setIcon("run.rerun", UI_ICON_RERUN);
+    commands.setIcon("run.pause", UI_ICON_PAUSE);
+    commands.setIcon("run.resume", UI_ICON_RESUME);
     _run->setShortcut(UIShortcut('5', PLAT_MOD_ALT));
     {   /* the debugger's panels show when a session needs them (IntelliJ's) */
         UIDockPanel *const later[] = { _run, _debugPanel, _breakpointsPanel, _cpu,
@@ -167,6 +176,14 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
     _dock->addPanel(_run);
     _variables->setCommands(&commands, VARIABLES_KEYS, (int)CORE_ARRAY_COUNT(VARIABLES_KEYS));
     _watches->setCommands(&commands, WATCHES_KEYS, (int)CORE_ARRAY_COUNT(WATCHES_KEYS));
+    _variables->setActivate(VARIABLES_ACTIVATE, (int)CORE_ARRAY_COUNT(VARIABLES_ACTIVATE));
+    _watches->setActivate(WATCHES_ACTIVATE, (int)CORE_ARRAY_COUNT(WATCHES_ACTIVATE));
+    _variables->setFormats(_values.formats(IDE_VIEW_VARIABLES));
+    _variables->setMenus(&_values, IDE_VALUE_IN_PANEL);
+    _watches->setFormats(_values.formats(IDE_VIEW_WATCHES));
+    _watches->setMenus(&_values, IDE_VALUE_IN_WATCHES);
+    _cpu->setFormats(_values.formats(IDE_VIEW_REGISTERS));
+    _cpu->setMenus(&_values);
     _callStack->setListener(this);
     _dock->addPanel(_debugPanel);
     _breakpointsPanel->setCommands(&commands, BREAKPOINTS_KEYS,
@@ -244,6 +261,12 @@ bool IDEDebugger::commandEnabled(UICommandId id)
 {
     const Command *c = find(id);
     return c && (this->*c->enabled)();
+}
+
+bool IDEDebugger::commandReplaces(UICommandId id) const
+{
+    const Command *c = find(id);
+    return id == UICommandId("run.resume") ? stopped() : c && (this->*c->enabled)();
 }
 
 void IDEDebugger::commandExecute(UICommandId id)
@@ -338,15 +361,32 @@ IDEValuePanel *IDEDebugger::valuePanel() const
     if (_variables->tree()->hasFocus()) {
         return _variables;
     }
+    if (_evaluating != NULL && _evaluating->result()->tree()->hasFocus()) {
+        return _evaluating->result();
+    }
     return _watches->tree()->hasFocus() ? (IDEValuePanel *)_watches : NULL;
 }
 
 bool IDEDebugger::canSetValue() const
 {
-    IDEValuePanel *panel = valuePanel();
-    int line = panel != NULL ? panel->currentRow() : -1;
-    return stopped() && panel != NULL && panel->expressionAt(line)[0] != '\0' &&
-           !(panel == _watches && panel->isRootLine(line));
+    IDEValueRef v;
+    return stopped() && _values.current(&v) && v.settable;
+}
+
+/* The row chosen in Variables or Watches with the focus, or the register at the CPU panel's
+ * cursor (a watch's own line cannot be set: F2 edits it). */
+bool IDEDebugger::focusedValue(IDEValueRef *out, IDEValuePanel **panel) const
+{
+    IDEValuePanel *p = valuePanel();
+    *panel = p;
+    if (p != NULL) {
+        if (!p->valueAt(p->currentRow(), out)) {
+            return false;
+        }
+        out->settable = out->settable && !(p == _watches && p->isRootLine(p->currentRow()));
+        return true;
+    }
+    return _cpu->view()->hasFocus() && _cpu->valueAtCursor(out);
 }
 
 bool IDEDebugger::onWatch() const
@@ -359,11 +399,11 @@ bool IDEDebugger::onWatch() const
  * has at its cursor (its selection on one line, the name with its members). */
 void IDEDebugger::suggestedExpression(UIString *out) const
 {
-    IDEValuePanel *panel = valuePanel();
+    IDEValueRef    value;
     IDEEditorPage *page = _documents->current();
     out->set("");
-    if (panel != NULL) {
-        out->set(panel->expressionAt(panel->currentRow()));
+    if (_values.current(&value)) {
+        *out = value.expression;
         return;
     }
     if (page == NULL) {
@@ -372,19 +412,29 @@ void IDEDebugger::suggestedExpression(UIString *out) const
     page->editor()->cursorExpression(out);
 }
 
-/* IntelliJ's Add to Watches (the editor's context menu): what the editor has at its cursor,
- * the selection or the name with its members, added at once. */
+/* IntelliJ's Add to Watches: a value's (its context menu's), or what the editor has at its
+ * cursor (the editor's context menu: the selection or the name with its members), added at
+ * once. */
 bool IDEDebugger::canAddToWatches() const
 {
-    UIString expression;
+    UIString    expression;
+    IDEValueRef value;
+    if (_values.current(&value)) {
+        return !value.expression.empty();
+    }
     return _documents->current() != NULL &&
            _documents->current()->editor()->cursorExpression(&expression);
 }
 
 void IDEDebugger::runAddToWatches()
 {
-    UIString expression;
-    _documents->current()->editor()->cursorExpression(&expression);
+    UIString    expression;
+    IDEValueRef value;
+    if (_values.current(&value)) {
+        expression = value.expression;
+    } else {
+        _documents->current()->editor()->cursorExpression(&expression);
+    }
     addWatch(expression.cStr());
 }
 
@@ -448,24 +498,64 @@ void IDEDebugger::valuesChanged()
     refreshFrames(true);
     updatePanels();
     markEditors();
+    if (_evaluating != NULL) {
+        _evaluating->evaluate();
+    }
 }
 
+/* In its place, from the value as it shows: the row of Variables, Watches or Evaluate's result
+ * (IntelliJ's), a register in the CPU panel (Visual Studio's); in a dialog in the tooltip,
+ * which closes when its input would take the focus. */
 void IDEDebugger::runSetValue()
 {
-    IDEValuePanel *panel = valuePanel();
-    UIString       expression(panel->expressionAt(panel->currentRow())), why;
-    IDEExpression  target;
-    CoreStrBuf     label;
-    core_strbuf_init(&label);
-    core_strbuf_append_fmt(&label, "New &value of %s:", expression.cStr());
-    UIInputDialog ask("Set value", core_strbuf_cstr(&label), "", EXPRESSION_CHARS,
-                      EXPRESSION_MAX);
-    core_strbuf_fini(&label);
-    if (ask.exec(_dock) != UI_COMMAND_OK || ask.text().empty()) {
+    IDEValueRef    value;
+    IDEValuePanel *panel = NULL;
+    _values.current(&value, &panel);
+    if (panel == NULL) {
+        _cpu->editAtCursor();
         return;
     }
-    if (!target.parse(expression.cStr(), &_session.symbols().variables(), &why) ||
-        !target.assign(_frames, _frame, ask.text().cStr(), &why)) {
+    if ((panel == _variables || panel == _watches ||
+         (_evaluating != NULL && panel == _evaluating->result())) &&
+        panel->editValue(panel->currentRow(), value.edit.cStr(), this)) {
+        _settingValue = value.expression;
+        return;
+    }
+    CoreStrBuf label;
+    core_strbuf_init(&label);
+    core_strbuf_append_fmt(&label, "New &value of %s:", value.expression.cStr());
+    UIInputDialog ask("Set value", core_strbuf_cstr(&label), value.edit.cStr(),
+                      EXPRESSION_CHARS, EXPRESSION_MAX);
+    core_strbuf_fini(&label);
+    if (ask.exec(_dock) == UI_COMMAND_OK) {
+        setValue(value.expression.cStr(), ask.text().cStr());
+    }
+}
+
+void IDEDebugger::rowEdited(UITreeNode *node, const char *text)
+{
+    UIString expression(_settingValue);
+    CORE_UNUSED(node);
+    setValue(expression.cStr(), text);
+}
+
+bool IDEDebugger::number(const char *text, int64_t *out, UIString *why)
+{
+    IDEExpression e;
+    return stopped() && _frame < _frames.count() &&
+           e.parse(text, &_session.symbols().variables(), why) &&
+           e.evaluateNumber(_frames, _frame, out, why);
+}
+
+void IDEDebugger::setValue(const char *expression, const char *text)
+{
+    IDEExpression target;
+    UIString      why;
+    if (text[0] == '\0') {
+        return;
+    }
+    if (!target.parse(expression, &_session.symbols().variables(), &why) ||
+        !target.assign(_frames, _frame, text, &why)) {
         UIMessageBox::show(_dock, "Set value", why.cStr(), UI_MESSAGE_OK);
     }
     valuesChanged();
@@ -475,8 +565,14 @@ void IDEDebugger::runEvaluate()
 {
     UIString suggested;
     suggestedExpression(&suggested);
-    IDEEvaluateDialog dialog(_frames, _frame, suggested.cStr());
+    IDEEvaluateDialog dialog(_frames, _frame, suggested.cStr(),
+                             _values.formats(IDE_VIEW_EVALUATE));
+    dialog.result()->setMenus(&_values, IDE_VALUE_IN_PANEL);
+    dialog.result()->setCommands(_commands, VARIABLES_KEYS, (int)CORE_ARRAY_COUNT(VARIABLES_KEYS));
+    dialog.result()->setActivate(VARIABLES_ACTIVATE, (int)CORE_ARRAY_COUNT(VARIABLES_ACTIVATE));
+    _evaluating = &dialog;
     UICommandId result = dialog.exec(_dock);
+    _evaluating = NULL;
     UIString    expression(dialog.expression()->text().cStr());
     valuesChanged();
     if (result == IDE_COMMAND_WATCH && !expression.empty()) {
@@ -974,18 +1070,20 @@ void IDEDebugger::runNewInterruptBreakpoint()
     newBreakpoint(IDE_BREAK_INTERRUPT, "New interrupt breakpoint", "");
 }
 
+/* A value in memory (a data breakpoint watches memory, not registers). */
 bool IDEDebugger::canBreakOnChange() const
 {
-    IDEValuePanel *panel = valuePanel();
-    return panel != NULL && panel->expressionAt(panel->currentRow())[0] != '\0';
+    IDEValueRef value;
+    return _values.current(&value) && value.inMemory && !value.expression.empty();
 }
 
-/* Visual Studio's Break when value changes: a data breakpoint on the line's value, written. */
+/* Visual Studio's Break when value changes: a data breakpoint on the value, written. */
 void IDEDebugger::runBreakOnChange()
 {
-    IDEValuePanel *panel = valuePanel();
-    int            i = _breakpoints.add(IDE_BREAK_DATA);
-    _breakpoints.edit(i).expression.set(panel->expressionAt(panel->currentRow()));
+    IDEValueRef value;
+    _values.current(&value);
+    int i = _breakpoints.add(IDE_BREAK_DATA);
+    _breakpoints.edit(i).expression = value.expression;
     placeBreakpoints();
     breakpointsChanged();
     if (!_breakpoints.at(i).placed) {
@@ -1085,6 +1183,8 @@ UIWidget *IDEDebugger::valueView(const char *expression)
         return NULL;
     }
     IDEWatchesPanel *view = new IDEWatchesPanel();
+    view->setFormats(_values.formats(IDE_VIEW_TOOLTIP));
+    view->setMenus(&_values, IDE_VALUE_IN_TOOLTIP);
     view->add(expression);
     view->update(_session, _frames, _frame);
     return view;
@@ -1150,6 +1250,7 @@ void IDEDebugger::gutterClicked(UICodeEditor *editor, int line)
 void IDEDebugger::readWorkspaceState(const CoreJsonValue *root, const char *dir)
 {
     const CoreJsonValue *watches = root != NULL ? core_json_object_get(root, "watches") : NULL;
+    _values.readFormats(root != NULL ? core_json_object_get(root, "valueFormats") : NULL);
     _breakpoints.read(root != NULL ? core_json_object_get(root, "breakpoints") : NULL, dir);
     _watches->clear();
     for (size_t i = 0; watches != NULL && watches->type == CORE_JSON_ARRAY &&
@@ -1175,6 +1276,8 @@ void IDEDebugger::writeWorkspaceState(CoreJsonWriter *w, const char *dir) const
         core_json_write_string(w, core_str_from_cstr(_watches->watch(i).cStr()));
     }
     core_json_write_end_array(w);
+    core_json_write_key(w, CORE_STR_LIT("valueFormats"));
+    _values.writeFormats(w);
 }
 
 void IDEDebugger::saveState() const
@@ -1200,6 +1303,51 @@ void IDEDebugger::showInMemory(const RdpAddress &at)
     _memory->address()->setText(text.cStr());
     _memory->update(_session);
     _dock->revealPanel(_memory);
+}
+
+/* Follow in Disassembly: the code from `at`, until the program stops again. */
+void IDEDebugger::showInDisassembly(const RdpAddress &at)
+{
+    CoreArray placed;
+    core_array_init(&placed, sizeof(RdpBreakpoint));
+    _breakpoints.collect(&placed, _session.description());
+    _disassembly->showAt(_session, at, (const RdpBreakpoint *)placed.data,
+                         (unsigned)placed.count);
+    core_array_fini(&placed);
+    _dock->revealPanel(_disassembly);
+}
+
+bool IDEDebugger::hasSourceAt(const RdpAddress &at) const
+{
+    UIString file;
+    return nowLine(lineAt(at, &file), &file) > 0;
+}
+
+/* Jump to Source: the line of `at`, its file opened there and focused. */
+void IDEDebugger::goToSourceAt(const RdpAddress &at)
+{
+    UIString file;
+    showSource(nowLine(lineAt(at, &file), &file), file);
+    if (_documents->current() != NULL) {
+        _documents->current()->editor()->setFocus();
+    }
+}
+
+void IDEDebugger::formatsChanged()
+{
+    updatePanels();
+    if (_evaluating != NULL) {
+        _evaluating->result()->refresh();
+    }
+    saveState();
+}
+
+/* A value's command goes elsewhere (a panel, a source): Evaluate gives way first. */
+void IDEDebugger::leaving()
+{
+    if (_evaluating != NULL) {
+        _evaluating->end(UI_COMMAND_CANCEL);
+    }
 }
 
 void IDEDebugger::updatePanels()
@@ -1334,12 +1482,14 @@ void IDEDebugger::markEditors()
                     (UICodeEditor::GutterMark *)core_array_push(&marks);
                 m->line = b.line - 1;
                 /* a ring: disabled, or, while debugging, on a line without code */
-                m->marks = !b.enabled || (_session.debugging() && !b.placed)
-                               ? UI_GUTTER_BREAKPOINT_UNPLACED
-                               : UI_GUTTER_BREAKPOINT;
+                m->marks = (!b.enabled || (_session.debugging() && !b.placed)
+                                ? UI_GUTTER_BREAKPOINT_UNPLACED
+                                : UI_GUTTER_BREAKPOINT) |
+                           (b.condition.empty() ? 0 : UI_GUTTER_CONDITIONAL) |
+                           (b.suspend ? 0 : UI_GUTTER_NO_SUSPEND);
             }
         }
-        if (stopsHere) {   /* the stop: its arrow, and the line in its colours */
+        if (stopsHere) {   /* the stop: its arrow, and the line in its colors */
             UICodeEditor::GutterMark *m = (UICodeEditor::GutterMark *)core_array_push(&marks);
             m->line = stopAt - 1;
             m->marks = UI_GUTTER_EXECUTION;
@@ -1412,6 +1562,12 @@ void IDEDebugger::showStop()
     }
     if (_session.stopReason() == RDP_STOP_BREAK) {
         int b = _breakpoints.find(_session.stopBreakpoint());
+        if (b >= 0 && !_breakpoints.at(b).message.empty()) {   /* its message first */
+            UIString said;
+            refreshFrames(false);
+            _breakpoints.at(b).log.evaluate(_frames, 0, &said);
+            _run->say(said.cStr());
+        }
         if (b >= 0) {   /* which one, and how many times */
             UIString what;
             IDEBreakpoints::where(_breakpoints.at(b), _session.description(), &what);
@@ -1473,6 +1629,7 @@ bool IDEDebugger::extenderGoesOn(IDEDebugSession &s)
 
 void IDEDebugger::debugStateChanged(IDEDebugSession &s)
 {
+    flushTraced();   /* they came before */
     if (s.state() == IDE_DEBUG_STOPPED && extenderGoesOn(s)) {
         return;
     }
@@ -1536,6 +1693,53 @@ void IDEDebugger::startAgain(void *user)
     if (again != AFTER_NOTHING && !d->_session.active()) {
         d->_rerun = AFTER_NOTHING;
         d->start(again == AFTER_DEBUG);
+    }
+}
+
+static uint32_t u32At(const uint8_t *p)
+{
+    return (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24);
+}
+
+/* Tracepoints met: their messages, said together once the events that came are taken. */
+void IDEDebugger::debugTrace(IDEDebugSession &s, const uint8_t *records, size_t size)
+{
+    size_t at = 0;
+    while (at + 12 <= size) {
+        uint32_t n = u32At(records + at);
+        int      i = _breakpoints.find(u32At(records + at + 4));
+        if (n < 8 || at + 4 + n > size) {
+            break;
+        }
+        if (i >= 0 && !_breakpoints.at(i).suspend) {
+            _breakpoints.edit(i).hits = u32At(records + at + 8);
+            if (!_breakpoints.at(i).message.empty()) {
+                UIString text;
+                _breakpoints.at(i).log.show(_frames, records + at + 12, n - 8, &text);
+                _traced.add(text.cStr());
+            }
+        }
+        at += 4 + (size_t)n;
+    }
+    if (_traced.count() > 0 && !_tracedPosted) {
+        _tracedPosted = true;
+        app_loop_post(s.loop(), sayTraced, this);
+    }
+}
+
+void IDEDebugger::sayTraced(void *user)
+{
+    IDEDebugger *d = (IDEDebugger *)user;
+    d->_tracedPosted = false;
+    d->flushTraced();
+}
+
+/* The tracepoints' messages not said yet, before what follows them. */
+void IDEDebugger::flushTraced()
+{
+    if (_traced.count() > 0) {
+        _run->say(_traced);
+        _traced.clear();
     }
 }
 

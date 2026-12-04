@@ -41,7 +41,7 @@
  *                       menu); with a disk: boots it (TR-DOS runs its
  *                       "boot", the +3's Loader its DISK program)
  *   --late-timings      the ULA one T-state later (machines warmed up
- *                       differ; multicolour programs may be tuned for one;
+ *                       differ; multicolor programs may be tuned for one;
  *                       nothing on the Pentagon)
  *   --ay-stereo mono|abc|acb   the AY's output (default mono)
  *   --input TEXT        keys typed (for a snapshot at once, else when BASIC
@@ -57,7 +57,9 @@
  *                       for MIDI)
  *   --kempston          a Kempston joystick interface (port 1Fh): the arrow
  *                       keys move its joystick, Left Alt fires
- *   --slow-load         tapes play as pulses only (no fast load)
+ *   --fast-load         standard blocks load at once through the ROM, and a
+ *                       program loading runs at full speed (by default
+ *                       tapes play as pulses, as on the machine)
  *   --issue2            an issue 2 board: with no tape, bit 6 of port FEh
  *                       reads 1 (programs of 1982-83 such as the original
  *                       Abu Simbel Profanation need it); default issue 3
@@ -124,10 +126,10 @@ static bool opt_stereo(void *o, const char *v)
     return ay_stereo_of(v, &((Options *)o)->stereo);
 }
 
-static bool opt_slow_load(void *o, const char *v)
+static bool opt_fast_load(void *o, const char *v)
 {
     CORE_UNUSED(v);
-    ((Options *)o)->slow_load = true;
+    ((Options *)o)->fast_load = true;
     return true;
 }
 
@@ -181,7 +183,7 @@ static bool opt_serial_baud(void *o, const char *v)
 
 static const EmuOption OPTIONS[] = {
     { "--machine", true, opt_machine },      { "--rom-dir", true, opt_rom_dir },
-    { "--slow-load", false, opt_slow_load }, { "--auto-load", false, opt_auto_load },
+    { "--fast-load", false, opt_fast_load }, { "--auto-load", false, opt_auto_load },
     { "--seconds", true, opt_seconds },      { "--entry", true, opt_entry },
     { "--issue2", false, opt_issue2 },       { "--late-timings", false, opt_late },
     { "--ay-stereo", true, opt_stereo },     { "--serial-out", true, opt_serial_out },
@@ -195,7 +197,7 @@ static void usage(void)
           "       zx51 [--headless] [--machine 48k|128k|plus2a|plus3|pentagon|inves]\n"
           "            [--roms ROMS]\n"
           "            [--rom-dir DIR] [--input TEXT]\n"
-          "            [--auto-load] [--slow-load] [--issue2] [--late-timings] [--kempston]\n"
+          "            [--auto-load] [--fast-load] [--issue2] [--late-timings] [--kempston]\n"
           "            [--ay-stereo mono|abc|acb]\n"
           "            [--serial-out FILE] [--serial-in FILE] [--serial-baud N]\n"
           "            [--seconds N] [--timeout N] [--unlimited] [--mute]\n"
@@ -254,7 +256,7 @@ static int run(const Options *o)
     f.input = emu_input_unescape(o->common.input);
     f.issue2 = o->issue2;
     f.late = o->late;
-    f.tape_traps = !o->slow_load;
+    f.tape_traps = o->fast_load;
     f.stereo = o->stereo;
     f.kempston = o->kempston;
     f.roms = o->roms;

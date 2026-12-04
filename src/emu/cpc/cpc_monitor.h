@@ -45,7 +45,7 @@ CORE_EXTERN_C_BEGIN
 #define CPC_MONITOR_FREE_FIELD 330   /* lines: a field without C-VSYNC */
 
 typedef struct CpcMonitor {
-    uint8_t  pictures[2][CPC_PICTURE_HEIGHT][CPC_PICTURE_WIDTH];   /* hardware colours */
+    uint8_t  pictures[2][CPC_PICTURE_HEIGHT][CPC_PICTURE_WIDTH];   /* hardware colors */
     unsigned drawing;            /* the picture being drawn; the other the last complete */
     int32_t  x;                  /* the beam in its line, pixels */
     unsigned y;                  /* lines since the field started */

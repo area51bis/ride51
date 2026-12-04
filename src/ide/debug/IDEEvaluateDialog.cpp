@@ -26,11 +26,13 @@ public:
     }
 };
 
-IDEEvaluateDialog::IDEEvaluateDialog(IDEFrames &frames, int frame, const char *expression)
+IDEEvaluateDialog::IDEEvaluateDialog(IDEFrames &frames, int frame, const char *expression,
+                                     IDEValueFormats *formats)
     : UIDialog("Evaluate/Modify"), _frames(&frames), _frame(frame),
       _expression(new UITextInput(FIELD_MAX)), _result(new IDEEvaluateResult()),
       _newValue(new UITextInput(FIELD_MAX))
 {
+    _result->setFormats(formats);
     UIGrid *form = new UIGrid();
     _expression->setText(expression);
     _expression->setTextSize(FIELD_CHARS, 1);

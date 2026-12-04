@@ -17,22 +17,63 @@ void UICommandStrip::clear()
 {
     size_t i;
     for (i = 0; i < _items.count; i++) {
-        delete *CORE_ARRAY_AT(&_items, Item *, i);
+        Item *it = *CORE_ARRAY_AT(&_items, Item *, i);
+        while (it != NULL) {
+            Item *next = it->next;
+            delete it;
+            it = next;
+        }
     }
     core_array_clear(&_items);
     _pressed = -1;
     invalidate();
 }
 
-void UICommandStrip::addItem(UICommandId id, const char *text, bool separator)
+UICommandStrip::Item *UICommandStrip::make(UICommandId id, const char *text, bool separator,
+                                           const UICommandChooser *chooser)
 {
     Item *it = new Item();
     it->id = id;
     it->text.set(text ? text : "");
     it->separator = separator;
     it->shownEnabled = false;
+    it->next = NULL;
+    it->chooser = chooser;
+    it->painted = it;
+    return it;
+}
+
+void UICommandStrip::addItem(UICommandId id, const char *text, bool separator)
+{
+    Item *it = make(id, text, separator, NULL);
     core_array_append(&_items, &it);
     invalidate();
+}
+
+void UICommandStrip::addAlternative(UICommandId id, const char *text,
+                                    const UICommandChooser *chooser)
+{
+    Item *last;
+    CORE_ASSERT(_items.count > 0);
+    last = *CORE_ARRAY_AT(&_items, Item *, _items.count - 1);   /* its first command */
+    CORE_ASSERT(!last->separator);
+    while (last->next != NULL) {
+        last = last->next;
+    }
+    last->next = make(id, text, false, chooser);
+    invalidate();
+}
+
+UICommandStrip::Item *UICommandStrip::shown(Item *it) const
+{
+    Item *other;
+    for (other = it->next; other != NULL; other = other->next) {
+        if (other->chooser != NULL ? other->chooser->commandReplaces(other->id)
+                                   : _commands->enabled(other->id)) {
+            return other;
+        }
+    }
+    return it;
 }
 
 int UICommandStrip::shownCount() const
@@ -111,22 +152,25 @@ bool UICommandStrip::onMouse(const UIMouseEvent &e)
 void UICommandStrip::painting()
 {
     UIScreen *s = screen();
-    int i;
+    size_t i;
     if (s) {
         s->watchCommands(this);
     }
-    for (i = 0; i < itemCount(); i++) {
-        Item &it = item(i);
-        it.shownEnabled = !it.separator && _commands->enabled(it.id);
+    for (i = 0; i < _items.count; i++) {
+        Item *first = *CORE_ARRAY_AT(&_items, Item *, i), *on = shown(first);
+        first->painted = on;
+        on->shownEnabled = !on->separator && _commands->enabled(on->id);
     }
 }
 
+/* Repaints when a command shown changed its state, or an item shows another command. */
 void UICommandStrip::refreshCommandState()
 {
-    int i;
-    for (i = 0; i < itemCount(); i++) {
-        const Item &it = item(i);
-        if (!it.separator && _commands->enabled(it.id) != it.shownEnabled) {
+    size_t i;
+    for (i = 0; i < _items.count; i++) {
+        Item *first = *CORE_ARRAY_AT(&_items, Item *, i), *on = shown(first);
+        if (on != first->painted ||
+            (!on->separator && _commands->enabled(on->id) != on->shownEnabled)) {
             invalidate();
             return;
         }

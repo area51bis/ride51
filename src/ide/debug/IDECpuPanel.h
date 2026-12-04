@@ -10,10 +10,10 @@
  *   shows the next;
  * - the registers of the view grouped by kind (general, stack, pointer,
  *   segments, flags, control), with their parts on the same row (AX with
- *   AH and AL); what changed since the stop before in the changed colour,
+ *   AH and AL); what changed since the stop before in the changed color,
  *   with the value it had ("was 0000");
  * - the flags one by one, set ones bright, clear ones dim (changed ones
- *   in the changed colour);
+ *   in the changed color);
  * - floating-point registers (the 387's ST0-ST7, ST(i) from the top of its
  *   stack) one a row, as numbers ("empty" for those its tag word, FTW with
  *   TOP in FSW, says are);
@@ -21,10 +21,17 @@
  *   and symbol, and for code the source line and the instruction, for a
  *   stack its first words (with the symbols of return addresses), for
  *   data its first bytes and characters.
- * Enter or a double click on a register or a part asks for a new value (a
- * floating-point one as a number: 1.5, -2e10, inf, nan);
- * on a flag, toggles it (a wider one asks); on a pointer, shows it in the
- * Memory panel (through the listener).
+ * A register's value shows as View as says (IDEValueFormats, by its
+ * expression: "$hl"; hexadecimal by default); its context menu is the
+ * debugger's value menu (IDEValueMenus): a register or a part, or a
+ * pointer (CS:IP), is a value (valueAtCursor).
+ * Enter or a double click on a register or a part edits its value in its
+ * place (editAtCursor, UIInlineEdit; Visual Studio's Registers window):
+ * a number or an expression the debugger evaluates (the listener: 2Ah,
+ * 101010b, $sp - 2), that fits; a floating-point one a number read exactly
+ * into its format (1.5, -2e10, inf, nan). On a flag, toggles it (a wider
+ * one is edited); on a pointer, shows it in the Memory panel (through the
+ * listener).
  *
  * Ownership: owns its view. Thread-safety: UI thread only.
  */
@@ -39,7 +46,7 @@ struct IDECpuPanelShown {
     unsigned    reg, bit, width;
 };
 
-class IDECpuPanel : public UIDockPanel {
+class IDECpuPanel : public UIDockPanel, private IDEDebugViewMenu, private UIInlineEdit::Listener {
 public:
     enum { MAX_REGISTERS = 64, STACK_WORDS = 4, DATA_BYTES = 8 };
 
@@ -50,6 +57,8 @@ public:
         /* A register was written: everything that depends on it shows again. */
         virtual void registersWritten() = 0;
         virtual void showInMemory(const RdpAddress &at) = 0;
+        /* The whole number `text` gives (the debugger's expressions); false (with why). */
+        virtual bool number(const char *text, int64_t *out, UIString *why) = 0;
     };
 
     IDECpuPanel();
@@ -67,6 +76,16 @@ public:
 
     /* What Enter does on the cursor's place; false if nothing is there. */
     bool actOnCursor();
+    /* Edits the value at the cursor in its place (Set value): a register's, a part's, a wider
+     * flag's; false where there is none. */
+    bool editAtCursor();
+    /* The register, part or pointer at the cursor as a value; false: none there. */
+    bool valueAtCursor(IDEValueRef *out) const;
+    /* The expression of register `name` ("$hl"). */
+    static void registerExpression(const char *name, UIString *out);
+    /* How the registers show (not owned; NULL: in hex); who opens their menu (not owned). */
+    void setFormats(IDEValueFormats *formats) { _formats = formats; }
+    void setMenus(IDEValueMenus *menus) { _menus = menus; }
 
     virtual bool onNotify(const UINotification &n);
 
@@ -85,6 +104,8 @@ private:
 
     IDEDebugView    *_view;
     Listener        *_listener;
+    IDEValueFormats       *_formats;
+    IDEValueMenus         *_menus;
     IDEDebugSession *_session;     /* the last updated */
     RdpValue         _now[MAX_REGISTERS], _before[MAX_REGISTERS];
     unsigned         _count, _beforeCount;
@@ -94,6 +115,8 @@ private:
     CoreArray        _shown;       /* Shown, of the view shown */
     CoreArray        _items;       /* Item */
     CoreArray        _later;       /* Row *: rows to show after the registers */
+    ItemKind         _editKind;    /* what editAtCursor edits */
+    int              _editIndex;
 
     void     render();
     void     collect(const RdpDescription *d);
@@ -104,18 +127,27 @@ private:
     void     flags(const RdpDescription *d);
     void     floats(const RdpDescription *d);
     bool     empty(const RdpDescription *d, unsigned index) const;
-    bool     editFloat(const char *name, unsigned reg);
     void     pointers(const RdpDescription *d);
     void     pointer(const RdpDescription *d, unsigned index);
     bool     pointerAddress(const RdpDescription *d, unsigned index, RdpAddress *out) const;
+    bool     pointerRegister(const RdpDescription *d, unsigned index, UIString *expression) const;
+    void     pointerText(const RdpDescription *d, unsigned index, const RdpAddress &at,
+                         UIString *out) const;
     bool     isPart(unsigned index) const;
     bool     changed(unsigned reg, unsigned bit, unsigned width) const;
     bool     changedBytes(unsigned reg) const;
     uint64_t value(const RdpValue *values, unsigned reg, unsigned bit, unsigned width) const;
     bool     write(unsigned reg, unsigned bit, unsigned width, uint64_t v);
     bool     store(unsigned reg, const RdpValue &next);
-    bool     edit(const char *name, unsigned reg, unsigned bit, unsigned width);
+    /* The new value of what is being edited (_editKind, _editIndex). */
+    virtual void inlineEdited(const char *text);
+    bool     setField(unsigned reg, unsigned bit, unsigned width, const char *text);
+    bool     setFloat(unsigned reg, const char *text);
     const Item *itemAtCursor() const;
+    /* Register or part `s` of `values` as its format shows it. */
+    void     fieldText(const Shown &s, const RdpValue *values, char *out, size_t size) const;
+    void editText(const Shown &s, const RdpValue *values, UIString *out) const;
+    virtual bool viewMenu(IDEDebugView *view, int x, int y);
 
     IDECpuPanel(const IDECpuPanel &);
     IDECpuPanel &operator=(const IDECpuPanel &);

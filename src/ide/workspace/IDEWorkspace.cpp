@@ -10,6 +10,8 @@
 const char IDEWorkspace::STATE_FILE[] = ".ride51/workspace.json";
 
 static const int  STATE_FORMAT = 1;
+/* The state file's members naming the active entries, by IDEProjectList. */
+static const char *const STATE_KEYS[IDE_LIST_COUNT] = { "config", "target", "run" };
 static const char LOOSE_PLATFORM[] = "msdos";   /* the global selector, for now */
 
 /* A first source a new project may have: per toolchain, the file, the
@@ -54,9 +56,10 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
       "import \"text\"\n"
       "\n"
       "fn main() {\n"
-      "    clear_screen(Attr { ink: BLACK, paper: WHITE })\n"
-      "    set_cursor_pos(9, 11)\n"
+      "    clear_screen()\n"
+      "    set_cursor_pos((COLUMNS - 13) / 2, ROWS / 2)\n"
       "    print(\"Hello, world!\\0\")\n"
+      "    loop { halt() }\n"
       "}\n" },
     { "zxspectrum", "sjasmplus", "src/main.asm", "{}",
       "; A Spectrum program in SjASMPlus. It saves itself where RIDE51 says and as\n"
@@ -99,14 +102,14 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
     { "zxspectrum", "z88dk", "src/main.c", "{}", HELLO_C },
     { "amstradcpc", "z51", "src/main.z51", "{}",
       "// A Z51 program for the Amstrad CPC (14-z51-language.md, D-085): it starts in mode 1\n"
-      "// (cpc.mode), the firmware's colours; halt() waits for the next frame.\n"
+      "// (cpc.mode), the firmware's colors; halt() waits for the next frame.\n"
       "\n"
       "import \"screen\"\n"
       "import \"text\"\n"
       "\n"
       "fn main() {\n"
-      "    clear_screen(0)\n"
-      "    set_cursor_pos(13, 12)\n"
+      "    clear_screen()\n"
+      "    set_cursor_pos((COLUMNS - 13) / 2, ROWS / 2)\n"
       "    print(\"Hello, world!\\0\")\n"
       "    loop { halt() }\n"
       "}\n" },
@@ -149,9 +152,11 @@ const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
 IDEWorkspaceListener::~IDEWorkspaceListener() {}
 
 IDEWorkspace::IDEWorkspace(IDEPlatformGlobals *globals)
-    : _globals(globals), _editor(NULL), _open(false), _config(0), _run(0),
-      _globalPlatform(LOOSE_PLATFORM)
+    : _globals(globals), _editor(NULL), _open(false), _globalPlatform(LOOSE_PLATFORM)
 {
+    for (int l = 0; l < IDE_LIST_COUNT; l++) {
+        _active[l] = 0;
+    }
     core_array_init(&_listeners, sizeof(IDEWorkspaceListener *));
     core_array_init(&_stateClients, sizeof(IDEWorkspaceState *));
 }
@@ -257,12 +262,31 @@ bool IDEWorkspace::save(CoreError *err)
     return true;
 }
 
+/* Where setSetting() keeps `key` in the open project. */
+static IDESettingsLayer &settingLayer(IDEProject &project, const int active[IDE_LIST_COUNT],
+                                      const char *key)
+{
+    IDESettingsLayer *layers[3];
+    int               i;
+    if (IDESettingsSchema::isRunKey(key)) {
+        return project.layer(IDE_LIST_RUN, active[IDE_LIST_RUN]);
+    }
+    /* highest first */
+    layers[0] = &project.targetConfig(active[IDE_LIST_TARGET], active[IDE_LIST_CONFIG]);
+    layers[1] = &project.layer(IDE_LIST_TARGET, active[IDE_LIST_TARGET]);
+    layers[2] = &project.layer(IDE_LIST_CONFIG, active[IDE_LIST_CONFIG]);
+    for (i = 0; i < 3; i++) {
+        if (layers[i]->find(key)) {
+            return *layers[i];
+        }
+    }
+    return project.settings();
+}
+
 bool IDEWorkspace::setSetting(const char *key, const char *value, CoreError *err)
 {
     if (_open) {
-        IDESettingsLayer &layer = IDESettingsSchema::isRunKey(key) ? _project.run(_run)
-                                                                  : _project.settings();
-        layer.setString(key, value);
+        settingLayer(_project, _active, key).setString(key, value);
         return save(err);
     }
     if (_globals == NULL) {
@@ -278,18 +302,16 @@ bool IDEWorkspace::setSetting(const char *key, const char *value, CoreError *err
     return true;
 }
 
-bool IDEWorkspace::update(const IDEProject &edited, const char *config, const char *run,
+bool IDEWorkspace::update(const IDEProject &edited, const UIString active[IDE_LIST_COUNT],
                           CoreError *err)
 {
-    int c, r;
     if (!_open) {
         return false;
     }
     _project.assign(edited);
-    c = _project.findConfig(config);
-    r = _project.findRun(run);
-    _config = c >= 0 ? c : 0;
-    _run = r >= 0 ? r : 0;
+    for (int l = 0; l < IDE_LIST_COUNT; l++) {
+        _active[l] = CORE_MAX(_project.find((IDEProjectList)l, active[l].cStr()), 0);
+    }
     writeState();
     if (!_project.save(err)) {
         changed(IDE_WORKSPACE_CONTENTS | IDE_WORKSPACE_ACTIVE);
@@ -299,21 +321,12 @@ bool IDEWorkspace::update(const IDEProject &edited, const char *config, const ch
     return true;
 }
 
-/* ---- Active configurations ----------------------------------------------------- */
+/* ---- Active entries ------------------------------------------------------------ */
 
-void IDEWorkspace::setActiveConfig(int index)
+void IDEWorkspace::setActive(IDEProjectList list, int index)
 {
-    if (_open && index >= 0 && index < _project.configCount() && index != _config) {
-        _config = index;
-        writeState();
-        changed(IDE_WORKSPACE_ACTIVE);
-    }
-}
-
-void IDEWorkspace::setActiveRun(int index)
-{
-    if (_open && index >= 0 && index < _project.runCount() && index != _run) {
-        _run = index;
+    if (_open && index >= 0 && index < _project.count(list) && index != _active[list]) {
+        _active[list] = index;
         writeState();
         changed(IDE_WORKSPACE_ACTIVE);
     }
@@ -338,8 +351,9 @@ void IDEWorkspace::readState()
     const CoreJsonValue *root = NULL, *v;
     UIString             path;
 
-    _config = 0;
-    _run = 0;
+    for (int l = 0; l < IDE_LIST_COUNT; l++) {
+        _active[l] = 0;
+    }
     statePath(&path);
     memset(&spec, 0, sizeof spec);
     spec.path = path.cStr();
@@ -348,13 +362,11 @@ void IDEWorkspace::readState()
     if (path.empty() || app_config_load(&spec, &arena, &root, NULL) != APP_CONFIG_LOADED) {
         root = NULL;
     } else if (_open) {
-        v = core_json_object_get(root, "config");
-        if (v && v->type == CORE_JSON_STRING && _project.findConfig(v->as.string.ptr) >= 0) {
-            _config = _project.findConfig(v->as.string.ptr);
-        }
-        v = core_json_object_get(root, "run");
-        if (v && v->type == CORE_JSON_STRING && _project.findRun(v->as.string.ptr) >= 0) {
-            _run = _project.findRun(v->as.string.ptr);
+        for (int l = 0; l < IDE_LIST_COUNT; l++) {
+            v = core_json_object_get(root, STATE_KEYS[l]);
+            if (v && v->type == CORE_JSON_STRING) {
+                _active[l] = CORE_MAX(_project.find((IDEProjectList)l, v->as.string.ptr), 0);
+            }
         }
     }
     for (size_t i = 0; i < _stateClients.count; i++) {
@@ -367,11 +379,10 @@ void IDEWorkspace::readState()
 void IDEWorkspace::writeStateMembers(CoreJsonWriter *w, void *user)
 {
     const IDEWorkspace *ws = (const IDEWorkspace *)user;
-    if (ws->_open) {
-        core_json_write_key(w, CORE_STR_LIT("config"));
-        core_json_write_string(w, core_str_from_cstr(ws->_project.configName(ws->_config)));
-        core_json_write_key(w, CORE_STR_LIT("run"));
-        core_json_write_string(w, core_str_from_cstr(ws->_project.runName(ws->_run)));
+    for (int l = 0; ws->_open && l < IDE_LIST_COUNT; l++) {
+        core_json_write_key(w, core_str_from_cstr(STATE_KEYS[l]));
+        core_json_write_string(
+            w, core_str_from_cstr(ws->_project.name((IDEProjectList)l, ws->_active[l])));
     }
     for (size_t i = 0; i < ws->_stateClients.count; i++) {
         (*CORE_ARRAY_AT(&ws->_stateClients, IDEWorkspaceState *, i))
@@ -413,7 +424,8 @@ const char *IDEWorkspace::platform() const
 
 const char *IDEWorkspace::platformOf(const char *file) const
 {
-    return _open ? _project.platform().cStr() : IDEToolchains::platformFor(file, _globalPlatform);
+    return _open ? _project.targetPlatform(_active[IDE_LIST_TARGET])
+                 : IDEToolchains::platformFor(file, _globalPlatform);
 }
 
 const IDESettingsLayer *IDEWorkspace::globals(const char *platformId) const
@@ -430,9 +442,10 @@ void IDEWorkspace::resolveFor(const char *file, IDEResolvedConfig *out) const
 {
     const char *platform = platformOf(file);
     if (_open) {
-        _project.resolve(_config, _run, globals(platform), out);
+        _project.resolve(_active[IDE_LIST_CONFIG], _active[IDE_LIST_TARGET],
+                         _active[IDE_LIST_RUN], globals(platform), out);
     } else {
-        const IDESettingsLayer *layers[IDE_ORIGIN_COUNT] = { NULL, NULL, NULL, NULL, NULL };
+        const IDESettingsLayer *layers[IDE_ORIGIN_COUNT] = { NULL };
         layers[IDE_ORIGIN_PLATFORM] = globals(platform);
         out->resolve(platform, layers);
     }

@@ -15,7 +15,7 @@
 #define EMU_X86_X86_DECODE_H
 
 #include "core/defs.h"
-#include "emu/x86/x86_opmap.h"
+#include "x86isa/x86_opmap.h"
 
 CORE_EXTERN_C_BEGIN
 

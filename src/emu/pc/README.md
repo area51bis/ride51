@@ -21,10 +21,10 @@ and the chipset, wired together and run against the scheduler of
 | `pc_kbc_mouse.c` | The PS/2 mouse on the 8042's auxiliary port |
 | `pc_rtc.h/.c` | The MC146818 clock and CMOS memory, and the calendar conversions |
 | `pc_video.h/.c` | The machine's adapter, whichever it is: picture, text and screen memory for front ends and drivers; adapter names |
-| `pc_vga.h/.c` | VGA registers, the four planes and the CPU's access to them (latches, read and write modes), timing; the EGA as a model of it (no DAC, write-only registers, its clocks and colours) |
-| `pc_vga_draw.c` | What the VGA and EGA show: text, 16-colour planar, CGA 4-colour and 256-colour pictures, drawn line by line as the beam passes |
+| `pc_vga.h/.c` | VGA registers, the four planes and the CPU's access to them (latches, read and write modes), timing; the EGA as a model of it (no DAC, write-only registers, its clocks and colors) |
+| `pc_vga_draw.c` | What the VGA and EGA show: text, 16-color planar, CGA 4-color and 256-color pictures, drawn line by line as the beam passes |
 | `pc_s3.c` | The S3 Trio64's extensions as a model of the VGA: locks, identification, bank, enhanced mapping, linear frame buffer, clock synthesizer |
-| `pc_cga.h/.c` | The CGA: 6845, mode and colour select registers, 16 KB, its character ROM; text and both graphics modes |
+| `pc_cga.h/.c` | The CGA: 6845, mode and color select registers, 16 KB, its character ROM; text and both graphics modes |
 | `pc_raster.h/.c` | A frame drawn line by line as the beam passes (shared by the adapters) |
 | `pc_font.h/.c` | Code page 437 in 8, 14 and 16 lines from the project's font (the BIOS's fonts, the CGA's ROM) |
 | `pc_debug.h/.c` | The machine as a target of the RIDE51 debug protocol: description, registers, memory, disassembly, breakpoints, stepping goals |

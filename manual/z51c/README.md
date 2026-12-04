@@ -1,6 +1,6 @@
 # Z51 manual
 
-This manual describes z51c 0.7.0: the Z51 language for the ZX Spectrum
+This manual describes z51c 0.8.0: the Z51 language for the ZX Spectrum
 and its compiler.
 
 1. [Introduction](01-introduction.md)

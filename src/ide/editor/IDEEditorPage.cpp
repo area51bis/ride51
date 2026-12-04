@@ -12,6 +12,10 @@ IDEDeclarationNavigator::~IDEDeclarationNavigator()
 {
 }
 
+IDEWordDocumentation::~IDEWordDocumentation()
+{
+}
+
 IDEValueSource::~IDEValueSource()
 {
 }
@@ -24,7 +28,7 @@ IDEEditorPage::IDEEditorPage(int number, IDEHeaders *headers)
     : _editor(new UICodeEditor()), _findBar(new UIFindBar(_editor)),
       _language(&IDELanguages::plainText()), _languageChosen(false), _number(number),
       _formatChanged(false), _headers(headers), _analysis(NULL), _analyzeTimer(this),
-      _notesTimer(this), _navigator(NULL), _values(NULL), _analysisListener(NULL),
+      _notesTimer(this), _navigator(NULL), _words(NULL), _values(NULL), _analysisListener(NULL),
       _settings(NULL), _strip(UICodeEditor::STRIP_NONE), _finalNewline(false), _showNotes(true),
       _onDisk(false), _diskSize(0), _diskTime(0)
 {
@@ -230,28 +234,39 @@ void IDEEditorPage::complete(UITextPos at, UICompletions *out)
     core_array_fini(&tokens);
 }
 
+/* The analysis's signature of the call at `at`; else, of a call it knows nothing of (Z51's
+ * built-in functions), the word documentation's (D-090). */
 bool IDEEditorPage::signature(UITextPos at, UITooltipContent *out, int *open)
 {
     CoreArray                  tokens;
     IDEAssistPoint             point;
     const IDEDocumentAnalysis *a;
     bool                       found = false;
+    CoreStr                    name;
+    int                        commas;
 
     core_array_init(&tokens, sizeof(UIToken));
     a = ask(at, &tokens, &point);
     if (a) {
         found = a->signatureAt(point, out, open);
+        if (!found && _words != NULL && a->callAt(point, &name, &commas, open)) {
+            found = _words->signatureOf(this, name, commas, out);
+        }
     }
     core_array_fini(&tokens);
     return found;
 }
 
+/* The analysis's description of the name at `at`; the word documentation's (the help's books:
+ * D-090) of a word it knows nothing of, or its text where the analysis has none (a library's
+ * function declared without a comment). */
 bool IDEEditorPage::describe(UITextPos at, UITooltipContent *out)
 {
     CoreArray                  tokens;
     IDEAssistPoint             point;
     const IDEDocumentAnalysis *a;
     bool                       found = false;
+    int                        begin, end;
 
     core_array_init(&tokens, sizeof(UIToken));
     a = ask(at, &tokens, &point);
@@ -259,6 +274,16 @@ bool IDEEditorPage::describe(UITextPos at, UITooltipContent *out)
         found = a->describeAt(point, out);
     }
     core_array_fini(&tokens);
+    if ((!found || out->text.empty()) && _words != NULL && _editor->nameAt(at, &begin, &end)) {
+        CoreStr line = _editor->buffer().line(at.line);
+        if (!found) {
+            out->clear();
+        }
+        begin -= begin > 0 && line.ptr[begin - 1] == '#';   /* a directive: "#if" */
+        found = _words->describeWord(this, core_str_make(line.ptr + begin, (size_t)(end - begin)),
+                                     out) ||
+                found;
+    }
     return found;
 }
 

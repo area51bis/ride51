@@ -1,0 +1,107 @@
+// lines — a line whose two ends bounce off the screen's edges, with a trail of the last few.
+// The lines are drawn with XOR: drawing the oldest again rubs it out.
+// The same source for the ZX Spectrum and the Amstrad CPC: the libraries give both the same
+// names (clear_screen, print, draw_line, SCREEN_W, COLUMNS, ScreenX...); only the colors differ,
+// behind #if CPC: the CPC's pens, the Spectrum's attributes.
+
+import "screen"
+import "graphics"
+import "text"
+import "math"
+
+const TRAIL = 12                        // lines on the screen at once
+const TOP = 16                          // under the title
+
+struct End {
+    x: ScreenX                               // a byte on the Spectrum, a word in the CPC's mode 1
+    y: byte
+    speed_x: byte
+    speed_y: byte
+    right: bool
+    down: bool
+}
+
+var ends: End[2]
+var trail_x1: ScreenX[TRAIL]
+var trail_y1: byte[TRAIL]
+var trail_x2: ScreenX[TRAIL]
+var trail_y2: byte[TRAIL]
+var next: byte                          // the trail's oldest line, the one drawn next
+
+/// an end one step on, turning at the edges
+fn move(e: *End) {
+    if e->right {
+        if (word)e->x >= SCREEN_W - 1 - (word)e->speed_x {
+            e->right = false
+        } else {
+            e->x += (ScreenX)e->speed_x
+        }
+    } else if e->x < (ScreenX)e->speed_x {
+        e->right = true
+    } else {
+        e->x -= (ScreenX)e->speed_x
+    }
+    if e->down {
+        if e->y >= SCREEN_H - 1 - e->speed_y {
+            e->down = false
+        } else {
+            e->y += e->speed_y
+        }
+    } else if e->y < TOP + e->speed_y {
+        e->down = true
+    } else {
+        e->y -= e->speed_y
+    }
+}
+
+/// the screen cleared, its title, the lines' color: only the colors are each machine's
+fn start_screen() {
+#if CPC
+    set_pen_color(0, BLUE)
+    set_pen_color(1, BRIGHT_YELLOW)
+    set_pen_color(2, BRIGHT_CYAN)
+    set_pen(2)                          // the title's
+#else
+    set_attr(Attr { ink: CYAN, paper: BLUE, bright: true })
+#endif
+    set_border(BLUE)
+    clear_screen()
+    set_cursor_pos((COLUMNS - 22) / 2, 0)
+    print("Z51 on the \0")
+#if CPC
+    print("Amstrad CPC\0")
+    set_pen(1)                          // the lines'
+#else
+    print("ZX Spectrum\0")
+    set_ink(YELLOW)                     // the lines'
+#endif
+}
+
+fn main() {
+    start_screen()
+    set_draw_mode(DRAW_XOR)
+    for e in &ends {
+        e->x = (ScreenX)(get_random() & 127) + 64
+        e->y = (get_random() & 63) + 60
+        e->speed_x = (get_random() & 3) + 2
+        e->speed_y = (get_random() & 1) + 1
+        e->right = get_random() & 1 == 1
+        e->down = get_random() & 1 == 1
+    }
+    loop {
+        halt()
+        if trail_y1[next] != 0 {
+            // the oldest gone
+            draw_line(trail_x1[next], trail_y1[next], trail_x2[next], trail_y2[next])
+        }
+        move(&ends[0])
+        move(&ends[1])
+        trail_x1[next] = ends[0].x
+        trail_y1[next] = ends[0].y
+        trail_x2[next] = ends[1].x
+        trail_y2[next] = ends[1].y
+        draw_line(ends[0].x, ends[0].y, ends[1].x, ends[1].y)
+        next++
+        if next == TRAIL { next = 0 }
+    }
+}

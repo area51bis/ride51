@@ -66,6 +66,9 @@ public:
     virtual void debugMessage(IDEDebugSession &session, const char *text) = 0;
     /* A new picture of the screen came (currentFrame); by default nothing. */
     virtual void debugScreen(IDEDebugSession &session);
+    /* Tracepoints were met, the program going on: `records` as the TRACE event's (rdp_wire.h),
+     * valid during the call; by default nothing. */
+    virtual void debugTrace(IDEDebugSession &session, const uint8_t *records, size_t size);
 };
 
 class IDEDebugSession : private IDEProcessRunListener {

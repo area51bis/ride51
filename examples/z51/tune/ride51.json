@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "name": "tune",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx128": {
+      "platform": "zxspectrum",
+      "settings": {
+        "zx.machine": "128k"
+      }
+    },
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.output": "dsk"
+      }
+    }
+  }
+}

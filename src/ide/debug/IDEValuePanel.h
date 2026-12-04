@@ -16,7 +16,7 @@
  * array's elements, what a pointer points at ("*p"); their parts are read
  * when they are opened. What is open stays so across stops (by the path
  * of names that leads to it). A value that changed since the stop before
- * is in the changed colour (DEBUG_CHANGED).
+ * is in the changed color (DEBUG_CHANGED).
  * A local in the frame is read there (once the frame is set up: "not set
  * up yet" in a prologue); one the compiler keeps in a register is read
  * from that register (or its part: IXH) where it holds it; elsewhere it
@@ -26,7 +26,12 @@
  * register (DS), far ones are segment:offset.
  *
  * Each row knows C's expression for what it shows (expressionAt: "p",
- * "p.name[2]", "*p"), by which the debugger sets its value. Rows are
+ * "p.name[2]", "*p"), by which the debugger sets its value, and what the
+ * debugger's value commands need of it (valueAt: where it is, what it
+ * points at). Its numbers show as the formats say (IDEValueFormats: View
+ * as, by its expression or its parent's; the panel's own), a pointer
+ * given View as Array opens to that many elements ("p[0]", "p[1]"). A
+ * value is "changed" by its default text, whatever its format. Rows are
  * counted as the tree shows them (UIListControl::selected).
  *
  * Memory is read in one request per level of what is shown, and one for
@@ -41,6 +46,7 @@
 #include "ide/debug/IDEDebugPanels.h"
 #include "ide/debug/IDEExpression.h"
 #include "ide/debug/IDEFrames.h"
+#include "ide/debug/IDEValueFormats.h"
 #include "ui/widgets/UITreeView.h"
 
 class IDEValuePanel : public UIWidget {
@@ -61,6 +67,16 @@ public:
     bool expand(int row, bool open);
     /* C's expression for the row's value ("" when it has none: a group, a message). */
     const char *expressionAt(int row) const;
+    /* What the value commands act on of row `row`; false for a group or a message. */
+    bool valueAt(int row, IDEValueRef *out) const;
+    /* Opens row `row` with all its parts (MAX_LEVELS below it); closes every row. */
+    void expandAll(int row);
+    void collapseAll();
+    /* How the values show (not owned; NULL: as their types say). */
+    void setFormats(IDEValueFormats *formats) { _formats = formats; }
+    /* Who opens a value's context menu, and what this panel is to it (not owned; NULL: the
+     * panel's commands only, setCommands). */
+    void setMenus(IDEValueMenus *menus, IDEValueMenuPlace place) { _menus = menus, _place = place; }
     /* Whether row `row` is a root's, and which root it is under (from 0), or -1. */
     bool isRootLine(int row) const;
     int  rootIndexAt(int row) const;
@@ -69,12 +85,22 @@ public:
     {
         _commands.set(table, keys, count);
     }
+    /* What Enter or a double click on a value without parts runs: the first of `commands`
+     * enabled (Edit watch, Set value). */
+    void setActivate(const char *const *commands, int count)
+    {
+        _commands.setActivate(commands, count);
+    }
+    /* Edits row `row`'s value in place (IntelliJ's Set Value), the input holding `text`; Enter
+     * gives it to `editor`. False for a row without a value. */
+    bool editValue(int row, const char *text, UITreeView::RowEditor *editor);
 
     virtual void layout();
     /* Its rows as they are shown, up to MAX_SHOWN_CHARS by MAX_SHOWN_ROWS (an inspector of
      * one value: Evaluate's, the editor's tooltip's). */
     virtual UISize preferredSize() const;
     virtual bool onKey(const UIKeyEvent &e);
+    virtual bool onNotify(const UINotification &n);
     virtual bool onContextMenu(int x, int y, bool keyboard);
 
 protected:
@@ -110,6 +136,9 @@ private:
     unsigned         _stopSeen;
     int              _frameSeen;
     IDEPanelCommands _commands;
+    IDEValueFormats       *_formats;
+    IDEValueMenus         *_menus;
+    IDEValueMenuPlace      _place;
 
     Node *node(int i) const { return *CORE_ARRAY_AT(&_nodes, Node *, (size_t)i); }
     /* The model's node of row `row`, or -1 (a message). */
@@ -128,8 +157,14 @@ private:
     void  readStrings(const IDEVariables &vars, int from);
     /* Row of node `i` under `parent` (the tree's root for a root), with its parts'. */
     void  render(const IDEVariables &vars, int i, UITreeNode *parent);
-    void  rowText(const IDEVariables &vars, int i, UIString *text, int *valueAt,
-                  UIString *value) const;
+    void  rowText(const IDEVariables &vars, int i, IDEValueFormat as, UIString *text,
+                  int *valueAt, UIString *value) const;
+    /* Node `i`'s parts the elements of the array its pointer is shown as (View as Array):
+     * `count` of type `type` from `to`. */
+    void  addElements(int i, int type, const RdpAddress &to, unsigned count);
+    /* What node `i` points at (a pointer of the program's, a pointer an expression made);
+     * false when it is no pointer or null. */
+    bool  pointeeOf(const IDEVariables &vars, int i, RdpAddress *to, int *type) const;
     bool  changed(const char *path, const char *value) const;
     void  pointsAt(const IDEVariables &vars, const Node &n, UIString *value) const;
     /* What the tree has open now, into _expanded. */

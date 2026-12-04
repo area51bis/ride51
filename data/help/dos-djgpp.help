@@ -1,0 +1,739 @@
+# DJGPP's DOS headers: conio.h, pc.h, dos.h, dpmi.h, go32.h, sys/farptr.h, sys/movedata.h, sys/nearptr.h.
+# The format: ide/help/IDEHelpBook.h.
+book DJGPP for DOS
+shelf MS-DOS
+place 41
+languages c cpp
+tools djgpp
+text
+    What DJGPP adds for MS-DOS:
+
+        conio.h             the console, as Borland's
+        pc.h                ports and the speaker
+        dos.h               DOS's and the BIOS's interrupts
+        dpmi.h, go32.h      real mode, from a 32-bit protected mode program
+        sys/farptr.h        the first megabyte, through a selector
+        sys/movedata.h      copies to and from the first megabyte
+        sys/nearptr.h       the first megabyte with plain pointers
+
+# ---------------------------------------------------------------------------------------
+section Console
+
+topic kbhit
+syntax
+    int kbhit(void);
+text
+    Whether a key is waiting to be read.
+returns
+    Not 0 when a key is waiting.
+where
+    <conio.h>: DJGPP
+see getch
+
+topic getch
+syntax
+    int getch(void);
+text
+    Reads a key, waiting for one, without showing it (getche shows it). An extended key
+    gives 0 first and its scan code at the next call.
+returns
+    The key's character.
+where
+    <conio.h>: DJGPP
+see kbhit, getche
+
+topic getche
+syntax
+    int getche(void);
+text
+    As [[getch]], showing the key.
+where
+    <conio.h>: DJGPP
+see getch
+
+topic gotoxy
+syntax
+    void gotoxy(int x, int y);
+text
+    Moves the cursor (1-based, in the text window); wherex and wherey say where it is.
+param x
+    the column
+param y
+    the row
+where
+    <conio.h>: DJGPP
+see clrscr, cprintf, wherex, wherey
+
+topic wherex
+syntax
+    int wherex(void);
+text
+    The cursor's column in the text window (1-based).
+where
+    <conio.h>: DJGPP
+see gotoxy
+
+topic wherey
+syntax
+    int wherey(void);
+text
+    The cursor's row in the text window (1-based).
+where
+    <conio.h>: DJGPP
+see gotoxy
+
+topic clrscr
+syntax
+    void clrscr(void);
+text
+    Clears the text window (clreol: to the line's end) in the background color.
+where
+    <conio.h>: DJGPP
+see gotoxy, textbackground, clreol
+
+topic clreol
+syntax
+    void clreol(void);
+text
+    Clears from the cursor to the end of its line.
+where
+    <conio.h>: DJGPP
+see clrscr
+
+topic textcolor
+syntax
+    void textcolor(int color);
+text
+    The colors cprintf and cputs write in: BLACK, BLUE... WHITE, and BLINK.
+
+    textattr sets both at once: background × 16 + color.
+param color
+    0-15 (the background 0-7)
+example
+    textbackground(BLUE);
+    textcolor(YELLOW);
+    cprintf("RIDE51\r\n");
+where
+    <conio.h>: DJGPP
+see cprintf, textbackground, textattr
+
+topic textbackground
+syntax
+    void textbackground(int color);
+text
+    The background color cprintf and cputs write on (0-7).
+where
+    <conio.h>: DJGPP
+see textcolor
+
+topic textattr
+syntax
+    void textattr(int attribute);
+text
+    Both colors at once: background × 16 + color (+ BLINK).
+where
+    <conio.h>: DJGPP
+see textcolor
+
+topic cprintf
+syntax
+    int cprintf(const char *format, ...);
+text
+    As printf, straight to the screen in the text colors; '\n' only goes down: write
+    "\r\n".
+param format
+    as printf's
+returns
+    The characters written.
+where
+    <conio.h>: DJGPP
+see textcolor, cputs
+
+topic cputs
+syntax
+    int cputs(const char *s);
+text
+    Writes a string to the screen in the text colors, without adding a new line.
+where
+    <conio.h>: DJGPP
+see cprintf
+
+topic window
+syntax
+    void window(int left, int top, int right, int bottom);
+text
+    The text window the console functions use (1-based).
+where
+    <conio.h>: DJGPP
+see gotoxy, clrscr
+
+topic _setcursortype
+syntax
+    void _setcursortype(int type);
+text
+    The cursor: _NOCURSOR, _SOLIDCURSOR or _NORMALCURSOR.
+where
+    <conio.h>: DJGPP
+
+topic puttext
+syntax
+    int puttext(int left, int top, int right, int bottom, void *source);
+text
+    Copies a rectangle of the text screen from memory (2 bytes a character: its code and its
+    attribute), or to it.
+where
+    <conio.h>: DJGPP
+see gettext
+
+topic gettext
+syntax
+    int gettext(int left, int top, int right, int bottom, void *destination);
+text
+    Copies a rectangle of the text screen to memory (2 bytes a character: its code and its
+    attribute).
+where
+    <conio.h>: DJGPP
+see puttext
+
+# ---------------------------------------------------------------------------------------
+section Ports, speaker and screen
+
+topic inportb
+syntax
+    unsigned char inportb(unsigned short port);
+text
+    Reads a byte, a word or a double word from a port.
+param port
+    the port
+returns
+    The value read.
+example
+    while (inportb(0x3DA) & 8) { }
+    while (!(inportb(0x3DA) & 8)) { }
+where
+    <pc.h>: DJGPP
+see outportb, inportw, inportl
+
+topic inportw
+syntax
+    unsigned short inportw(unsigned short port);
+text
+    Reads a word from a port.
+where
+    <pc.h>: DJGPP
+see inportb
+
+topic inportl
+syntax
+    unsigned long inportl(unsigned short port);
+text
+    Reads a double word from a port.
+where
+    <pc.h>: DJGPP
+see inportb
+
+topic outportb
+syntax
+    void outportb(unsigned short port, unsigned char data);
+text
+    Writes a byte, a word or a double word to a port.
+param port
+    the port
+param data
+    what is written
+where
+    <pc.h>: DJGPP
+see inportb, outportw, outportl
+
+topic outportw
+syntax
+    void outportw(unsigned short port, unsigned short data);
+text
+    Writes a word to a port.
+where
+    <pc.h>: DJGPP
+see outportb
+
+topic outportl
+syntax
+    void outportl(unsigned short port, unsigned long data);
+text
+    Writes a double word to a port.
+where
+    <pc.h>: DJGPP
+see outportb
+
+topic sound
+syntax
+    void sound(int frequency);
+text
+    The PC speaker plays a tone of frequency Hz; nosound() (sound(0)) stops it.
+param frequency
+    in Hz; 0 stops it
+example
+    sound(440);
+    delay(200);
+    nosound();
+where
+    <pc.h>: DJGPP
+see delay, nosound
+
+topic nosound
+syntax
+    nosound()
+text
+    Stops the PC speaker (sound(0)).
+where
+    <pc.h>: DJGPP
+see sound
+
+topic ScreenPutChar
+syntax
+    void ScreenPutChar(int ch, int attribute, int x, int y);
+text
+    The text screen straight (0-based): a character and its attribute at a place, its size,
+    the cursor, cleared.
+where
+    <pc.h>: DJGPP
+see ScreenRows, ScreenCols, ScreenSetCursor, ScreenClear
+
+topic ScreenRows
+syntax
+    int ScreenRows(void);
+text
+    The text screen's rows.
+where
+    <pc.h>: DJGPP
+see ScreenPutChar
+
+topic ScreenCols
+syntax
+    int ScreenCols(void);
+text
+    The text screen's columns.
+where
+    <pc.h>: DJGPP
+see ScreenPutChar
+
+topic ScreenSetCursor
+syntax
+    void ScreenSetCursor(int row, int column);
+text
+    Moves the cursor (0-based).
+where
+    <pc.h>: DJGPP
+see ScreenPutChar
+
+topic ScreenClear
+syntax
+    void ScreenClear(void);
+text
+    Clears the text screen.
+where
+    <pc.h>: DJGPP
+see ScreenPutChar
+
+# ---------------------------------------------------------------------------------------
+section DOS and the BIOS
+
+topic int86
+syntax
+    int int86(int intno, union REGS *in, union REGS *out);
+text
+    Calls a real mode interrupt with the registers of in, and puts those it leaves in out.
+    The registers: r.x.ax, r.h.ah; r.d.eax for 32 bits.
+
+    A buffer that the interrupt reads or writes must be below 1 MB, and its segment given:
+
+    - DJGPP's transfer buffer, __tb;
+    - or [[__dpmi_allocate_dos_memory|DOS memory]].
+
+    [[__dpmi_int]] takes every register, segments too.
+param intno
+    the interrupt
+param in
+    the registers given
+param out
+    those it leaves
+returns
+    AX as it leaves it.
+example
+    union REGS r;
+    r.x.ax = 0x0013;
+    int86(0x10, &r, &r);
+where
+    <dos.h>: DJGPP
+see __dpmi_int, intdos, int86x
+
+topic int86x
+syntax
+    int int86x(int intno, union REGS *in, union REGS *out, struct SREGS *seg);
+text
+    As [[int86]], also loading and keeping ES and DS from seg.
+where
+    <dos.h>: DJGPP
+see int86
+
+topic intdos
+syntax
+    int intdos(union REGS *in, union REGS *out);
+text
+    int86 of interrupt 21h, DOS's services; bdos with AH, DX and AL.
+where
+    <dos.h>: DJGPP
+see int86, intdosx, bdos
+
+topic intdosx
+syntax
+    int intdosx(union REGS *in, union REGS *out, struct SREGS *seg);
+text
+    As [[intdos]], also loading and keeping ES and DS from seg.
+where
+    <dos.h>: DJGPP
+see intdos
+
+topic bdos
+syntax
+    int bdos(int function, unsigned dx, unsigned al);
+text
+    Calls DOS (int 21h) with AH, DX and AL.
+returns
+    AX as it leaves it.
+where
+    <dos.h>: DJGPP
+see intdos
+
+topic delay
+syntax
+    void delay(unsigned milliseconds);
+text
+    Waits milliseconds.
+param milliseconds
+    how long
+where
+    <dos.h>: DJGPP
+see sound
+
+topic gettime
+syntax
+    void gettime(struct time *t);
+text
+    DOS's clock and date:
+
+        struct time   ti_hour, ti_min, ti_sec, ti_hund
+        struct date   da_year, da_mon, da_day
+
+    settime and setdate set them.
+where
+    <dos.h>: DJGPP
+see getdate, settime, setdate
+
+topic getdate
+syntax
+    void getdate(struct date *d);
+text
+    DOS's date: da_year, da_mon, da_day.
+where
+    <dos.h>: DJGPP
+see gettime
+
+topic settime
+syntax
+    void settime(struct time *t);
+text
+    Sets DOS's clock.
+where
+    <dos.h>: DJGPP
+see gettime
+
+topic setdate
+syntax
+    void setdate(struct date *d);
+text
+    Sets DOS's date.
+where
+    <dos.h>: DJGPP
+see gettime
+
+# ---------------------------------------------------------------------------------------
+section Protected mode
+
+topic __dpmi_int
+syntax
+    int __dpmi_int(int vector, __dpmi_regs *regs);
+text
+    Calls a real mode interrupt through DPMI with every register of regs (regs.x.ax,
+    regs.x.es, regs.x.ds...: segments too), and puts back those it leaves.
+param vector
+    the interrupt
+param regs
+    the registers, given and left
+returns
+    0; -1 on an error.
+example
+    __dpmi_regs r;
+    memset(&r, 0, sizeof(r));
+    r.x.ax = 0x4F02;      /* VESA: set a mode */
+    r.x.bx = 0x4101;
+    __dpmi_int(0x10, &r);
+where
+    <dpmi.h>: DJGPP
+see int86, __dpmi_allocate_dos_memory
+
+topic __dpmi_allocate_dos_memory
+syntax
+    int __dpmi_allocate_dos_memory(int paragraphs, int *selector);
+text
+    Memory below 1 MB, in paragraphs of 16 bytes, for buffers real mode code reads or
+    writes: its segment for real mode, a selector for the program.
+param paragraphs
+    the size / 16
+param selector
+    where its selector goes
+returns
+    Its real mode segment; -1 when there is not enough.
+where
+    <dpmi.h>: DJGPP
+see dosmemput, __dpmi_int, __dpmi_free_dos_memory
+
+topic __dpmi_free_dos_memory
+syntax
+    int __dpmi_free_dos_memory(int selector);
+text
+    Frees DOS memory by its selector.
+where
+    <dpmi.h>: DJGPP
+see __dpmi_allocate_dos_memory
+
+topic _go32_dpmi_allocate_iret_wrapper
+syntax
+    int _go32_dpmi_allocate_iret_wrapper(_go32_dpmi_seginfo *info);
+text
+    Makes a C function an interrupt handler: a wrapper that saves the registers, calls it,
+    and ends with IRET.
+
+    - info.pm_offset is the function's address.
+    - Then set the vector, keeping the old one.
+    - _go32_dpmi_chain_... makes one that calls the old handler after it.
+
+    Lock the handler's code and data ([[_go32_dpmi_lock_code]]): a page fault in an
+    interrupt crashes.
+param info
+    the handler (pm_offset, pm_selector = _go32_my_cs())
+returns
+    0; -1 on an error.
+where
+    <dpmi.h>: DJGPP
+see _go32_dpmi_lock_code, __dpmi_set_protected_mode_interrupt_vector, __dpmi_get_protected_mode_interrupt_vector, _go32_dpmi_chain_protected_mode_interrupt_vector
+
+topic __dpmi_set_protected_mode_interrupt_vector
+syntax
+    int __dpmi_set_protected_mode_interrupt_vector(int vector, __dpmi_paddr *address);
+text
+    Sets an interrupt's protected mode handler: its selector and offset.
+where
+    <dpmi.h>: DJGPP
+see _go32_dpmi_allocate_iret_wrapper
+
+topic __dpmi_get_protected_mode_interrupt_vector
+syntax
+    int __dpmi_get_protected_mode_interrupt_vector(int vector, __dpmi_paddr *address);
+text
+    An interrupt's protected mode handler: keep it to put it back.
+where
+    <dpmi.h>: DJGPP
+see _go32_dpmi_allocate_iret_wrapper
+
+topic _go32_dpmi_chain_protected_mode_interrupt_vector
+syntax
+    int _go32_dpmi_chain_protected_mode_interrupt_vector(int vector, _go32_dpmi_seginfo *info);
+text
+    Hooks an interrupt with a C function that runs before the old handler (which goes on).
+where
+    <dpmi.h>: DJGPP
+see _go32_dpmi_allocate_iret_wrapper
+
+topic _go32_dpmi_lock_code
+syntax
+    int _go32_dpmi_lock_code(void *address, unsigned long size);
+text
+    Keeps code or data in memory (never paged out): what an interrupt handler runs and
+    touches.
+param address
+    where it starts
+param size
+    its bytes
+returns
+    0; -1 on an error.
+where
+    <dpmi.h>: DJGPP
+see _go32_dpmi_allocate_iret_wrapper, _go32_dpmi_lock_data
+
+topic _go32_dpmi_lock_data
+syntax
+    int _go32_dpmi_lock_data(void *address, unsigned long size);
+text
+    Keeps data in memory (never paged out): what an interrupt handler touches.
+where
+    <dpmi.h>: DJGPP
+see _go32_dpmi_lock_code
+
+topic _farpokeb
+syntax
+    void _farpokeb(unsigned short selector, unsigned long offset, unsigned char value);
+text
+    Writes and reads memory through a selector. _dos_ds reaches the first megabyte by its
+    linear address: the VGA's at 0xA0000.
+
+    - The w and l forms write words and double words.
+    - _farsetsel, with the _farns... forms, saves loading the selector each time.
+param selector
+    _dos_ds for conventional memory
+param offset
+    the linear address
+param value
+    the byte
+example
+    _farpokeb(_dos_ds, 0xA0000 + y * 320 + x, color);
+where
+    <sys/farptr.h>: DJGPP
+see dosmemput, __djgpp_nearptr_enable, _farpeekb, _farpokew, _farpokel, _farpeekw, _farpeekl, _farsetsel, _farnspokeb, _farnspeekb, _dos_ds
+
+topic _farpeekb
+syntax
+    unsigned char _farpeekb(unsigned short selector, unsigned long offset);
+text
+    Reads a byte through a selector (_dos_ds: the first megabyte).
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farpokew
+text
+    Writes a word through a selector.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farpokel
+text
+    Writes a double word through a selector.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farpeekw
+text
+    Reads a word through a selector.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farpeekl
+text
+    Reads a double word through a selector.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farsetsel
+syntax
+    void _farsetsel(unsigned short selector);
+text
+    Loads FS with a selector once, for the _farns... functions.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farnspokeb
+syntax
+    void _farnspokeb(unsigned long offset, unsigned char value);
+text
+    Writes a byte through the selector of _farsetsel.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _farnspeekb
+syntax
+    unsigned char _farnspeekb(unsigned long offset);
+text
+    Reads a byte through the selector of _farsetsel.
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic _dos_ds
+syntax
+    _dos_ds
+text
+    The selector of the first megabyte, by linear address (the VGA's memory at 0xA0000).
+where
+    <sys/farptr.h>: DJGPP
+see _farpokeb
+
+topic dosmemput
+syntax
+    void dosmemput(const void *buffer, size_t length, unsigned long offset);
+text
+    Copies between the program's memory and the first megabyte (by linear address): a whole
+    frame to the VGA in one call.
+param buffer
+    the program's
+param length
+    bytes
+param offset
+    the linear address
+example
+    dosmemput(frame, 64000, 0xA0000);
+where
+    <sys/movedata.h>: DJGPP
+see _farpokeb, dosmemget, movedata
+
+topic dosmemget
+syntax
+    void dosmemget(unsigned long offset, size_t length, void *buffer);
+text
+    Copies from the first megabyte (by linear address) to the program's memory.
+where
+    <sys/movedata.h>: DJGPP
+see dosmemput
+
+topic movedata
+syntax
+    void movedata(unsigned source_selector, unsigned source_offset, unsigned destination_selector, unsigned destination_offset, size_t length);
+text
+    Copies between two selectors' memory.
+where
+    <sys/movedata.h>: DJGPP
+see dosmemput
+
+topic __djgpp_nearptr_enable
+syntax
+    int __djgpp_nearptr_enable(void);
+text
+    Lets plain pointers reach every address: the first megabyte is then at
+    __djgpp_conventional_base + its address.
+
+    - It is the fastest way.
+    - It turns memory protection off: a stray pointer may write anywhere.
+    - Not every DPMI host allows it.
+returns
+    Not 0 when it could.
+example
+    if (__djgpp_nearptr_enable()) {
+        unsigned char *vga = (unsigned char *)(0xA0000 + __djgpp_conventional_base);
+        vga[y * 320 + x] = color;
+    }
+where
+    <sys/nearptr.h>: DJGPP
+see _farpokeb, __djgpp_nearptr_disable
+
+topic __djgpp_nearptr_disable
+syntax
+    void __djgpp_nearptr_disable(void);
+text
+    Turns memory protection back on (plain pointers reach only the program).
+where
+    <sys/nearptr.h>: DJGPP
+see __djgpp_nearptr_enable

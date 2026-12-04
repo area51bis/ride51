@@ -1,0 +1,540 @@
+# The ZX Spectrum's hardware (D-091): its ports, memory, screen, system variables and ROM
+# routines, as programs use them; checked against zx51 (src/emu/zx). The format:
+# ide/help/IDEHelpBook.h.
+book ZX Spectrum hardware
+shelf ZX Spectrum
+place 50
+languages z80asm z51 c
+ignorecase
+text
+    The ZX Spectrum's hardware, for programs that talk to it straight:
+
+    - the ULA's port: border, beeper, tape and keyboard;
+    - the 128K's paging and its AY sound chip;
+    - the Kempston joystick;
+    - the memory and the screen;
+    - the system variables the ROM keeps, and the ROM's routines.
+
+    A port is decoded by a few address lines only (the ULA's by A0 low), so many addresses
+    reach it. Each topic names the usual one.
+
+# ---------------------------------------------------------------------------------------
+section Ports
+
+topic Port FEh
+also FEh, 0FEh, 0xFE, #FE
+syntax
+    out (0FEh),a      ; write: border, EAR, MIC
+    in a,(0FEh)       ; read: the keys of the half-rows A8-A15 choose
+text
+    The ULA. It answers at every even port (A0 low).
+
+    Written:
+
+        bit   7  6  5    4     3     2  1  0
+              -  -  -   EAR   MIC    BORDER
+
+    - BORDER (bits 0-2): the border's color, 0-7.
+    - MIC (bit 3): the tape's output.
+    - EAR (bit 4): the beeper. Toggling it makes sound.
+
+    Read:
+
+        bit   7    6    5     4  3  2  1  0
+              -   EAR   -     the five keys
+
+    - The address's high byte chooses which [[Keyboard half-rows|half-rows]] are read: a 0
+      bit selects one.
+    - Bits 0-4: their five keys, 0 when pressed.
+    - Bit 6: the EAR input, the tape's signal.
+
+    With IN A,(n) the high byte is A; with IN r,(C) it is B.
+example
+            ld a,2
+            out (0FEh),a      ; a red border
+            ld a,0FBh         ; the half-row Q W E R T
+            in a,(0FEh)
+            bit 0,a           ; Q
+            jr z,q_pressed
+see Keyboard half-rows, Port 7FFDh, Port 1Fh
+
+topic Keyboard half-rows
+syntax
+    address  bit 0         bit 1          bit 2  bit 3  bit 4
+    FEFEh    CAPS SHIFT    Z              X      C      V
+    FDFEh    A             S              D      F      G
+    FBFEh    Q             W              E      R      T
+    F7FEh    1             2              3      4      5
+    EFFEh    0             9              8      7      6
+    DFFEh    P             O              I      U      Y
+    BFFEh    ENTER         L              K      J      H
+    7FFEh    SPACE         SYMBOL SHIFT   M      N      B
+text
+    The eight half-rows of the keyboard, and the address that reads each from
+    [[Port FEh]]. A key's bit is 0 when it is pressed.
+
+    Several half-rows can be read at once, with several 0 bits in the high byte: their keys
+    come ANDed. 00FEh reads the whole keyboard, to know whether any key is down.
+see Port FEh
+
+topic Port 7FFDh
+also 7FFDh, 0x7FFD, #7FFD
+syntax
+    ld bc,7FFDh
+    out (c),a
+text
+    The 128K's paging. It is decoded by A15 and A1 low (on the +2A and +3, also A14 high).
+
+        bit   7  6    5      4     3       2  1  0
+              -  -   LOCK   ROM   SCREEN    BANK
+
+    - BANK (bits 0-2): the RAM bank at C000h-FFFFh, 0-7.
+    - SCREEN (bit 3): the screen shown: 0 bank 5, 1 bank 7.
+    - ROM (bit 4): 0 the 128K's editor, 1 48 BASIC. On the +2A and +3, with bit 2 of
+      [[Port 1FFDh]] it chooses among four ROMs.
+    - LOCK (bit 5): the paging stays as it is until a reset.
+
+    The port cannot be read: keep a copy of what was written. The ROM keeps its own in
+    [[BANKM]], which must be updated too.
+
+    Contended banks (slower while the screen is drawn): 1, 3, 5 and 7; on the +2A and +3,
+    4 to 7.
+example
+            ld a,(5B5Ch)      ; BANKM
+            and 0F8h
+            or 3              ; bank 3 at C000h
+            ld bc,7FFDh
+            di
+            ld (5B5Ch),a
+            out (c),a
+            ei
+see Port 1FFDh, BANKM, Memory map
+
+topic Port 1FFDh
+also 1FFDh, 0x1FFD, #1FFD
+syntax
+    ld bc,1FFDh
+    out (c),a
+text
+    The +2A's and +3's second paging port. It is locked with [[Port 7FFDh]].
+
+        bit   7  6  5    4        3       2  1     0
+              -  -  -  STROBE   MOTOR    PAGING   SPECIAL
+
+    - SPECIAL (bit 0): 1 puts RAM everywhere, in the four slots bits 1-2 choose:
+
+        bits 2-1   0000h   4000h   8000h   C000h
+           0         0       1       2       3
+           1         4       5       6       7
+           2         4       5       6       3
+           3         4       7       6       3
+
+    - With SPECIAL clear, bit 2 is the ROM's high bit: with 7FFDh's bit 4 it chooses ROM 0-3.
+    - MOTOR (bit 3): the disk drive's motor (+3).
+    - STROBE (bit 4): the printer's strobe.
+see Port 7FFDh
+
+topic Port FFFDh
+also FFFDh, 0xFFFD, #FFFD
+syntax
+    ld bc,0FFFDh
+    out (c),a         ; select the AY's register A
+    in a,(c)          ; read it
+text
+    The AY-3-8912 of the 128K and later, decoded by A15 and A14 high and A1 low.
+
+    - Written, it selects a register, 0-15.
+    - Read, it gives the selected register.
+
+    [[Port BFFDh]] writes the selected register. The registers:
+
+        0, 1     tone A's period (fine, coarse: 12 bits)
+        2, 3     tone B's period
+        4, 5     tone C's period
+        6        the noise's period (5 bits)
+        7        the mixer: bits 0-2 tones A-C off, bits 3-5 noises A-C off
+        8, 9, 10 the volumes of A, B, C: 0-15, or 16 for the envelope
+        11, 12   the envelope's period (fine, coarse)
+        13       the envelope's shape
+        14       port A: the RS232 and the keypad
+see Port BFFDh
+
+topic Port BFFDh
+also BFFDh, 0xBFFD, #BFFD
+syntax
+    ld bc,0BFFDh
+    out (c),a         ; write the selected register
+text
+    Writes the AY register [[Port FFFDh]] selected.
+example
+            ld bc,0FFFDh
+            ld a,7            ; the mixer
+            out (c),a
+            ld b,0BFh         ; BFFDh
+            ld a,00111110b    ; tone A on, the rest off
+            out (c),a
+see Port FFFDh
+
+topic Port 1Fh
+also 1Fh, 0x1F, #1F
+syntax
+    in a,(1Fh)
+text
+    The Kempston joystick. A bit is 1 while its direction or button is pressed:
+
+        bit   7  6  5    4      3     2      1      0
+              -  -  -   FIRE   UP   DOWN   LEFT   RIGHT
+
+    Without the interface the port may read anything (the floating bus). A value with bits
+    5-7 clear tells that one is there.
+see Port FEh
+
+# ---------------------------------------------------------------------------------------
+section Memory and screen
+
+topic Memory map
+syntax
+    0000h-3FFFh  ROM (16K)
+    4000h-57FFh  the screen's pixels
+    5800h-5AFFh  the screen's attributes
+    5B00h-5BFFh  the printer buffer (on the 128K, its paging routines and variables)
+    5C00h-5CBFh  system variables
+    5CC0h-...    BASIC's program and variables, then free memory up to RAMTOP
+    C000h-FFFFh  on the 128K, the paged bank
+text
+    The 48K's memory as the ROM leaves it, and the 128K's paging window.
+
+    4000h-7FFFh is contended memory: code that runs there, or reads and writes it, waits
+    while the ULA draws the screen. Code that must keep exact timing lives above 8000h.
+see Screen layout, Port 7FFDh
+
+topic Screen layout
+syntax
+    pixels      4000h-57FFh  6144 bytes, 8 pixels a byte (bit 7 the leftmost)
+    attributes  5800h-5AFFh  768 bytes, one for each 8 × 8 cell, 32 a row
+text
+    256 × 192 pixels, in three thirds of 64 lines (8 character rows each). Each third takes
+    2K:
+
+        4000h ┌────────────────────────────────┐  y   0-63    character rows  0-7
+              │ third 0                        │
+        4800h ├────────────────────────────────┤  y  64-127   character rows  8-15
+              │ third 1                        │
+        5000h ├────────────────────────────────┤  y 128-191   character rows 16-23
+              │ third 2                        │
+        5800h ├────────────────────────────────┤
+              │ attributes: 24 rows of 32      │
+        5B00h └────────────────────────────────┘
+
+    Inside a third the lines are not in order:
+
+    - first comes the top line of its 8 character rows, 32 bytes each;
+    - then the second line of the 8 rows, and so on.
+
+    So the 8 lines of one character are 256 bytes apart (INC H goes one line down inside
+    it), and the next character row starts 32 bytes on:
+
+        4000h  y 0   (row 0, line 0)      4020h  y 8   (row 1, line 0)
+        4100h  y 1   (row 0, line 1)      4120h  y 9   (row 1, line 1)
+        4200h  y 2                        4220h  y 10
+         ...                               ...
+        4700h  y 7   (row 0, line 7)      4720h  y 15  (row 1, line 7)
+        4800h  y 64  (the next third)     4FE0h  y 127 (its last line)
+
+    That is the order a screen loaded from tape fills in: thin lines across a third, then
+    the next line of every row, a third at a time; the colors come last.
+
+    [[Screen address]] gives the address of a pixel; the [[Attributes]] give each cell its
+    colors.
+example
+            ; HL one pixel line down (HL: a screen address)
+    down:   inc h             ; the next line of the character
+            ld a,h
+            and 7
+            ret nz            ; still inside it
+            ld a,l
+            add a,32          ; the next character row
+            ld l,a
+            ret c             ; the next third: H moved on already
+            ld a,h
+            sub 8             ; the same third: H back
+            ld h,a
+            ret
+see Screen address, Attributes, Memory map
+
+topic Screen address
+syntax
+    address = 4000h + (y & C0h) << 5 + (y & 07h) << 8 + (y & 38h) << 2 + x / 8
+text
+    The address of the byte that holds pixel (x, y), with y 0-191 and x 0-255. It is made of
+    the bits of y and x: those of y change places, those of x do not.
+
+          y:   7  6  5  4  3  2  1  0          x:   7  6  5  4  3  2  1  0
+               T  T  R  R  R  L  L  L               C  C  C  C  C  b  b  b
+
+            high byte                         low byte
+          15 14 13 12 11 10  9  8           7  6  5  4  3  2  1  0
+           0  1  0  T  T  L  L  L           R  R  R  C  C  C  C  C
+
+    - T: the third, 0-2.
+    - L: the pixel line inside the character, 0-7.
+    - R: the character row inside the third, 0-7.
+    - C: the column of bytes, 0-31.
+    - b: the pixel inside the byte: it is bit 7 - b.
+
+    The cell's [[Attributes|attribute]] is at 5800h + (y / 8) * 32 + x / 8. From the pixel's
+    address: the same low byte, and a high byte of 58h + T.
+example
+            ; B = y, C = x -> HL the byte, A the pixel's bit
+    pixel:  ld a,b
+            and 0C0h          ; T T 0 0 0 0 0 0
+            rra
+            rra
+            rra               ; 0 0 0 T T 0 0 0
+            or 40h            ; 0 1 0 T T 0 0 0
+            ld h,a
+            ld a,b
+            and 7             ; L L L
+            or h
+            ld h,a
+            ld a,b
+            and 38h           ; 0 0 R R R 0 0 0
+            rla
+            rla               ; R R R 0 0 0 0 0
+            ld l,a
+            ld a,c
+            rra
+            rra
+            rra
+            and 1Fh           ; C C C C C
+            or l
+            ld l,a
+            ld a,c
+            and 7
+            ld b,a
+            ld a,80h
+            jr z,done
+    shift:  rrca              ; bit 7 - (x & 7)
+            djnz shift
+    done:   ret
+see Screen layout, Attributes
+
+topic Attributes
+syntax
+    5800h + row * 32 + column
+text
+    The colors of each 8 × 8 cell: one byte a cell, 32 a row, 24 rows.
+
+           7       6       5  4  3       2  1  0
+         FLASH  BRIGHT      PAPER          INK
+
+    - INK: the color of the set pixels.
+    - PAPER: the color of the clear ones.
+    - BRIGHT: both brighter (black stays black).
+    - FLASH: ink and paper swap twice a second.
+
+    The colors of INK and PAPER:
+
+        0 black     2 red       4 green     6 yellow
+        1 blue      3 magenta   5 cyan      7 white
+
+    A cell has only two colors. Where two sprites of different colors meet, one takes the
+    other's: the attribute clash.
+example
+            ld hl,5800h       ; the whole screen: white ink on blue paper, bright
+            ld de,5801h
+            ld bc,767
+            ld (hl),01001111b ; FLASH 0, BRIGHT 1, PAPER 1, INK 7
+            ldir
+see Screen layout, Screen address
+
+# ---------------------------------------------------------------------------------------
+section System variables
+
+topic FRAMES
+also 5C78h, 0x5C78, 23672
+syntax
+    5C78h  3 bytes
+text
+    The frames since the machine started, counted by the ROM's interrupt: 50 a second.
+
+    Its low byte is a timer of 20 ms.
+see LAST-K
+
+topic LAST-K
+also 5C08h, 0x5C08, 23560
+syntax
+    5C08h  1 byte
+text
+    The last key the ROM's interrupt read, as a character.
+
+    Bit 5 of FLAGS (5C3Bh) is set when a new key comes. Reset it to wait for the next one.
+see FRAMES, KEY-SCAN
+
+topic BORDCR
+also 5C48h, 0x5C48, 23624
+syntax
+    5C48h  1 byte
+text
+    The lower screen's attribute. Its PAPER is the border's color.
+
+    The ROM sets the border from it after a beep or a tape. Write it when you change the
+    border, for the color to stay.
+see Port FEh
+
+topic ATTR-P
+also 5C8Dh, 0x5C8D, 23693
+syntax
+    5C8Dh  1 byte
+text
+    The attribute [[PRINT-A|RST 10h]] prints with.
+
+    ATTR-T (5C8Fh) is the temporary one that PRINT's color items set.
+see PRINT-A
+
+topic CHARS
+also 5C36h, 0x5C36, 23606
+syntax
+    5C36h  2 bytes
+text
+    The address of the font, less 256. The ROM's font is at 3D00h (the space first), so
+    CHARS holds 3C00h.
+
+    To print with another font: point it at 96 characters of 8 bytes each, less 256.
+
+topic UDG
+also 5C7Bh, 0x5C7B, 23675
+syntax
+    5C7Bh  2 bytes
+text
+    The address of the 21 user defined graphics, 8 bytes each. On the 48K it is FF58h.
+
+topic RAMTOP
+also 5CB2h, 0x5CB2, 23730
+syntax
+    5CB2h  2 bytes
+text
+    The last byte BASIC uses. CLEAR n sets it.
+
+    A program in machine code lives above it.
+
+topic BANKM
+also 5B5Ch, 0x5B5C, 23388
+syntax
+    5B5Ch  1 byte
+text
+    The last value the 128K's ROM wrote to [[Port 7FFDh]], which cannot be read.
+
+    Update it with each write to the port, interrupts off, so that the ROM pages correctly.
+see Port 7FFDh
+
+# ---------------------------------------------------------------------------------------
+section ROM routines
+
+topic PRINT-A
+also RST 10h
+syntax
+    ld a,'A'
+    rst 10h
+text
+    Prints a character on the current channel ([[CHAN-OPEN]]), with its control codes:
+
+    - 16 INK, 17 PAPER, followed by the color;
+    - 22 AT, followed by the row and the column.
+
+    Interrupts must be on, and IY must hold 5C3Ah.
+param A
+    the character
+example
+            ld a,2
+            call 1601h        ; CHAN-OPEN: the upper screen
+            ld a,'H'
+            rst 10h
+see CHAN-OPEN, ATTR-P
+
+topic CHAN-OPEN
+also 1601h, 0x1601, 5633
+syntax
+    ld a,2
+    call 1601h
+text
+    Opens a channel for printing.
+param A
+    the channel: 1 the lower screen (K), 2 the upper screen, 3 the printer
+see PRINT-A
+
+topic CLS
+also 0DAFh, 0x0DAF, 3503
+syntax
+    call 0DAFh
+text
+    Clears the whole screen in [[ATTR-P]]'s colors, and moves the print position to the top.
+see PRINT-A
+
+topic BEEPER
+also 03B5h, 0x03B5, 949
+syntax
+    ld hl,period
+    ld de,cycles
+    call 03B5h
+text
+    Plays a tone on the beeper, with interrupts off. The border keeps [[BORDCR]]'s color.
+param HL
+    the period: 437500 / frequency - 30.125
+param DE
+    the cycles: duration × frequency
+example
+            ld hl,964         ; 440 Hz: 437500 / 440 - 30
+            ld de,220         ; half a second
+            call 03B5h
+
+topic SA-BYTES
+also 04C2h, 0x04C2, 1218
+syntax
+    ld ix,start
+    ld de,length
+    ld a,0FFh
+    call 04C2h
+text
+    Saves a block to tape.
+param A
+    the flag: 00h a header, FFh data
+param IX
+    where the block starts
+param DE
+    its length
+see LD-BYTES
+
+topic LD-BYTES
+also 0556h, 0x0556, 1366
+syntax
+    ld ix,start
+    ld de,length
+    ld a,0FFh
+    scf
+    call 0556h
+text
+    Loads a block from tape.
+param A
+    the flag expected: 00h a header, FFh data
+param IX
+    where it goes
+param DE
+    its length
+param carry
+    set to load, clear to verify
+returns
+    Carry set when it loaded well.
+see SA-BYTES
+
+topic KEY-SCAN
+also 028Eh, 0x028E, 654
+syntax
+    call 028Eh
+text
+    Scans the keyboard. The ROM's interrupt uses it for [[LAST-K]].
+returns
+    E: the key's number (FFh: none). D: a shift's.
+
+    The zero flag is set when at most one key and one shift are down.
+see LAST-K, Keyboard half-rows

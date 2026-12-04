@@ -352,6 +352,10 @@ static const IDESettingInfo SETTINGS[] = {
       "The PC's video card in dos51", FIXED(DOS_VIDEO) },
     { "dos.sound", IDE_SETTING_CHOICE, "\"sb16\"", IDE_CATEGORY_RUN, "msdos", "Sound card",
       "The PC's sound card in dos51", FIXED(DOS_SOUND) },
+    { "run.fastLoad", IDE_SETTING_BOOL, "true", IDE_CATEGORY_RUN, Z80_PLATFORMS,
+      "Fast tape loading", "A tape's program loads at once (each block the ROM reads put in "
+      "memory, the machine at full speed while it loads), or as on the machine, at the "
+      "tape's speed", NO_CHOICES },
     { "run.screen", IDE_SETTING_CHOICE, "\"panel\"", IDE_CATEGORY_RUN, NULL, "Screen",
       "Where the emulator shows the program: in the IDE's Screen panel (its keys and mouse "
       "there), or in a window of its own", FIXED(RUN_SCREEN) },

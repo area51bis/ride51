@@ -1,6 +1,6 @@
 # dos51 manual
 
-This manual describes dos51 0.9.0, the MS-DOS PC emulator. RIDE51 runs
+This manual describes dos51 0.10.0, the MS-DOS PC emulator. RIDE51 runs
 and debugs DOS programs in it; it also runs on its own.
 
 ## Starting dos51

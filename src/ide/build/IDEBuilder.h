@@ -13,6 +13,10 @@
  * build prints as it comes, without taking the focus from the editor; at
  * the end the Problems panel shows the diagnostics, if there are any.
  *
+ * Build all targets (build.buildAllTargets, Visual Studio's Batch Build)
+ * builds the project's targets one after the other in the active build
+ * configuration, stopping at the first that fails; their output and
+ * diagnostics together (D-093).
  * Rebuild (build.rebuild) cleans first, then builds; Clean (build.clean)
  * removes what a build of the same thing writes: the objects' directory
  * (a project's build/<configuration>, a loose file's .obj) and every
@@ -35,7 +39,9 @@
  * column is taken as a character column.
  * It also tells the documents' analysis where the headers are: the
  * include directories of the context's settings, then those of the
- * toolchain that would build the file (D-046).
+ * toolchain that would build the file (D-046), and the arguments the
+ * build gives it; when the active configuration or target or the
+ * settings change, the open documents are analysed again.
  *
  * Ownership: owns its build; the dock area owns the panels. Thread-safety:
  * UI thread only.
@@ -60,6 +66,7 @@ public:
 class IDEBuilder : public UICommandHandler,
                    public IDEBuildContext,
                    private IDEDocumentsListener,
+                   private IDEWorkspaceListener,
                    private IDEBuildListener,
                    private IDEDiagnosticNavigator {
 public:
@@ -94,6 +101,7 @@ public:
      * program's step when none names it: Z51's whole program). */
     virtual void includeDirs(const char *file, UIStringList *out);
     virtual void compileArguments(const char *file, UIStringList *out);
+    virtual void compileTool(const char *file, UIString *out);
     virtual void sources(const char *file, UIStringList *out);
 
 protected:
@@ -116,11 +124,14 @@ private:
     IDEProblemsPanel *_problems;
     int               _current;
     IDEBuildFollower *_follower;
+    int               _batch;   /* the target Build all targets builds, or -1 */
 
     static const Command *find(UICommandId id);
     bool saveForBuild();
     /* What Build builds: the open project, or the loose file `loose`. */
     void request(const char *loose, IDEBuildRequest *out) const;
+    /* The open project's target `target` in the active build configuration. */
+    void targetRequest(int target, IDEBuildRequest *out) const;
     void say(const char *text, IDESeverity severity);
     void startOutput();
     void activeRequest(IDEBuildRequest *out) const;
@@ -131,11 +142,16 @@ private:
     virtual void buildFinished(IDEBuild &build);
     /* IDEDocumentsListener: the loose file the context is of. */
     virtual void documentShown(IDEEditorPage *page);
+    /* IDEWorkspaceListener: another configuration or target, or settings changed: the
+     * documents analysed again with the build's arguments (#if ZX, #if CPC). */
+    virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what);
 
     /* Command actions and conditions. */
     void runBuild() { buildActive(); }
     void runRebuild() { buildActive(NULL, true); }
     void runClean();
+    void runBuildAllTargets();
+    bool canBuildAllTargets() const;
     void runCancel() { _build.cancel(); }
     void runNext();
     void runPrevious();

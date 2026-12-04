@@ -113,7 +113,7 @@ static void post(Bios *b, X86State *s)
     bios_set_bda16(b, BDA_RESET_FLAG, reset_flag);
     init_pics(b);
     init_pit(b);
-    /* 80x25 colour, no diskette; a coprocessor when the CPU found one (ET) */
+    /* 80x25 color, no diskette; a coprocessor when the CPU found one (ET) */
     bios_set_bda16(b, BDA_EQUIPMENT,
                    0x0020 | ((x86_cpu_state_const(b->cpu)->cr[0] & X86_CR0_ET) ? 0x0002 : 0));
     bios_set_bda16(b, BDA_MEMORY_KB, bios_cmos_read(b, 0x15) | bios_cmos_read(b, 0x16) << 8);

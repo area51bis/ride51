@@ -1,8 +1,13 @@
 {
   "format": 1,
   "name": "cpalette",
-  "platform": "msdos",
   "settings": {
     "toolchain": "openwatcom"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
   }
 }

@@ -20,7 +20,8 @@
  *   DISASSEMBLE  address, u16 count -> u16 n {address, u8 length, bytes, str text}
  *   TRANSLATE    address, u8 space -> u8 ok, address
  *   BREAKPOINTS  u16 n {u32 id, u8 kind, u8 access, u8 hit mode, address, u64 length,
- *                       u32 hit count, u16 size, the condition's code} -> (nothing);
+ *                       u32 hit count, u16 size, the condition's code, u16 size, the
+ *                       trace (rdp_cond.h)} -> (nothing);
  *                replaces the set
  *   HITS         -> u16 n {u32 hits} of the set's breakpoints
  *   GO           u8 goal, u16 n {address, u64 length} -> (nothing)
@@ -40,6 +41,8 @@
  *                the target is stopped
  *   FRAME        (nothing): a new picture is in the shared screen (rdp_screen.h), so the
  *                IDE shows it at once
+ *   TRACE        records {u32 size (of the rest), u32 breakpoint id, u32 its hits, what its
+ *                trace captured (rdp_cond.h)}: the tracepoints met, the program going on
  */
 #ifndef RDP_RDP_WIRE_H
 #define RDP_RDP_WIRE_H
@@ -71,7 +74,8 @@ typedef enum RdpType {
     RDP_ENDED,
     RDP_OUTPUT,
     RDP_MODULE,
-    RDP_FRAME
+    RDP_FRAME,
+    RDP_TRACE
 } RdpType;
 
 enum {

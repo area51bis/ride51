@@ -3,7 +3,7 @@
  * commands and tree nodes (UIIcon) and the look's own marks (UIModernMark:
  * check boxes, window buttons, chevrons). Monochrome masks (UIMask: a bit a
  * pixel), at most ICON_SIZE units square, drawn centred in their box in a
- * colour of the theme.
+ * color of the theme.
  *
  * They are files of the programs' own (D-078): data/icons/<name>.pbm,
  * binary PBM (P4: a bit a pixel, 1 = ink), the name the entry's in lower

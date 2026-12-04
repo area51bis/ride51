@@ -3,7 +3,9 @@
  * go, the mark that shows it, and the move when it is dropped (03 §6).
  *
  * The panel dragged is a tab (or the row of tabs) of a docked group, or a
- * floating panel by its row of tabs (it moves with the pointer). Places,
+ * floating panel by its tab (it moves with the pointer; by the row of tabs
+ * away from them a floating group only moves, as a window by its title,
+ * never docked: UIDockGroup). Places,
  * from a point:
  *   - a group's row of tabs, first (also where it lies along an edge of
  *     the tree): a tab, before the tab under the pointer (in its own group,

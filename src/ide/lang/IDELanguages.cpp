@@ -54,7 +54,7 @@ static const char *const CPP_CONSTANTS[] = {
 };
 
 static const char *const C_COMMENTS[] = { "//", NULL };
-/* The basic types are keywords (as code editors colour them); TYPE is
+/* The basic types are keywords (as code editors color them); TYPE is
  * for named types. */
 static const IDEKeywords C_WORDS[] = { WORDS(C_KEYWORDS, UI_TOKEN_KEYWORD),
                                        WORDS(C_TYPES, UI_TOKEN_KEYWORD),

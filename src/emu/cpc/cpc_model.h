@@ -37,6 +37,12 @@ typedef struct CpcModel {
     uint16_t    start_program;   /* in the OS: where MC BOOT PROGRAM goes once its loader
                                   * has loaded a program (HL its entry, C FFh: RAM, no ROM):
                                   * the firmware set up again, the program entered */
+    uint16_t    tape_read;       /* in the OS: CAS READ's routine, every record the firmware
+                                  * reads from tape (A its sync byte, HL where, DE how many
+                                  * bytes; carry set: read): fast load from here */
+    uint16_t    tape_wait;       /* in the OS: the wait for the motor's speed (BC hundredths
+                                  * of a second, ESC breaking it; carry set: waited), done
+                                  * at once with fast load */
 } CpcModel;
 
 extern const CpcModel cpc_model_464;

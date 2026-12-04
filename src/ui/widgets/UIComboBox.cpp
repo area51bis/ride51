@@ -2,7 +2,7 @@
 
 #include "ui/UILook.h"
 
-UIComboBox::UIComboBox() : _selected(-1)
+UIComboBox::UIComboBox() : _selected(-1), _minimumChars(MINIMUM_CHARS)
 {
     setFocusable(true);
 }
@@ -93,7 +93,9 @@ UISize UIComboBox::minimumSize() const
         return want;
     }
     int padding = probe.w - l->textInputTextRect(probe).w;
-    return UISize(CORE_MIN(padding + 6 * l->charWidth() + l->comboArrowWidth(), want.w), want.h);
+    return UISize(CORE_MIN(padding + _minimumChars * l->charWidth() + l->comboArrowWidth(),
+                           want.w),
+                  want.h);
 }
 
 bool UIComboBox::onKey(const UIKeyEvent &e)

@@ -96,6 +96,11 @@ public:
     void pointerMoved(UIWidget *w, int x, int y);
     /* A key, button or wheel: hide, and wait for the pointer to move. */
     void hide();
+    /* The widget whose tooltip the key being handled hid (UIScreen hides it first), NULL
+     * none: a command of that key acts on what the tooltip showed (F1: its help). Valid until
+     * the key is handled (keyHandled). */
+    UIWidget *hiddenByKey() const { return _hidden; }
+    void      keyHandled() { _hidden = NULL; }
     /* `w` (and its subtree) is going away. */
     void forget(UIWidget *w);
     /* Shows `content` now for `source`, below (or above) the screen point
@@ -123,6 +128,7 @@ private:
     UITooltipWidget *_tip;       /* shown tooltip (owned by the root), or NULL */
     UITooltipFrame  *_frame;     /* or the one the pointer can go into */
     UIWidget        *_source;    /* widget whose tip is shown */
+    UIWidget        *_hidden;    /* whose tip the last hide() hid (hiddenByKey) */
     UIRect           _area;      /* its part, in screen units */
     UITooltipContent _content;
     UIWidget        *_under;     /* widget under the resting pointer */

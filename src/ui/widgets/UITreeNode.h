@@ -31,13 +31,13 @@ public:
     /* Shown before the text by looks that draw icons. Default: none. */
     UIIcon          icon() const { return _icon; }
     void            setIcon(UIIcon icon);
-    /* The text from byte `from` on in `role`'s colour (a value that changed); NO_ACCENT:
+    /* The text from byte `from` on in `role`'s color (a value that changed); NO_ACCENT:
      * all of it in the row's. */
     enum { NO_ACCENT = 0x7FFFFFFF };
     void            setAccent(int from, UIRole role);
     int             accentFrom() const { return _accentFrom; }
     UIRole          accentRole() const { return _accentRole; }
-    /* A letter before the text in `role`'s colour (a kind of name, as completion's badges:
+    /* A letter before the text in `role`'s color (a kind of name, as completion's badges:
      * UITokenStyle); 0: none (the default). */
     void            setBadge(uint32_t badge, UIRole role);
     uint32_t        badge() const { return _badge; }
@@ -66,8 +66,11 @@ public:
     bool expanded() const { return _expanded; }
     /* Expanding a lazy node populates it first. Not notified. */
     void setExpanded(bool expanded);
-    /* Expands this node and every node below it (populating lazy ones). */
-    void expandAll();
+    /* Expands this node and every node below it (populating lazy ones), `levels` below it at
+     * most (-1: all; a lazy tree may never end: a list that points back at itself); collapses
+     * this node and every node below it. */
+    void expandAll(int levels = -1);
+    void collapseAll();
 
     bool lazy() const { return _lazy; }
     void setLazy(bool lazy);
@@ -106,8 +109,9 @@ private:
     /* Something about this node changed; with `rowsChanged`, the rows of
      * the view below it (when they are shown). */
     void        changed(bool rowsChanged);
-    /* expandAll without updating the view. */
-    void        expandSubtree();
+    /* expandAll and collapseAll without updating the view. */
+    void        expandSubtree(int levels);
+    void        collapseSubtree();
 
     UITreeNode(const UITreeNode &);
     UITreeNode &operator=(const UITreeNode &);

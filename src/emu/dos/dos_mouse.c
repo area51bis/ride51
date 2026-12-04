@@ -11,15 +11,16 @@
  * its conditions happened, with AX the conditions, BX the buttons, CX and
  * DX the position, SI and DI the motion counters, DS the driver's.
  *
- * Positions are in the virtual screen of Microsoft's driver: 640 wide, as
- * high as the mode (text: 8 per cell, 16 per cell across in 40 columns,
+ * Positions are in the virtual screen of Microsoft's driver: 640 wide (8
+ * per column in VBE's 132 columns), as high as the mode (text: 8 per
+ * cell, 16 per cell across in 40 columns,
  * so positions are multiples of the cell; modes 0Dh and 13h: 2 per pixel
  * across).
  *
  * The cursor: in text modes the software cursor (the cell's character and
  * attribute ANDed with the screen mask, XORed with the cursor mask); in
  * graphics modes (4-6, 0Dh-13h) the 16x16 masks at the hot spot, white
- * XORed (colour 15, 3 or 1). It is drawn into the screen's memory
+ * XORed (color 15, 3 or 1). It is drawn into the screen's memory
  * directly (the planes in 0Dh-13h; pc_video_poke in text and the CGA's
  * modes, on any adapter), as a driver that leaves the program's graphics
  * registers alone, and what was under it is put back when it moves or
@@ -63,18 +64,23 @@ static void geometry(const Dos *d, Geometry *g)
     static const struct { uint8_t mode, kind, shift, bits; uint16_t height; } GRAPHICS[] = {
         { 0x04, KIND_CGA, 1, 2, 200 },    { 0x05, KIND_CGA, 1, 2, 200 },
         { 0x06, KIND_CGA, 0, 1, 200 },    { 0x0D, KIND_PLANAR, 1, 4, 200 },
-        { 0x0E, KIND_PLANAR, 0, 4, 200 }, { 0x10, KIND_PLANAR, 0, 4, 350 },
+        { 0x0E, KIND_PLANAR, 0, 4, 200 }, { 0x0F, KIND_PLANAR, 0, 4, 350 },
+        { 0x10, KIND_PLANAR, 0, 4, 350 },
         { 0x11, KIND_PLANAR, 0, 4, 480 }, { 0x12, KIND_PLANAR, 0, 4, 480 },
         { 0x13, KIND_256, 1, 8, 200 },
     };
     unsigned mode = dos_peek8(d, 0x449), i;
+    PcVideoText text;
     memset(g, 0, sizeof(*g));
     g->columns = dos_peek16(d, 0x44A);
     g->base = dos_peek16(d, 0x44E);
     g->width = 640;
-    if (mode <= 3 || mode == 7) {
+    if (mode <= 3 || mode == 7 || pc_video_text(d->m, &text)) {   /* and VBE's text */
         g->kind = KIND_TEXT;
-        g->cell_w = g->columns != 0 ? 640 / (int)g->columns : 8;
+        if (g->columns > 80) {
+            g->width = (int)g->columns * 8;
+        }
+        g->cell_w = g->columns != 0 ? g->width / (int)g->columns : 8;
         g->height = (dos_peek8(d, 0x484) + 1) * 8;
         return;
     }

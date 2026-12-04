@@ -16,8 +16,8 @@ IDEBuildListener::~IDEBuildListener() {}
 
 IDEBuild::IDEBuild(AppLoop *loop, const IDETools &tools)
     : _tools(tools), _run(loop), _listener(NULL), _state(IDE_BUILD_IDLE), _step(0),
-      _errorsBefore(0), _failed(false), _planned(false), _built(0), _upToDate(0), _lines(0),
-      _startNs(0), _durationNs(0)
+      _errorsBefore(0), _errorsAtStart(0), _warningsAtStart(0), _failed(false),
+      _planned(false), _built(0), _upToDate(0), _lines(0), _startNs(0), _durationNs(0)
 {
     core_strbuf_init(&_partial);
 }
@@ -54,7 +54,7 @@ static bool makeParent(const char *path, CoreError *err)
     return dir.empty() || plat_dir_create_all(dir.cStr(), err) == CORE_STATUS_OK;
 }
 
-bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener)
+bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener, bool after)
 {
     CoreStrBuf line;
     UIString   recordFile;
@@ -65,7 +65,12 @@ bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener)
     }
     _listener = listener;
     _state = IDE_BUILD_RUNNING;
-    _lines = 0;
+    if (!after) {
+        _lines = 0;
+        _parser.clear();
+    }
+    _errorsAtStart = _parser.errorCount();
+    _warningsAtStart = _parser.warningCount();
     _step = 0;
     _failed = false;
     _failure.set("");
@@ -78,7 +83,6 @@ bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener)
     _dist = request.dist;
     _resources.assign(request.resources);
     core_strbuf_clear(&_partial);
-    _parser.clear();
 
     core_strbuf_init(&line);
     _program.set("");
@@ -180,8 +184,9 @@ void IDEBuild::next()
         _failed = true;
     }
     if (_failed) {
-        end(IDE_BUILD_FAILED, _parser.errorCount() == 0 && !_failure.empty() ? _failure.cStr()
-                                                                             : NULL);
+        end(IDE_BUILD_FAILED, _parser.errorCount() == _errorsAtStart && !_failure.empty()
+                                  ? _failure.cStr()
+                                  : NULL);
     } else if (!made(&why) || !convert(&why) || !copyToDist(&why)) {
         end(IDE_BUILD_FAILED, why.cStr());
     } else {
@@ -534,7 +539,8 @@ void IDEBuild::end(IDEBuildState state, const char *why)
 {
     CoreStrBuf line;
     CoreError  err;
-    int        errors = _parser.errorCount(), warnings = _parser.warningCount();
+    int        errors = _parser.errorCount() - _errorsAtStart;
+    int        warnings = _parser.warningCount() - _warningsAtStart;
     CoreStr    output = core_path_filename(core_str_from_cstr(_plan.program().cStr()));
 
     _state = state;

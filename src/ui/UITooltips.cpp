@@ -123,7 +123,8 @@ void UITooltipFrame::paint(UIPaintContext &ctx)
 }
 
 UITooltips::UITooltips(UIScreen *screen)
-    : _screen(screen), _timer(this), _tip(NULL), _frame(NULL), _source(NULL), _under(NULL)
+    : _screen(screen), _timer(this), _tip(NULL), _frame(NULL), _source(NULL), _hidden(NULL),
+      _under(NULL)
 {
 }
 
@@ -163,6 +164,7 @@ void UITooltips::pointerMoved(UIWidget *w, int x, int y)
 void UITooltips::hide()
 {
     UIWidget *shown = _tip != NULL ? static_cast<UIWidget *>(_tip) : _frame;
+    _hidden = shown ? _source : NULL;
     _timer.stop();
     _tip = NULL;
     _frame = NULL;
@@ -184,6 +186,9 @@ void UITooltips::forget(UIWidget *w)
     }
     if (within(w, _source)) {
         hide();
+    }
+    if (within(w, _hidden)) {
+        _hidden = NULL;
     }
     if (within(w, _under)) {
         _under = NULL;

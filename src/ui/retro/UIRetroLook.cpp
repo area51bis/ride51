@@ -18,7 +18,7 @@ static const FrameChars DOUBLE = { 0x2550, 0x2551, 0x2554, 0x2557, 0x255A, 0x255
  * at the right (Turbo Vision layout). */
 enum { CLOSE_X = 2, BUTTON_WIDTH = 3, ZOOM_FROM_RIGHT = 5 };
 
-/* Colours of painted text. `over` keeps the background already painted
+/* Colors of painted text. `over` keeps the background already painted
  * (text on a dialog), so `bg` is then unused. */
 struct Ink {
     UIColor fg;
@@ -44,7 +44,7 @@ static void putInk(UICellPainter &p, int x, int y, uint32_t cp, UIColor fg, cons
 }
 
 /* Draws UTF-8 text from x, at most `maxChars` characters; the character at
- * `hotIndex` (a hotkey letter; -1 = none) gets the `hot` colour. Returns the
+ * `hotIndex` (a hotkey letter; -1 = none) gets the `hot` color. Returns the
  * x after the text. */
 static int putText(UICellPainter &p, int x, int y, const char *text, size_t len, const Ink &ink,
                    int maxChars, int hotIndex = -1, UIColor hot = 0)
@@ -213,7 +213,7 @@ void UIRetroLook::paintFrame(UIPaintContext &ctx, const UIRect &frame,
 /* ---- Menus and status bar ---------------------------------------------- */
 
 /* Draws a hotkey label from x, at most `maxChars` characters; the hotkey
- * letter gets the `hot` colour. Returns the x after the text. */
+ * letter gets the `hot` color. Returns the x after the text. */
 static int putLabel(UICellPainter &p, int x, int y, const UIHotkeyLabel &label, const Ink &ink,
                     UIColor hot, int maxChars = INT_MAX)
 {
@@ -401,6 +401,8 @@ static uint32_t iconChar(UIIcon icon)
     case UI_ICON_RERUN:    return 0x21BB;   /* ↻ */
     case UI_ICON_SETTINGS: return 0x263C;   /* ☼ */
     case UI_ICON_RUN:      return 0x25BA;   /* ► */
+    case UI_ICON_RESUME:   return 0x25BA;   /* ► */
+    case UI_ICON_PAUSE:    return 0x2551;   /* ║ */
     case UI_ICON_BUILD:    return 0x2692;   /* ⚒ (a hammer) */
     case UI_ICON_STOP:     return 0x25A0;   /* ■ */
     case UI_ICON_CPU:      return 0x25A3;   /* ▣ */
@@ -632,7 +634,7 @@ void UIRetroLook::paintScrollBar(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
-/* Colours of a list or tree row's text: the selection shows brighter
+/* Colors of a list or tree row's text: the selection shows brighter
  * while the list has the focus. */
 static Ink listRowInk(const UITheme &t, bool selected, bool listFocused, bool enabled)
 {
@@ -767,6 +769,12 @@ void UIRetroLook::paintCompletionRow(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
+/* After the expander and a blank: "+ name"; a badge and a blank before it: "+ f name". */
+int UIRetroLook::treeTextX(const UITreeRowView &view) const
+{
+    return treeExpanderX(view.depth) + 2 + (view.badge ? 2 : 0);
+}
+
 void UIRetroLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
                                const UITreeRowView &view) const
 {
@@ -797,8 +805,8 @@ void UIRetroLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
         if (view.badge && x + 2 < r.right()) {   /* "f name", as a completion row's */
             Ink kind(view.selected && view.focused ? text.fg : t.color(view.badgeRole), text.bg);
             putInk(p, x, r.y, view.badge, kind.fg, kind);
-            x += 2;
         }
+        x = r.x + treeTextX(view);
         x = putText(p, x, r.y, view.text, view.accentFrom, text, r.right() - x);
         if (!(view.selected && view.focused)) {
             text.fg = t.color(view.accent);
@@ -808,7 +816,7 @@ void UIRetroLook::paintTreeRow(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
-/* The colour of a problem's text at column `c` (the worst problem's there); false: none. */
+/* The color of a problem's text at column `c` (the worst problem's there); false: none. */
 static bool problemInk(const UITextLineView &view, int c, UIRole *role)
 {
     int worst = -1;
@@ -834,7 +842,7 @@ static bool hasColumn(const int *list, int count, int c)
     return false;
 }
 
-/* Problems colour their text: a text-mode cell has no underline. Guides
+/* Problems color their text: a text-mode cell has no underline. Guides
  * (indentation, the right margin) are a line drawn in a blank cell. */
 void UIRetroLook::paintTextLine(UIPaintContext &ctx, const UIRect &r,
                                 const UITextLineView &view) const
@@ -894,7 +902,8 @@ int UIRetroLook::gutterMarkWidth() const
     return 1;
 }
 
-/* One cell for the marks: the stop's arrow over a breakpoint's dot. */
+/* One cell for the marks: a breakpoint's. The stop has no arrow (as Borland
+ * C++'s): its line's colors show it, and the breakpoint stays seen. */
 void UIRetroLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
                                  const UIGutterRowView &view) const
 {
@@ -906,18 +915,24 @@ void UIRetroLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
     int x = r.right() - 2 - notes, n = view.number;
 
     p.fillChar(r, ' ', fg, bg);
-    if (view.note != NULL && notes > 0) { /* right-aligned in its column (ASCII) */
-        int w = CORE_MIN((int)strlen(view.note), view.noteChars);
-        p.drawText(r.right() - 1 - w, r.y, view.note, (size_t)w, t.color(UI_ROLE_GUTTER_FG), bg);
+    if (notes > 0) {   /* the notes' column in its colors, a note right-aligned (ASCII) */
+        UIColor nbg = t.color(UI_ROLE_GUTTER_NOTE_BG);
+        p.fillChar(UIRect(r.right() - 1 - notes, r.y, notes, 1), ' ', fg, nbg);
+        if (view.note != NULL) {
+            int w = CORE_MIN((int)strlen(view.note), view.noteChars);
+            p.drawText(r.right() - 1 - w, r.y, view.note, (size_t)w,
+                       t.color(UI_ROLE_GUTTER_NOTE_FG), nbg);
+        }
     }
     for (; n > 0 && x > r.x; n /= 10, x--) {
         p.put(x, r.y, (uint32_t)('0' + n % 10), fg, bg);
     }
-    if (view.marks & UI_GUTTER_EXECUTION) {
-        p.put(r.x, r.y, 0x25BA, t.color(UI_ROLE_GUTTER_EXECUTION), bg);   /* ► */
-    } else if (view.marks & (UI_GUTTER_BREAKPOINT | UI_GUTTER_BREAKPOINT_UNPLACED)) {
-        bool placed = (view.marks & UI_GUTTER_BREAKPOINT_UNPLACED) == 0;
-        p.put(r.x, r.y, placed ? 0x25CF : 0x25CB, t.color(UI_ROLE_GUTTER_BREAKPOINT), bg);
+    if (view.marks & (UI_GUTTER_BREAKPOINT | UI_GUTTER_BREAKPOINT_UNPLACED)) {
+        bool     placed = (view.marks & UI_GUTTER_BREAKPOINT_UNPLACED) == 0;
+        uint32_t mark = !placed ? 0x25CB : view.marks & UI_GUTTER_CONDITIONAL ? 0x2666 : 0x25CF;
+        UIRole   role = view.marks & UI_GUTTER_NO_SUSPEND ? UI_ROLE_GUTTER_NO_SUSPEND
+                                                          : UI_ROLE_GUTTER_BREAKPOINT;
+        p.put(r.x, r.y, mark, t.color(role), bg);   /* ○ ♦ ● */
     }
 }
 
@@ -1105,7 +1120,7 @@ int UIRetroLook::pathSegmentWidth(const char *text, size_t len) const
     return (int)core_utf8_count(text, len);
 }
 
-/* "…/home/user/project" on an input field's colours; the part pointed at
+/* "…/home/user/project" on an input field's colors; the part pointed at
  * (or chosen with the keys) shows selected. */
 void UIRetroLook::paintPathBar(UIPaintContext &ctx, const UIRect &r,
                                const UIPathBarView &view) const
@@ -1248,7 +1263,7 @@ void UIRetroLook::paintDockGroup(UIPaintContext &ctx, const UIRect &r,
 
 /* ---- Document tabs ------------------------------------------------------ */
 
-/* One row of tabs " title × " on the window colour, the documents below:
+/* One row of tabs " title × " on the window color, the documents below:
  *      main.c ×  *util.c ×  ◄ ►                                         */
 UIRect UIRetroLook::documentStripRect(const UIRect &area) const
 {
@@ -1330,7 +1345,7 @@ UISize UIRetroLook::dockDragTabSize(const UIString &title) const
     return UISize(dockTabWidth(title), 1);
 }
 
-/* " Title ": its letters alone, in the colour of a drag, over what lies under it (cells
+/* " Title ": its letters alone, in the color of a drag, over what lies under it (cells
  * cannot be see-through). */
 void UIRetroLook::paintDockDragTab(UIPaintContext &ctx, const UIRect &r,
                                    const UIString &title) const

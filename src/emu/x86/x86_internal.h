@@ -23,7 +23,7 @@
 
 #include "emu/x86/x86_cpu.h"
 #include "emu/x86/x86_decode.h"
-#include "emu/x86/x86_model.h"
+#include "x86isa/x86_model.h"
 
 #include <setjmp.h>
 #include <string.h>

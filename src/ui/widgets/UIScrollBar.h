@@ -40,7 +40,7 @@ public:
      * scrolls back), shared by everything that scrolls with the wheel. */
     static int wheelDelta(float wheel);
 
-    /* The colour the bar lies on, its owner's (default SCROLLBAR_BG): a
+    /* The color the bar lies on, its owner's (default SCROLLBAR_BG): a
      * look whose bars have no track of their own shows it. */
     void setBackground(UIRole role) { _background = role; }
 

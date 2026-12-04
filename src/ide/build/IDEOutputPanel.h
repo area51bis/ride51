@@ -7,7 +7,8 @@
  * The text is read-only: it can be scrolled, selected and copied. While
  * the cursor is on the last line the view follows what is added. Enter or
  * a double-click on a line that belongs to a diagnostic (the diagnostic's
- * own line or one of its notes) asks the navigator to show it.
+ * own line or one of its notes) asks the navigator to show it. A row
+ * above it has Clear All (IntelliJ's console's), as the Run panel's.
  *
  * Limits: the output of the last build only; no search inside it yet.
  * Ownership: the panel owns its view. Thread-safety: UI thread only.
@@ -47,6 +48,12 @@ private:
     struct Line;
     CoreArray _lines;   /* Line, one per line added */
 };
+
+/* The command of a text panel's Clear All button: not in the command table, the panel it is
+ * in (Output, Find, Run) clears its text when its button notifies it. */
+extern const char IDE_CLEAR_ALL[];
+/* A text panel's content: `view` below a row with Clear All. */
+UIWidget *ideConsoleContent(UIWidget *view);
 
 class IDEOutputPanel : public UIDockPanel {
 public:

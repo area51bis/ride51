@@ -92,6 +92,8 @@ private:
         void         set(int line, CoreStr text, int lo, int hi);
         /* The notes of lines no longer as they were (edited, moved) dropped. */
         void         dropChanged(const CoreStr *lines, int count);
+        /* The machine the program is compiled for, which the tooltips speak of. */
+        void         setFamily(int family) { _family = family; }
         virtual int  noteChars() const { return _chars; }
         virtual bool lineNote(int line, char *out, size_t size) const;
         virtual bool noteTip(int line, UIString *out) const;
@@ -99,6 +101,7 @@ private:
     private:
         CoreArray _lines; /* Cost, by line */
         int       _chars;
+        int       _family; /* Z51Family */
     };
     /* The compiler's messages in the document, by line and column. */
     class Problems : public UICodeEditor::LineProblems {

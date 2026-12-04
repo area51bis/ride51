@@ -3,10 +3,11 @@
  * a request and its resolved settings, the commands of the toolchain's
  * steps, ready to run.
  *
- * IDEBuildRequest is what to build: a project's program in one of its
- * build configurations (its sources found in its source directories,
- * recursively, without its build and dist directories nor hidden ones;
- * its files under build/<config>; on MS-DOS its dist directory, D-053),
+ * IDEBuildRequest is what to build: a project's program for one of its
+ * targets in one of its build configurations (its sources found in its
+ * source directories, recursively, without its build and dist directories
+ * nor hidden ones; its files under build/<target>/<config>, the program in
+ * <dist>/<target>, D-053, D-093),
  * or a loose file (D-043: a project of
  * that one file in its own directory, built with the defaults and the
  * platform's globals: its objects in .obj/ beside it, the program beside
@@ -45,7 +46,7 @@ public:
     IDEResolvedConfig config;
     UIString          dir;        /* the project's: relative paths, the commands' directory */
     UIString          name;       /* the program's ("cosmic") */
-    UIString          label;      /* what the build says it builds: "cosmic (debug)" */
+    UIString          label;      /* what the build says it builds: "cosmic (dos | debug)" */
     bool              loose;      /* a loose file, not a project */
     UIStringList      sources;    /* absolute, sorted */
     UIString          main;       /* absolute; "" if none */
@@ -56,8 +57,10 @@ public:
     UIStringList      includes;   /* absolute directories after build.includeDirs: the
                                      Spectrum's resources (INCBIN, D-053) */
 
-    /* Build configuration `config` of `project`, over `globals`. */
-    void forProject(const IDEProject &project, int config, const IDESettingsLayer *globals);
+    /* Target `target` of `project` in build configuration `config`, over its platform's
+     * `globals`. */
+    void forProject(const IDEProject &project, int config, int target,
+                    const IDESettingsLayer *globals);
     /* The loose file `path` (absolute) of `platform`, over `globals`. */
     void forFile(const char *path, const char *platform, const IDESettingsLayer *globals);
 };

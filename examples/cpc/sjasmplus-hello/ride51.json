@@ -1,9 +1,14 @@
 {
   "format": 1,
   "name": "sjasmplus-hello",
-  "platform": "amstradcpc",
   "main": "src/main.asm",
   "settings": {
     "toolchain": "sjasmplus"
+  },
+  "targets": {
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {}
+    }
   }
 }

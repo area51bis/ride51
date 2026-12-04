@@ -22,13 +22,17 @@
  *
  * Above the picture, a row of the emulator's basic controls (as an
  * emulator's own window has them), icons, each combo after its own (its
- * name in the tooltips): Rerun (run.rerun: the program again, its machine reset), the
- * platform's machine settings that matter most (MS-DOS: Processor and
+ * name in the tooltips): the platform's machine settings that matter most (MS-DOS: Processor and
  * Clock, dos.cpu and dos.mhz; the Spectrum: Model and ROMs, zx.machine and
  * zx.roms), and Settings (run.editConfigurations: every Run setting, the
  * screen in this panel or a window among them). A setting chosen there
  * is written where the settings dialogs keep it (IDEWorkspace::setSetting)
- * and, while a program runs, it runs again with it.
+ * and, while a program runs, it runs again with it. The row is that of the
+ * program shown (its target's, when it started), while it runs and after
+ * it ends, until another starts: another target chosen meanwhile leaves the
+ * row as it was, disabled (its settings would go to the other target);
+ * choosing that target again enables it (another project opened: not
+ * until a program runs). Before any program, it follows the active target.
  *
  * Ownership: owns its view and controls; not the session or the
  * workspace. Thread-safety: UI thread only.
@@ -62,8 +66,9 @@ public:
     UIPictureView *view() const { return _view; }
     /* Shows the session's picture (a new one came, or it started), and sends it the keys. */
     void update(IDEDebugSession &session);
-    /* A program starts: the panel is fitted to its first picture. */
-    void started() { _fitted = UISize(0, 0); }
+    /* A program of the active target starts: the panel is fitted to its first picture, the row
+     * is that target's from now on. */
+    void started();
 
 private:
     struct Choice {
@@ -79,10 +84,17 @@ private:
     UISize           _fitted;   /* the picture's size it was last fitted to */
     IDEWorkspace    *_workspace;
     UIString         _platform;   /* whose settings the row shows */
+    bool             _shown;      /* a program's picture is shown */
+    int              _shownTarget;   /* the target it was started from (-1: no project; -2:
+                                      * another project's) */
+    UIString         _shownPlatform;
     Choice           _choices[MAX_CHOICES];
 
-    /* The row for the workspace's platform, its values as they are now. */
+    /* The row for the workspace's platform, its values as they are now; kept and disabled while
+     * the program shown is another target's. */
     void showChoices();
+    /* Whether the active target is the one of the program shown (or none is shown). */
+    bool followsTarget() const;
     virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what);
 
     void send(const RdpInput &input);

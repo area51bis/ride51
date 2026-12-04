@@ -1,0 +1,459 @@
+# z88dk's z80asm's directives (the z88dk RIDE51 installs). The format:
+# ide/help/IDEHelpBook.h.
+book z88dk z80asm directives
+shelf Z80 assembly
+place 22
+languages z80asm
+tools z88dk
+ignorecase
+text
+    The directives of z80asm, z88dk's assembler. It assembles a z88dk project's .asm files,
+    and what z88dk's C compilers write.
+
+    - Its instructions are the [[ld|Z80's]].
+    - Its directives may be written in capitals or not.
+    - Its objects are linked: a name is seen in another file when it is [[public]] there and
+      [[extern]] here.
+
+section Code and data
+
+topic section
+syntax
+    section name
+text
+    The section that the code and data after it go in.
+
+    The linker puts each section's parts together, in the order the sections are first
+    named. The z88dk libraries' memory map names code_user, data_user, bss_user...
+example
+        section code_user
+    start:
+        ret
+see org
+
+topic org
+syntax
+    org address
+text
+    The address of the section (the program's when it has one).
+see section, align
+
+topic align
+syntax
+    align n
+text
+    Goes on to the next address that is a multiple of n.
+see org, defs
+
+topic defb
+also db, defm, dm
+syntax
+    defb value, ...
+    defm "text", ...
+text
+    Bytes: numbers, expressions and texts (each character a byte).
+example
+    defb 1, 2, 0FFh
+    defm "SCORE", 0
+see defw, defs
+
+topic defw
+also dw
+syntax
+    defw value, ...
+text
+    Words of 16 bits, the low byte first.
+see defb, defq, defp
+
+topic defq
+syntax
+    defq value, ...
+text
+    Words of 32 bits, the lowest byte first.
+see defw
+
+topic defp
+syntax
+    defp address, bank
+text
+    A pointer of 3 bytes: an address (a word) and its bank (a byte).
+see defw
+
+topic defs
+also ds
+syntax
+    defs count
+    defs count, value
+text
+    count bytes, each value (0 by default).
+see defb, align
+
+topic binary
+also incbin
+syntax
+    binary "file"
+text
+    A file's bytes, here.
+see include
+
+section Names
+
+topic public
+syntax
+    public name, ...
+text
+    Names this file defines that the other files of the program may use ([[extern]] there).
+see extern, global
+
+topic extern
+syntax
+    extern name, ...
+text
+    Names this file uses that another file defines ([[public]] there).
+see public, global
+
+topic global
+syntax
+    global name, ...
+text
+    [[public]] for the names this file defines, [[extern]] for the others.
+see public, extern
+
+topic defc
+syntax
+    defc name = value
+text
+    A name for a value (a constant), not an address.
+example
+    defc SCREEN = 4000h
+see define, defgroup
+
+topic define
+syntax
+    define NAME
+text
+    Defines a name with the value 1, for [[ifdef]].
+see ifdef, defc
+
+topic defgroup
+syntax
+    defgroup { name, name = value, ... }
+text
+    Constants one after another: each name 1 more than the one before it (from 0, or from the
+    value given).
+example
+    defgroup { NORTH, EAST, SOUTH, WEST }
+see defc, defvars
+
+topic defvars
+syntax
+    defvars start
+    {
+        name ds.b count
+        name ds.w count
+    }
+text
+    Names of offsets from start, each one after the space of the one before: a structure's
+    fields, or variables at fixed addresses. The space of each:
+
+        ds.b   bytes
+        ds.w   words
+        ds.p   pointers
+        ds.q   32-bit words
+example
+    defvars 0
+    {
+        sp_x    ds.b 1
+        sp_y    ds.b 1
+        sp_size ds.b 0
+    }
+see defgroup, defc
+
+section Conditions and repetition
+
+topic if
+syntax
+    if condition
+    ...
+    else
+    ...
+    endif
+text
+    Assembles the lines only when the condition holds; else the others.
+see ifdef, ifndef, else, endif
+
+topic else
+syntax
+    else
+text
+    The other branch of an [[if]].
+see if
+
+topic endif
+syntax
+    endif
+text
+    Ends an [[if]], ifdef or ifndef.
+see if
+
+topic ifdef
+syntax
+    ifdef NAME
+text
+    [[if]] NAME is defined.
+see ifndef, define
+
+topic ifndef
+syntax
+    ifndef NAME
+text
+    [[if]] NAME is not defined.
+see ifdef
+
+topic macro
+syntax
+    name macro parameter, ...
+    ...
+    endm
+text
+    A macro: name with its arguments, further on, is replaced by the lines between, each
+    parameter by its argument.
+example
+    twice macro value
+        defb value, value
+    endm
+
+    twice 7
+see rept, endm
+
+topic endm
+syntax
+    endm
+text
+    Ends a [[macro]].
+see macro
+
+topic rept
+syntax
+    rept count
+    ...
+    endr
+text
+    The lines between, count times.
+see macro, endr
+
+topic endr
+syntax
+    endr
+text
+    Ends a [[rept]].
+see rept
+
+section Files and checks
+
+topic include
+syntax
+    include "file"
+text
+    Assembles another file's text here.
+see binary
+
+topic assert
+syntax
+    assert condition
+text
+    An error when the condition does not hold.
+
+topic line
+syntax
+    line number
+text
+    The source line the following code comes from (C compilers write it for the debugger).
+
+section Expressions
+
+topic Expressions
+syntax
+    condition ? a : b
+text
+    What an expression takes:
+
+        numbers        1234h  0x12  $12  @1010  'A'
+        names          labels, and $: the address of the line
+        arithmetic     + - * / %  **      (% the remainder, ** the power)
+        shifts         << >>
+        bitwise        & | ^ ~
+        logical        ! && ||
+        comparisons    == (or =)  != (or <>)  < > <= >=
+        a choice       c ? a : b
+
+    Parentheses group.
+example
+    ld hl,table + 2 * 8
+    defb K > 3 ? 1 : 0
+see defc, if, $, +, -, *, /, %, <<, >>, &, |, ^, ~, !, &&, ||, ==, !=, <=, >=, **, ?
+
+topic $
+syntax
+    $
+text
+    The address of the line being assembled. In an expression the assembler computes.
+see Expressions
+
+topic +
+syntax
+    a + b
+text
+    The sum. In an expression the assembler computes.
+see Expressions
+
+topic -
+syntax
+    a - b
+text
+    The difference; -a the negative. In an expression the assembler computes.
+see Expressions
+
+topic *
+syntax
+    a * b
+text
+    The product. In an expression the assembler computes.
+see Expressions
+
+topic /
+syntax
+    a / b
+text
+    The quotient. In an expression the assembler computes.
+see Expressions
+
+topic %
+syntax
+    a % b
+text
+    The remainder. In an expression the assembler computes.
+see Expressions
+
+topic <<
+syntax
+    a << b
+text
+    Shifted left. In an expression the assembler computes.
+see Expressions
+
+topic >>
+syntax
+    a >> b
+text
+    Shifted right. In an expression the assembler computes.
+see Expressions
+
+topic &
+syntax
+    a & b
+text
+    AND of each bit. In an expression the assembler computes.
+see Expressions
+
+topic |
+syntax
+    a | b
+text
+    OR of each bit. In an expression the assembler computes.
+see Expressions
+
+topic ^
+syntax
+    a ^ b
+text
+    XOR of each bit. In an expression the assembler computes.
+see Expressions
+
+topic ~
+syntax
+    ~ a
+text
+    Every bit inverted. In an expression the assembler computes.
+see Expressions
+
+topic !
+syntax
+    ! a
+text
+    1 when 0, else 0. In an expression the assembler computes.
+see Expressions
+
+topic &&
+syntax
+    a && b
+text
+    1 when both are not 0. In an expression the assembler computes.
+see Expressions
+
+topic ||
+syntax
+    a || b
+text
+    1 when either is not 0. In an expression the assembler computes.
+see Expressions
+
+topic ==
+also =
+syntax
+    a == b
+text
+    1 when equal. In an expression the assembler computes.
+see Expressions
+
+topic !=
+also <>
+syntax
+    a != b
+text
+    1 when different. In an expression the assembler computes.
+see Expressions
+
+topic <
+syntax
+    a < b
+text
+    1 when less. In an expression the assembler computes.
+see Expressions
+
+topic >
+syntax
+    a > b
+text
+    1 when greater. In an expression the assembler computes.
+see Expressions
+
+topic <=
+syntax
+    a <= b
+text
+    1 when less or equal. In an expression the assembler computes.
+see Expressions
+
+topic >=
+syntax
+    a >= b
+text
+    1 when greater or equal. In an expression the assembler computes.
+see Expressions
+
+topic **
+syntax
+    a ** b
+text
+    The power. In an expression the assembler computes.
+see Expressions
+
+topic ?
+also :
+syntax
+    a ? b
+text
+    A choice: c ? a : b is a when c is not 0, else b. In an expression the assembler
+    computes.
+see Expressions

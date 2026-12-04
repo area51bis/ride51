@@ -1,0 +1,984 @@
+# The 386's and 486's instructions: what each does. Their forms, opcodes and cycles come from
+# x86isa's opcode map (forms x86: IDEHelpX86). The format: ide/help/IDEHelpBook.h.
+book x86 instructions
+shelf x86 assembly
+place 35
+languages x86asm
+ignorecase
+forms x86
+text
+    The integer instructions of the 8086 to the 486, for NASM and Open Watcom's wasm.
+
+    Each topic lists its forms as Intel's manuals write them:
+
+        r8, r16, r32   a register
+        r/m            a register or memory (the ModR/M byte, /r)
+        m              memory only
+        imm            an immediate
+        rel            a jump's distance
+        Sreg           a segment register
+        moffs          an offset
+        16/32          by the operand size: a 16-bit program's or a 32-bit one's, or
+                       with the 66h prefix
+
+    The cycles:
+
+    - They are the 386 DX's and the 486 DX's, in real mode.
+    - Two values are the register form / the memory form; for a conditional jump, not
+      taken / taken.
+    - - means the model has no such instruction.
+
+    Flags: CF carry, PF parity, AF auxiliary carry, ZF zero, SF sign, OF overflow, DF
+    direction, IF interrupts.
+
+# ---------------------------------------------------------------------------------------
+section Moving data
+
+topic mov
+text
+    Copies a value. No flags change.
+
+    It copies between registers, memory and immediates; to and from a segment register; and
+    to and from a control, debug or test register.
+
+    - CS cannot be loaded.
+    - Loading SS holds interrupts off for one instruction.
+    - Memory to memory is not a form: go through a register.
+example
+    mov ax,0A000h
+    mov es,ax
+    mov byte [es:di],15
+see movzx, lea, xchg, push
+
+topic movzx
+text
+    Copies a byte or a word into a larger register, the rest zeros (MOVZX) or the sign
+    (MOVSX). 386 and up.
+see mov, cbw, movsx
+
+topic movsx
+text
+    Copies a byte or a word into a larger register, the rest its sign. 386 and up.
+see movzx
+
+topic xchg
+text
+    Exchanges two values. With memory it locks the bus. XCHG AX,AX is NOP (90h).
+see mov, xadd
+
+topic lea
+text
+    Loads the address an operand would read (its offset), not what is there: also a fast
+    a + b × 4 + c without changing the flags.
+example
+    lea di,[bx+si+4]
+    lea eax,[eax+eax*4]     ; eax × 5
+see mov
+
+topic lds
+text
+    Loads a far pointer from memory: its offset into the register, its segment into DS (ES,
+    FS, GS, SS).
+see mov, les, lfs, lgs, lss
+
+topic les
+text
+    Loads a far pointer from memory: its offset into the register, its segment into ES.
+see lds
+
+topic lfs
+text
+    As [[lds]], the segment into FS. 386 and up.
+see lds
+
+topic lgs
+text
+    As [[lds]], the segment into GS. 386 and up.
+see lds
+
+topic lss
+text
+    As [[lds]], the segment into SS: a new stack in one instruction. 386 and up.
+see lds
+
+topic push
+text
+    SP goes down by 2 (or 4) and the value is written there. PUSH SP pushes SP as it was
+    before (8086: after).
+see pop, pusha, pushf
+
+topic pop
+text
+    Reads the value at SP into the operand, then SP goes up by 2 (or 4). POP CS is not an
+    instruction.
+see push, popa, popf
+
+topic pusha
+also pushad
+text
+    Pushes AX, CX, DX, BX, SP (as it was before), BP, SI, DI. 186 and up.
+
+    - PUSHAD pushes their 32-bit forms.
+    - POPA pops them back, all but SP.
+see push, pop, popa
+
+topic popa
+also popad
+text
+    Pops DI, SI, BP, (SP skipped), BX, DX, CX, AX: what PUSHA pushed. 186 and up.
+see pusha
+
+topic pushf
+also pushfd
+text
+    Pushes the flags; POPF pops them (IF and IOPL only where the privilege lets it).
+see lahf, push, popf
+
+topic popf
+also popfd
+text
+    Pops the flags (IF and IOPL only where the privilege lets it).
+see pushf
+
+topic lahf
+text
+    Copies SF, ZF, AF, PF and CF into AH (LAHF), or AH into them (SAHF).
+see pushf, sahf
+
+topic sahf
+text
+    Copies AH into SF, ZF, AF, PF and CF.
+see lahf
+
+topic xlat
+text
+    AL = [BX + AL] (DS:EBX + AL in 32 bits): a table lookup.
+
+topic cbw
+also cwde
+text
+    Extends AL's sign into AH (CBW), or AX's into EAX (CWDE): before a division.
+see cwd, movzx
+
+topic cwd
+also cdq
+text
+    Extends AX's sign into DX (CWD), or EAX's into EDX (CDQ): before IDIV.
+see cbw, idiv
+
+topic bswap
+text
+    Reverses the 4 bytes of a register (little to big endian). 486 and up.
+see xchg
+
+# ---------------------------------------------------------------------------------------
+section Arithmetic
+
+topic add
+text
+    Adds; every arithmetic flag changes (CF unsigned carry, OF signed overflow).
+see adc, sub, inc
+
+topic adc
+text
+    Adds and the carry: the high part of numbers of several words.
+example
+    add ax,[lo]
+    adc dx,[hi]
+see add, sbb
+
+topic sub
+text
+    Subtracts; the flags as CMP's.
+see sbb, cmp, neg
+
+topic sbb
+text
+    Subtracts and the carry. SBB AX,AX makes 0 or -1 from CF.
+see sub, adc
+
+topic cmp
+text
+    Subtracts for the flags only: the operands do not change.
+
+    Then a [[jcc|conditional jump]]: JB, JA unsigned; JL, JG signed; JZ equal.
+example
+    cmp al,'0'
+    jb not_digit
+see test, jcc, sub
+
+topic inc
+text
+    Adds (INC) or subtracts (DEC) 1. CF does not change: a loop's counter keeps the carry.
+see add, loop, dec
+
+topic dec
+text
+    Subtracts 1. CF does not change.
+see inc
+
+topic neg
+text
+    Changes the sign (0 - operand); CF is set unless it was 0.
+see not, sub
+
+topic mul
+text
+    Unsigned multiplication by AL, AX or EAX:
+
+        AX      = AL  × r/m8
+        DX:AX   = AX  × r/m16
+        EDX:EAX = EAX × r/m32
+
+    CF and OF tell whether the high half is used.
+see imul, div
+
+topic imul
+text
+    Signed multiplication.
+
+    - With one operand, as MUL.
+    - With two or three (186, 386), the result goes only into the register, cut to its size;
+      OF is set when it does not fit.
+example
+    imul bx,cx,320
+see mul
+
+topic div
+text
+    Unsigned division by the operand:
+
+        divides    quotient   remainder
+        AX         AL         AH
+        DX:AX      AX         DX
+        EDX:EAX    EAX        EDX
+
+    Dividing by 0, or a quotient too large, is interrupt 0.
+example
+    xor dx,dx
+    div bx           ; ax = dx:ax / bx, dx = the remainder
+see idiv, mul, cwd
+
+topic idiv
+text
+    Signed division, as DIV (the quotient rounds towards 0). Extend the sign first (CWD,
+    CDQ).
+see div, cwd
+
+topic xadd
+text
+    Exchanges and adds: the destination gets the sum, the source the destination's old
+    value. 486 and up.
+see add, cmpxchg
+
+topic cmpxchg
+text
+    Compares AL, AX or EAX with the destination. 486 and up.
+
+    - Equal: the source is written there, and ZF is set.
+    - Else: the destination is loaded into the accumulator.
+see xadd
+
+topic daa
+text
+    Adjusts AL to packed BCD (two decimal digits a byte) after an ADD (DAA) or a SUB (DAS).
+see aaa, das
+
+topic das
+text
+    Adjusts AL to packed BCD after a subtraction (SUB, SBB, DEC).
+see daa
+
+topic aaa
+text
+    Unpacked BCD: a digit a byte.
+
+    - AAA and AAS adjust after an addition or a subtraction.
+    - AAM after a multiplication: AH = AL / 10, AL = AL mod 10.
+    - AAD before a division: AL = AH × 10 + AL.
+see daa, aas, aam, aad
+
+topic aas
+text
+    Adjusts AL to an unpacked BCD digit after a subtraction (AH borrows).
+see aaa
+
+topic aam
+text
+    After multiplying two unpacked BCD digits: AH = AL / 10, AL = AL mod 10 (also a division
+    by 10 in 2 bytes).
+see aaa
+
+topic aad
+text
+    Before dividing unpacked BCD: AL = AH × 10 + AL, AH = 0.
+see aaa
+
+# ---------------------------------------------------------------------------------------
+section Logic, shifts and bits
+
+topic and
+text
+    Bitwise AND, OR, XOR; CF and OF cleared. XOR AX,AX makes 0 (shorter than MOV AX,0).
+see test, not, or, xor
+
+topic or
+text
+    Bitwise OR; CF and OF cleared. OR AX,AX tests AX.
+see and
+
+topic xor
+text
+    Bitwise XOR; CF and OF cleared. XOR AX,AX makes 0, shorter than MOV AX,0.
+see and
+
+topic not
+text
+    Inverts every bit. No flags change.
+see neg, xor
+
+topic test
+text
+    AND for the flags only: TEST AL,AL tests for 0; TEST AL,80h a bit.
+see and, cmp
+
+topic shl
+also sal
+text
+    Shifts left: 0 in, the last bit out to CF (× 2 each). SHL and SAL are the same.
+see shr, sar, rol
+
+topic shr
+text
+    Shifts right, 0 in: an unsigned division by 2 each.
+see sar, shl
+
+topic sar
+text
+    Shifts right keeping the sign: a signed division by 2 each (rounded down).
+see shr
+
+topic rol
+text
+    Rotates the bits left or right; the last bit to go round also in CF.
+see rcl, shl, ror
+
+topic ror
+text
+    Rotates the bits right; the last bit to go round also in CF.
+see rol
+
+topic rcl
+text
+    Rotates the bits through CF (9, 17 or 33 bits round).
+see rol, rcr
+
+topic rcr
+text
+    Rotates the bits right through CF.
+see rcl
+
+topic shld
+text
+    Shifts a register's bits left (right) by a count, the bits coming in from another
+    register: a shift of a 64-bit value. 386 and up.
+see shl, shrd
+
+topic shrd
+text
+    Shifts a register's bits right by a count, the bits coming in from another register. 386
+    and up.
+see shld
+
+topic bt
+text
+    Copies bit n of the operand into CF. 386 and up.
+
+    BTS also sets the bit, BTR resets it, BTC inverts it.
+see bsf, test, bts, btr, btc
+
+topic bts
+text
+    Copies bit n into CF and sets it. 386 and up.
+see bt
+
+topic btr
+text
+    Copies bit n into CF and resets it. 386 and up.
+see bt
+
+topic btc
+text
+    Copies bit n into CF and inverts it. 386 and up.
+see bt
+
+topic bsf
+text
+    The index of the lowest (BSF) or highest (BSR) set bit. 386 and up.
+
+    ZF is set when the source is 0; the destination is then undefined.
+see bt, bsr
+
+topic bsr
+text
+    The index of the highest set bit; ZF when the source is 0. 386 and up.
+see bsf
+
+topic setcc
+text
+    A byte 1 when the condition holds, 0 when not, as [[jcc]]'s conditions: without a jump.
+    386 and up.
+see jcc, seto, setno, setb, setnb, setz, setnz, setbe, seta, sets, setns, setp, setnp, setl, setge, setle, setg
+
+topic seto
+text
+    A byte 1 when OF set (an overflow), else 0. 386 and up.
+see setcc
+
+topic setno
+text
+    A byte 1 when OF clear, else 0. 386 and up.
+see setcc
+
+topic setb
+also setc, setnae
+text
+    A byte 1 when CF set: below, unsigned, else 0. 386 and up.
+see setcc
+
+topic setnb
+also setae, setnc
+text
+    A byte 1 when CF clear: above or equal, unsigned, else 0. 386 and up.
+see setcc
+
+topic setz
+also sete
+text
+    A byte 1 when ZF set: equal, or 0, else 0. 386 and up.
+see setcc
+
+topic setnz
+also setne
+text
+    A byte 1 when ZF clear: not equal, else 0. 386 and up.
+see setcc
+
+topic setbe
+also setna
+text
+    A byte 1 when CF or ZF set: below or equal, unsigned, else 0. 386 and up.
+see setcc
+
+topic seta
+also setnbe
+text
+    A byte 1 when CF and ZF clear: above, unsigned, else 0. 386 and up.
+see setcc
+
+topic sets
+text
+    A byte 1 when SF set: negative, else 0. 386 and up.
+see setcc
+
+topic setns
+text
+    A byte 1 when SF clear: not negative, else 0. 386 and up.
+see setcc
+
+topic setp
+also setpe
+text
+    A byte 1 when PF set: parity even, else 0. 386 and up.
+see setcc
+
+topic setnp
+also setpo
+text
+    A byte 1 when PF clear: parity odd, else 0. 386 and up.
+see setcc
+
+topic setl
+also setnge
+text
+    A byte 1 when SF ≠ OF: less, signed, else 0. 386 and up.
+see setcc
+
+topic setge
+also setnl
+text
+    A byte 1 when SF = OF: greater or equal, signed, else 0. 386 and up.
+see setcc
+
+topic setle
+also setng
+text
+    A byte 1 when ZF set or SF ≠ OF: less or equal, signed, else 0. 386 and up.
+see setcc
+
+topic setg
+also setnle
+text
+    A byte 1 when ZF clear and SF = OF: greater, signed, else 0. 386 and up.
+see setcc
+
+# ---------------------------------------------------------------------------------------
+section Jumps and calls
+
+topic jmp
+text
+    Jumps: near (an offset in the code segment), short (rel8, -128 to 127 bytes), far (a
+    segment and an offset), or to an address in a register or memory.
+see jcc, call
+
+topic jcc
+text
+    Jumps when a condition holds. After CMP a,b:
+
+        equal          JE, JZ            not equal       JNE, JNZ
+        unsigned a>b   JA                a>=b            JAE, JNB, JNC
+                 a<b   JB, JC            a<=b            JBE
+        signed   a>b   JG                a>=b            JGE
+                 a<b   JL                a<=b            JLE
+        sign           JS                overflow        JO
+        parity even    JP, JPE
+
+    The 8086's are short (rel8); the 386 adds near ones (0F 8x).
+example
+    cmp ax,bx
+    jae done
+see cmp, jmp, setcc, loop, jo, jno, jb, jnb, jz, jnz, jbe, ja, js, jns, jp, jnp, jl, jge, jle, jg
+
+topic jo
+text
+    Jumps when OF set (an overflow).
+see jcc
+
+topic jno
+text
+    Jumps when OF clear.
+see jcc
+
+topic jb
+also jc, jnae
+text
+    Jumps when CF set: below, unsigned.
+see jcc
+
+topic jnb
+also jae, jnc
+text
+    Jumps when CF clear: above or equal, unsigned.
+see jcc
+
+topic jz
+also je
+text
+    Jumps when ZF set: equal, or 0.
+see jcc
+
+topic jnz
+also jne
+text
+    Jumps when ZF clear: not equal.
+see jcc
+
+topic jbe
+also jna
+text
+    Jumps when CF or ZF set: below or equal, unsigned.
+see jcc
+
+topic ja
+also jnbe
+text
+    Jumps when CF and ZF clear: above, unsigned.
+see jcc
+
+topic js
+text
+    Jumps when SF set: negative.
+see jcc
+
+topic jns
+text
+    Jumps when SF clear: not negative.
+see jcc
+
+topic jp
+also jpe
+text
+    Jumps when PF set: parity even.
+see jcc
+
+topic jnp
+also jpo
+text
+    Jumps when PF clear: parity odd.
+see jcc
+
+topic jl
+also jnge
+text
+    Jumps when SF ≠ OF: less, signed.
+see jcc
+
+topic jge
+also jnl
+text
+    Jumps when SF = OF: greater or equal, signed.
+see jcc
+
+topic jle
+also jng
+text
+    Jumps when ZF set or SF ≠ OF: less or equal, signed.
+see jcc
+
+topic jg
+also jnle
+text
+    Jumps when ZF clear and SF = OF: greater, signed.
+see jcc
+
+topic jcxz
+also jecxz
+text
+    Jumps (short) when CX (ECX) is 0: before a loop that must not run.
+see loop
+
+topic loop
+text
+    CX (ECX) goes down by 1, then a short jump unless it is 0.
+
+    - LOOPZ jumps only if ZF is set too.
+    - LOOPNZ jumps only if ZF is clear too.
+
+    DEC CX and JNZ are faster on the 386 and the 486.
+example
+        mov cx,8
+    again:
+        shl al,1
+        loop again
+see jcxz, dec, jcc, loopz, loopnz
+
+topic loopz
+also loope
+text
+    CX (ECX) goes down by 1; a short jump unless it is then 0 or ZF is clear: a search while
+    equal.
+see loop
+
+topic loopnz
+also loopne
+text
+    CX (ECX) goes down by 1; a short jump unless it is then 0 or ZF is set: a search while
+    not equal.
+see loop
+
+topic call
+text
+    Pushes the return address (near: IP; far: CS and IP) and jumps.
+see ret, jmp, int
+
+topic ret
+text
+    Returns: pops IP (RETF: IP and CS); RET n then drops n bytes of arguments.
+see call, iret, retf
+
+topic retf
+text
+    Returns from a far call: pops IP and CS; RETF n then drops n bytes.
+see ret
+
+topic enter
+text
+    A stack frame. 186 and up.
+
+    - ENTER n,0 makes it: PUSH BP, MOV BP,SP, SUB SP,n.
+    - LEAVE undoes it: MOV SP,BP, POP BP.
+see push, ret, leave
+
+topic leave
+text
+    Undoes ENTER's stack frame: MOV SP,BP and POP BP. 186 and up.
+see enter
+
+topic int
+text
+    Calls interrupt n:
+
+    - pushes the flags, CS and IP;
+    - clears IF and TF;
+    - jumps through the interrupt vector: in real mode, the table at 0:0, 4 bytes each.
+
+    INT 3 (CCh) is the debugger's breakpoint. INTO calls interrupt 4 when OF is set.
+example
+    mov ah,4Ch
+    int 21h          ; DOS: end the program
+see iret, call, int3, into
+
+topic int3
+text
+    The debugger's breakpoint: INT 3 in one byte (CCh).
+see int
+
+topic into
+text
+    Calls interrupt 4 when OF is set.
+see int
+
+topic iret
+also iretd
+text
+    Returns from an interrupt: pops IP, CS and the flags (IRETD: their 32-bit forms).
+see int
+
+topic bound
+text
+    Interrupt 5 when a register is outside the two limits in memory. 186 and up.
+
+# ---------------------------------------------------------------------------------------
+section Strings
+
+topic movs
+also movsb, movsw, movsd
+text
+    Copies DS:SI to ES:DI. Then SI and DI move by the size: up, or down with DF set.
+
+    With REP it repeats CX times: a block copy. The cycles are per element.
+example
+    cld
+    mov cx,32000
+    rep movsw
+see stos, lods, cld
+
+topic stos
+also stosb, stosw, stosd
+text
+    Writes AL/AX/EAX to ES:DI, then DI moves. REP STOSB fills CX bytes.
+see movs, lods
+
+topic lods
+also lodsb, lodsw, lodsd
+text
+    Reads DS:SI into AL/AX/EAX, then SI moves.
+see stos
+
+topic cmps
+also cmpsb, cmpsw, cmpsd
+text
+    Compares DS:SI with ES:DI, then both move. REPE goes on while equal, REPNE while not.
+see scas
+
+topic scas
+also scasb, scasw, scasd
+text
+    Compares AL/AX/EAX with ES:DI, then DI moves. REPNE SCASB finds a byte.
+see cmps
+
+topic ins
+also insb, insw, insd
+text
+    186 and up.
+
+    - INS reads port DX into ES:DI.
+    - OUTS writes DS:SI to port DX.
+
+    With REP, CX of them.
+see in, out, outs
+
+topic outs
+also outsb, outsw, outsd
+text
+    Writes DS:SI to port DX, then SI moves; with REP, CX of them. 186 and up.
+see ins
+
+# ---------------------------------------------------------------------------------------
+section Input and output
+
+topic in
+text
+    Reads a port: AL, AX or EAX from an 8-bit port number, or from the port in DX.
+example
+        mov dx,3DAh
+    retrace:
+        in al,dx
+        test al,8
+        jz retrace       ; the VGA's vertical retrace
+see out, ins
+
+topic out
+text
+    Writes AL, AX or EAX to a port.
+example
+    mov al,4
+    out 61h,al
+see in
+
+# ---------------------------------------------------------------------------------------
+section Flags and the processor
+
+topic clc
+text
+    Clears, sets or inverts CF.
+see stc, cmc
+
+topic stc
+text
+    Sets CF.
+see clc
+
+topic cmc
+text
+    Inverts CF.
+see clc
+
+topic cld
+text
+    DF clear: string instructions go up; set: down.
+see movs, std
+
+topic std
+text
+    Sets DF: string instructions go down.
+see cld
+
+topic cli
+text
+    Interrupts off (IF clear), or on after the next instruction.
+see int, sti
+
+topic sti
+text
+    Interrupts on (IF set), after the next instruction.
+see cli
+
+topic hlt
+text
+    Stops until an interrupt (or a reset).
+see cli
+
+topic nop
+text
+    Does nothing (XCHG AX,AX).
+
+topic wait
+text
+    Waits for the 387 to finish (FWAIT).
+
+topic cpuid
+text
+    The processor's name and features into EAX, EBX, ECX, EDX by EAX. Late 486s and up: a
+    386 or an early 486 has none (test whether EFLAGS' ID bit can change).
+
+topic lgdt
+text
+    Loads (stores) the global or interrupt descriptor table register: its limit and base, 6
+    bytes in memory. For protected mode.
+see lmsw, lidt, sgdt, sidt
+
+topic lidt
+text
+    Loads the interrupt descriptor table register: its limit and base.
+see lgdt
+
+topic sgdt
+text
+    Stores the global descriptor table register.
+see lgdt
+
+topic sidt
+text
+    Stores the interrupt descriptor table register.
+see lgdt
+
+topic lmsw
+text
+    Loads (stores) the machine status word, CR0's low 16 bits: its PE bit enters protected
+    mode (286 style; MOV CR0 on the 386).
+see lgdt, mov, smsw
+
+topic smsw
+text
+    Stores the machine status word (CR0's low 16 bits).
+see lmsw
+
+topic lldt
+text
+    The local descriptor table's and the task register's selectors. Protected mode.
+see sldt, ltr, str
+
+topic sldt
+text
+    Stores the local descriptor table's selector.
+see lldt
+
+topic ltr
+text
+    Loads the task register: the current task's TSS.
+see lldt
+
+topic str
+text
+    Stores the task register.
+see lldt
+
+topic lar
+text
+    Protected mode's checks of a selector: its access rights (LAR), its limit (LSL), whether
+    it can be read or written (VERR, VERW), its privilege level adjusted (ARPL).
+see lsl, verr, verw, arpl
+
+topic lsl
+text
+    A selector's segment limit; ZF when it could be read.
+see lar
+
+topic verr
+text
+    Whether a selector's segment can be read: ZF.
+see lar
+
+topic verw
+text
+    Whether a selector's segment can be written: ZF.
+see lar
+
+topic arpl
+text
+    Raises a selector's requested privilege level to another's: ZF when it did.
+see lar
+
+topic clts
+text
+    System instructions:
+
+    - CLTS clears CR0's task switched flag;
+    - INVD and WBINVD empty the 486's cache;
+    - INVLPG invalidates a page's TLB entry.
+see invd, wbinvd, invlpg
+
+topic invd
+text
+    Empties the 486's cache without writing it back.
+see clts
+
+topic wbinvd
+text
+    Writes the 486's cache back and empties it.
+see clts
+
+topic invlpg
+text
+    Invalidates a page's entry of the TLB. 486 and up.
+see clts
+
+topic salc
+text
+    Undocumented: AL = 0FFh when CF is set, else 0.
+
+topic icebp
+text
+    Undocumented (F1h): a one-byte INT 1, the in-circuit emulator's breakpoint.
+see int

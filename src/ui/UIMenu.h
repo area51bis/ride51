@@ -24,7 +24,7 @@ public:
     };
 
     explicit UIMenu(const char *label);
-    ~UIMenu();
+    virtual ~UIMenu();   /* a menu may hear its end (a context menu's state) */
 
     const UIHotkeyLabel &label() const { return _label; }
 

@@ -1,6 +1,6 @@
 # zx51 manual
 
-This manual describes zx51 1.0.1, the ZX Spectrum emulator. RIDE51 runs
+This manual describes zx51 1.1.0, the ZX Spectrum emulator. RIDE51 runs
 and debugs Spectrum programs in it; it also runs on its own.
 
 ## Starting zx51
@@ -46,7 +46,7 @@ zx51 --machine pentagon demo.trd --auto-load
 
 The timing is exact to the T-state: contended memory and I/O, the
 floating bus, the ULA's picture as it is drawn, line by line, so border
-effects and multicolour programs show as on the real machine.
+effects and multicolor programs show as on the real machine.
 **Late timings** (`--late-timings`, Machine ▸ Late timings) moves the ULA
 one T-state later, as many machines do once warm; some programs are tuned
 for one or the other.
@@ -86,9 +86,10 @@ saves the machine as `.z80`, `.szx` or `.sna`, by the name's extension.
 loader starts it. The Tape menu has Play, Rewind, Browse... (the tape's
 blocks: loading goes on from the one you pick) and Eject.
 
-- **Fast load** (on by default; `--slow-load` turns it off): standard
-  blocks load at once through the ROM; any other block plays at full
-  speed while it loads.
+- **Fast load** (off by default, as on the machine; `--fast-load` turns
+  it on, and the IDE's Run does unless its Fast tape loading is off):
+  standard blocks load at once through the ROM; the machine runs at full
+  speed while the program is typed in and while any other block loads.
 - **Detect loaders**: a program reading the tape as a custom loader starts
   the tape, and two seconds with nobody reading it stop it.
 
@@ -177,7 +178,7 @@ is LOAD in K mode, `"` is SYMBOL SHIFT + P, `\n` is ENTER).
 | `--roms ROMS` | The ROM set (see *ROMs*) |
 | `--rom-dir DIR` | Where the ROMs are (default `data/zx` beside zx51) |
 | `--auto-load` | A tape: type what loads it; a disk: boot it (TR-DOS, or the +3's Loader) |
-| `--slow-load` | Tapes play as pulses only |
+| `--fast-load` | Tapes load at once (standard blocks through the ROM, the rest at full speed) |
 | `--late-timings` | The ULA one T-state later |
 | `--issue2` | An issue 2 board (some programs of 1982-83 need it) |
 | `--kempston` | A Kempston joystick |

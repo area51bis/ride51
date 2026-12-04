@@ -26,6 +26,9 @@ public:
     UIPickDialog(const char *title, const UICompletions &items);
     virtual ~UIPickDialog();
 
+    /* Puts `text` in the filter field (all of it selected, so typing replaces it) and filters
+     * by it: a search that starts from a word. */
+    void setFilter(const char *text);
     /* After OK: the item picked (an index into the items). */
     int picked() const { return _picked; }
 

@@ -2,7 +2,7 @@
  * emu/pc/pc_cga.h - IBM's Color Graphics Adapter (07 §5, D-058 step 2).
  *
  * The 6845 CRTC (index 3D4h, data 3D5h; registers 0Ch-0Fh read back, the
- * rest write-only), the mode control register (3D8h), the colour select
+ * rest write-only), the mode control register (3D8h), the color select
  * register (3D9h) and the status register (3DAh: display enable off and
  * vertical retrace, from the 6845's timings and the 14.318 MHz clock).
  * 16 KB of memory at B8000h, seen again at BC000h. The character
@@ -11,17 +11,17 @@
  *
  * Picture: text in 40 or 80 columns (mode bit 0), the attribute's
  * background intensity or blinking (bit 5), the cursor of registers 10
- * and 11 (blinking by frames); graphics of 320x200 in 4 colours (bit 1;
- * colour 0 the colour select's background, 1-3 its palette and
+ * and 11 (blinking by frames); graphics of 320x200 in 4 colors (bit 1;
+ * color 0 the color select's background, 1-3 its palette and
  * intensity, or cyan, red and white with bit 2) and of 640x200 in 2
- * (bit 4: the colour select's foreground), even scan lines from the first
+ * (bit 4: the color select's foreground), even scan lines from the first
  * 8 KB and odd ones from the second; video off (bit 3) is black. The 16
- * colours are the RGBI monitor's, dark yellow made brown. Lines are drawn
+ * colors are the RGBI monitor's, dark yellow made brown. Lines are drawn
  * as the beam passes (pc_raster), caught up before register writes.
  *
  * Not modelled: snow in 80-column text (the CPU and the display share the
- * memory without it), the composite monitor's artifact colours, the
- * border (overscan) colour, the light pen, the 6845's interlace modes and
+ * memory without it), the composite monitor's artifact colors, the
+ * border (overscan) color, the light pen, the 6845's interlace modes and
  * skew; the vertical sync is 16 scan lines.
  */
 #ifndef EMU_PC_PC_CGA_H

@@ -2,7 +2,7 @@
 /// and twice as tall. The cells are 8 x 8 pixels: 20, 40 or 80 columns by the mode, 25 rows. The
 /// characters are the ROM's (its firmware's, copied from it the first time one is printed, the
 /// ROMs being out) unless set_font gives others: 96 of 8 bytes, from the space. They are drawn
-/// in screen.z51's ink on its paper (set_ink, set_paper).
+/// in screen.z51's pen on its background's (set_pen, set_background_pen).
 import "screen"
 import "graphics"
 import "strings"
@@ -105,7 +105,7 @@ var _paper_was: byte
 #endif
 
 /// _cell_bits for the ink and paper now
-inline fn _colours() {
+inline fn _colors() {
 #if CPC_MODE != 2
     if ink_bits != _ink_was || paper_bits != _paper_was {
         _ink_was = ink_bits
@@ -118,7 +118,7 @@ inline fn _colours() {
 }
 
 /// a character's 8 lines from g at p, each `times` times (1, or 2 twice as tall), in the ink on
-/// the paper (_colours)
+/// the paper (_colors)
 asm fn _glyph(g: *byte in DE, p: *byte in HL, times: byte in C) {
     ld a,c              ; the lines: 8 x times, the next glyph byte after each `times`
     add a,a
@@ -227,7 +227,7 @@ each:
 
 /// a character in the cell (col, row)
 fn _put_char(col: byte, row: byte, c: byte) {
-    _colours()
+    _colors()
     _glyph(get_char_gfx(c), _cell_at(col, row), 1)
 }
 
@@ -254,7 +254,7 @@ fn _new_line() {
     _row += 1
     if _row < ROWS { return }
     if _scroll {
-        scroll_up(paper_pen)
+        scroll_up()
         _row = ROWS - 1
     } else {
         _row = 0
@@ -271,40 +271,350 @@ fn set_scroll(on: bool) {
 
 /// a text at any pixel (x, y: the character's top left), its 1s in the ink over the screen (OR),
 /// its 0s untouched. n characters, or (LEN_Z) up to its 0, as print
-fn print_px(x: Px, y: byte, s: *byte, n: byte = LEN_Z) {
+fn print_px(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
     _print_px(x, y, s, n, false)
 }
 
 /// the same with XOR: printed again at the same place, it is gone
-fn print_px_xor(x: Px, y: byte, s: *byte, n: byte = LEN_Z) {
+fn print_px_xor(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
     _print_px(x, y, s, n, true)
 }
 
-/// the characters' 1s point by point (faster than a graphic's for 8 x 8), in DRAW_SET or
-/// DRAW_XOR; the draw mode as it was after
-fn _print_px(x: Px, y: byte, s: *byte, n: byte, xor: bool) {
-    var was: byte = get_draw_mode()
-    set_draw_mode(DRAW_SET)
-    if xor { set_draw_mode(DRAW_XOR) }
+/// the characters' 1s in the pen (with XOR, `xor`), over the screen
+fn _print_px(x: ScreenX, y: byte, s: *byte, n: byte, xor: bool) {
     if n == LEN_Z {
-        for c in s while c != 0 { x = _px_char(x, y, c) }
+        for c in s while c != 0 { x = _px_char(x, y, c, xor) }
     } else {
-        for c in s[0..<n] { x = _px_char(x, y, c) }
+        for c in s[0..<n] { x = _px_char(x, y, c, xor) }
     }
-    set_draw_mode(was)
 }
 
-/// a character's 1s at pixel (x, y); the x of the next
-fn _px_char(x: Px, y: byte, c: byte): Px {
-    var g: *byte = get_char_gfx(c)
-    for line in 0..7 {
-        var row: byte = g[line]
-        for i in 0..7 {
-            if row & 0x80 != 0 { draw_pixel(x + (Px)i, y + line) }
-            row = row << 1
-        }
+var _px_bytes: byte         // _px_line's bytes a line on the screen
+var _px_lines: byte         // its lines on the screen
+
+/// a character's 1s at pixel (x, y), what is on the screen of it; the x of the next
+fn _px_char(x: ScreenX, y: byte, c: byte, xor: bool): ScreenX {
+    if x < SCREEN_W && y < SCREEN_H {
+        var shift: byte = (byte)x & (_PER_BYTE - 1)
+        var first: byte = (byte)(x >> _SHIFT)
+        _px_bytes = _CELL_BYTES
+        if shift != 0 { _px_bytes += 1 }
+        if _px_bytes > 80 - first { _px_bytes = 80 - first }
+        _px_lines = 8
+        if _px_lines > SCREEN_H - y { _px_lines = SCREEN_H - y }
+        _px_line((*byte)(_LINE[y] + (word)first), get_char_gfx(c), shift, xor)
     }
     return x + 8
+}
+
+/// a character's lines from g at p, each turned right by `shift` pixels, its pixels made the
+/// mode's bytes' masks (a pixel's bit its bits in a byte: 4 pixels abcd0000 -> abcdabcd in mode
+/// 1, 2 ab000000 -> abababab in mode 0) and put in the pen (with XOR: XORed), _px_bytes a line;
+/// a line without pixels skipped
+asm fn _px_line(p: *byte in HL, g: *byte in DE, shift: byte in C, xor: bool in B) {
+    ld a,(ink_bits)
+#if CPC_MODE == 2
+    ld (pen0+1),a
+    ld (pen1+1),a
+#elif CPC_MODE == 1
+    ld (pen0+1),a
+    ld (pen1+1),a
+    ld (pen2+1),a
+#else
+    ld (pen0+1),a
+    ld (pen1+1),a
+    ld (pen2+1),a
+    ld (pen3+1),a
+    ld (pen4+1),a
+#endif
+    ld a,b
+    or a
+    ld a,0xAE           ; XOR (HL): the pen's bits where the mask's are
+    jr z,op_set
+    xor a               ; NOP: the pen's bits XORed
+op_set:
+#if CPC_MODE == 2
+    ld (op0),a
+    ld (op1),a
+#elif CPC_MODE == 1
+    ld (op0),a
+    ld (op1),a
+    ld (op2),a
+#else
+    ld (op0),a
+    ld (op1),a
+    ld (op2),a
+    ld (op3),a
+    ld (op4),a
+#endif
+    ld a,_PER_BYTE - 1  ; the shift: a jump over the turns not done
+    sub c
+    add a,a
+    add a,a
+    ld (turn+1),a
+    ld a,(_px_bytes)
+    ld (bytes+1),a
+line:
+    ld a,(de)
+    inc de
+    or a
+    jp z,next           ; none of its pixels: nothing to put
+    push hl
+    push de
+    ld d,a              ; DE: the line's pixels from the left, turned
+    ld e,0
+turn:
+    jr turns
+turns:
+#if CPC_MODE == 2
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+#elif CPC_MODE == 1
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+#else
+    srl d
+    rr e
+#endif
+bytes:
+    ld b,0
+#if CPC_MODE == 2
+    ld c,d
+pen0:
+    ld a,0
+op0:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld c,e
+pen1:
+    ld a,0
+op1:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+#elif CPC_MODE == 1
+    ld a,d
+    and 0xF0
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen0:
+    ld a,0
+op0:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld a,d
+    and 0x0F
+    ld c,a
+    rlca
+    rlca
+    rlca
+    rlca
+    or c
+    ld c,a
+pen1:
+    ld a,0
+op1:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld a,e
+    and 0xF0
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen2:
+    ld a,0
+op2:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+#else
+    ld a,d
+    and 0xC0
+    ld c,a
+    rrca
+    rrca
+    or c
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen0:
+    ld a,0
+op0:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld a,d
+    and 0x30
+    rlca
+    rlca
+    ld c,a
+    rrca
+    rrca
+    or c
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen1:
+    ld a,0
+op1:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld a,d
+    and 0x0C
+    rlca
+    rlca
+    rlca
+    rlca
+    ld c,a
+    rrca
+    rrca
+    or c
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen2:
+    ld a,0
+op2:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld a,d
+    and 0x03
+    rlca
+    rlca
+    rlca
+    rlca
+    rlca
+    rlca
+    ld c,a
+    rrca
+    rrca
+    or c
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen3:
+    ld a,0
+op3:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+    dec b
+    jp z,down
+    inc hl
+    ld a,e
+    and 0xC0
+    ld c,a
+    rrca
+    rrca
+    or c
+    ld c,a
+    rrca
+    rrca
+    rrca
+    rrca
+    or c
+    ld c,a
+pen4:
+    ld a,0
+op4:
+    xor (hl)
+    and c
+    xor (hl)
+    ld (hl),a
+#endif
+down:
+    pop de
+    pop hl
+next:
+    ld a,h              ; the line under
+    add a,8
+    ld h,a
+    jr nc,count
+    ld a,l
+    add a,0x50
+    ld l,a
+    ld a,h
+    adc a,0xC0
+    ld h,a
+count:
+    ld a,(_px_lines)
+    dec a
+    ld (_px_lines),a
+    jp nz,line
+    ret
 }
 
 /// a text twice as tall, at the cell (x, y): it takes rows y and y + 1
@@ -318,7 +628,7 @@ fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
 
 /// a character twice as tall in the cells (col, row) and (col, row + 1)
 fn _tall_char(col: byte, row: byte, c: byte) {
-    _colours()
+    _colors()
     _glyph(get_char_gfx(c), _cell_at(col, row), 2)
 }
 
@@ -341,7 +651,7 @@ fn _big_char(col: byte, row: byte, c: byte) {
         _left[line] = _DOUBLE[g[line] >> 4]
         _right[line] = _DOUBLE[g[line] & 15]
     }
-    _colours()
+    _colors()
     _glyph(&_left[0], _cell_at(col, row), 2)
     _glyph(&_right[0], _cell_at(col + 1, row), 2)
 }

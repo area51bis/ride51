@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "lines",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx48": {
+      "platform": "zxspectrum",
+      "settings": {}
+    },
+    "zx128": {
+      "platform": "zxspectrum",
+      "settings": {
+        "zx.machine": "128k"
+      }
+    },
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.output": "dsk"
+      }
+    }
+  }
+}

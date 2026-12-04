@@ -83,7 +83,7 @@ CoreStatus rdp_client_input(RdpClient *client, const RdpInput *list, unsigned co
 CoreStatus rdp_client_quit(RdpClient *client, CoreError *err);
 
 typedef struct RdpEvent {
-    unsigned       type;         /* RDP_STOPPED, RDP_ENDED, RDP_OUTPUT, RDP_MODULE, RDP_FRAME */
+    unsigned       type;         /* RDP_STOPPED, ENDED, OUTPUT, MODULE, FRAME, TRACE */
     RdpStop        why;          /* STOPPED */
     uint32_t       breakpoint;   /* STOPPED at a breakpoint: its id */
     uint32_t       hits;         /* ... its hits so far */
@@ -91,7 +91,7 @@ typedef struct RdpEvent {
     RdpAddress     at;           /* STOPPED: where */
     int            exit_code;    /* ENDED */
     char           name[64];     /* MODULE (with `at`, its base) */
-    const uint8_t *bytes;        /* OUTPUT, valid until the next call */
+    const uint8_t *bytes;        /* OUTPUT, TRACE (its records), valid until the next call */
     size_t         size;
 } RdpEvent;
 

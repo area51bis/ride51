@@ -298,6 +298,11 @@ static void pause(void *user)
     rdp_goals_pause(&((Z80Debug *)user)->goals);
 }
 
+static const uint8_t *traces(void *user, size_t *size)
+{
+    return rdp_goals_traces(&((Z80Debug *)user)->goals, size);
+}
+
 /* ---- Object ------------------------------------------------------------------- */
 
 void z80_debug_init(Z80Debug *d, Z80 *z, const Z80DebugOps *ops, void *machine)
@@ -314,6 +319,7 @@ void z80_debug_init(Z80Debug *d, Z80 *z, const Z80DebugOps *ops, void *machine)
     d->target.start = start;
     d->target.run = run;
     d->target.pause = pause;
+    d->target.traces = traces;
     rdp_goals_init(&d->goals, &GOAL_OPS, d, &d->target);
 }
 

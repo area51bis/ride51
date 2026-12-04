@@ -1,7 +1,7 @@
 /*
  * ide/lang/IDELanguages.h - The languages of the editor and their services
  * (04 §3, §4): each one has an id, a name, the files it is for, and the
- * services the editor asks of it: its lexer, which colours the text (one
+ * services the editor asks of it: its lexer, which colors the text (one
  * lexer driven by descriptors, IDESpecLexer), and for C and C++ the
  * analysis of what names mean (IDECAnalysis, D-046), which also
  * completes, documents and finds the declarations of names (D-047);
@@ -31,7 +31,7 @@ public:
     virtual const char        *name() const = 0;    /* "C", "Z80 assembly"... */
     /* The files it is for: ';'-separated patterns. */
     virtual const char        *patterns() const = 0;
-    /* What colours its text; NULL for plain text. */
+    /* What colors its text; NULL for plain text. */
     virtual const UITextLexer *lexer() const = 0;
     /* A new analysis of what names mean in a document (the caller owns
      * it); NULL for a language without one. */

@@ -24,6 +24,7 @@ typedef struct Options {
     double          seconds;     /* headless: how long the machine runs */
     const char     *file;        /* a snapshot or a tape; NULL: BASIC */
     bool            auto_load;   /* a tape: typed what loads it when BASIC is ready */
+    bool            fast_load;   /* --fast-load (cpc_machine_set_tape_traps) */
     const char     *csl;         /* --csl: a CSL script run headless */
     const char     *csl_screenshots;   /* --csl-screenshots: where its screenshots go */
     long            entry;       /* debugging: where the program starts (-1: none) */
@@ -35,6 +36,8 @@ typedef struct Front {
     CpcMachine    *m;
     unsigned       crtc;         /* the CRTC type the machines are made with */
     bool           green;        /* the monitor */
+    bool           tape_traps;   /* fast load (cpc_machine_set_tape_traps), kept for another
+                                  * model */
     EmuAudio      *audio;        /* NULL headless, muted, or without a device */
     char          *input;        /* --input, "\n" as '\r' */
     char           name[80];     /* the file's name, or "" */
@@ -68,8 +71,9 @@ void front_run_to_boot(Front *front);
  * cpc51 opens; a disk from an archive is not written back). With
  * `auto_load`, a tape's first program runs: a binary file started at once
  * as RUN" would once loaded (BASIC's prompt reached at full speed,
- * cpc_machine_start_tape_program; the program loads its other files at
- * the tape's speed), any other loaded by the model's keys typed (RUN" and
+ * cpc_machine_start_tape_program; the program loads its other files as
+ * the tape plays, at once with fast load), any other loaded by the model's
+ * keys typed (RUN" and
  * a key; |TAPE first on the 6128); a disk's program (DISC, the commercial
  * disks' convention, or its first program: cpc_amsdos_program) likewise:
  * binary code started at once (cpc_machine_start_disk_program), any other
@@ -124,10 +128,14 @@ int run_headless(Front *front);
  * host key holds it. */
 void front_key(Front *front, unsigned scancode, bool down);
 
-/* A program loading from tape: the window runs at full speed meanwhile. */
+/* Fast load on for this machine and the next ones (Tape > Fast load). */
+void front_set_tape_traps(Front *front, bool on);
+
+/* With fast load, a program loading (typed in, the tape turning): the window runs at full
+ * speed meanwhile. */
 CORE_INLINE bool front_loading(const Front *front)
 {
-    return cpc_machine_loading(front->m);
+    return front->tape_traps && cpc_machine_loading(front->m);
 }
 
 /* The picture when a new one is complete (false: none since the last). */
@@ -135,7 +143,7 @@ bool front_picture_due(Front *front);
 
 /* The last complete picture, a row a half line as a monitor shows it:
  * CPC_PICTURE_WIDTH x FRONT_PICTURE_HEIGHT, 0x00RRGGBB, `stride` pixels a
- * row; colours or the green monitor's. */
+ * row; colors or the green monitor's. */
 #define FRONT_PICTURE_HEIGHT CPC_PICTURE_HEIGHT
 void front_render(const Front *front, uint32_t *pixels, int stride);
 

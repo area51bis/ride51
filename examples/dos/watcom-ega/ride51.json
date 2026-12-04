@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "ega",
+  "settings": {
+    "toolchain": "openwatcom"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
+  }
+}

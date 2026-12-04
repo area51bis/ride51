@@ -66,7 +66,7 @@ UIListBox *IDEBreakpointsPanel::list() const
 }
 
 /* What a line says of a breakpoint after where it is: why it is off, where it is placed, its
- * condition, its hit rule, its hits. */
+ * condition, its hit rule, whether it suspends, its message, its hits. */
 static void describe(const IDEBreakpoint &b, const RdpDescription *d, bool debugging,
                      CoreStrBuf *out)
 {
@@ -97,6 +97,12 @@ static void describe(const IDEBreakpoint &b, const RdpDescription *d, bool debug
     if (b.hitMode != RDP_HITS_ALWAYS) {
         core_strbuf_append_cstr(out, out->len ? ", " : "");
         core_strbuf_append_fmt(out, RULES[b.hitMode], b.hitCount);
+    }
+    if (!b.suspend) {
+        core_strbuf_append_fmt(out, "%sdoes not suspend", out->len ? ", " : "");
+    }
+    if (!b.message.empty()) {
+        core_strbuf_append_fmt(out, "%slogs \"%s\"", out->len ? ", " : "", b.message.cStr());
     }
     if (debugging && b.hits > 0) {
         core_strbuf_append_fmt(out, "%shit %u time%s", out->len ? ", " : "", b.hits,

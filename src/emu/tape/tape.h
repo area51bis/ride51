@@ -120,14 +120,18 @@ bool tape_block_quiet(const Tape *tape, size_t index);
 
 /* ---- ROM loading (fast load) --------------------------------------------------- */
 
-/* The current block if the ROM's loader could still read it whole at
- * normal speed (a standard block, TAP or TZX 10h, not started or in its
- * pilot tone): its bytes (flag, data, checksum). */
+/* Whether a loader could still read the current block whole: it has not begun, is in its
+ * pilot tone, or is a quiet one (tape_block_quiet: a pause playing). */
+bool tape_block_unstarted(const Tape *tape);
+
+/* The current block if the Spectrum's ROM loader could still read it whole at normal
+ * speed (a standard block, TAP or TZX 10h, tape_block_unstarted): its bytes (flag, data,
+ * checksum). */
 bool tape_standard_block(const Tape *tape, const uint8_t **bytes, size_t *length);
 
-/* Moves to the start of the next block (the current one was read at
- * once); a playing tape plays it from machine time `now`. */
-void tape_next_block(Tape *tape, EmuTime now);
+/* Moves to the start of block `index` (the ones before it were read at once); a playing
+ * tape plays it from machine time `now`. */
+void tape_go_to_block(Tape *tape, size_t index, EmuTime now);
 
 CORE_EXTERN_C_END
 

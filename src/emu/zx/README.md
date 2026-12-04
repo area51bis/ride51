@@ -53,7 +53,7 @@ Design notes:
 Limitations:
 - Models: the 48K, the 128K (the +2 runs as a 128K with its own ROMs,
   D-070), the Inves Spectrum+ (as ZEsarUX describes it: no Inves
-  measured; ZEsarUX's border snow and colour delay not done; snapshots
+  measured; ZEsarUX's border snow and color delay not done; snapshots
   and the debugger do not keep or show its RAM under the ROM) and the
   Pentagon 128 with the 128K's ROMs or its own, its timings
   libspectrum's (no picture of a real Pentagon to compare with, 06 §3);

@@ -5,9 +5,9 @@
 
 #include <string.h>
 
-/* The guns' levels of each hardware colour: 0, 1 (50%) or 2 (100%), as
+/* The guns' levels of each hardware color: 0, 1 (50%) or 2 (100%), as
  * red, green, blue (the CPC 6128 manual's table by hardware number). */
-static const uint8_t LEVELS[CPC_COLOURS][3] = {
+static const uint8_t LEVELS[CPC_COLORS][3] = {
     { 1, 1, 1 }, { 1, 1, 1 }, { 0, 2, 1 }, { 2, 2, 1 },   /* 40h-43h */
     { 0, 0, 1 }, { 2, 0, 1 }, { 0, 1, 1 }, { 2, 1, 1 },   /* 44h-47h */
     { 2, 0, 1 }, { 2, 2, 1 }, { 2, 2, 0 }, { 2, 2, 2 },   /* 48h-4Bh */
@@ -194,20 +194,20 @@ void cpc_ga_draw(const CpcGa *ga, uint8_t *pixels, uint8_t first, uint8_t second
     draw_byte(ga, pixels + 8, second);
 }
 
-void cpc_ga_fill(uint8_t *pixels, uint8_t colour)
+void cpc_ga_fill(uint8_t *pixels, uint8_t color)
 {
-    memset(pixels, colour, 16);
+    memset(pixels, color, 16);
 }
 
-uint32_t cpc_colour_rgb(unsigned colour)
+uint32_t cpc_color_rgb(unsigned color)
 {
-    const uint8_t *l = LEVELS[colour % CPC_COLOURS];
+    const uint8_t *l = LEVELS[color % CPC_COLORS];
     return (uint32_t)GUN[l[0]] << 16 | (uint32_t)GUN[l[1]] << 8 | GUN[l[2]];
 }
 
-uint32_t cpc_colour_green(unsigned colour)
+uint32_t cpc_color_green(unsigned color)
 {
-    const uint8_t *l = LEVELS[colour % CPC_COLOURS];
+    const uint8_t *l = LEVELS[color % CPC_COLORS];
     /* the luminance, 0.30 R + 0.59 G + 0.11 B, of levels 0-2 */
     unsigned y = (30u * l[0] + 59u * l[1] + 11u * l[2]) * 255u / 200u;
     return (uint32_t)y << 8;

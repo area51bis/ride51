@@ -4,14 +4,17 @@
  *
  * Modes (VESA's numbers, those that fit in the card's 4 MB): 100h 640x400,
  * 101h 640x480, 103h 800x600, 105h 1024x768, 107h 1280x1024 in 256
- * colours; 102h 800x600, 104h 1024x768, 106h 1280x1024 in 16 (planar);
+ * colors; 102h 800x600, 104h 1024x768, 106h 1280x1024 in 16 (planar);
  * 10Dh-10Fh 320x200, 110h-112h 640x480, 113h-115h 800x600, 116h-118h
  * 1024x768, 119h-11Bh 1280x1024 in 15, 16 and 32 bits (the "24-bit"
  * numbers are 32 bits a pixel, as S3's BIOS gives them: the Trio64 has no
- * packed 24-bit pixels). A mode is set from VESA's standard timings
- * (60 Hz; 70 Hz for 400 lines): the CRTC with S3's overflow bits, the
- * clock synthesizer, the enhanced mapping, the pixel format; the 256-colour
- * modes get mode 13h's palette, the planar ones the EGA's colours. The
+ * packed 24-bit pixels); text 108h 80x60, 109h 132x25, 10Ah 132x43, 10Bh
+ * 132x50, 10Ch 132x60 (8-dot characters at B8000h, the 8x16 font in 25
+ * rows, else the 8x8; the BIOS's text functions work in them). A mode is
+ * set from VESA's standard timings (60 Hz; 70 Hz for 400 lines; 132
+ * columns at 40.28 MHz in the VGA's line rate): the CRTC with S3's overflow bits, the
+ * clock synthesizer, the enhanced mapping, the pixel format; the 256-color
+ * modes get mode 13h's palette, the planar ones the EGA's colors. The
  * window (A0000h, 64 KB, readable and writable, granularity 64 KB) moves
  * by bank; the linear frame buffer (all 4 MB, at pc_machine_lfb_address)
  * is on when the mode is set with bit 14.
@@ -19,10 +22,13 @@
  * Functions: 00h (with "VBE2", the 512-byte block, its strings in the
  * OEM data), 01h, 02h (bit 14 linear, bit 15 keep memory; standard modes
  * too), 03h, 05h (and the window function called far: ModeInfo's
- * WinFuncPtr), 06h, 07h, 08h (the DAC stays 6 bits), 09h. Not supported
- * (AX=014Fh): 04h (save and restore state), 0Ah (the protected-mode
- * interface), 0Bh and on; the BIOS draws nothing in VBE modes (no
- * teletype); 4F07h's start rounds down to 4 bytes (no pel panning).
+ * WinFuncPtr), 06h, 07h (in text: characters across, scan lines down,
+ * with the preset row scan and the pel panning), 08h (the DAC stays 6
+ * bits), 09h. Not supported (AX=014Fh): 04h (save and restore state), 0Ah
+ * (the protected-mode interface), 0Bh and on; the BIOS draws nothing in
+ * VBE's pictures (no teletype); 4F07h's start in a picture rounds down to
+ * 4 bytes (no pel panning). The data area's mode is S3's number: the VBE
+ * number less 98h (68h for 100h), as DOSBox's S3 gives it.
  */
 #include "emu/bios/bios_internal.h"
 
@@ -40,7 +46,7 @@ typedef struct Timing {
     bool     halve;   /* 320x200: half the dot clock, double scan */
 } Timing;
 
-enum { T320, T400, T480, T600, T768, T1024 };
+enum { T320, T400, T480, T600, T768, T1024, T132_350, T132_400, T132_480 };
 
 static const Timing TIMINGS[] = {
     { 320, 200, 25175000, 400, 328, 376, 449, 412, 414, 0x40, true },
@@ -49,12 +55,17 @@ static const Timing TIMINGS[] = {
     { 800, 600, 40000000, 1056, 840, 968, 628, 601, 605, 0x00, false },
     { 1024, 768, 65000000, 1344, 1048, 1184, 806, 771, 777, 0xC0, false },
     { 1280, 1024, 108000000, 1688, 1328, 1440, 1066, 1025, 1028, 0x00, false },
+    /* 132 columns: 640x350's, 640x400's and 640x480's lines at 31.47 kHz */
+    { 1056, 350, 40280000, 1280, 1088, 1240, 449, 387, 389, 0x80, false },
+    { 1056, 400, 40280000, 1280, 1088, 1240, 449, 412, 414, 0x40, false },
+    { 1056, 480, 40280000, 1280, 1088, 1240, 525, 490, 492, 0xC0, false },
 };
 
 typedef struct VbeMode {
     uint16_t number;
     uint8_t  timing;
-    uint8_t  bits;     /* 4 (planar), 8, 15, 16, 32 */
+    uint8_t  bits;     /* 4 (planar), 8, 15, 16, 32; 0 in text */
+    uint8_t  char_height;   /* text: the font's lines */
 } VbeMode;
 
 static const VbeMode MODES[] = {
@@ -64,6 +75,8 @@ static const VbeMode MODES[] = {
     { 0x111, T480, 16 },  { 0x112, T480, 32 },  { 0x113, T600, 15 },  { 0x114, T600, 16 },
     { 0x115, T600, 32 },  { 0x116, T768, 15 },  { 0x117, T768, 16 },  { 0x118, T768, 32 },
     { 0x119, T1024, 15 }, { 0x11A, T1024, 16 }, { 0x11B, T1024, 32 },
+    { 0x108, T480, 0, 8 },     { 0x109, T132_400, 0, 16 }, { 0x10A, T132_350, 0, 8 },
+    { 0x10B, T132_400, 0, 8 }, { 0x10C, T132_480, 0, 8 },
 };
 
 #define VBE_OK     0x004Fu
@@ -87,17 +100,40 @@ static const VbeMode *find(unsigned number)
     return NULL;
 }
 
-/* Bytes a scan line takes (a plane's in the planar modes) and the memory
- * a mode takes. */
+static bool is_text(const VbeMode *vm)
+{
+    return vm->bits == 0;
+}
+
+/* A text mode's columns and rows. */
+static unsigned columns_of(const VbeMode *vm)
+{
+    return TIMINGS[vm->timing].width / 8;
+}
+
+static unsigned rows_of(const VbeMode *vm)
+{
+    return TIMINGS[vm->timing].height / vm->char_height;
+}
+
+/* Bytes a scan line takes (a plane's in the planar modes, a character
+ * row's in text) and the memory a mode takes. */
 static unsigned pitch_of(const VbeMode *vm)
 {
     unsigned width = TIMINGS[vm->timing].width;
+    if (is_text(vm)) {
+        return columns_of(vm) * 2;
+    }
     return vm->bits == 4 ? width / 8 : width * ((vm->bits + 7) / 8);
 }
 
 static uint32_t memory_of(const VbeMode *vm)
 {
-    uint32_t bytes = pitch_of(vm) * TIMINGS[vm->timing].height;
+    uint32_t bytes;
+    if (is_text(vm)) {
+        return pitch_of(vm) * rows_of(vm);
+    }
+    bytes = pitch_of(vm) * TIMINGS[vm->timing].height;
     return vm->bits == 4 ? bytes * 4 : bytes;
 }
 
@@ -244,41 +280,17 @@ static unsigned pixel_format(unsigned bits)
     }
 }
 
-/* Programs the card for `vm` and the data area for it. */
-static void set_vbe_mode(Bios *b, const VbeMode *vm, unsigned request)
+/* The attribute controller: the palette's 16 entries, then 10h-14h. */
+static void set_attributes(Bios *b, const uint8_t palette[16], unsigned mode_control)
 {
-    const Timing *t = &TIMINGS[vm->timing];
-    bool planar = vm->bits == 4, linear = (request & MODE_LINEAR) != 0;
-    uint32_t lfb = pc_machine_lfb_address(b->m);
     unsigned i;
-    unlock(b);
-    seq(b, 0x00, 0x01);   /* synchronous reset */
-    seq(b, 0x01, 0x01 | (t->halve ? 0x08 : 0));
-    seq(b, 0x02, 0x0F);
-    seq(b, 0x03, 0x00);
-    seq(b, 0x04, planar ? 0x06 : 0x0E);
-    bios_out(b, 0x3C2, (uint8_t)(t->polarity | 0x2F));   /* colour, the synthesizer */
-    set_clock(b, t->clock);
-    seq(b, 0x00, 0x03);
-    crtc(b, 0x31, 0x0D);   /* the bank, the enhanced mapping */
-    crtc(b, 0x32, 0x00);
-    crtc(b, 0x35, 0x00);
-    crtc(b, 0x3A, planar ? 0x05 : 0x15);
-    crtc(b, 0x43, 0x00);
-    crtc(b, 0x67, pixel_format(vm->bits));
-    crtc(b, 0x69, 0x00);
-    crtc(b, 0x6A, 0x00);
-    crtc(b, 0x59, lfb >> 24);
-    crtc(b, 0x5A, (lfb >> 16) & 0xFF);
-    crtc(b, 0x58, linear ? 0x13 : 0x03);   /* 4 MB window, on when asked */
-    set_timing(b, t, pitch_of(vm) / (planar ? 2 : 8));
     (void)bios_in(b, 0x3DA);
     for (i = 0; i < 16; i++) {
         bios_out(b, 0x3C0, (uint8_t)i);
-        bios_out(b, 0x3C0, (uint8_t)(planar && i == 6 ? 0x14 : planar && i > 7 ? i + 0x30 : i));
+        bios_out(b, 0x3C0, palette[i]);
     }
     bios_out(b, 0x3C0, 0x10);
-    bios_out(b, 0x3C0, planar ? 0x01 : 0x41);
+    bios_out(b, 0x3C0, (uint8_t)mode_control);
     bios_out(b, 0x3C0, 0x11);
     bios_out(b, 0x3C0, 0x00);
     bios_out(b, 0x3C0, 0x12);
@@ -288,12 +300,77 @@ static void set_vbe_mode(Bios *b, const VbeMode *vm, unsigned request)
     bios_out(b, 0x3C0, 0x14);
     bios_out(b, 0x3C0, 0x00);
     bios_out(b, 0x3C0, 0x20);
+}
+
+static void set_graphics_controller(Bios *b, const uint8_t gc[9])
+{
+    unsigned i;
     for (i = 0; i < 9; i++) {
-        static const uint8_t GC_PACKED[9] = { 0, 0, 0, 0, 0, 0x40, 0x05, 0x0F, 0xFF };
-        static const uint8_t GC_PLANES[9] = { 0, 0, 0, 0, 0, 0x00, 0x05, 0x0F, 0xFF };
         bios_out(b, 0x3CE, (uint8_t)i);
-        bios_out(b, 0x3CF, planar ? GC_PLANES[i] : GC_PACKED[i]);
+        bios_out(b, 0x3CF, gc[i]);
     }
+}
+
+/* The sequencer, the clock and the CRTC for `vm`'s timing; S3's mapping
+ * and pixel format by the mode's kind. */
+static void set_card(Bios *b, const VbeMode *vm, bool linear)
+{
+    const Timing *t = &TIMINGS[vm->timing];
+    bool planar = vm->bits == 4, text = is_text(vm);
+    uint32_t lfb = pc_machine_lfb_address(b->m);
+    unlock(b);
+    seq(b, 0x00, 0x01);   /* synchronous reset */
+    seq(b, 0x01, 0x01 | (t->halve ? 0x08 : 0));
+    seq(b, 0x02, text ? 0x03 : 0x0F);
+    seq(b, 0x03, 0x00);
+    seq(b, 0x04, text ? 0x02 : planar ? 0x06 : 0x0E);
+    bios_out(b, 0x3C2, (uint8_t)(t->polarity | 0x2F));   /* color, the synthesizer */
+    set_clock(b, t->clock);
+    seq(b, 0x00, 0x03);
+    crtc(b, 0x31, text ? 0x00 : 0x0D);   /* the bank, the enhanced mapping */
+    crtc(b, 0x32, 0x00);
+    crtc(b, 0x35, 0x00);
+    crtc(b, 0x3A, planar || text ? 0x05 : 0x15);
+    crtc(b, 0x43, 0x00);
+    crtc(b, 0x67, pixel_format(vm->bits));
+    crtc(b, 0x69, 0x00);
+    crtc(b, 0x6A, 0x00);
+    crtc(b, 0x59, lfb >> 24);
+    crtc(b, 0x5A, (lfb >> 16) & 0xFF);
+    crtc(b, 0x58, linear ? 0x13 : 0x03);   /* 4 MB window, on when asked */
+    set_timing(b, t, text ? columns_of(vm) / 2 : pitch_of(vm) / (planar ? 2 : 8));
+    if (text) {
+        crtc(b, 0x09, (crtc_get(b, 0x09) & 0xE0) | (vm->char_height - 1u));
+        crtc(b, 0x14, 0x1F);
+        crtc(b, 0x17, 0xA3);   /* word mode */
+    }
+}
+
+/* Programs the card for `vm` and the data area for it. */
+static void set_vbe_mode(Bios *b, const VbeMode *vm, unsigned request)
+{
+    static const uint8_t PACKED[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    static const uint8_t EGA[16] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07,
+                                     0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F };
+    static const uint8_t GC_PACKED[9] = { 0, 0, 0, 0, 0, 0x40, 0x05, 0x0F, 0xFF };
+    static const uint8_t GC_PLANES[9] = { 0, 0, 0, 0, 0, 0x00, 0x05, 0x0F, 0xFF };
+    static const uint8_t GC_TEXT[9] = { 0, 0, 0, 0, 0, 0x10, 0x0E, 0x00, 0xFF };
+    const Timing *t = &TIMINGS[vm->timing];
+    bool planar = vm->bits == 4, linear = (request & MODE_LINEAR) != 0;
+    set_card(b, vm, linear);
+    b->vbe_mode = (uint16_t)(vm->number | (linear ? MODE_LINEAR : 0));
+    b->vbe_x = b->vbe_y = 0;
+    bios_set_bda8(b, BDA_VIDEO_MODE, (uint8_t)(vm->number - 0x98));   /* S3's: 100h is 68h */
+    if (is_text(vm)) {
+        set_attributes(b, EGA, 0x08);
+        set_graphics_controller(b, GC_TEXT);
+        bios_video_load_dac(b, DAC_EGA);
+        bios_video_text_mode(b, columns_of(vm), rows_of(vm), vm->char_height,
+                             (request & MODE_KEEP) != 0);
+        return;
+    }
+    set_attributes(b, planar ? EGA : PACKED, planar ? 0x01 : 0x41);
+    set_graphics_controller(b, planar ? GC_PLANES : GC_PACKED);
     if (vm->bits == 8) {
         bios_gfx_load_dac256(b);
     } else if (planar) {
@@ -302,9 +379,6 @@ static void set_vbe_mode(Bios *b, const VbeMode *vm, unsigned request)
     if (!(request & MODE_KEEP)) {
         pc_vga_clear(&b->m->vga, memory_of(vm));
     }
-    b->vbe_mode = (uint16_t)(vm->number | (linear ? MODE_LINEAR : 0));
-    b->vbe_x = b->vbe_y = 0;
-    bios_set_bda8(b, BDA_VIDEO_MODE, 0x7F);   /* an extended mode */
     bios_set_bda16(b, BDA_COLUMNS, t->width / 8);
     bios_set_bda8(b, BDA_ROWS, (uint8_t)(t->height / 16 - 1));
     bios_set_bda16(b, BDA_CHAR_HEIGHT, 16);
@@ -394,7 +468,7 @@ static unsigned info(Bios *b, X86State *s)
     return VBE_OK;
 }
 
-/* Masks of the direct colours: sizes and positions of red, green, blue
+/* Masks of the direct colors: sizes and positions of red, green, blue
  * and reserved. */
 static void color_masks(Bios *b, uint32_t at, unsigned bits)
 {
@@ -405,6 +479,30 @@ static void color_masks(Bios *b, uint32_t at, unsigned bits)
     for (i = 0; i < 8; i++) {
         put8(b, at + 31 + i, MASKS[which][i]);
     }
+}
+
+/* 4F01h's block of a text mode: in characters, the window at B8000h's
+ * 32 KB, the BIOS's output. */
+static void text_info(Bios *b, uint32_t at, const VbeMode *vm)
+{
+    unsigned pages = 0x8000u / memory_of(vm);
+    put16(b, at, 0x000F);   /* supported, extra information, BIOS output, color; text */
+    put8(b, at + 2, 0x07);
+    put16(b, at + 4, 32);
+    put16(b, at + 6, 32);
+    put16(b, at + 8, 0xB800);
+    put32(b, at + 12, (uint32_t)BIOS_SEG << 16 | BIOS_VBE_WINDOW);
+    put16(b, at + 16, pitch_of(vm));
+    put16(b, at + 18, columns_of(vm));
+    put16(b, at + 20, rows_of(vm));
+    put8(b, at + 22, 8);
+    put8(b, at + 23, vm->char_height);
+    put8(b, at + 24, 4);
+    put8(b, at + 25, 4);
+    put8(b, at + 26, 1);
+    put8(b, at + 27, 0);    /* text */
+    put8(b, at + 29, pages - 1);
+    put8(b, at + 30, 1);
 }
 
 /* 4F01h: a mode's information. */
@@ -418,11 +516,15 @@ static unsigned mode_info(Bios *b, X86State *s)
     if (vm == NULL || !fits(vm)) {
         return VBE_FAILED;
     }
+    zero(b, at, 256);
+    if (is_text(vm)) {
+        text_info(b, at, vm);
+        return VBE_OK;
+    }
     t = &TIMINGS[vm->timing];
     planar = vm->bits == 4;
     pages = PC_S3_VRAM_SIZE / memory_of(vm);
-    zero(b, at, 256);
-    put16(b, at, planar ? 0x001B : 0x009B);   /* supported, colour, graphics; linear */
+    put16(b, at, planar ? 0x001B : 0x009B);   /* supported, color, graphics; linear */
     put8(b, at + 2, 0x07);                    /* window A: there, readable, writable */
     put16(b, at + 4, 64);
     put16(b, at + 6, 64);
@@ -460,7 +562,7 @@ static unsigned set_mode(Bios *b, X86State *s)
         return bios_bda8(b, BDA_VIDEO_MODE) == (request & 0x7F) ? VBE_OK : VBE_FAILED;
     }
     vm = find(request);
-    if (vm == NULL || !fits(vm) || ((request & MODE_LINEAR) && vm->bits == 4)) {
+    if (vm == NULL || !fits(vm) || ((request & MODE_LINEAR) && (vm->bits == 4 || is_text(vm)))) {
         return VBE_FAILED;
     }
     set_vbe_mode(b, vm, request);
@@ -488,29 +590,68 @@ static const VbeMode *current(const Bios *b)
     return b->vbe_mode != 0 ? find(b->vbe_mode) : NULL;
 }
 
-/* Bytes a scan line has now (the line offset register). */
+unsigned bios_vbe_kind(const Bios *b)
+{
+    const VbeMode *vm = current(b);
+    return vm != NULL && is_text(vm) ? BIOS_TEXT : BIOS_VBE;
+}
+
+/* The line offset register's unit in bytes: a doubleword of text (two
+ * characters in word mode), 2 bytes of a plane, 8 bytes of packed pixels. */
+static unsigned offset_unit(const VbeMode *vm)
+{
+    return is_text(vm) ? 4u : vm->bits == 4 ? 2u : 8u;
+}
+
+/* Bytes of `count` units across (characters, pixels) and back. */
+static unsigned bytes_across(const VbeMode *vm, unsigned count)
+{
+    if (is_text(vm)) {
+        return count * 2;
+    }
+    return vm->bits == 4 ? (count + 7) / 8 : count * ((vm->bits + 7u) / 8u);
+}
+
+static unsigned units_across(const VbeMode *vm, unsigned bytes)
+{
+    if (is_text(vm)) {
+        return bytes / 2;
+    }
+    return vm->bits == 4 ? bytes * 8 : bytes / ((vm->bits + 7u) / 8u);
+}
+
+/* Scan lines that fit with `pitch` bytes a line: in text the rows the 32 KB
+ * at B8000h hold, in their characters' lines. */
+static unsigned lines_in(const VbeMode *vm, unsigned pitch)
+{
+    if (is_text(vm)) {
+        return 0x8000u / pitch * vm->char_height;
+    }
+    return (vm->bits == 4 ? PC_S3_VRAM_SIZE / 4 : PC_S3_VRAM_SIZE) / pitch;
+}
+
+/* Bytes a scan line (a row in text) has now (the line offset register). */
 static unsigned current_pitch(Bios *b, const VbeMode *vm)
 {
     unsigned offset = crtc_get(b, 0x13) | ((crtc_get(b, 0x51) >> 4) & 3u) << 8;
-    return offset * (vm->bits == 4 ? 2u : 8u);
+    return offset * offset_unit(vm);
 }
 
-/* 4F06h: the logical scan line, set in pixels (BL=0) or bytes (2), read
- * (1), or its maximum (3). */
+/* 4F06h: the logical scan line, set in pixels (characters in text; BL=0)
+ * or bytes (2), read (1), or its maximum (3). */
 static unsigned scan_line(Bios *b, X86State *s)
 {
     const VbeMode *vm = current(b);
-    unsigned bytes_per_pixel, pitch, unit;
+    unsigned pitch, unit;
     if (vm == NULL) {
         return VBE_FAILED;
     }
-    bytes_per_pixel = (vm->bits + 7) / 8;
-    unit = vm->bits == 4 ? 2 : 8;
+    unit = offset_unit(vm);
     switch (bios_r8(s, X86_BL)) {
     case 0x00: case 0x02:
         pitch = bios_r16(s, X86_ECX);
         if (bios_r8(s, X86_BL) == 0x00) {
-            pitch = vm->bits == 4 ? (pitch + 7) / 8 : pitch * bytes_per_pixel;
+            pitch = bytes_across(vm, pitch);
         }
         pitch = (pitch + unit - 1) / unit;
         if (pitch > 0x3FF || pitch * unit < pitch_of(vm)) {
@@ -525,16 +666,30 @@ static unsigned scan_line(Bios *b, X86State *s)
     case 0x03:
         pitch = 0x3FF * unit;
         bios_set_r16(s, X86_EBX, pitch);
-        bios_set_r16(s, X86_ECX, vm->bits == 4 ? pitch * 8 : pitch / bytes_per_pixel);
+        bios_set_r16(s, X86_ECX, units_across(vm, pitch));
         return VBE_OK;
     default:
         return VBE_FAILED;
     }
     pitch = current_pitch(b, vm);
     bios_set_r16(s, X86_EBX, pitch);
-    bios_set_r16(s, X86_ECX, vm->bits == 4 ? pitch * 8 : pitch / bytes_per_pixel);
-    bios_set_r16(s, X86_EDX, (vm->bits == 4 ? PC_S3_VRAM_SIZE / 4 : PC_S3_VRAM_SIZE) / pitch);
+    bios_set_r16(s, X86_ECX, units_across(vm, pitch));
+    bios_set_r16(s, X86_EDX, lines_in(vm, pitch));
     return VBE_OK;
+}
+
+/* The display start in a text mode at dot x, scan line y: the character
+ * row and column, then the preset row scan (CRTC 08h) and the pel panning
+ * (attribute 13h) for the rest. */
+static void text_start(Bios *b, const VbeMode *vm, unsigned x, unsigned y)
+{
+    unsigned start = y / vm->char_height * (current_pitch(b, vm) / 2) + x / 8;
+    crtc(b, 0x0C, (start >> 8) & 0xFF);
+    crtc(b, 0x0D, start & 0xFF);
+    crtc(b, 0x08, y % vm->char_height);
+    (void)bios_in(b, 0x3DA);
+    bios_out(b, 0x3C0, 0x33);   /* 13h, the display on */
+    bios_out(b, 0x3C0, (uint8_t)(x % 8));
 }
 
 /* 4F07h: the display start at pixel CX of line DX (BL=00h, 80h: in the
@@ -557,10 +712,14 @@ static unsigned display_start(Bios *b, X86State *s)
     }
     b->vbe_x = (uint16_t)bios_r16(s, X86_ECX);
     b->vbe_y = (uint16_t)bios_r16(s, X86_EDX);
-    bytes = (uint32_t)b->vbe_y * current_pitch(b, vm) +
-            (vm->bits == 4 ? b->vbe_x / 8u : b->vbe_x * ((vm->bits + 7u) / 8u));
-    start = vm->bits == 4 ? bytes : bytes / 4;   /* bytes of a plane, or doublewords */
     unlock(b);
+    if (is_text(vm)) {
+        text_start(b, vm, b->vbe_x, b->vbe_y);
+        return VBE_OK;
+    }
+    bytes = (uint32_t)b->vbe_y * current_pitch(b, vm) +
+            (vm->bits == 4 ? b->vbe_x / 8u : bytes_across(vm, b->vbe_x));
+    start = vm->bits == 4 ? bytes : bytes / 4;   /* bytes of a plane, or doublewords */
     crtc(b, 0x0C, (start >> 8) & 0xFF);
     crtc(b, 0x0D, start & 0xFF);
     crtc(b, 0x69, (start >> 16) & 0x1F);

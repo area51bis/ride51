@@ -24,7 +24,7 @@ static const struct {
 
 IDEScreenPanel::IDEScreenPanel()
     : UIDockPanel("screen", "Sc&reen", UI_DOCK_RIGHT), _view(new UIPictureView()),
-      _session(NULL), _fitted(0, 0), _workspace(NULL)
+      _session(NULL), _fitted(0, 0), _workspace(NULL), _shown(false), _shownTarget(-1)
 {
     UIBox *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
     UIBox *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);
@@ -33,13 +33,9 @@ IDEScreenPanel::IDEScreenPanel()
     _view->addPassKey(PLAT_SCANCODE_G, PLAT_MOD_CTRL | PLAT_MOD_ALT);   /* the capture */
     /* tools as icons, the settings' names in their tooltips; none takes the focus: the keys
      * stay the program's, as a toolbar's */
-    UIButton *rerun = new UITextButton("Rerun", "run.rerun");
     UIButton *settings = new UITextButton("Settings...", "run.editConfigurations");
-    rerun->setIcon(UI_ICON_RERUN);
     settings->setIcon(UI_ICON_SETTINGS);
-    rerun->setFocusable(false);
     settings->setFocusable(false);
-    row->add(rerun, 0);
     for (int i = 0; i < MAX_CHOICES; i++) {
         _choices[i].info = NULL;
         _choices[i].combo = new UIComboBox();
@@ -85,9 +81,32 @@ UIComboBox *IDEScreenPanel::choice(const char *key) const
     return NULL;
 }
 
+void IDEScreenPanel::started()
+{
+    _fitted = UISize(0, 0);
+    _shown = true;
+    _shownTarget = _workspace != NULL ? _workspace->active(IDE_LIST_TARGET) : -1;
+    _shownPlatform.set(_workspace != NULL ? _workspace->platform() : "");
+    showChoices();
+}
+
+bool IDEScreenPanel::followsTarget() const
+{
+    return !_shown || _workspace == NULL ||
+           (_workspace->active(IDE_LIST_TARGET) == _shownTarget &&
+            _shownPlatform.equals(_workspace->platform()));
+}
+
 /* The platform's settings (made again when the platform changed), each showing its value. */
 void IDEScreenPanel::showChoices()
 {
+    bool follows = followsTarget();
+    for (int i = 0; i < MAX_CHOICES; i++) {
+        _choices[i].combo->setEnabled(follows);
+    }
+    if (!follows) {
+        return;
+    }
     const char       *platform = _workspace != NULL ? _workspace->platform() : "";
     IDEResolvedConfig config;
     int               n = 0;
@@ -131,7 +150,9 @@ void IDEScreenPanel::showChoices()
 void IDEScreenPanel::workspaceChanged(IDEWorkspace &workspace, unsigned what)
 {
     CORE_UNUSED(workspace);
-    CORE_UNUSED(what);
+    if (what & IDE_WORKSPACE_PROJECT) {
+        _shownTarget = -2;   /* the program shown is no target of this project's */
+    }
     showChoices();
 }
 

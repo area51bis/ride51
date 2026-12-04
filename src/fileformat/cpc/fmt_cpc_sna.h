@@ -69,7 +69,7 @@ typedef struct FmtCpcSna {
     uint8_t  im;
     bool     interrupts;         /* IFF1 and IFF2 */
     uint8_t  mode_register;      /* the Gate Array's RMR (the mode, the ROMs) */
-    uint8_t  inks[17];           /* hardware colours: the pens, the border */
+    uint8_t  inks[17];           /* hardware colors: the pens, the border */
     uint8_t  crtc[18];
     uint8_t  ppi_control;
     uint8_t  model;

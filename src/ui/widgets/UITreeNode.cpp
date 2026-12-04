@@ -190,7 +190,7 @@ void UITreeNode::setExpanded(bool expanded)
     changed(true);
 }
 
-void UITreeNode::expandSubtree()
+void UITreeNode::expandSubtree(int levels)
 {
     int i;
     if (_lazy && !_populated) {
@@ -198,13 +198,27 @@ void UITreeNode::expandSubtree()
         populate();
     }
     _expanded = true;
-    for (i = 0; i < childCount(); i++) {
-        child(i)->expandSubtree();
+    for (i = 0; levels != 0 && i < childCount(); i++) {
+        child(i)->expandSubtree(levels < 0 ? levels : levels - 1);
     }
 }
 
-void UITreeNode::expandAll()
+void UITreeNode::expandAll(int levels)
 {
-    expandSubtree();
+    expandSubtree(levels);
     changed(true);   /* once, not per node */
+}
+
+void UITreeNode::collapseSubtree()
+{
+    _expanded = false;
+    for (int i = 0; i < childCount(); i++) {
+        child(i)->collapseSubtree();
+    }
+}
+
+void UITreeNode::collapseAll()
+{
+    collapseSubtree();
+    changed(true);
 }

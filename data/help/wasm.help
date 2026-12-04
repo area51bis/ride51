@@ -1,0 +1,312 @@
+# Open Watcom's assembler (wasm), MASM's syntax. The format: ide/help/IDEHelpBook.h.
+book wasm directives
+shelf x86 assembly
+place 37
+languages x86asm
+tools openwatcom
+ignorecase
+text
+    The directives of wasm, Open Watcom's assembler, which assembles the .asm files of an
+    Open Watcom project in MASM's syntax. Its instructions are the [[mov|x86's]].
+
+section The program
+
+topic .model
+syntax
+    .model small
+text
+    The memory model, as the C program's (tiny, small, medium, compact, large, flat): what
+    .code, .data and @data mean.
+see .code, .386
+
+topic .386
+syntax
+    .386
+text
+    The processor whose instructions are allowed.
+see .model, .8086, .186, .286, .486
+
+topic .8086
+syntax
+    .8086
+text
+    Only the 8086's instructions.
+see .386
+
+topic .186
+syntax
+    .186
+text
+    The 186's instructions too (PUSHA, ENTER, IMUL with three operands...).
+see .386
+
+topic .286
+syntax
+    .286
+text
+    The 286's instructions too (protected mode's).
+see .386
+
+topic .486
+syntax
+    .486
+text
+    The 486's instructions too (BSWAP, XADD, CMPXCHG...).
+see .386
+
+topic .code
+syntax
+    .code
+text
+    The simplified segments: code, data, and the stack's size. @data is the data segment's
+    address: MOV AX,@data / MOV DS,AX.
+example
+            .model small
+            .stack 200h
+            .data
+    message db "HELLO$"
+            .code
+    start:  mov ax,@data
+            mov ds,ax
+see .model, segment, .data, .stack
+
+topic .data
+syntax
+    .data
+text
+    What follows goes in the data segment (its address @data).
+see .code
+
+topic .stack
+syntax
+    .stack size
+text
+    The stack's size.
+see .code
+
+topic segment
+syntax
+    name segment para public 'CODE'
+    ...
+    name ends
+text
+    A segment written out: its alignment, how it combines with others of the same name, its
+    class.
+see assume, .code, ends
+
+topic ends
+syntax
+    name ends
+text
+    Ends a [[segment]] (or a [[struc]]).
+see segment
+
+topic assume
+syntax
+    assume cs:code, ds:data
+text
+    Which segment each segment register holds, for the assembler to address variables (it
+    loads none).
+see segment
+
+topic org
+syntax
+    org address
+text
+    The offset of what follows: org 100h for a .COM.
+
+topic proc
+syntax
+    name proc near
+    ...
+    name endp
+text
+    A procedure: its label and whether RET is near or far.
+see public, endp
+
+topic endp
+syntax
+    name endp
+text
+    Ends a [[proc]].
+see proc
+
+topic end
+syntax
+    end start
+text
+    The source ends; its label is where the program starts.
+
+section Data
+
+topic db
+syntax
+    name db value, ...
+text
+    Data: db bytes, dw words, dd double words, dq quad words, dt ten bytes.
+
+    - ? leaves a value unknown.
+    - count dup (value) repeats it.
+    - The name has the data's size: MOV AL,name.
+example
+    buffer db 64000 dup (0)
+    table  dw 0, 320, 640
+see equ, struc, dw, dd, dq, dt
+
+topic dw
+syntax
+    name dw value, ...
+text
+    Words of 16 bits, the low byte first.
+see db
+
+topic dd
+syntax
+    name dd value, ...
+text
+    Double words of 32 bits (or a far pointer).
+see db
+
+topic dq
+syntax
+    name dq value, ...
+text
+    Quad words of 64 bits.
+see db
+
+topic dt
+syntax
+    name dt value, ...
+text
+    Ten bytes: an 80-bit float.
+see db
+
+topic equ
+syntax
+    name equ value
+text
+    A name for a value; = may be given again further on.
+see =
+
+topic =
+syntax
+    name = value
+text
+    A name for a number that may be given another further on.
+see equ
+
+topic struc
+syntax
+    name struc
+    field dw ?
+    name ends
+text
+    A structure: each field a name of its offset; name <values> makes one.
+example
+    point struc
+    x     dw ?
+    y     dw ?
+    point ends
+    p1    point <1, 2>
+see db
+
+topic label
+syntax
+    name label byte
+text
+    A name for the address here, of a size, without data.
+
+topic align
+syntax
+    align n
+text
+    Goes on to the next multiple of n.
+
+section Names and files
+
+topic public
+syntax
+    public name
+text
+    A name other files of the program see (PUBLIC), or one of theirs this file uses (EXTRN,
+    with its kind: near, far, byte, word...).
+see extrn
+
+topic extrn
+syntax
+    extrn name:near
+text
+    A name another file of the program defines (PUBLIC there), and its kind: near, far,
+    byte, word...
+see public
+
+topic include
+syntax
+    include file.inc
+text
+    Assembles another file's text here.
+
+section Macros and conditions
+
+topic macro
+syntax
+    name macro parameter, ...
+    ...
+    endm
+text
+    A macro: name with its arguments is replaced by the lines between.
+see rept, endm
+
+topic endm
+syntax
+    endm
+text
+    Ends a [[macro]] or a [[rept]].
+see macro
+
+topic rept
+syntax
+    rept count
+    ...
+    endm
+text
+    The lines between, count times.
+see macro
+
+topic if
+syntax
+    if condition
+text
+    Assembles the lines only when the condition holds: eq, ne, lt, gt, le, ge between
+    numbers.
+
+    ifdef NAME assembles them when NAME is defined.
+see else, endif, ifdef, ifndef
+
+topic else
+syntax
+    else
+text
+    The other branch of an [[if]].
+see if
+
+topic endif
+syntax
+    endif
+text
+    Ends an [[if]].
+see if
+
+topic ifdef
+syntax
+    ifdef NAME
+text
+    Assembles the lines only when NAME is defined.
+see if
+
+topic ifndef
+syntax
+    ifndef NAME
+text
+    Assembles the lines only when NAME is not defined.
+see if

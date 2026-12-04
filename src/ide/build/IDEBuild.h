@@ -22,7 +22,10 @@
  *     date, 0.4 s)", "Up to date: cosmic.exe", the errors and warnings,
  *     why it could not run, or "Build cancelled".
  * Then buildFinished. A build that cannot start (its plan says why) tells
- * its lines and finishes inside start().
+ * its lines and finishes inside start(). A build started `after` another
+ * (Build all targets) goes on with its output: its lines are numbered after
+ * the other's and its diagnostics added to the other's (its result counts
+ * its own).
  *
  * Limits: one build at a time; the steps run one after the other (not in
  * parallel); files are copied into dist, never removed from it.
@@ -62,9 +65,10 @@ public:
     IDEBuild(AppLoop *loop, const IDETools &tools);
     virtual ~IDEBuild();
 
-    /* Builds `request`, telling `listener`. False if a build is still
-     * going (nothing is told then). */
-    bool start(const IDEBuildRequest &request, IDEBuildListener *listener);
+    /* Builds `request`, telling `listener`; `after` the last build, going on with its
+     * output and diagnostics (see above). False if a build is still going (nothing is
+     * told then). */
+    bool start(const IDEBuildRequest &request, IDEBuildListener *listener, bool after = false);
     void cancel();
     /* Where a build copies `program` in `dist` (`program` itself without a dist): what Run
      * runs. */
@@ -107,6 +111,8 @@ private:
     IDEBuildState        _state;
     int                  _step;          /* the step running, or the next */
     int                  _errorsBefore;  /* the parser's errors when it started */
+    int                  _errorsAtStart, _warningsAtStart;   /* the parser's when the build
+                                                              * started (after another's) */
     bool                 _failed;        /* a step failed */
     UIString             _failure;       /* why the first step failed without diagnostics */
     bool                 _planned;       /* the plan was made: the record is the build's */

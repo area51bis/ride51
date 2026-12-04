@@ -3,7 +3,7 @@
  * characters drawn from the ROM font, scrolling, the default palette.
  *
  * As a VGA BIOS does it: through the graphics controller's registers and
- * video memory (set/reset and the bit mask for a 16-colour pixel, write
+ * video memory (set/reset and the bit mask for a 16-color pixel, write
  * mode 1 to copy all four planes when scrolling), so what programs find
  * in the registers afterwards is what a real BIOS leaves (all restored to
  * the mode's values). Characters come from the font INT 43h points at
@@ -89,7 +89,7 @@ static void planar_bits(Bios *b, unsigned offset, uint8_t mask, unsigned color)
 
 /* ---- Palette ------------------------------------------------------------------- */
 
-/* Mode 13h's palette, laid out as IBM's: the 16 EGA colours, 16 greys,
+/* Mode 13h's palette, laid out as IBM's: the 16 EGA colors, 16 greys,
  * then 9 rings of 24 hues (three intensities, each at three saturations),
  * black at the end. */
 void bios_gfx_load_dac256(Bios *b)
@@ -180,7 +180,7 @@ void bios_gfx_pixel(Bios *b, unsigned x, unsigned y, unsigned color)
         return;
     }
     if (bios_video_kind(b) == BIOS_256) {
-        /* 8 bits of colour: bit 7 is no XOR here (the VGA BIOS's) */
+        /* 8 bits of color: bit 7 is no XOR here (the VGA BIOS's) */
         x86_cpu_poke8(b->cpu, screen(y * 320u + x), (uint8_t)color);
         return;
     }

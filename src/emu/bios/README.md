@@ -13,7 +13,7 @@ of trap stubs at the IBM AT's entry points.
 | `bios_vbe.c` | VBE 2.0 of the SVGA (S3 Trio64): VESA's modes from standard timings, 4F00h-4F09h, the window function |
 | `bios_modes.h/.c` | The video modes of each adapter's BIOS: the registers a mode set programs |
 | `bios_mouse.c` | The pointing device: EBDA, INT 15h/C2h, INT 74h (IRQ 12) |
-| `bios_graphics.c` | INT 10h in graphics modes: pixels, characters, scrolling, the 256-colour palette |
+| `bios_graphics.c` | INT 10h in graphics modes: pixels, characters, scrolling, the 256-color palette |
 | `bios_keyboard.c` | INT 09h's scan code translation by the layout loaded, INT 16h, typing by the layout's keys |
 | `bios_layouts.c` | The keyboard layouts KEYB loads (US, UK, SP, LA, FR, GR, IT, PO) as data, their dead keys |
 | `bios_time.c` | INT 08h, INT 1Ah, INT 70h, the waits of INT 15h |

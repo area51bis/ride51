@@ -1,0 +1,1032 @@
+# The PC's hardware a DOS game programs straight (D-091): the video modes, the VGA, the
+# timer, the interrupt controller, the keyboard, the speaker, the Sound Blaster and the
+# OPL2; checked against dos51 (src/emu/pc). The format: ide/help/IDEHelpBook.h.
+book PC hardware
+shelf MS-DOS
+place 44
+languages x86asm c cpp
+ignorecase
+text
+    The PC's chips that a DOS program talks to straight, with IN and OUT (inp and outp, or
+    inportb and outportb, in C):
+
+    - the video modes and how their memory is laid out;
+    - the VGA: its palette, its retrace, its registers;
+    - the timer, the interrupt controller, the keyboard, the speaker;
+    - the Sound Blaster and the OPL2.
+
+    The BIOS's and DOS's services are in [[INT 10h|another book]].
+
+# ---------------------------------------------------------------------------------------
+section Video modes
+
+topic Video modes
+syntax
+    mode  size        colors  memory   cards
+    00h   40 × 25     16       B800h    CGA, EGA, VGA    text
+    01h   40 × 25     16       B800h    CGA, EGA, VGA    text
+    02h   80 × 25     16       B800h    CGA, EGA, VGA    text
+    03h   80 × 25     16       B800h    CGA, EGA, VGA    text (DOS's)
+    04h   320 × 200   4        B800h    CGA, EGA, VGA
+    05h   320 × 200   4        B800h    CGA, EGA, VGA    cyan, red, white
+    06h   640 × 200   2        B800h    CGA, EGA, VGA
+    07h   80 × 25     mono     B000h    VGA              text
+    0Dh   320 × 200   16       A000h    EGA, VGA         planes
+    0Eh   640 × 200   16       A000h    EGA, VGA         planes
+    0Fh   640 × 350   mono     A000h    VGA              planes 0 and 2
+    10h   640 × 350   16       A000h    EGA, VGA         planes
+    11h   640 × 480   2        A000h    VGA              one plane
+    12h   640 × 480   16       A000h    VGA              planes
+    13h   320 × 200   256      A000h    VGA              a byte a pixel
+text
+    The modes that [[INT 10h]] AH=00h sets, and the cards that have each. The machine's
+    video is one of CGA, EGA, VGA or SVGA; an SVGA has every VGA mode, and the [[VESA]] ones.
+
+    The VGA's text modes have 400 scan lines (8 × 16 characters). INT 10h AH=12h BL=30h
+    chooses 200 (AL=0, 8 × 8, as the CGA), 350 (AL=1, 8 × 14, as the EGA) or 400 (AL=2) for
+    the next mode set; AX=1112h then loads the 8 × 8 font: 43 rows in 350 lines, 50 in 400.
+
+    How each kind of mode lays out its memory:
+
+    - [[Text mode]];
+    - [[CGA graphics]];
+    - [[EGA and VGA planes]] (and [[Mode 12h]]);
+    - [[Mode 13h]].
+example
+            mov ax,0004h      ; CGA 320 x 200, 4 colors
+            int 10h
+see Text mode, CGA graphics, EGA and VGA planes, Mode 13h, VESA
+
+topic Text mode
+syntax
+    offset = (row * 80 + column) * 2     ; 80 columns: modes 02h, 03h at B800h, 07h at B000h
+    offset = (row * 40 + column) * 2     ; 40 columns: modes 00h, 01h at B800h
+text
+    Two bytes a cell: first the character (code page 437), then its attribute.
+
+           7        6  5  4      3        2  1  0
+         BLINK      PAPER      BRIGHT       INK
+
+    - INK (bits 0-3, with BRIGHT): the character's color, 0-15.
+    - PAPER (bits 4-6): the background, 0-7.
+    - BLINK (bit 7): the character blinks. With blinking turned off, it is PAPER's fourth bit
+      instead, for 16 backgrounds: bit 5 of [[Port 3D8h]] on the CGA, bit 3 of the attribute
+      controller's mode register ([[Port 3C0h]]) on the EGA and VGA.
+
+    The 16 colors:
+
+         0 black         4 red           8 dark grey      12 light red
+         1 blue          5 magenta       9 light blue     13 light magenta
+         2 green         6 brown        10 light green    14 yellow
+         3 cyan          7 light grey   11 light cyan     15 white
+
+    80 × 25 takes 4000 bytes, and the card has room for several pages. INT 10h AH=05h
+    chooses the page shown.
+example
+            mov ax,0B800h
+            mov es,ax
+            mov di,(12 * 80 + 40) * 2
+            mov ax,1E41h      ; 'A', yellow (14) on blue (1)
+            stosw
+see Video modes, CGA 160 × 100
+
+topic CGA graphics
+syntax
+    offset = (y & 1) * 2000h + (y >> 1) * 80 + x / 4    ; B800h; modes 04h, 05h
+    offset = (y & 1) * 2000h + (y >> 1) * 80 + x / 8    ; B800h; mode 06h
+text
+    The CGA's lines are interleaved: the even lines in the first 8K, the odd ones in the
+    second, from 2000h. Each line is 80 bytes.
+
+        B800:0000  y 0       B800:2000  y 1
+        B800:0050  y 2       B800:2050  y 3
+        B800:00A0  y 4       B800:20A0  y 5
+          ...                  ...
+        B800:1F40  y 198     B800:3F40  y 199
+
+    320 × 200 (modes 04h and 05h):
+
+    - four pixels a byte, two bits each; the leftmost in bits 7-6;
+    - color 0 is the background, colors 1-3 come from the palette ([[Port 3D9h]]):
+
+                    1             2                3
+        palette 0   green         red              brown
+          bright    light green   light red        yellow
+        palette 1   cyan          magenta          light grey
+          bright    light cyan    light magenta    white
+        mode 05h    cyan          red              light grey
+
+    640 × 200 (mode 06h):
+
+    - eight pixels a byte, bit 7 the leftmost;
+    - 1 is the foreground color ([[Port 3D9h]]), 0 black.
+
+    For more colors: [[CGA 160 × 100]], or a palette changed as the picture is drawn
+    ([[CGA raster colors]]).
+example
+            ; mode 04h: pixel (x = cx, y = dx) in color al (0-3); es = B800h
+            mov di,dx
+            shr di,1
+            imul di,di,80     ; (y >> 1) * 80  (186+)
+            test dl,1
+            jz even
+            add di,2000h      ; an odd line
+    even:   mov bx,cx
+            shr bx,2
+            add di,bx         ; + x / 4
+            and cl,3
+            xor cl,3
+            shl cl,1          ; (3 - (x & 3)) * 2: where its bits are
+            mov ah,0FCh
+            rol ah,cl         ; a mask without them
+            shl al,cl
+            and [es:di],ah
+            or [es:di],al
+see Port 3D8h, Port 3D9h, Video modes, CGA 160 × 100
+
+topic Port 3D8h
+also 3D8h, 0x3D8
+syntax
+    mov dx,3D8h
+    mov al,value
+    out dx,al
+text
+    The CGA's mode control. It cannot be read.
+
+        bit   7  6    5       4       3       2        1        0
+              -  -  BLINK   640    VIDEO   NO BURST  GRAPHICS  80 COL
+
+    - 80 COL (bit 0): text in 80 columns.
+    - GRAPHICS (bit 1): a graphics mode.
+    - NO BURST (bit 2): no color burst. In 320 × 200 it gives the cyan, red and white
+      palette (mode 05h).
+    - VIDEO (bit 3): the picture on.
+    - 640 (bit 4): graphics of 640 × 200.
+    - BLINK (bit 5): attributes blink; 0 gives 16 backgrounds in text.
+
+    The BIOS writes it when it sets a mode: change it after INT 10h.
+example
+            mov dx,3D8h
+            mov al,09h        ; 80 columns, video on, blinking off
+            out dx,al
+see Port 3D9h, CGA graphics, Text mode
+
+topic Port 3D9h
+also 3D9h, 0x3D9
+syntax
+    mov dx,3D9h
+    mov al,value
+    out dx,al
+text
+    The CGA's color select. It cannot be read.
+
+        bit   7  6     5          4          3  2  1  0
+              -  -  PALETTE    BRIGHT        COLOR
+
+    - COLOR (bits 0-3): in 320 × 200, color 0 (the background); in 640 × 200, the
+      foreground; in text, the border.
+    - BRIGHT (bit 4): the palette's bright colors.
+    - PALETTE (bit 5): 1 cyan, magenta, light grey; 0 green, red, brown.
+
+    Written while the picture is drawn, it takes effect from that point on:
+    [[CGA raster colors]].
+example
+            mov dx,3D9h
+            mov al,21h        ; palette 1, a blue background
+            out dx,al
+see Port 3D8h, CGA graphics, CGA raster colors
+
+topic CGA 160 × 100
+syntax
+    mode 03h, blinking off; CRTC R4 = 7Fh, R6 = 64h, R7 = 70h, R9 = 01h
+    attribute = B800:(y * 80 + x / 2) * 2 + 1
+text
+    16 colors on the CGA, in text mode:
+
+    - characters only 2 lines high give 100 rows of 80;
+    - character DEh (▐, a right half) splits each cell in two pixels: the paper colors the
+      left one, the ink the right one;
+    - with blinking off ([[Port 3D8h]]) the paper has 16 colors too.
+
+        attribute byte:   7  6  5  4    3  2  1  0
+                          left pixel    right pixel
+
+    Every cell's character is set to DEh once; then a pixel is half of an attribute byte.
+    The screen takes 16000 bytes.
+
+    The CRTC is a 6845, reached at [[Port 3D4h]]:
+
+    - R9: the lines of a character, less 1;
+    - R4: the rows of the whole frame, less 1;
+    - R6: the rows shown;
+    - R7: the row where the vertical sync goes.
+example
+            mov ax,0003h
+            int 10h
+            mov dx,3D8h
+            mov al,09h        ; 80 columns, video on, blinking off
+            out dx,al
+            mov dx,3D4h
+            mov ax,7F04h      ; R4: 128 rows of 2 lines
+            out dx,ax
+            mov ax,6406h      ; R6: 100 shown
+            out dx,ax
+            mov ax,7007h      ; R7: the vertical sync
+            out dx,ax
+            mov ax,0109h      ; R9: 2 lines a character
+            out dx,ax
+            mov ax,0B800h
+            mov es,ax
+            xor di,di
+            mov ax,00DEh      ; DEh, black and black
+            mov cx,8000
+            rep stosw
+see Text mode, Port 3D8h, Port 3D4h
+
+topic CGA raster colors
+syntax
+    3DAh bit 0: 1 between two lines (and in the retrace), 0 while a line is drawn
+    3DAh bit 3: 1 in the vertical retrace
+text
+    The CGA draws the picture as the beam goes down. A color changed in [[Port 3D9h]]
+    between two lines shows from the next line on. That gives:
+
+    - more than 4 colors in 320 × 200: another background or palette for each band;
+    - skies in gradients.
+
+    To know where the beam is:
+
+    - wait for the vertical retrace to end: line 0 starts;
+    - count the lines with bit 0 of [[Port 3DAh]].
+
+    Keep interrupts off while counting: a missed line moves every band below it.
+example
+            ; the background color changed every 8 lines (mode 04h)
+            mov dx,3DAh
+    wait1:  in al,dx          ; the retrace...
+            test al,8
+            jz wait1
+    wait2:  in al,dx          ; ...ends: line 0 starts
+            test al,8
+            jnz wait2
+            xor bl,bl
+            mov cx,200
+    line:   in al,dx          ; the line is drawn...
+            test al,1
+            jz line
+            test cl,7
+            jnz next
+            inc bl
+            mov dl,0D9h
+            mov al,bl
+            and al,0Fh
+            out dx,al         ; ...a new color for the next 8
+            mov dl,0DAh
+    next:   in al,dx          ; the next line starts
+            test al,1
+            jnz next
+            loop line
+see Port 3D9h, Port 3DAh, CGA graphics
+
+topic EGA and VGA planes
+syntax
+    mode  size        a line      a plane       pages
+    0Dh   320 × 200   40 bytes    8000 bytes    8
+    0Eh   640 × 200   80 bytes   16000 bytes    4
+    10h   640 × 350   80 bytes   28000 bytes    2
+    11h   640 × 480   80 bytes   38400 bytes    1     (one plane: 2 colors)
+    12h   640 × 480   80 bytes   38400 bytes    1
+text
+    The 16-color modes of the EGA and VGA keep the screen in four planes at A000h. Each
+    plane holds one bit of every pixel's color, 8 pixels a byte, bit 7 the leftmost:
+
+        plane 3  ─┐
+        plane 2  ─┤  the same byte in each plane: 8 pixels,
+        plane 1  ─┤  bits 3, 2, 1 and 0 of their colors
+        plane 0  ─┘
+
+    Pixel (x, y) is bit 7 - (x & 7) of byte y * (a line) + x / 8, in each plane.
+
+    The CPU reaches the planes through the VGA:
+
+    - the sequencer's map mask ([[Port 3C4h]], register 2) chooses the planes a write goes
+      to;
+    - the [[Write modes]] say what it writes in them;
+    - register 4 of [[Port 3CEh]] chooses the plane a read comes from.
+
+    The page shown is chosen by the CRTC's start address ([[Port 3D4h]], registers 0Ch and
+    0Dh).
+example
+            ; mode 0Dh: fill the screen with color 9 (light blue)
+            mov ax,000Dh
+            int 10h
+            mov ax,0A000h
+            mov es,ax
+            mov dx,3C4h
+            mov ax,0902h      ; map mask: planes 0 and 3
+            out dx,ax
+            xor di,di
+            mov cx,4000
+            mov ax,0FFFFh
+            rep stosw
+see Mode 12h, Write modes, Port 3C4h, Port 3CEh, Video modes
+
+topic VESA
+also VBE, 4F02h
+syntax
+    AX=4F00h  the card's information to ES:DI (512 bytes; "VBE2" there first for 2.0's)
+    AX=4F01h  mode CX's information to ES:DI (256 bytes)
+    AX=4F02h  set mode BX (bit 14: the linear frame buffer; bit 15: keep the memory)
+    AX=4F03h  the mode now, in BX
+    AX=4F05h  BH=0: move window BL (0: A) to DX, in granularity units; BH=1: where it is
+    AX=4F06h  BL=0: lines CX pixels long (characters in text); BL=1: as they are
+              -> BX bytes, CX pixels, DX lines
+    AX=4F07h  BL=0: the screen shown from pixel CX of line DX; BL=1: where it is
+text
+    The SVGA's modes, through INT 10h AH=4Fh: VBE 2.0. The machine's SVGA is an S3 Trio64
+    with 4 MB. Every function returns AX = 004Fh when it worked.
+
+    The modes:
+
+        256 colors, a byte a pixel:
+          100h 640 × 400     101h 640 × 480     103h 800 × 600
+          105h 1024 × 768    107h 1280 × 1024
+        15, 16 and 32 bits a pixel:
+          10Dh-10Fh 320 × 200     110h-112h 640 × 480     113h-115h 800 × 600
+          116h-118h 1024 × 768    119h-11Bh 1280 × 1024
+        16 colors, in planes:
+          102h 800 × 600     104h 1024 × 768    106h 1280 × 1024
+        text, at B800h (as [[Text mode]]):
+          108h 80 × 60       109h 132 × 25      10Ah 132 × 43
+          10Bh 132 × 50      10Ch 132 × 60
+
+    The fields of 4F01h's information that a program needs:
+
+        00h  word   attributes: bit 0 supported, bit 7 linear frame buffer
+        04h  word   the window's granularity, in KB (64)
+        08h  word   window A's segment (A000h)
+        10h  word   bytes a line
+        12h  word   the width
+        14h  word   the height
+        19h  byte   bits a pixel
+        28h  dword  the linear frame buffer's address
+
+    A mode larger than 64K is seen through a window at A000h. With a granularity of 64K,
+    byte n of the screen is at A000:(n & FFFFh) once the window is at n >> 16.
+
+    A 32-bit program (DPMI) can set the mode with bit 14 instead, and write the linear frame
+    buffer: the whole screen in a row, mapped with INT 31h AX=0800h.
+
+    A screen larger than the picture: 4F06h makes the lines longer, and 4F07h chooses the
+    part shown, to scroll it. In the text modes 4F07h moves by dots and scan lines, as
+    [[Smooth scrolling]] does.
+
+    The mode number:
+
+    - 4F03h gives VESA's (101h).
+    - INT 10h AH=0Fh gives the S3 card's own: VESA's less 98h (69h for 101h).
+example
+            ; 640 x 480 in 256 colors: pixel (x = cx, y = dx) in color bl
+            mov ax,4F02h
+            mov bx,0101h
+            int 10h
+            ; ...
+            mov ax,640
+            mul dx            ; dx:ax = y * 640
+            add ax,cx
+            adc dx,0          ; dx = the 64K bank, ax the offset in it
+            mov di,ax
+            push bx
+            mov ax,4F05h
+            xor bx,bx         ; window A, to bank dx
+            int 10h
+            pop bx
+            mov ax,0A000h
+            mov es,ax
+            mov [es:di],bl
+see Video modes, Mode 13h, INT 10h
+
+# ---------------------------------------------------------------------------------------
+section VGA
+
+topic Mode 13h
+syntax
+    mov ax,0013h
+    int 10h
+    ; pixel (x, y): A000:(y * 320 + x)
+text
+    320 × 200 in 256 colors, a byte a pixel.
+
+    - The screen is at segment A000h (linear address A0000h): 64000 bytes, 320 a line.
+    - The colors are the DAC's 256 ([[Port 3C9h]]).
+    - There is only one page: draw in memory, and copy it during the vertical retrace
+      ([[Port 3DAh]]).
+
+    [[Mode X]] reaches the rest of the VGA's memory, for more pages.
+see Port 3C9h, Port 3DAh, Mode X, Mode 12h
+
+topic Mode X
+syntax
+    mov dx,3C4h
+    mov ax,0604h      ; sequencer 4: chain-4 off
+    out dx,ax
+    mov dx,3D4h
+    mov ax,0014h      ; CRTC 14h: no doubleword mode
+    out dx,ax
+    mov ax,0E317h     ; CRTC 17h: byte mode
+    out dx,ax
+text
+    Mode 13h unchained: the four planes apart, so that all 256K of the VGA can be used:
+
+    - several pages, flipped with the CRTC's start address ([[Port 3D4h]]);
+    - 320 × 240, with other timings.
+
+    Pixel (x, y) is in plane x & 3, at offset (y * 320 + x) / 4. The sequencer's map mask
+    ([[Port 3C4h]], register 2) chooses the planes a write reaches: up to four pixels at
+    once.
+
+    A copy inside the VGA's memory goes 4 pixels a byte with [[Write modes|write mode 1]]:
+    read the source (into the latches), write the destination.
+see Mode 13h, Port 3C4h, Port 3D4h, Port 3CEh
+
+topic Port 3C8h
+also 3C8h, 0x3C8
+syntax
+    mov dx,3C8h
+    mov al,index
+    out dx,al
+text
+    The DAC's write index: the color that [[Port 3C9h]] writes next.
+see Port 3C9h, Port 3C7h
+
+topic Port 3C9h
+also 3C9h, 0x3C9
+syntax
+    mov dx,3C9h
+    out dx,al         ; red
+    out dx,al         ; green
+    out dx,al         ; blue
+text
+    The DAC's data.
+
+    - Three writes give a color its red, green and blue, 0-63 each.
+    - Then the index moves on to the next color: 768 writes set all 256.
+    - After [[Port 3C7h]], reads give a color's three values instead.
+example
+            mov dx,3C8h
+            xor al,al
+            out dx,al         ; from color 0
+            inc dx
+            mov si,palette
+            mov cx,768
+            rep outsb         ; 186 and up
+see Port 3C8h, Mode 13h
+
+topic Port 3C7h
+also 3C7h, 0x3C7
+syntax
+    mov dx,3C7h
+    mov al,index
+    out dx,al
+text
+    The DAC's read index: the color that [[Port 3C9h]] reads next, in three reads.
+see Port 3C9h
+
+topic Port 3DAh
+also 3DAh, 0x3DA
+syntax
+    mov dx,3DAh
+    in al,dx
+text
+    The input status, in color modes (3BAh in monochrome):
+
+    - Bit 3: set during the vertical retrace, while the beam goes back up. Change the screen
+      or the palette then, without tearing.
+    - Bit 0: set while nothing is drawn, a line's retrace too.
+
+    Reading it also resets the attribute controller's flip-flop ([[Port 3C0h]]).
+example
+            mov dx,3DAh
+    out_of: in al,dx
+            test al,8
+            jnz out_of        ; wait for the retrace to end
+    into:   in al,dx
+            test al,8
+            jz into           ; and for the next to start
+see Mode 13h
+
+topic Port 3C4h
+also 3C4h, 0x3C4, 3C5h, 0x3C5
+syntax
+    mov dx,3C4h
+    mov al,register
+    mov ah,value
+    out dx,ax         ; index and data at once
+text
+    The sequencer: the register's index at 3C4h, its value at 3C5h. OUT DX,AX writes both.
+
+    - Register 2, the map mask: the planes a write reaches ([[Mode X]]).
+    - Register 4, the memory mode: bit 3 is chain-4.
+see Mode X, Port 3D4h, Port 3CEh
+
+topic Port 3D4h
+also 3D4h, 0x3D4, 3D5h, 0x3D5
+syntax
+    mov dx,3D4h
+    mov al,register
+    mov ah,value
+    out dx,ax
+text
+    The CRTC, in color modes (3B4h in monochrome): the register's index at 3D4h, its value
+    at 3D5h.
+
+        07h       overflow: bit 4 is bit 8 of the line compare
+        08h       preset row scan: the scan line the top row starts at (text)
+        09h       maximum scan line: bits 0-4 a character's lines less 1; bit 6 is bit 9
+                  of the line compare; bit 7 doubles the lines
+        0Ch, 0Dh  the start address: a page flip, a hardware scroll
+        11h       bit 7 protects registers 0-7 from writes
+        13h       the offset: a line's width / 8
+        14h       underline: bit 6 is doubleword mode
+        17h       mode control: bit 6 is byte mode
+        18h       line compare, bits 0-7: where the [[Split screen]] starts
+see Mode X, Port 3C4h, Smooth scrolling, Split screen
+
+topic Smooth scrolling
+also preset row scan, pel panning
+syntax
+    CRTC 0Ch, 0Dh   the start address: whole rows (text) or bytes
+    CRTC 08h        preset row scan: the scan line the top row starts at (text)
+    3C0h 13h        horizontal panning: dots, 0-7
+text
+    The start address ([[Port 3D4h]]) scrolls by a whole character row in text. Between two
+    rows, two more registers move the screen by a scan line or a dot:
+
+    - the preset row scan shows the top row from one of its lines, so the screen goes up
+      by that many lines;
+    - the horizontal panning ([[Port 3C0h]]) moves it left by 0-7 dots, in text and in
+      graphics.
+
+    Scrolling up line by line: the preset row scan counts 0 to 15 (8 × 16 characters), and
+    at 16 it goes back to 0 while the start address moves on a row. Change them during the
+    vertical retrace ([[Port 3DAh]]), or the screen shakes.
+example
+            ; mode 03h: up a scan line each frame
+            mov dx,3D4h
+            xor bx,bx         ; the start address, in characters
+            xor cx,cx         ; the first line of the top row (0-15)
+    scroll: push dx
+            mov dx,3DAh
+    .out:   in al,dx          ; the retrace's end, then its start
+            test al,8
+            jnz .out
+    .in:    in al,dx
+            test al,8
+            jz .in
+            pop dx
+            inc cx
+            cmp cx,16
+            jb .row
+            xor cx,cx
+            add bx,80         ; a whole row: the start moves on
+    .row:   mov al,0Ch
+            mov ah,bh
+            out dx,ax
+            mov al,0Dh
+            mov ah,bl
+            out dx,ax
+            mov al,08h        ; the preset row scan
+            mov ah,cl
+            out dx,ax
+            jmp scroll
+see Split screen, Port 3D4h, Port 3C0h, VESA
+
+topic Split screen
+also line compare
+syntax
+    line compare = CRTC 18h + (CRTC 07h bit 4) × 256 + (CRTC 09h bit 6) × 512
+text
+    Below the scan line the line compare gives, the screen shows memory from address 0
+    again, whatever the start address is: the top part scrolls, the bottom stays (a status
+    line, a panel). The scan lines count the screen's: 0-399 in text and in mode 13h.
+
+    - The part below starts at its first scan line: no preset row scan there.
+    - Bit 5 of the attribute controller's mode register ([[Port 3C0h]]) keeps the
+      horizontal panning off below.
+    - 3FFh (mode 03h's value) is below the screen: no split.
+example
+            ; mode 03h: the top from row 5, the last row from address 0
+            mov dx,3D4h
+            mov ax,010Ch      ; the start address: 0190h = 400, row 5
+            out dx,ax
+            mov ax,900Dh
+            out dx,ax
+            mov ax,7F18h      ; the line compare: 17Fh = 383, its bits 0-7
+            out dx,ax         ; (bit 8 in 07h bit 4, set by mode 03h)
+            mov al,09h
+            out dx,al
+            inc dx
+            in al,dx
+            and al,0BFh       ; bit 9 (09h bit 6) clear
+            out dx,al
+see Smooth scrolling, Port 3D4h, Port 3C0h
+
+topic Port 3C0h
+also 3C0h, 0x3C0
+syntax
+    mov dx,3DAh
+    in al,dx          ; reset the flip-flop
+    mov dx,3C0h
+    mov al,register
+    out dx,al
+    mov al,value
+    out dx,al
+text
+    The attribute controller. Its index and its data share one port: a flip-flop says which
+    one the next write is, and reading [[Port 3DAh]] resets it to the index.
+
+        0-0Fh   the 16-color modes' palette
+        10h     mode control (bit 3: blinking; bit 5: the [[Split screen]] not panned)
+        13h     the horizontal panning: the dots the screen moves left, 0-7 (in text of
+                9-dot characters, 8 is none and 0-7 one dot more)
+
+    Write 20h to the index when done, or the screen stays blank.
+see Port 3DAh, Smooth scrolling
+
+topic Port 3CEh
+also 3CEh, 0x3CE, 3CFh, 0x3CF
+syntax
+    mov dx,3CEh
+    mov al,register
+    mov ah,value
+    out dx,ax         ; index and data at once
+text
+    The graphics controller: the register's index at 3CEh, its value at 3CFh.
+
+    It sits between the CPU and the four planes. It decides:
+
+    - what a write puts in each plane: the byte written, a color of its own, or the
+      latches;
+    - which bits of a byte a write changes;
+    - which plane a read gives.
+
+    The 16-color modes ([[Mode 12h]]) are drawn through it, and [[Mode X]] copies with it.
+    See its [[Graphics controller registers|registers]].
+see Graphics controller registers, Write modes, Mode 12h, Port 3C4h
+
+topic Graphics controller registers
+syntax
+    0  Set/Reset           a color (bits 0-3, a plane each) for write modes 0 and 3
+    1  Enable Set/Reset    the planes write mode 0 takes from Set/Reset, not the byte
+    2  Color Compare       the color read mode 1 looks for
+    3  Data Rotate         bits 0-2: rotate the byte right
+                           bits 3-4: with the latches 0 replace, 1 AND, 2 OR, 3 XOR
+    4  Read Map Select     the plane a read gives (read mode 0)
+    5  Graphics Mode       bits 0-1 the write mode, bit 3 the read mode, bit 6 256 colors
+    6  Miscellaneous       bit 0: graphics
+                           bits 2-3, the memory's window: 0 A0000h-BFFFFh,
+                           1 A0000h-AFFFFh, 2 B0000h-B7FFFh, 3 B8000h-BFFFFh
+    7  Color Don't Care    the planes read mode 1 compares
+    8  Bit Mask            the bits of each byte a write may change; the others keep the
+                           latches
+text
+    The registers of [[Port 3CEh]].
+
+    The latches: a read of the VGA's memory loads four of them, one byte of each plane at
+    that address.
+
+    - Writes combine with them.
+    - The bits the Bit Mask protects are written back from them unchanged.
+
+    In read mode 1, a read gives a 1 for each pixel whose color is Color Compare's (on the
+    planes Color Don't Care takes).
+see Port 3CEh, Write modes
+
+topic Write modes
+syntax
+    0  the byte, rotated, or Set/Reset's color in the planes Enable Set/Reset says;
+       combined with the latches (Data Rotate's function), through the Bit Mask
+    1  the latches as they are, every bit: a copy of 4 pixels a byte (Mode X)
+    2  the byte's bits 0-3 are a color for every pixel the Bit Mask lets through
+    3  Set/Reset's color, through the byte (rotated) ANDed with the Bit Mask
+text
+    How a write to the VGA's memory reaches the planes. The write mode is bits 0-1 of
+    register 5 of [[Port 3CEh]].
+
+    Only the planes that the sequencer's map mask enables ([[Port 3C4h]], register 2) are
+    written.
+example
+            ; mode 12h, a pixel by write mode 2: es:di = A000:(y * 80 + x / 8),
+            ; bl = x, bh = its color
+            mov dx,3CEh
+            mov ax,0205h
+            out dx,ax         ; write mode 2
+            mov cl,bl
+            and cl,7
+            mov ah,80h
+            shr ah,cl         ; the pixel's bit
+            mov al,8
+            out dx,ax         ; Bit Mask
+            mov al,[es:di]    ; load the latches
+            mov [es:di],bh    ; the color
+see Graphics controller registers, Mode 12h
+
+topic Mode 12h
+syntax
+    mov ax,0012h
+    int 10h
+    ; pixel (x, y): A000:(y * 80 + x / 8), bit 7 - (x & 7), in four planes
+text
+    640 × 480 in 16 colors, in four planes ([[EGA and VGA planes]]):
+
+    - each plane holds one bit of each pixel's color;
+    - 80 bytes a line in each plane, 38400 bytes at A000h;
+    - a byte holds that bit for 8 pixels.
+
+    Pixels are drawn through the graphics controller ([[Write modes]]) and the sequencer's
+    map mask. The 16 colors go through the attribute controller's palette to the DAC.
+see Write modes, Port 3CEh, Mode 13h, EGA and VGA planes
+
+# ---------------------------------------------------------------------------------------
+section Timer, interrupts and keyboard
+
+topic Port 43h
+also 43h, 0x43
+syntax
+    mov al,36h        ; channel 0, low then high byte, mode 3
+    out 43h,al
+text
+    The control port of the PIT (the 8253/8254 timer). Its clock is 1193182 Hz, and each
+    channel counts down from its divisor.
+
+        bit   7  6     5  4       3  2  1     0
+             CHANNEL   ACCESS      MODE       BCD
+
+    - CHANNEL (bits 6-7): 0, 1 or 2.
+    - ACCESS (bits 4-5): how the count is written; 3 is the low byte, then the high byte.
+    - MODE (bits 1-3): 2 a rate, 3 a square wave.
+    - BCD (bit 0): count in BCD.
+see Port 40h, Port 42h
+
+topic Port 40h
+also 40h, 0x40
+syntax
+    mov ax,divisor
+    out 40h,al
+    mov al,ah
+    out 40h,al
+text
+    The PIT's channel 0: the timer interrupt (IRQ 0, [[INT 08h]]).
+
+    It comes 1193182 / divisor times a second. A divisor of 0 counts 65536: the BIOS's 18.2
+    a second.
+
+    Set the channel's mode at [[Port 43h]] first.
+see Port 43h, INT 08h
+
+topic Port 42h
+also 42h, 0x42
+syntax
+    mov al,0B6h       ; channel 2, low then high, square wave
+    out 43h,al
+    mov ax,1193182 / frequency
+    out 42h,al
+    mov al,ah
+    out 42h,al
+text
+    The PIT's channel 2: the speaker's tone. It is heard while bits 0 and 1 of [[Port 61h]]
+    are set.
+see Port 61h, Port 43h
+
+topic Port 61h
+also 61h, 0x61
+syntax
+    in al,61h
+    or al,3           ; the speaker on
+    out 61h,al
+text
+    System control port B.
+
+    - Bit 0: the gate of the PIT's channel 2.
+    - Bit 1: channel 2's output to the speaker. With bits 0 and 1 set, the speaker plays
+      [[Port 42h]]'s tone. With bit 1 alone, toggled by hand, it is a beeper.
+    - Bit 4, read: it toggles with the memory's refresh, a way to wait.
+see Port 42h
+
+topic Port 20h
+also 20h, 0x20
+syntax
+    mov al,20h
+    out 20h,al
+text
+    The command port of the master PIC (an 8259).
+
+    A handler of IRQ 0-7 writes 20h here (end of interrupt) before IRET. A handler of
+    IRQ 8-15 writes it to A0h as well.
+see Port 21h, INT 08h, INT 09h
+
+topic Port 21h
+also 21h, 0x21
+syntax
+    in al,21h
+    and al,not 1      ; IRQ 0 on
+    out 21h,al
+text
+    The master PIC's mask: a bit set turns its IRQ off.
+
+        IRQ 0   the timer
+        IRQ 1   the keyboard
+        IRQ 5   often the Sound Blaster (or IRQ 7)
+see Port 20h
+
+topic Port 60h
+also 60h, 0x60
+syntax
+    in al,60h
+text
+    The keyboard controller's data. In a handler of [[INT 09h]], it gives the key's scan
+    code:
+
+    - bit 7 set: the key was released;
+    - E0h comes first for an extended key.
+see Port 64h, INT 09h
+
+topic Port 64h
+also 64h, 0x64
+syntax
+    in al,64h
+text
+    The keyboard controller's status, read:
+
+    - bit 0: data waits at [[Port 60h]];
+    - bit 1: its input is full: wait before writing.
+
+    Written, it takes a command. D1h, followed by DFh at Port 60h, turns the A20 line on.
+see Port 60h
+
+# ---------------------------------------------------------------------------------------
+section Sound Blaster
+
+topic BLASTER
+syntax
+    SET BLASTER=A220 I5 D1 H5 T6
+text
+    The environment variable that says where the Sound Blaster is. A program reads it
+    (getenv) instead of guessing.
+
+    - A: the base port (220h).
+    - I: the IRQ.
+    - D: the 8-bit DMA channel.
+    - H: the 16-bit DMA channel.
+    - T: the card's type (6: SB16).
+see Port 2x6h
+
+topic Port 2x6h
+also 226h, 0x226
+syntax
+    mov dx,226h
+    mov al,1
+    out dx,al
+    ; wait 3 µs
+    xor al,al
+    out dx,al
+text
+    The DSP's reset, at base + 6. Write 1, then 0.
+
+    When the DSP is ready it answers AAh at [[Port 2xAh]].
+see Port 2xAh, Port 2xCh
+
+topic Port 2xAh
+also 22Ah, 0x22A
+syntax
+    mov dx,22Eh
+    busy: in al,dx
+    test al,80h
+    jz busy
+    mov dx,22Ah
+    in al,dx
+text
+    The DSP's read data, at base + Ah. Read it when bit 7 of [[Port 2xEh]] is set.
+see Port 2xEh
+
+topic Port 2xCh
+also 22Ch, 0x22C
+syntax
+    mov dx,22Ch
+    busy: in al,dx
+    test al,80h
+    jnz busy
+    mov al,command
+    out dx,al
+text
+    The DSP's write, at base + Ch: a [[DSP commands|command]] or its data.
+
+    Write when bit 7, read at this same port, is clear.
+see DSP commands, Port 2xAh
+
+topic Port 2xEh
+also 22Eh, 0x22E
+syntax
+    mov dx,22Eh
+    in al,dx
+text
+    The DSP's read status, at base + Eh. Bit 7 is set when data waits at [[Port 2xAh]].
+
+    Reading it also acknowledges the 8-bit DMA's interrupt. The 16-bit one is acknowledged
+    at base + Fh.
+see Port 2xAh
+
+topic DSP commands
+syntax
+    D1h        the speaker on (D3h off)
+    40h tc     the time constant: 256 - 1000000 / rate
+    14h lo hi  play length + 1 bytes once, by 8-bit DMA
+    1Ch        play by 8-bit DMA again and again (auto-init; 48h sets the block)
+    10h v      one sample straight to the DAC
+    D0h        pause the DMA; D4h goes on
+    E1h        the version: two bytes at 2xAh
+text
+    The commands the DSP takes at [[Port 2xCh]]: the 8-bit ones of the SB, SB Pro and SB16.
+    The SB16 adds 16-bit ones, Bxh and Cxh.
+
+    To play a sound by DMA:
+
+    - program the [[DMA channel 1|DMA channel]];
+    - send the time constant (40h);
+    - send 14h and the length.
+
+    The DSP raises its IRQ when the sound ends.
+see Port 2xCh, DMA channel 1
+
+topic DMA channel 1
+syntax
+    out 0Ah,5         ; mask channel 1
+    out 0Ch,0         ; clear the flip-flop
+    out 0Bh,49h       ; single, read (memory to card), channel 1 (59h: auto-init)
+    out 02h,offset_lo
+    out 02h,offset_hi
+    out 83h,page      ; the address's bits 16-23
+    out 03h,count_lo  ; length - 1
+    out 03h,count_hi
+    out 0Ah,1         ; unmask
+text
+    Channel 1 of the 8237 DMA controller: the Sound Blaster's usual 8-bit channel. It moves
+    the sound to the card by itself.
+
+    The buffer must:
+
+    - be below 16 MB;
+    - not cross a 64K boundary.
+see DSP commands
+
+# ---------------------------------------------------------------------------------------
+section OPL2 (AdLib)
+
+topic Port 388h
+also 388h, 0x388
+syntax
+    mov dx,388h
+    mov al,register
+    out dx,al
+    ; wait (6 reads of the port)
+text
+    The OPL2 (a YM3812): the FM sound of the AdLib and of the Sound Blaster.
+
+    - Written: selects a register; [[Port 389h]] then writes it.
+    - Read: the status; bits 6-7 are the timers.
+see Port 389h, OPL2 registers
+
+topic Port 389h
+also 389h, 0x389
+syntax
+    mov dx,389h
+    mov al,value
+    out dx,al
+    ; wait (35 reads of 388h)
+text
+    Writes the OPL2 register that [[Port 388h]] selected.
+
+    The chip needs time between writes: wait after each.
+see Port 388h, OPL2 registers
+
+topic OPL2 registers
+syntax
+    20h-35h  operator: tremolo, vibrato, sustain, KSR, frequency multiple
+    40h-55h  operator: key scale level, output level (0 loudest)
+    60h-75h  operator: attack, decay
+    80h-95h  operator: sustain, release
+    A0h-A8h  channel: the frequency number's low byte
+    B0h-B8h  channel: key on (bit 5), block (bits 2-4), the frequency number's bits 8-9
+    BDh      the rhythm mode and its drums; tremolo and vibrato depth
+    C0h-C8h  channel: feedback, connection
+    E0h-F5h  operator: waveform (01h of register 1 enables them)
+text
+    The OPL2's registers. It has 9 channels of 2 operators each: a modulator and a carrier.
+
+    To play a note:
+
+    - set the sound of its two operators;
+    - write A0h + channel, then B0h + channel with bit 5 set (key on).
+
+    Clear bit 5 to release it.
+see Port 388h, Port 389h

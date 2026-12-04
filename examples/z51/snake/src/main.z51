@@ -1,0 +1,162 @@
+// snake — a snake of colored cells: Q A O P steer it, each fruit makes it longer, and the edge or
+// its own body ends the game. The board is an array of the screen's cells (COLUMNS x ROWS); a
+// cell is drawn by clearing it in its color.
+// The same source for the ZX Spectrum and the Amstrad CPC: only the colors are behind #if CPC,
+// the Spectrum's papers, the CPC's pens.
+
+import "screen"
+import "text"
+import "keys"
+import "math"
+
+enum Dir { up, down, left, right }
+
+/// what a cell holds: its color
+#if CPC
+const FLOOR = 0                         // pens: 0 black, 1 the text's, 2 green, 3 red
+const SNAKE = 2
+const FRUIT = 3
+#else
+const FLOOR = BLACK                     // papers
+const SNAKE = GREEN
+const FRUIT = RED
+#endif
+const RING = 200                        // the most cells the snake can have
+
+var board: byte[COLUMNS * ROWS]         // FLOOR, SNAKE or FRUIT
+var body: word[RING]                    // its cells, a ring; body[head] is its head
+var head: byte
+var length: byte = 3
+var dir = Dir.right
+var x: byte = 10
+var y: byte = 12
+var eaten: byte
+var over: bool
+
+fn cell(cx: byte, cy: byte): word {
+    return (word)cy * COLUMNS + (word)cx
+}
+
+/// the colors a cell is cleared in, and the text's
+fn use_color(what: byte) {
+#if CPC
+    set_background_pen(what)
+#else
+    set_attr(Attr { ink: WHITE, paper: what, bright: what != FLOOR })
+#endif
+}
+
+/// cell c (its column and row) holds what, in its color
+fn put(c: word, what: byte) {
+    board[c] = what
+    use_color(what)
+    clear_rect((byte)(c % COLUMNS), (byte)(c / COLUMNS), 1, 1)
+}
+
+fn place_fruit() {
+    loop {
+        var c = cell(get_random(COLUMNS), get_random(ROWS))
+        if board[c] == FLOOR {
+            put(c, FRUIT)
+            return
+        }
+    }
+}
+
+/// a key turns it, never straight back
+fn steer() {
+    if is_key_down(KEY_Q) && dir != Dir.down {
+        dir = Dir.up
+    } else if is_key_down(KEY_A) && dir != Dir.up {
+        dir = Dir.down
+    } else if is_key_down(KEY_O) && dir != Dir.right {
+        dir = Dir.left
+    } else if is_key_down(KEY_P) && dir != Dir.left {
+        dir = Dir.right
+    }
+}
+
+/// one cell on; false when it hits the edge or itself
+fn step(): bool {
+    when dir {
+        up: {
+            if y == 0 { return false }
+            y--
+        }
+        down: {
+            if y == ROWS - 1 { return false }
+            y++
+        }
+        left: {
+            if x == 0 { return false }
+            x--
+        }
+        right: {
+            if x == COLUMNS - 1 { return false }
+            x++
+        }
+    }
+    var c = cell(x, y)
+    var what = board[c]
+    if what == SNAKE {
+        return false
+    }
+    head++
+    if head == RING {
+        head = 0
+    }
+    body[head] = c
+    put(c, SNAKE)
+    if what == FRUIT {
+        length++
+        eaten++
+        place_fruit()
+    } else {                            // the tail moves on: its last cell is floor again
+        var tail: byte
+        if head >= length {
+            tail = head - length
+        } else {
+            tail = head + (RING - length)
+        }
+        put(body[tail], FLOOR)
+    }
+    return true
+}
+
+fn main() {
+#if CPC
+    set_pen_color(0, BLACK)
+    set_pen_color(1, BRIGHT_WHITE)
+    set_pen_color(2, BRIGHT_GREEN)
+    set_pen_color(3, BRIGHT_RED)
+#endif
+    use_color(FLOOR)
+    set_border(BLACK)
+    clear_screen()
+    for i in 0..<3 {                    // three cells, the head at x
+        body[i] = cell(x - 2 + i, y)
+        put(body[i], SNAKE)
+    }
+    head = 2
+    use_color(FLOOR)
+    set_cursor_pos((COLUMNS - 23) / 2, 0)
+    print("Q A O P: any key starts\0")
+    wait_key()
+    clear_rect(0, 0, COLUMNS, 1)
+    place_fruit()
+    var wait = 0
+    loop {
+        halt()
+        steer()
+        wait++
+        if wait == 4 {                  // a cell every 4 frames
+            wait = 0
+            if !step() {
+                break
+            }
+        }
+    }
+    over = true
+    set_border(RED)
+    loop { halt() }
+}

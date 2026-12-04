@@ -23,6 +23,7 @@
 #include "ide/editor/IDEFindInFiles.h"
 #include "ide/editor/IDENavigator.h"
 #include "ide/editor/IDEStructurePanel.h"
+#include "ide/help/IDEHelp.h"
 #include "ide/tools/IDEPlatformsDialog.h"
 #include "ide/workspace/IDEProjectManager.h"
 #include "plat/fs.h"
@@ -41,7 +42,7 @@ public:
     Ride51()
         : UIApplication("ride51", "RIDE51"), _documents(NULL), _navigator(NULL), _tools(NULL),
           _globals(NULL), _workspace(NULL), _projects(NULL), _builder(NULL), _debugger(NULL),
-          _finder(NULL), _structure(NULL), _status(NULL)
+          _finder(NULL), _structure(NULL), _help(NULL), _status(NULL)
     {
         setIcon("ride51");   /* a monitor (D-078) */
     }
@@ -68,6 +69,7 @@ protected:
         _builder = new IDEBuilder(_documents, _workspace, dock(), commands(), loop(), *_tools);
         _debugger = new IDEDebugger(_documents, _builder, dock(), commands(), loop());
         _debugger->setApplication(this);
+        _help = new IDEHelp(_documents, *_tools, commands(), dock());
         {   /* the loose files' state (breakpoints, watches, recent files): config/ride51/
              * (D-029, D-081), read once every part of it is there */
             CoreStrBuf state;
@@ -89,6 +91,8 @@ protected:
 
     virtual void onStop()
     {
+        delete _help;   /* the dock destroys its panel */
+        _help = NULL;
         if (_structure != NULL) {
             _structure->detach();   /* the dock destroys it, after the documents are gone */
             _structure = NULL;
@@ -137,6 +141,7 @@ private:
     IDEDebugger  *_debugger;
     IDEFindInFiles *_finder;
     IDEStructurePanel *_structure;
+    IDEHelp      *_help;
     UIStatusBar  *_status;
     IDEKeymap     _keymap;
     IDEEditorLayers _editor;   /* the IDE's editor settings (04 §2) */
@@ -378,6 +383,7 @@ private:
         build->addCommand("build.build");
         build->addCommand("build.rebuild");
         build->addCommand("build.clean");
+        build->addCommand("build.buildAllTargets");
         build->addCommand("build.cancel");
         build->addSeparator();
         build->addCommand("build.nextProblem");
@@ -387,6 +393,11 @@ private:
         window->addSeparator();
         window->addCommand(UI_COMMAND_DOCUMENT_NEXT);
         window->addCommand(UI_COMMAND_DOCUMENT_PREVIOUS);
+        help->addCommand("help.contents");
+        help->addCommand("help.index");
+        help->addCommand("help.topicSearch");
+        help->addCommand("help.previousTopic");
+        help->addSeparator();
         help->addCommand("help.about");
         bar->addMenu(file);
         bar->addMenu(edit);
@@ -413,19 +424,18 @@ private:
         tools->addSeparator();
         tools->addCommand("search.find", "Find");
         tools->addSeparator();
-        tools->addCommand("build.build", "Build");
-        tools->addCommand("build.cancel", "Cancel build");
+        tools->addCommand("build.build", "Build");   /* Cancel build in its place while it builds */
+        tools->addAlternative("build.cancel");
         tools->addSeparator();
-        tools->addCommand("run.run", "Run");
-        tools->addCommand("run.debug", "Debug");
+        tools->addCommand("run.run", "Run");   /* IntelliJ's: Rerun while the program runs */
+        tools->addAlternative("run.rerun");
+        tools->addCommand("run.debug", "Debug");   /* Pause while it runs, Resume when stopped */
+        tools->addAlternative("run.pause");
+        tools->addAlternative("run.resume", _debugger);
         tools->addCommand("run.stop", "Stop");
         root()->setToolBar(tools);
 
         status->addCommand("menu.activate");
-        status->addCommand("file.save");
-        status->addCommand("build.build");
-        status->addCommand("run.run");
-        status->addCommand(UI_COMMAND_DOCUMENT_CLOSE);
         status->addCommand("app.exit");
         root()->setStatusBar(status);
         _status = status;

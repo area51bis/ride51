@@ -135,7 +135,7 @@ public:
     IDEHeaders    &headers() { return _headers; }
 
     /* A menu (owned by the caller) with one checked command per language,
-     * "file.language.<id>", that colours the current document as it. */
+     * "file.language.<id>", that colors the current document as it. */
     UIMenu        *createLanguageMenu(const char *label);
 
     /* The file chooser (Open, Save as); a test may replace it. Returns

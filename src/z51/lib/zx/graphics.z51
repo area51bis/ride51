@@ -52,10 +52,46 @@ op:
     or (hl)
     nop
     ld (hl),a
-    ld a,(keep_bits)    ; set_ink, set_paper: the cell's colours
+    ld a,(keep_bits)    ; set_ink, set_paper: the cell's colors (all KEEP: none)
     inc a
     ret z
-    jp set_cell_colour
+    ld a,h              ; the cell's attribute: 5800h + the third * 256 + L
+    rrca
+    rrca
+    rrca
+    and 3
+    or 0x58
+    ld h,a
+    ld a,(keep_bits)
+    or a
+    jr z,whole
+    and (hl)            ; some kept: those mixed with the colors set
+    ld (hl),a
+    ld a,(ink_paper)
+    or (hl)
+    ld (hl),a
+    ret
+whole:
+    ld a,(ink_paper)    ; none kept: the colors set
+    ld (hl),a
+    ret
+}
+
+/// the attribute of the cell of the pixel byte p in the colors set, all of them (none KEEP; keeps
+/// BC, DE, HL)
+asm fn _set_cell_attr(p: *byte in HL) {
+    push hl
+    ld a,h              ; 5800h + the third * 256 + the cell's column and row in it (L)
+    rrca
+    rrca
+    rrca
+    and 3
+    or 0x58
+    ld h,a
+    ld a,(ink_paper)
+    ld (hl),a
+    pop hl
+    ret
 }
 
 /// whether the point is set (false past the bottom)
@@ -73,8 +109,16 @@ asm fn get_pixel(x: byte in C, y: byte in B): bool in carry {
 /// error starting at half the longer side). Past the bottom it stops
 asm fn draw_line(x1: byte in C, y1: byte in B, x2: byte in E, y2: byte in D) {
     ld a,(keep_bits)    ; set_ink, set_paper: the line, then again with each pixel's write a call
-    inc a               ; to set_cell_colour
+    inc a               ; to set_cell_color, or to _set_cell_attr with none KEEP
     jr z,line
+    dec a
+    jr z,whole
+    ld hl,set_cell_color
+    jr colored
+whole:
+    ld hl,_set_cell_attr
+colored:
+    push hl
     push bc
     push de
     call line
@@ -86,13 +130,8 @@ asm fn draw_line(x1: byte in C, y1: byte in B, x2: byte in E, y2: byte in D) {
     xor a               ; NOP
     ld (opx+2),a
     ld (opy+2),a
-    ld hl,(_op)
-    push hl
-    ld hl,set_cell_colour
-    ld (_op),hl
-    call line
     pop hl
-    ld (_op),hl
+    call op_hl
     ld a,0x79           ; LD A,C and LD (HL),A again
     ld (opx-1),a
     ld (opy-1),a
@@ -102,6 +141,7 @@ asm fn draw_line(x1: byte in C, y1: byte in B, x2: byte in E, y2: byte in D) {
     ret
 line:
     ld hl,(_op)
+op_hl:                  ; (HL: the instructions, or the routine each pixel's write calls)
     ld (opx),hl
     ld (opy),hl
     ld a,d              ; from the top: y1 <= y2
@@ -240,35 +280,257 @@ ynext:
     ret
 }
 
-/// the screen as shapes.inc takes it: x a byte, 0-255; y 0-191
-type Px = byte
+/// the screen: x a byte, 0-255; y 0-191
+type ScreenX = byte
 const SCREEN_W: word = 256
 const SCREEN_H: byte = 192
-const _X_LAST: byte = 255
 
-/// the pixels from x to the right edge (0: all 256)
-inline fn _to_edge(x: byte): byte {
-    return 0 - x
+/// a rectangle's outline: w x h pixels from (x, y); what is past the screen is not drawn
+fn draw_rect(x: byte, y: byte, w: byte, h: byte) {
+    if w == 0 || h == 0 { return }
+    var whole: bool = x == 0 || w <= 0 - x          // its right side on the screen
+    if !whole { w = 0 - x }
+    if y < SCREEN_H { _spans(x, y, w, 1) }
+    if h == 1 { return }
+    var bottom: word = (word)y + (word)h - 1
+    if bottom < SCREEN_H { _spans(x, (byte)bottom, w, 1) }
+    if h == 2 || y >= SCREEN_H - 1 { return }
+    var last: byte = (byte)min(bottom - 1, SCREEN_H - 1)
+    draw_line(x, y + 1, x, last)        // the sides: a pixel's bit down the lines
+    if whole && w > 1 { draw_line(x + w - 1, y + 1, x + w - 1, last) }
 }
 
-#include "shapes.inc"
+/// a filled rectangle: w x h pixels from (x, y); what is past the screen is not drawn
+fn fill_rect(x: byte, y: byte, w: byte, h: byte) {
+    if w == 0 || h == 0 || y >= SCREEN_H { return }
+    if x != 0 && w > 0 - x { w = 0 - x }
+    if h > SCREEN_H - y { h = SCREEN_H - y }
+    _spans(x, y, w, h)
+}
 
-/// h lines (1 or more, y + h at most 192) of w pixels (1 or more, x + w - 1 at most 255) from
-/// the cells of the pixels w x h from (x, y) in set_ink's and set_paper's colours
-fn _colour_cells(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
-    var col: byte = x >> 3
-    var cols: byte = ((x + w - 1) >> 3) - col + 1
-    for row in y >> 3..(y + h - 1) >> 3 {
-        var p: *byte = get_attr_addr(col, row)
-        for i in 0..<cols {
-            p[i] = (p[i] & keep_bits) | ink_paper
-        }
-    }
+var _ccx: byte                  // draw_circle's centre
+var _ccy: byte
+var _cpx: byte                  // its point (x, y) from the centre in the first octant
+var _cpy: byte
+var _cerr: word
+
+/// a circle's outline: its centre (cx, cy), its radius r (0: a point), each point once (a whole
+/// circle with DRAW_XOR). Midpoint: the eighth from the top of the right side worked out, the
+/// other seven by symmetry; what is past the screen is not drawn
+asm fn draw_circle(cx: byte in C, cy: byte in B, r: byte in E) {
+    ld a,c
+    ld (_ccx),a
+    ld a,b
+    ld (_ccy),a
+    ld hl,(_op)         ; the draw mode, then the cells' colors: none (all KEEP), whole or mixed
+    ld (op),hl
+    ld a,(keep_bits)
+    ld hl,set_cell_color
+    inc a
+    ld c,0xC9           ; RET
+    jr z,colors
+    ld c,0xC3           ; JP
+    dec a
+    jr nz,colors
+    ld hl,_set_cell_attr
+colors:
+    ld a,c
+    ld (color),a
+    ld (color+1),hl
+    ld a,e
+    or a
+    jr nz,circle
+    ld a,(_ccx)         ; r 0: the centre
+    ld c,a
+    ld a,(_ccy)
+    cp 192
+    ret nc
+    ld b,a
+    jp point
+circle:
+    ld (_cpx),a         ; x r, y 0, the error 1 - r
+    xor a
+    ld (_cpy),a
+    ld a,1
+    sub e
+    ld l,a
+    sbc a,a
+    ld h,a
+    ld (_cerr),hl
+loop:
+    ld a,(_cpy)
+    ld e,a
+    ld a,(_cpx)
+    cp e
+    ret c               ; past the eighth
+    ld d,a
+    call four           ; (x, y)
+    ld a,(_cpx)
+    ld e,a
+    ld a,(_cpy)
+    cp e
+    jr z,step
+    ld d,a
+    call four           ; (y, x)
+step:
+    ld a,(_cpy)         ; y on; the error by the point's side of the circle
+    inc a
+    ld (_cpy),a
+    ld hl,(_cerr)
+    bit 7,h
+    jr z,inside
+    ld e,a              ; outside: + 2y + 1
+    ld d,0
+    jr add
+inside:
+    ld a,(_cpx)         ; inside: x back, + 2(y - x) + 1
+    dec a
+    ld (_cpx),a
+    ld e,a
+    ld a,(_cpy)
+    sub e
+    ld e,a
+    sbc a,a
+    ld d,a
+add:
+    sla e
+    rl d
+    inc de
+    add hl,de
+    ld (_cerr),hl
+    jp loop
+four:                   ; the points (cx +- D, cy +- E), each once
+    ld a,(_ccy)
+    add a,e
+    jr c,up
+    cp 192
+    jr nc,up
+    ld b,a
+    call row
+up:
+    ld a,e
+    or a
+    ret z
+    ld a,(_ccy)
+    sub e
+    ret c
+    cp 192
+    ret nc              ; (the centre below the screen)
+    ld b,a
+row:                    ; the points (cx +- D, B)
+    ld a,(_ccx)
+    add a,d
+    jr c,left
+    ld c,a
+    call point
+left:
+    ld a,d
+    or a
+    ret z
+    ld a,(_ccx)
+    sub d
+    ret c
+    ld c,a
+point:                  ; (C, B) in the draw mode, its cell colored (keeps BC, DE)
+    call _pixel
+op:
+    or (hl)
+    nop
+    ld (hl),a
+color:
+    jp set_cell_color   ; (RET: no color; JP _set_cell_attr: the colors whole)
+}
+
+/// the cells of the pixels w x h (1 or more each, within the screen) from (x, y) in the colors
+/// set: those KEEP mixed in, or (none KEEP) the colors set whole
+asm fn _color_cells(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
+    ld a,c              ; E: the columns, from x / 8 to (x + w - 1) / 8
+    add a,e
+    dec a
+    rrca
+    rrca
+    rrca
+    and 31
+    ld e,a
+    ld a,c
+    rrca
+    rrca
+    rrca
+    and 31
+    ld c,a
+    ld a,e
+    sub c
+    inc a
+    ld e,a
+    ld a,b              ; D: the rows, from y / 8 to (y + h - 1) / 8
+    add a,d
+    dec a
+    rrca
+    rrca
+    rrca
+    and 31
+    ld d,a
+    ld a,b
+    rrca
+    rrca
+    rrca
+    and 31
+    ld b,a
+    ld a,d
+    sub b
+    inc a
+    ld d,a
+    call get_attr_addr  ; (keeps DE)
+    ld a,(ink_paper)
+    ld c,a
+    ld a,(keep_bits)
+    or a
+    jr z,whole
+    ld b,a
+mrow:
+    push hl             ; some kept: each cell's mixed with the colors set
+    push de
+mcell:
+    ld a,(hl)
+    and b
+    or c
+    ld (hl),a
+    inc hl
+    dec e
+    jr nz,mcell
+    pop de
+    pop hl
+    ld a,l              ; the next row
+    add a,32
+    ld l,a
+    jr nc,mnext
+    inc h
+mnext:
+    dec d
+    jr nz,mrow
+    ret
+whole:
+    push hl             ; none kept: the colors set
+    ld b,e
+wcell:
+    ld (hl),c
+    inc hl
+    djnz wcell
+    pop hl
+    ld a,l
+    add a,32
+    ld l,a
+    jr nc,wnext
+    inc h
+wnext:
+    dec d
+    jr nz,whole
+    ret
 }
 
 /// h lines (1 or more, y + h at most 192) of w pixels (1 or more, x + w - 1 at most 255) from
 /// (x, y), in the draw mode: the bytes between whole, the two ends with their masks; their cells
-/// in set_ink's and set_paper's colours
+/// in set_ink's and set_paper's colors
 asm fn _spans(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
     ld a,(keep_bits)
     inc a
@@ -278,7 +540,7 @@ asm fn _spans(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
     call spans
     pop de
     pop bc
-    jp _colour_cells
+    jp _color_cells
 spans:
     ld hl,(_op)
     ld (op0),hl

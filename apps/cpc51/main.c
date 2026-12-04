@@ -23,10 +23,13 @@
  *                       program (DISC, the commercial disks' convention,
  *                       else its first), binary code at once, another by
  *                       RUN" typed
+ *   --fast-load         each record the firmware reads from a tape goes to
+ *                       memory at once, and a program loading runs at full
+ *                       speed (by default tapes play as on the machine)
  *   --machine 464|6128  the model (default 6128)
  *   --crtc 0-4          the CRTC's type (default: the model's, 0 on the 464,
  *                       1 on the 6128; 15 §4)
- *   --green             the green monitor (GT65) instead of the colour one
+ *   --green             the green monitor (GT65) instead of the color one
  *   --rom-dir DIR       where the ROMs are (cpc464.rom, cpc6128.rom,
  *                       amsdos.rom; default: data/cpc beside the program)
  *   --input TEXT        keys typed when BASIC is ready: characters as the
@@ -100,6 +103,13 @@ static bool opt_auto_load(void *o, const char *v)
     return true;
 }
 
+static bool opt_fast_load(void *o, const char *v)
+{
+    CORE_UNUSED(v);
+    ((Options *)o)->fast_load = true;
+    return true;
+}
+
 static bool opt_csl(void *o, const char *v)
 {
     ((Options *)o)->csl = v;
@@ -122,7 +132,7 @@ static bool opt_entry(void *o, const char *v)
 
 static const EmuOption OPTIONS[] = {
     { "--csl", true, opt_csl },         { "--csl-screenshots", true, opt_csl_screenshots },
-    { "--auto-load", false, opt_auto_load },
+    { "--auto-load", false, opt_auto_load }, { "--fast-load", false, opt_fast_load },
     { "--machine", true, opt_machine }, { "--crtc", true, opt_crtc },
     { "--green", false, opt_green },    { "--rom-dir", true, opt_rom_dir },
     { "--seconds", true, opt_seconds }, { "--entry", true, opt_entry },
@@ -132,7 +142,7 @@ static void usage(void)
 {
     fputs("usage: cpc51 --version\n"
           "       cpc51 [--headless] [--machine 464|6128] [--crtc 0-4] [--green]\n"
-          "             [--rom-dir DIR] [--input TEXT] [--auto-load]\n"
+          "             [--rom-dir DIR] [--input TEXT] [--auto-load] [--fast-load]\n"
           "             [--seconds N] [--timeout N] [--unlimited] [--mute]\n"
           "             [--headless --csl FILE [--csl-screenshots DIR]]\n"
           "             [--style retro|modern]\n"
@@ -197,6 +207,7 @@ static int run(const Options *o)
     f.o = o;
     f.crtc = o->crtc >= 0 ? (unsigned)o->crtc : model->crtc_type;
     f.green = o->green;
+    f.tape_traps = o->fast_load;
     f.input = emu_input_unescape(o->common.input);
     if (!front_make_machine(&f, model, &err)) {
         fprintf(stderr, "cpc51: %s\n", err.message);

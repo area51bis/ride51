@@ -33,6 +33,8 @@ public:
         UIBox::onFocusWithinChanged(inside);
         if (inside) {
             _page->focused(_row);
+        } else {
+            _page->left();
         }
     }
 
@@ -444,6 +446,13 @@ void IDESettingsPage::focused(int row)
     if (_listener) {
         _listener->settingFocused(*this, *_rows[row].info,
                                   layerValue(row, &own, &why) ? "" : why.message);
+    }
+}
+
+void IDESettingsPage::left()
+{
+    if (_listener) {
+        _listener->settingLeft(*this);
     }
 }
 

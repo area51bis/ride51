@@ -1,0 +1,768 @@
+# The C language (C89, as the three toolchains compile it): its keywords, the preprocessor's
+# directives and the operators. The format: ide/help/IDEHelpBook.h.
+book C language
+shelf C
+place 30
+languages c cpp
+text
+    The words of C as Open Watcom, DJGPP (GCC) and z88dk (sccz80, zsdcc) compile it: its
+    keywords, the preprocessor's directives and its operators.
+
+    The functions are in the [[printf|C library]].
+
+# ---------------------------------------------------------------------------------------
+section Types
+
+topic char
+syntax
+    char c;
+    signed char s;
+    unsigned char u;
+text
+    A byte: a character, or a small number.
+
+    Whether a plain char is signed depends on the compiler: signed with Open Watcom and GCC,
+    unsigned with z88dk. Write signed or unsigned when it matters.
+see int, unsigned, signed
+
+topic int
+syntax
+    int n;
+text
+    The machine's natural integer: 16 bits on DOS's 16-bit models and on the Z80 (-32768 to
+    32767), 32 bits with DJGPP and Open Watcom's 32-bit models.
+see short, long, unsigned
+
+topic short
+syntax
+    short n;
+text
+    An integer of at least 16 bits: 16 on every toolchain here.
+see int, long
+
+topic long
+syntax
+    long n;
+text
+    An integer of at least 32 bits: 32 on every toolchain here (slow on the Z80: a library
+    call for each operation).
+see int, short
+
+topic float
+syntax
+    float x;
+text
+    Floating point numbers.
+
+    - On the 386 and up, in hardware with a 387 (or with DJGPP's emulator).
+    - On the Z80, in software (z88dk's math libraries): thousands of T-states each. Fixed
+      point is the Z80's way.
+
+    z88dk's float and double may be the same type.
+see int, double
+
+topic double
+syntax
+    double y;
+text
+    A floating point number of at least the precision of float.
+
+    - With Open Watcom and GCC, 64 bits (8 bytes).
+    - z88dk's may be the same as its float.
+
+    The C library's mathematical functions take and give doubles.
+see float
+
+topic signed
+syntax
+    signed char s;
+text
+    Whether an integer type has a sign. unsigned alone is unsigned int.
+
+    - Unsigned arithmetic wraps: 65535 + 1 is 0 in 16 bits.
+    - Comparing a signed value with an unsigned one turns the signed one unsigned: -1 > 0u.
+see int, char, unsigned
+
+topic unsigned
+syntax
+    unsigned int u;
+    unsigned char byte;
+text
+    An integer type without a sign: from 0 up, twice as far as the signed one.
+
+    - unsigned char: 0-255.
+    - unsigned int: 0-65535 in 16 bits.
+    - unsigned alone is unsigned int.
+
+    Its arithmetic wraps.
+see signed
+
+topic void
+syntax
+    void f(void);
+    void *p;
+text
+    No value.
+
+    - A function that returns nothing, or takes nothing: f(void).
+    - void * is a pointer to anything; it converts to any other pointer.
+see return
+
+topic struct
+syntax
+    struct name {
+        type member;
+        ...
+    };
+text
+    A type made of members, one after another (the compiler may add padding between them:
+    sizeof says the size). s.member through a value, p->member through a pointer.
+example
+    struct sprite {
+        int x, y;
+        unsigned char frame;
+    };
+    struct sprite player = { 160, 100, 0 };
+see union, typedef, Members and pointers
+
+topic union
+syntax
+    union name {
+        type member;
+        ...
+    };
+text
+    Members that share the same memory: the size of the largest. The registers of int86
+    are a union (r.x.ax and r.h.al are the same bytes).
+see struct
+
+topic enum
+syntax
+    enum name { FIRST, SECOND, THIRD = 10 };
+text
+    Named int constants, each 1 more than the one before (from 0, or from the value given).
+see const, #define
+
+topic typedef
+syntax
+    typedef type name;
+text
+    Gives a type another name.
+example
+    typedef unsigned char byte;
+    typedef struct { int x, y; } Point;
+see struct
+
+# ---------------------------------------------------------------------------------------
+section Declarations
+
+topic const
+syntax
+    const int max = 10;
+    const char *text;
+    char *const fixed;
+text
+    What may not be changed through that name. const char *p: the characters are read-only;
+    char *const p: the pointer is.
+see volatile, #define
+
+topic volatile
+syntax
+    volatile unsigned char *port;
+text
+    A value that may change outside the program's flow (hardware, an interrupt): every read
+    and write is done, none kept in a register.
+see const
+
+topic static
+syntax
+    static int count;
+    static void helper(void) { ... }
+text
+    At file level: the name is the file's own. In a function: the variable keeps its value
+    between calls (it lives with the globals).
+see extern
+
+topic extern
+syntax
+    extern int score;
+text
+    Declares a variable or function defined in another file.
+see static
+
+topic auto
+syntax
+    register int i;
+text
+    - auto: a local variable, which is what a local is anyway.
+    - register: asks to keep it in a register. Compilers decide by themselves; its address
+      cannot be taken.
+see static, register
+
+topic register
+syntax
+    register int i;
+text
+    Asks to keep a local variable in a register. The compilers decide by themselves; its
+    address cannot be taken.
+see auto
+
+topic sizeof
+syntax
+    sizeof(type)
+    sizeof expression
+text
+    The size in bytes, a size_t the compiler knows.
+example
+    memset(&player, 0, sizeof(player));
+see size_t
+
+# ---------------------------------------------------------------------------------------
+section Statements
+
+topic if
+syntax
+    if (condition) statement
+text
+    Runs the statement when the condition is not 0; the else's when it is.
+example
+    if (lives == 0) {
+        game_over();
+    } else {
+        play();
+    }
+see switch, Comparison operators, else
+
+topic else
+syntax
+    if (condition) statement else statement
+text
+    What runs when an [[if]]'s condition is 0. An else goes with the nearest if without one:
+    write the braces.
+see if
+
+topic switch
+syntax
+    switch (value) {
+        statements
+        break;
+        statements
+    }
+text
+    Jumps to the case of the value (an integer), or to default. A case runs on into the next
+    one unless it ends with [[break]].
+example
+    switch (key) {
+    case 'Q': up(); break;
+    case 'A': down(); break;
+    default: break;
+    }
+see if, break, case, default
+
+topic case
+syntax
+    case CONSTANT:
+text
+    A place a [[switch]] jumps to when its value is the constant. It runs on into the next
+    case unless it ends with break.
+see switch
+
+topic default
+syntax
+    default:
+text
+    Where a [[switch]] jumps when no case has its value.
+see switch
+
+topic while
+syntax
+    while (condition) statement
+text
+    Repeats the statement while the condition is not 0, testing it first.
+see do, for, break
+
+topic do
+syntax
+    do statement while (condition);
+text
+    Runs the statement, then again while the condition is not 0.
+see while
+
+topic for
+syntax
+    for (start; condition; step) statement
+text
+    Runs start, then the statement and the step while the condition is not 0.
+
+    Any part may be empty: for (;;) runs for ever.
+example
+    for (i = 0; i < 10; i++) {
+        draw(i);
+    }
+see while, break, continue
+
+topic break
+syntax
+    break;
+text
+    Leaves the innermost loop or switch.
+see continue, switch
+
+topic continue
+syntax
+    continue;
+text
+    Goes on with the next turn of the innermost loop (a for's step first).
+see break
+
+topic return
+syntax
+    return;
+    return value;
+text
+    Leaves the function, giving value as its result.
+see void
+
+topic goto
+syntax
+    goto label;
+    label: statement
+text
+    Jumps to a label of the same function.
+
+# ---------------------------------------------------------------------------------------
+section Preprocessor
+
+topic #include
+syntax
+    #include <file.h>
+    #include "file.h"
+text
+    Puts a file's text in place: <...> from the toolchain's include folders, "..." beside
+    the file first, then those folders (the project's include folders too).
+see #define
+
+topic #define
+syntax
+    #define NAME text
+    #define NAME(a, b) text
+text
+    Text substitution: each NAME after it becomes the text. With parameters, it is a macro.
+
+    - The project's defines (-D) are #defines.
+    - #undef forgets one.
+example
+    #define SCREEN_WIDTH 320
+    #define MAX(a, b) ((a) > (b) ? (a) : (b))
+see #if, const, #undef
+
+topic #undef
+syntax
+    #undef NAME
+text
+    Forgets a #define: further on the name is not defined.
+see #define
+
+topic #if
+syntax
+    #if condition
+text
+    Leaves lines out unless the condition (numbers, defined(NAME), operators) holds. The
+    editor shows the lines left out dimmed.
+see #ifdef, #define, #elif, #else, #endif
+
+topic #elif
+syntax
+    #elif condition
+text
+    The next branch of an [[#if]]: its lines are compiled when no branch before was and its
+    condition holds.
+see #if
+
+topic #else
+syntax
+    #else
+text
+    The last branch of an [[#if]], #ifdef or #ifndef: compiled when no branch before was.
+see #if
+
+topic #endif
+syntax
+    #endif
+text
+    Ends an [[#if]], #ifdef or #ifndef.
+see #if
+
+topic #ifdef
+syntax
+    #ifdef NAME
+text
+    [[#if]] defined(NAME), and !defined(NAME): a header's guard.
+example
+    #ifndef GAME_H
+    #define GAME_H
+    ...
+    #endif
+see #if, #ifndef
+
+topic #ifndef
+syntax
+    #ifndef NAME
+text
+    Compiles the lines up to its #else or #endif only when NAME is not defined: a header's
+    guard against being read twice.
+see #ifdef
+
+topic #error
+syntax
+    #error text
+text
+    Stops the compilation with the text.
+
+topic #pragma
+syntax
+    #pragma text
+text
+    Something the compiler understands by itself (Open Watcom's #pragma aux for a function's
+    registers, z88dk's #pragma output); others ignore it.
+
+# ---------------------------------------------------------------------------------------
+section Operators
+
+topic Operators
+text
+    C's operators, from those that bind tightest to the loosest:
+
+        ()  []  ->  .  x++  x--
+        ++x  --x  +  -  !  ~  *  &  (type)  sizeof
+        *  /  %
+        +  -
+        <<  >>
+        <  <=  >  >=
+        ==  !=
+        &
+        ^
+        |
+        &&
+        ||
+        ?:
+        =  +=  -=  *=  /=  %=  &=  ^=  |=  <<=  >>=
+        ,
+
+    - The bitwise operators bind looser than the comparisons: x & 1 == 0 is x & (1 == 0);
+      write (x & 1) == 0.
+    - Integers smaller than int become int before an operation.
+see Arithmetic operators, Bitwise operators, Comparison operators, Logical operators, Assignment, Members and pointers, Conditional operator
+
+topic Arithmetic operators
+syntax
+    a + b    a - b    a * b    a / b    a % b    -a    x++    ++x    x--    --x
+text
+    Sum, difference, product, quotient (integers round towards 0) and remainder.
+
+    - x++ gives x and then adds 1; ++x adds 1 first.
+    - On a pointer, + and - move by elements.
+see Operators, Assignment, +, -, *, /, %, ++, --
+
+topic +
+syntax
+    a + b
+text
+    The sum, after the operands become at least int. On a pointer, moves by elements.
+see Arithmetic operators
+
+topic -
+syntax
+    a - b
+    -a
+text
+    The difference; -a changes the sign. Two pointers' difference counts elements.
+see Arithmetic operators
+
+topic *
+syntax
+    a * b
+    *p
+text
+    The product. *p before a pointer is what it points at ([[Members and pointers]]).
+see Arithmetic operators
+
+topic /
+syntax
+    a / b
+text
+    The quotient: integers towards 0.
+see Arithmetic operators
+
+topic %
+syntax
+    a % b
+text
+    The remainder of an integer division (with a's sign).
+see Arithmetic operators
+
+topic ++
+syntax
+    x++
+    ++x
+text
+    Adds 1: x++ gives x and then adds, ++x adds first.
+see Arithmetic operators
+
+topic --
+syntax
+    x--
+    --x
+text
+    Takes 1: x-- gives x and then takes, --x takes first.
+see Arithmetic operators
+
+topic Bitwise operators
+syntax
+    a & b    a | b    a ^ b    ~a    a << n    a >> n
+text
+    AND, OR, XOR of each bit, every bit inverted, and shifts.
+
+    - >> on a negative number is the compiler's choice; all three here keep the sign.
+    - They bind looser than the comparisons: write (flags & 4) != 0.
+
+    &x before a name is its address ([[Members and pointers]]).
+see Logical operators, &, |, ^, ~, <<, >>
+
+topic &
+syntax
+    a & b
+    &x
+text
+    AND of each bit. &x before a name is its address. Binds looser than ==: write (flags &
+    4) != 0.
+see Bitwise operators
+
+topic |
+syntax
+    a | b
+text
+    OR of each bit.
+see Bitwise operators
+
+topic ^
+syntax
+    a ^ b
+text
+    XOR of each bit.
+see Bitwise operators
+
+topic ~
+syntax
+    ~a
+text
+    Every bit inverted.
+see Bitwise operators
+
+topic <<
+syntax
+    a << n
+text
+    Shifts a's bits n places left (0s in).
+see Bitwise operators
+
+topic >>
+syntax
+    a >> n
+text
+    Shifts a's bits n places right: unsigned, 0s in; signed, the compiler's choice (all
+    three here keep the sign).
+see Bitwise operators
+
+topic Comparison operators
+syntax
+    a == b    a != b    a < b    a <= b    a > b    a >= b
+text
+    1 when it holds, 0 when not. = is assignment: if (x = 0) is always false (and sets x).
+see Logical operators, if, ==, !=, <, <=, >, >=
+
+topic ==
+syntax
+    a == b
+text
+    1 when equal, 0 when not. = is assignment: if (x = 0) sets x.
+see Comparison operators
+
+topic !=
+syntax
+    a != b
+text
+    1 when different, 0 when equal.
+see Comparison operators
+
+topic <
+syntax
+    a < b
+text
+    1 when a is less than b.
+see Comparison operators
+
+topic <=
+syntax
+    a <= b
+text
+    1 when a is less than b or equal.
+see Comparison operators
+
+topic >
+syntax
+    a > b
+text
+    1 when a is greater than b.
+see Comparison operators
+
+topic >=
+syntax
+    a >= b
+text
+    1 when a is greater than b or equal.
+see Comparison operators
+
+topic Logical operators
+syntax
+    a && b    a || b    !a
+text
+    AND, OR and NOT, 1 or 0. && and || test the second only when the first does not decide.
+see Comparison operators, &&, ||, !
+
+topic &&
+syntax
+    a && b
+text
+    1 when both are not 0; b is evaluated only when a is not 0.
+see Logical operators
+
+topic ||
+syntax
+    a || b
+text
+    1 when either is not 0; b is evaluated only when a is 0.
+see Logical operators
+
+topic !
+syntax
+    !a
+text
+    1 when a is 0, else 0.
+see Logical operators
+
+topic Assignment
+syntax
+    x = value
+text
+    Gives x a value, and is that value (a = b = 0). x += v is x = x + v, x read once.
+see Arithmetic operators, =, +=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
+
+topic =
+syntax
+    x = value
+text
+    Gives x a value, and is that value: a = b = 0.
+see Assignment
+
+topic +=
+syntax
+    x += value
+text
+    x += v is x = x + v, x read once.
+see Assignment
+
+topic -=
+syntax
+    x -= value
+text
+    x -= v is x = x - v, x read once.
+see Assignment
+
+topic *=
+syntax
+    x *= value
+text
+    x *= v is x = x * v, x read once.
+see Assignment
+
+topic /=
+syntax
+    x /= value
+text
+    x /= v is x = x / v, x read once.
+see Assignment
+
+topic %=
+syntax
+    x %= value
+text
+    x %= v is x = x % v, x read once.
+see Assignment
+
+topic &=
+syntax
+    x &= value
+text
+    x &= v is x = x & v, x read once.
+see Assignment
+
+topic |=
+syntax
+    x |= value
+text
+    x |= v is x = x | v, x read once.
+see Assignment
+
+topic ^=
+syntax
+    x ^= value
+text
+    x ^= v is x = x ^ v, x read once.
+see Assignment
+
+topic <<=
+syntax
+    x <<= value
+text
+    x <<= v is x = x << v, x read once.
+see Assignment
+
+topic >>=
+syntax
+    x >>= value
+text
+    x >>= v is x = x >> v, x read once.
+see Assignment
+
+topic Members and pointers
+syntax
+    s.member    p->member    &x    *p    p[i]
+text
+    s.member is a member of a struct or union, p->member one through a pointer ((*p).member).
+    &x is x's address, *p what p points at, p[i] is *(p + i).
+see struct, ->, .
+
+topic ->
+syntax
+    p->member
+text
+    A member through a pointer: p->m is (*p).m.
+see Members and pointers
+
+topic .
+syntax
+    s.member
+text
+    A member of a struct or union.
+see Members and pointers
+
+topic Conditional operator
+also ?, :
+syntax
+    condition ? a : b
+text
+    a when the condition is not 0, else b.
+example
+    int largest = x > y ? x : y;
+see if

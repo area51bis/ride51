@@ -50,7 +50,7 @@ void UILook::panelTheme(const UITheme &theme, UITheme *out) const
     out->setColor(UI_ROLE_LIST_BG, theme.color(UI_ROLE_EDITOR_BG));
     out->setColor(UI_ROLE_GUTTER_BG, theme.color(UI_ROLE_EDITOR_BG));
     out->setColor(UI_ROLE_LIST_FG, theme.color(UI_ROLE_EDITOR_FG));
-    /* titled parts (UIPanel, UISections) on that background: the text's colour, lines in
+    /* titled parts (UIPanel, UISections) on that background: the text's color, lines in
      * the line numbers' */
     out->setColor(UI_ROLE_PANEL_TITLE, theme.color(UI_ROLE_EDITOR_FG));
     out->setColor(UI_ROLE_PANEL_FRAME, theme.color(UI_ROLE_GUTTER_FG));

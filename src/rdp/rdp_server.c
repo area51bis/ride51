@@ -263,6 +263,8 @@ static bool breakpoints(RdpServer *s, RdpReader *r)
         b->hit_count = rdp_get_u32(r);
         b->condition_size = rdp_get_u16(r);
         b->condition = b->condition_size > 0 ? rdp_get_bytes(r, b->condition_size) : NULL;
+        b->trace_size = rdp_get_u16(r);
+        b->trace = b->trace_size > 0 ? rdp_get_bytes(r, b->trace_size) : NULL;
         r->bad = r->bad || b->kind > RDP_BREAK_MODE || b->hit_mode > RDP_HITS_MULTIPLE;
     }
     s->break_count = r->bad ? 0 : n;
@@ -307,6 +309,33 @@ static bool go(RdpServer *s, RdpReader *r)
     s->t.start(s->t.user, &goal);
     s->running = true;
     return true;
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24);
+}
+
+/* The tracepoints the last slice met, as a TRACE event (their indexes as the debugger's ids). */
+static void send_traces(RdpServer *s)
+{
+    size_t size = 0, at = 0;
+    const uint8_t *data = s->t.traces != NULL ? s->t.traces(s->t.user, &size) : NULL;
+    if (data == NULL || s->over) {
+        return;
+    }
+    rdp_writer_clear(&s->out);
+    while (at + 12 <= size) {
+        uint32_t n = get_u32(data + at), index = get_u32(data + at + 4);
+        if (n < 8 || at + 4 + n > size) {
+            break;
+        }
+        rdp_put_u32(&s->out, n);
+        rdp_put_u32(&s->out, index < s->break_count ? s->break_ids[index] : 0);
+        rdp_put_bytes(&s->out, data + at + 8, n - 4);
+        at += 4 + (size_t)n;
+    }
+    send_out(s, RDP_TRACE, 0);
 }
 
 static void stopped(RdpServer *s, RdpStop why, const RdpStopInfo *info)
@@ -510,6 +539,7 @@ static bool turn(RdpServer *s, int wait_ms, int wait, bool slice)
     if (s->running && slice) {
         RdpStopInfo info = { -1, 0, 0, false };
         RdpStop why = s->t.run(s->t.user, &info);
+        send_traces(s);   /* before the stop they came before */
         if (why != RDP_STOP_NONE) {
             s->running = false;
             stopped(s, why, &info);

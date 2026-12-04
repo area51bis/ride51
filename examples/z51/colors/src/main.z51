@@ -1,0 +1,78 @@
+// colors — every color the screen can show at once, in bars from the left.
+// The Spectrum: 8 colors, normal and bright (each cell has its own ink and paper). The CPC: the
+// mode's pens (16 in mode 0, 4 in mode 1, 2 in mode 2), each one of 27 colors; changing a pen's
+// color changes at once all that was drawn with it, so the bars change color with no drawing.
+// The project builds it for the Spectrum and for the CPC in each mode (Project ▸ Target): the
+// mode is the target's (Project settings ▸ Build ▸ Platform), CPC_MODE in the source.
+
+import "screen"
+import "text"
+
+#if CPC && CPC_MODE == 0
+const BARS = 16                         // pens
+#elif CPC && CPC_MODE == 1
+const BARS = 4
+#elif CPC
+const BARS = 2
+#else
+const BARS = 16                         // 8 colors, normal and bright
+#endif
+
+var shift: byte                         // the CPC's palette turned this far
+
+/// the color bar i is cleared in
+fn use_bar(i: byte) {
+#if CPC
+    set_background_pen(i)
+#else
+    set_attr(Attr { ink: WHITE, paper: i & 7, bright: i >= 8 })
+#endif
+}
+
+/// the CPC's pens each a color, turned on by `shift` (5 apart: no two pens the same)
+fn set_palette() {
+#if CPC
+    for p in 0..<BARS {
+        set_pen_color(p, (p * 5 + shift) % 27)
+    }
+#endif
+}
+
+fn main() {
+    set_palette()
+    set_border(BLACK)
+    use_bar(0)
+    clear_screen()
+    set_cursor_pos(0, 0)
+#if CPC
+    print("Mode \0")
+    print_num(CPC_MODE)
+    print(": \0")
+    print_num(BARS)
+    print(" pens\0")
+#else
+    set_attr(Attr { ink: WHITE, paper: BLACK })
+    print("8 colors, normal and bright\0")
+#endif
+    var w = COLUMNS / BARS              // each bar's columns; the bars in the middle
+    var left = (COLUMNS - w * BARS) / 2
+    for i in 0..<BARS {
+        use_bar(i)
+        clear_rect(left + i * w, 2, w, ROWS - 2)
+    }
+    var wait: byte = 0
+    loop {
+        halt()
+        wait++
+        if wait == 25 {                 // twice a second
+            wait = 0
+            shift++
+            if shift == 27 { shift = 0 }
+#if CPC
+            set_palette()
+#else
+            set_border(shift & 7)
+#endif
+        }
+    }
+}

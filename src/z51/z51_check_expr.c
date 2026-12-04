@@ -1568,7 +1568,9 @@ static bool check_literal(Z51 *r, Z51Node *e)
             continue;
         }
         /* ((x & mask) << off) */
-        x->type = x->type == Z51_T_BOOL ? Z51_T_BYTE : x->type;
+        if (x->type == Z51_T_BOOL) { /* its 0 or 1 as a byte; the bool itself (a comparison) kept */
+            wrap_node(r, x, Z51_N_CAST, Z51_T_BYTE)->to = Z51_T_BYTE;
+        }
         if (base == Z51_T_WORD && x->type == Z51_T_BYTE) {
             widen(r, x, false);
         }

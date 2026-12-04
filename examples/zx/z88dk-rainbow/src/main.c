@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------
  *  z88dk-rainbow — C for the Spectrum with z88dk (sccz80, classic
  *  library)
- *  Diagonal colour bands in the attributes that move one cell each
+ *  Diagonal color bands in the attributes that move one cell each
  *  frame, the border following them, and a line of text printed
  *  through the ROM. Any key stops the bands; another starts them.
  * --------------------------------------------------------------- */
@@ -14,7 +14,7 @@
 #define ROWS 24
 #define COLUMNS 32
 
-/* The paper colours of the bands, bright, the darkest left out. */
+/* The paper colors of the bands, bright, the darkest left out. */
 static const unsigned char BANDS[] = { 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2 };
 
 static unsigned char frame;

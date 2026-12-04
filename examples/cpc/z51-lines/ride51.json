@@ -1,9 +1,0 @@
-{
-  "format": 1,
-  "name": "z51-lines",
-  "platform": "amstradcpc",
-  "settings": {
-    "toolchain": "z51",
-    "cpc.output": "dsk"
-  }
-}

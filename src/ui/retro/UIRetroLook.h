@@ -48,7 +48,7 @@ public:
     virtual UISize checkSize(const UICheckView &view) const;
     virtual UISize labelSize(const UILabelView &view) const;
     virtual UIRect panelClientRect(const UIRect &panel) const;
-    /* Lists stand out by their colours; a frame takes no room. */
+    /* Lists stand out by their colors; a frame takes no room. */
     virtual UIRect listClientRect(const UIRect &list) const { return list; }
     virtual UIRect textInputTextRect(const UIRect &input) const;
     virtual int    scrollBarThickness() const { return 1; }
@@ -122,6 +122,7 @@ public:
                                  const UIComboView &view) const;
     virtual void paintComboArrow(UIPaintContext &ctx, const UIRect &r,
                                  const UIComboView &view) const;
+    virtual int    treeTextX(const UITreeRowView &view) const;
     virtual void paintTreeRow(UIPaintContext &ctx, const UIRect &r,
                               const UITreeRowView &view) const;
     virtual void paintCompletionRow(UIPaintContext &ctx, const UIRect &r,

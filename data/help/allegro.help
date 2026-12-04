@@ -1,0 +1,1057 @@
+# Allegro 4.2's most used functions; their declarations from its headers.
+# The format: ide/help/IDEHelpBook.h.
+book Allegro 4
+shelf MS-DOS
+place 42
+languages c cpp
+tools djgpp openwatcom
+text
+    Allegro 4.2, the games library RIDE51 installs for DJGPP and Open Watcom (in a project's
+    Libraries).
+
+    It has graphics modes and bitmaps, sprites, text, the palette, the keyboard, the mouse,
+    timers, sounds and music, and datafiles.
+
+    A program:
+
+    - includes <allegro.h>;
+    - calls allegro_init first;
+    - ends main with END_OF_MAIN().
+
+# ---------------------------------------------------------------------------------------
+section The program
+
+topic allegro_init
+syntax
+    int allegro_init(void);
+text
+    Starts Allegro: before any other of its functions.
+returns
+    0; not 0 when it cannot.
+example
+    int main(void)
+    {
+        if (allegro_init() != 0) {
+            return 1;
+        }
+        install_keyboard();
+        install_timer();
+        /* ... */
+        return 0;
+    }
+    END_OF_MAIN()
+where
+    <allegro.h>: Allegro 4.2
+see allegro_exit, END_OF_MAIN, install_keyboard
+
+topic END_OF_MAIN
+syntax
+    END_OF_MAIN()
+text
+    Written after main's closing brace: what some systems need to start an Allegro program
+    (nothing on DOS, but every Allegro program has it).
+where
+    <allegro.h>: Allegro 4.2
+see allegro_init
+
+topic allegro_exit
+syntax
+    void allegro_exit(void);
+text
+    Ends Allegro: the screen mode and the handlers put back (atexit does it anyway).
+where
+    <allegro.h>: Allegro 4.2
+see allegro_init
+
+topic allegro_message
+syntax
+    void allegro_message(const char *format, ...);
+text
+    Shows a message as printf would, in text mode (before set_gfx_mode, or after going back
+    to GFX_TEXT).
+param format
+    as printf's
+example
+    if (set_gfx_mode(GFX_AUTODETECT, 320, 200, 0, 0) != 0) {
+        allegro_message("No VGA: %s\n", allegro_error);
+        return 1;
+    }
+where
+    <allegro.h>: Allegro 4.2
+see allegro_error, set_gfx_mode
+
+topic allegro_error
+syntax
+    extern char allegro_error[ALLEGRO_ERROR_SIZE];
+text
+    Why the last function of Allegro failed, as text.
+where
+    <allegro.h>: Allegro 4.2
+see allegro_message
+
+# ---------------------------------------------------------------------------------------
+section Graphics modes
+
+topic set_gfx_mode
+syntax
+    int set_gfx_mode(int card, int w, int h, int v_w, int v_h);
+text
+    Sets a graphics mode. screen is then the visible screen.
+
+        GFX_AUTODETECT     the best the card has
+        GFX_VGA            320 × 200, 256 colors
+        GFX_MODEX          the VGA unchained
+        GFX_VESA1, GFX_VESA2L ...
+        GFX_TEXT           back to text
+
+    - v_w and v_h ask for a larger virtual screen; 0 is the mode's size.
+    - The palette of 8-bit modes is set apart, with set_palette.
+param card
+    the driver
+param w
+    the width
+param h
+    the height
+param v_w
+    the virtual width, or 0
+param v_h
+    the virtual height, or 0
+returns
+    0; not 0 when it cannot (allegro_error says why).
+where
+    <allegro.h>: Allegro 4.2
+see set_color_depth, screen, set_palette
+
+topic set_color_depth
+syntax
+    void set_color_depth(int depth);
+text
+    The bits a pixel of the next mode and of new bitmaps has: 8 (palette, the default), 15,
+    16, 24 or 32.
+param depth
+    the bits
+where
+    <allegro.h>: Allegro 4.2
+see set_gfx_mode, makecol
+
+topic screen
+syntax
+    extern BITMAP *screen;
+text
+    The visible screen as a bitmap, and its size. Drawing straight on it flickers: draw each
+    frame on a bitmap of memory and [[blit]] it in one go.
+where
+    <allegro.h>: Allegro 4.2
+see create_bitmap, blit, vsync, SCREEN_W, SCREEN_H
+
+topic SCREEN_W
+syntax
+    #define SCREEN_W
+text
+    The screen's width in pixels.
+where
+    <allegro.h>: Allegro 4.2
+see screen
+
+topic SCREEN_H
+syntax
+    #define SCREEN_H
+text
+    The screen's height in pixels.
+where
+    <allegro.h>: Allegro 4.2
+see screen
+
+topic vsync
+syntax
+    void vsync(void);
+text
+    Waits for the vertical retrace: the moment to change the screen without tearing.
+where
+    <allegro.h>: Allegro 4.2
+see blit
+
+topic acquire_screen
+syntax
+    void acquire_screen(void);
+text
+    Locks the screen around many drawings on it (needed by some drivers; faster).
+where
+    <allegro.h>: Allegro 4.2
+see release_screen
+
+topic release_screen
+syntax
+    void release_screen(void);
+text
+    Unlocks the screen [[acquire_screen]] locked.
+where
+    <allegro.h>: Allegro 4.2
+see acquire_screen
+
+# ---------------------------------------------------------------------------------------
+section Bitmaps and drawing
+
+topic create_bitmap
+syntax
+    BITMAP *create_bitmap(int width, int height);
+text
+    A bitmap in memory, of the current color depth, its pixels unknown (clear it).
+param width
+    its width
+param height
+    its height
+returns
+    The bitmap; NULL when there is not enough memory.
+example
+    BITMAP *buffer = create_bitmap(SCREEN_W, SCREEN_H);
+    clear_bitmap(buffer);
+    draw_sprite(buffer, ship, x, y);
+    vsync();
+    blit(buffer, screen, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+where
+    <allegro.h>: Allegro 4.2
+see destroy_bitmap, blit, create_sub_bitmap
+
+topic create_sub_bitmap
+syntax
+    BITMAP *create_sub_bitmap(BITMAP *parent, int x, int y, int width, int height);
+text
+    A bitmap that is a rectangle of another (the same pixels): a frame of a sprite sheet.
+param parent
+    the bitmap
+param x
+    the rectangle's column (y its row)
+returns
+    The bitmap; NULL on an error.
+where
+    <allegro.h>: Allegro 4.2
+see create_bitmap
+
+topic destroy_bitmap
+syntax
+    void destroy_bitmap(BITMAP *bitmap);
+text
+    Frees a bitmap.
+param bitmap
+    the bitmap
+where
+    <allegro.h>: Allegro 4.2
+see create_bitmap
+
+topic clear_bitmap
+syntax
+    void clear_bitmap(BITMAP *bitmap);
+text
+    Fills a bitmap with 0, or with a color.
+param bitmap
+    the bitmap
+where
+    <allegro.h>: Allegro 4.2
+see rectfill, clear_to_color
+
+topic clear_to_color
+syntax
+    void clear_to_color(BITMAP *bitmap, int color);
+text
+    Fills a bitmap with a color.
+where
+    <allegro.h>: Allegro 4.2
+see clear_bitmap
+
+topic putpixel
+syntax
+    void putpixel(BITMAP *bmp, int x, int y, int color);
+text
+    Draws a point; getpixel reads one (-1 outside).
+param bmp
+    where
+param x
+    the column
+param y
+    the row
+param color
+    the color
+where
+    <allegro.h>: Allegro 4.2
+see makecol, getpixel
+
+topic getpixel
+syntax
+    int getpixel(BITMAP *bmp, int x, int y);
+text
+    A pixel's color; -1 outside.
+where
+    <allegro.h>: Allegro 4.2
+see putpixel
+
+topic line
+syntax
+    void line(BITMAP *bmp, int x1, int y1, int x2, int y2, int color);
+text
+    A line from (x1, y1) to (x2, y2).
+param bmp
+    where
+param color
+    the color
+where
+    <allegro.h>: Allegro 4.2
+see rect, triangle
+
+topic rect
+syntax
+    void rect(BITMAP *bmp, int x1, int y1, int x2, int y2, int color);
+text
+    A rectangle's outline, or filled, between two corners (both included).
+param bmp
+    where
+param color
+    the color
+where
+    <allegro.h>: Allegro 4.2
+see circle, rectfill
+
+topic rectfill
+syntax
+    void rectfill(BITMAP *bmp, int x1, int y1, int x2, int y2, int color);
+text
+    A filled rectangle between two corners (both included).
+where
+    <allegro.h>: Allegro 4.2
+see rect
+
+topic circle
+syntax
+    void circle(BITMAP *bmp, int x, int y, int radius, int color);
+text
+    A circle's outline, or filled.
+param bmp
+    where
+param radius
+    its radius
+where
+    <allegro.h>: Allegro 4.2
+see rect, circlefill
+
+topic circlefill
+syntax
+    void circlefill(BITMAP *bmp, int x, int y, int radius, int color);
+text
+    A filled circle.
+where
+    <allegro.h>: Allegro 4.2
+see circle
+
+topic triangle
+syntax
+    void triangle(BITMAP *bmp, int x1, int y1, int x2, int y2, int x3, int y3, int color);
+text
+    A filled triangle.
+param bmp
+    where
+param color
+    the color
+where
+    <allegro.h>: Allegro 4.2
+see line
+
+topic blit
+syntax
+    void blit(BITMAP *source, BITMAP *dest, int source_x, int source_y, int dest_x, int dest_y, int width, int height);
+text
+    Copies a rectangle of one bitmap to another (the screen too), clipped.
+
+    - masked_blit leaves out the mask color: 0 in 8 bits, pink in more.
+    - stretch_blit scales it.
+param source
+    from
+param dest
+    to
+param width
+    the rectangle's width (height: its height)
+example
+    blit(buffer, screen, 0, 0, 0, 0, SCREEN_W, SCREEN_H);
+where
+    <allegro.h>: Allegro 4.2
+see draw_sprite, vsync, masked_blit, stretch_blit
+
+topic masked_blit
+syntax
+    void masked_blit(BITMAP *source, BITMAP *dest, int source_x, int source_y, int dest_x, int dest_y, int width, int height);
+text
+    As [[blit]], leaving out the mask color (0 in 8 bits, pink in more).
+where
+    <allegro.h>: Allegro 4.2
+see blit
+
+topic stretch_blit
+syntax
+    void stretch_blit(BITMAP *s, BITMAP *d, int s_x, int s_y, int s_w, int s_h, int d_x, int d_y, int d_w, int d_h);
+text
+    As [[blit]], the rectangle scaled to another size.
+where
+    <allegro.h>: Allegro 4.2
+see blit
+
+topic draw_sprite
+syntax
+    void draw_sprite(BITMAP *bmp, BITMAP *sprite, int x, int y);
+text
+    Draws a bitmap at (x, y), leaving its mask color out.
+
+    - draw_sprite_h_flip and draw_sprite_v_flip mirror it.
+    - rotate_sprite turns it. The angle has 256 steps a turn, as a fixed: itofix(64) is a
+      quarter turn.
+param bmp
+    where
+param sprite
+    the sprite
+param x
+    its left
+param y
+    its top
+example
+    draw_sprite(buffer, frames[frame], player_x, player_y);
+where
+    <allegro.h>: Allegro 4.2
+see blit, draw_sprite_h_flip, draw_sprite_v_flip, rotate_sprite
+
+topic draw_sprite_h_flip
+syntax
+    void draw_sprite_h_flip(BITMAP *bmp, BITMAP *sprite, int x, int y);
+text
+    As [[draw_sprite]], mirrored left to right.
+where
+    <allegro.h>: Allegro 4.2
+see draw_sprite
+
+topic draw_sprite_v_flip
+syntax
+    void draw_sprite_v_flip(BITMAP *bmp, BITMAP *sprite, int x, int y);
+text
+    As [[draw_sprite]], upside down.
+where
+    <allegro.h>: Allegro 4.2
+see draw_sprite
+
+topic rotate_sprite
+syntax
+    void rotate_sprite(BITMAP *bmp, BITMAP *sprite, int x, int y, fixed angle);
+text
+    Draws a sprite turned: an angle of 256 steps a turn, as a fixed (itofix(64) is a
+    quarter).
+where
+    <allegro.h>: Allegro 4.2
+see draw_sprite
+
+topic load_bitmap
+syntax
+    BITMAP *load_bitmap(const char *filename, RGB *pal);
+text
+    Reads a .bmp, .pcx, .lbm or .tga (its palette into pal), or writes one.
+param filename
+    the file
+param pal
+    where its palette goes (a PALETTE), or NULL
+returns
+    The bitmap; NULL when it cannot.
+example
+    PALETTE pal;
+    BITMAP *title = load_bitmap("TITLE.PCX", pal);
+    set_palette(pal);
+where
+    <allegro.h>: Allegro 4.2
+see set_palette, load_datafile, save_bitmap
+
+topic save_bitmap
+syntax
+    int save_bitmap(const char *filename, BITMAP *bmp, const RGB *pal);
+text
+    Writes a bitmap to a .bmp, .pcx or .tga file, with a palette.
+where
+    <allegro.h>: Allegro 4.2
+see load_bitmap
+
+# ---------------------------------------------------------------------------------------
+section Colors and the palette
+
+topic makecol
+syntax
+    int makecol(int r, int g, int b);
+text
+    A color of the current depth from red, green and blue (0-255); in 8 bits, the palette's
+    nearest.
+param r
+    red
+param g
+    green
+param b
+    blue
+returns
+    The color.
+where
+    <allegro.h>: Allegro 4.2
+see set_color_depth, set_palette
+
+topic set_palette
+syntax
+    void set_palette(const PALETTE p);
+text
+    The 256 colors of an 8-bit mode (each RGB's r, g, b 0-63), all or one; get_palette
+    reads them.
+param p
+    the palette
+example
+    RGB black = { 0, 0, 0 };
+    set_color(0, &black);
+where
+    <allegro.h>: Allegro 4.2
+see fade_in, load_bitmap, get_palette, set_color, PALETTE, RGB
+
+topic get_palette
+syntax
+    void get_palette(PALETTE p);
+text
+    Reads the 256 colors of an 8-bit mode.
+where
+    <allegro.h>: Allegro 4.2
+see set_palette
+
+topic set_color
+syntax
+    void set_color(int index, const RGB *p);
+text
+    Sets one color of the palette.
+where
+    <allegro.h>: Allegro 4.2
+see set_palette
+
+topic PALETTE
+syntax
+    typedef RGB PALETTE[256];
+text
+    The 256 colors of an 8-bit mode: an array of RGB.
+where
+    <allegro.h>: Allegro 4.2
+see set_palette
+
+topic RGB
+syntax
+    typedef struct RGB { unsigned char r, g, b, filler; } RGB;
+text
+    A color of the palette: r, g, b, 0 to 63.
+where
+    <allegro.h>: Allegro 4.2
+see set_palette
+
+topic fade_in
+syntax
+    void fade_in(const PALETTE p, int speed);
+text
+    Fades from black to a palette, or the current one to black (8 bits).
+param p
+    the palette
+param speed
+    1 (slow) to 64
+where
+    <allegro.h>: Allegro 4.2
+see set_palette, fade_out
+
+topic fade_out
+syntax
+    void fade_out(int speed);
+text
+    Fades the palette to black.
+where
+    <allegro.h>: Allegro 4.2
+see fade_in
+
+# ---------------------------------------------------------------------------------------
+section Text
+
+topic textout_ex
+syntax
+    void textout_ex(BITMAP *bmp, const FONT *f, const char *str, int x, int y, int color, int bg);
+text
+    Writes text in a font (font: the default 8x8 one) at (x, y), or centred on x; bg -1
+    leaves the background.
+param f
+    the font
+param color
+    the text's color
+param bg
+    the background's, or -1
+where
+    <allegro.h>: Allegro 4.2
+see textprintf_ex, text_length, textout_centre_ex
+
+topic textout_centre_ex
+syntax
+    void textout_centre_ex(BITMAP *bmp, const FONT *f, const char *str, int x, int y, int color, int bg);
+text
+    As [[textout_ex]], the text centred on x.
+where
+    <allegro.h>: Allegro 4.2
+see textout_ex
+
+topic textprintf_ex
+syntax
+    void textprintf_ex(BITMAP *bmp, const FONT *f, int x, int y, int color, int bg, const char *format, ...);
+text
+    As textout_ex, the text made as printf makes it.
+param format
+    as printf's
+example
+    textprintf_ex(screen, font, 8, 8, makecol(255, 255, 0), -1, "SCORE %06d", score);
+where
+    <allegro.h>: Allegro 4.2
+see textout_ex
+
+topic font
+syntax
+    extern FONT *font;
+text
+    The default font, 8x8 pixels.
+where
+    <allegro.h>: Allegro 4.2
+see textout_ex
+
+topic text_length
+syntax
+    int text_length(const FONT *f, const char *str);
+text
+    How many pixels wide a text is in a font.
+where
+    <allegro.h>: Allegro 4.2
+see textout_ex
+
+# ---------------------------------------------------------------------------------------
+section Keyboard and mouse
+
+topic install_keyboard
+syntax
+    int install_keyboard(void);
+text
+    Allegro's own keyboard handler: key[] says which keys are down, readkey reads them.
+returns
+    0; not 0 on an error.
+where
+    <allegro.h>: Allegro 4.2
+see key, readkey
+
+topic key
+syntax
+    extern volatile char key[KEY_MAX];
+text
+    Which keys are down now, by scan code: key[KEY_LEFT], key[KEY_SPACE], key[KEY_ESC]...
+    Several at once, as games need.
+example
+    if (key[KEY_LEFT]) {
+        x--;
+    }
+where
+    <allegro.h>: Allegro 4.2
+see install_keyboard, keypressed
+
+topic keypressed
+syntax
+    int keypressed(void);
+text
+    Whether a key waits in the buffer.
+
+    - readkey waits for one: its ASCII code in the low byte, its scan code in the high one.
+    - clear_keybuf empties the buffer.
+returns
+    Not 0 when a key waits.
+where
+    <allegro.h>: Allegro 4.2
+see key, readkey, clear_keybuf
+
+topic readkey
+syntax
+    int readkey(void);
+text
+    Waits for a key: its ASCII code in the low byte, its scan code in the high one.
+where
+    <allegro.h>: Allegro 4.2
+see keypressed
+
+topic clear_keybuf
+syntax
+    void clear_keybuf(void);
+text
+    Empties the keyboard's buffer.
+where
+    <allegro.h>: Allegro 4.2
+see keypressed
+
+topic install_mouse
+syntax
+    int install_mouse(void);
+text
+    The mouse.
+
+    - mouse_x and mouse_y follow its place.
+    - mouse_b its buttons: bit 0 the left one, bit 1 the right one.
+    - show_mouse draws its pointer on a bitmap; NULL hides it.
+returns
+    The buttons it has; -1 without a mouse.
+where
+    <allegro.h>: Allegro 4.2
+see mouse_x, show_mouse, position_mouse
+
+topic show_mouse
+syntax
+    void show_mouse(BITMAP *bmp);
+text
+    Draws the mouse's pointer on a bitmap (NULL: none).
+where
+    <allegro.h>: Allegro 4.2
+see install_mouse
+
+topic position_mouse
+syntax
+    void position_mouse(int x, int y);
+text
+    Moves the mouse's pointer.
+where
+    <allegro.h>: Allegro 4.2
+see install_mouse
+
+topic mouse_x
+syntax
+    extern volatile int mouse_x;
+text
+    Where the mouse is and its buttons (bit 0 left, bit 1 right, bit 2 middle).
+example
+    if (mouse_b & 1) {
+        shoot_at(mouse_x, mouse_y);
+    }
+where
+    <allegro.h>: Allegro 4.2
+see install_mouse, mouse_y, mouse_b
+
+topic mouse_y
+syntax
+    extern volatile int mouse_y;
+text
+    Where the mouse is: its row.
+where
+    <allegro.h>: Allegro 4.2
+see mouse_x
+
+topic mouse_b
+syntax
+    extern volatile int mouse_b;
+text
+    The mouse's buttons: bit 0 left, 1 right, 2 middle.
+where
+    <allegro.h>: Allegro 4.2
+see mouse_x
+
+# ---------------------------------------------------------------------------------------
+section Timers
+
+topic install_timer
+syntax
+    int install_timer(void);
+text
+    Allegro's timer: needed by install_int, rest, the mouse and the sounds.
+returns
+    0; not 0 on an error.
+where
+    <allegro.h>: Allegro 4.2
+see install_int, rest
+
+topic install_int
+syntax
+    int install_int(void (*proc)(void), int milliseconds);
+text
+    Calls proc every so many milliseconds. With install_int_ex, BPS_TO_TIMER(n) calls it n
+    times a second.
+
+    It runs in an interrupt:
+
+    - it must be short;
+    - on DOS its code and data must be locked: LOCK_FUNCTION, LOCK_VARIABLE,
+      END_OF_FUNCTION.
+
+    A game counts ticks there, and runs its logic as many times in main.
+param proc
+    the function
+param milliseconds
+    how often
+returns
+    0; negative on an error.
+example
+    volatile int ticks = 0;
+    void tick(void)
+    {
+        ticks++;
+    }
+    END_OF_FUNCTION(tick)
+
+    LOCK_VARIABLE(ticks);
+    LOCK_FUNCTION(tick);
+    install_int_ex(tick, BPS_TO_TIMER(60));
+where
+    <allegro.h>: Allegro 4.2
+see LOCK_FUNCTION, rest, install_int_ex, remove_int, BPS_TO_TIMER, MSEC_TO_TIMER
+
+topic install_int_ex
+syntax
+    int install_int_ex(void (*proc)(void), long speed);
+text
+    As [[install_int]], its speed in timer ticks (BPS_TO_TIMER, MSEC_TO_TIMER).
+where
+    <allegro.h>: Allegro 4.2
+see install_int
+
+topic remove_int
+syntax
+    void remove_int(void (*proc)(void));
+text
+    Stops calling a function of install_int.
+where
+    <allegro.h>: Allegro 4.2
+see install_int
+
+topic BPS_TO_TIMER
+syntax
+    BPS_TO_TIMER(n)
+text
+    The speed of n times a second, for install_int_ex.
+where
+    <allegro.h>: Allegro 4.2
+see install_int
+
+topic MSEC_TO_TIMER
+syntax
+    MSEC_TO_TIMER(n)
+text
+    The speed of every n milliseconds, for install_int_ex.
+where
+    <allegro.h>: Allegro 4.2
+see install_int
+
+topic LOCK_FUNCTION
+syntax
+    LOCK_FUNCTION(name)
+text
+    Keeps a function, or a variable, in memory: never paged out. On DOS, what an interrupt
+    (a timer's function) runs and touches must be locked.
+
+    A function is locked from its start to END_OF_FUNCTION, written after it.
+where
+    <allegro.h>: Allegro 4.2
+see install_int, END_OF_FUNCTION, LOCK_VARIABLE
+
+topic END_OF_FUNCTION
+syntax
+    END_OF_FUNCTION(name)
+text
+    Written after a function: where LOCK_FUNCTION's lock ends.
+where
+    <allegro.h>: Allegro 4.2
+see LOCK_FUNCTION
+
+topic LOCK_VARIABLE
+syntax
+    LOCK_VARIABLE(name)
+text
+    Keeps a variable in memory: one an interrupt touches.
+where
+    <allegro.h>: Allegro 4.2
+see LOCK_FUNCTION
+
+topic rest
+syntax
+    void rest(unsigned int milliseconds);
+text
+    Waits milliseconds.
+where
+    <allegro.h>: Allegro 4.2
+see install_timer, vsync
+
+topic retrace_count
+syntax
+    extern volatile int retrace_count;
+text
+    Counts the screen's frames (70 a second in VGA 320x200).
+where
+    <allegro.h>: Allegro 4.2
+see vsync
+
+# ---------------------------------------------------------------------------------------
+section Sound
+
+topic install_sound
+syntax
+    int install_sound(int digi, int midi, const char *cfg_path);
+text
+    Starts the sound: DIGI_AUTODETECT and MIDI_AUTODETECT find the card (the Sound Blaster
+    by BLASTER), or DIGI_NONE, MIDI_NONE.
+param digi
+    the samples' driver
+param midi
+    the music's
+param cfg_path
+    NULL
+returns
+    0; not 0 on an error (allegro_error).
+example
+    install_sound(DIGI_AUTODETECT, MIDI_AUTODETECT, NULL);
+where
+    <allegro.h>: Allegro 4.2
+see play_sample, play_midi
+
+topic play_sample
+syntax
+    int play_sample(const SAMPLE *spl, int vol, int pan, int freq, int loop);
+text
+    Plays a sound of load_sample (.wav, .voc) on a free voice.
+param spl
+    the sample
+param vol
+    0-255
+param pan
+    0 left, 128 centre, 255 right
+param freq
+    1000: as it is, 2000: an octave up
+param loop
+    not 0: again and again
+returns
+    The voice; negative when none is free.
+example
+    SAMPLE *boom = load_sample("BOOM.WAV");
+    play_sample(boom, 255, 128, 1000, 0);
+where
+    <allegro.h>: Allegro 4.2
+see install_sound, load_sample, stop_sample, destroy_sample, SAMPLE
+
+topic load_sample
+syntax
+    SAMPLE *load_sample(const char *filename);
+text
+    Reads a sound (.wav, .voc).
+where
+    <allegro.h>: Allegro 4.2
+see play_sample
+
+topic stop_sample
+syntax
+    void stop_sample(const SAMPLE *spl);
+text
+    Stops a sound playing.
+where
+    <allegro.h>: Allegro 4.2
+see play_sample
+
+topic destroy_sample
+syntax
+    void destroy_sample(SAMPLE *spl);
+text
+    Frees a sound.
+where
+    <allegro.h>: Allegro 4.2
+see play_sample
+
+topic SAMPLE
+syntax
+    SAMPLE *spl;
+text
+    A sound load_sample read.
+where
+    <allegro.h>: Allegro 4.2
+see play_sample
+
+topic play_midi
+syntax
+    int play_midi(MIDI *midi, int loop);
+text
+    Plays a MIDI tune of load_midi (on the OPL or the MPU-401); stop_midi stops it.
+param midi
+    the tune
+param loop
+    not 0: again at its end
+returns
+    0; not 0 on an error.
+where
+    <allegro.h>: Allegro 4.2
+see install_sound, load_midi, stop_midi, destroy_midi, MIDI
+
+topic load_midi
+syntax
+    MIDI *load_midi(const char *filename);
+text
+    Reads a MIDI tune.
+where
+    <allegro.h>: Allegro 4.2
+see play_midi
+
+topic stop_midi
+syntax
+    void stop_midi(void);
+text
+    Stops the music.
+where
+    <allegro.h>: Allegro 4.2
+see play_midi
+
+topic destroy_midi
+syntax
+    void destroy_midi(MIDI *midi);
+text
+    Frees a tune.
+where
+    <allegro.h>: Allegro 4.2
+see play_midi
+
+topic MIDI
+syntax
+    MIDI *midi;
+text
+    A tune load_midi read.
+where
+    <allegro.h>: Allegro 4.2
+see play_midi
+
+# ---------------------------------------------------------------------------------------
+section Datafiles
+
+topic load_datafile
+syntax
+    DATAFILE *load_datafile(const char *filename);
+text
+    Reads a datafile, made with Allegro's grabber: bitmaps, palettes, sounds and fonts in one
+    file.
+
+    dat[i].dat is each one. The header the grabber writes names their indexes.
+param filename
+    the file
+returns
+    The objects; NULL when it cannot.
+example
+    DATAFILE *data = load_datafile("GAME.DAT");
+    draw_sprite(screen, (BITMAP *)data[SHIP].dat, x, y);
+where
+    <allegro.h>: Allegro 4.2
+see load_bitmap, unload_datafile, DATAFILE
+
+topic unload_datafile
+syntax
+    void unload_datafile(DATAFILE *dat);
+text
+    Frees a datafile and what it holds.
+where
+    <allegro.h>: Allegro 4.2
+see load_datafile
+
+topic DATAFILE
+syntax
+    DATAFILE *data;
+text
+    A datafile's objects: dat[i].dat each one, dat[i].type its kind.
+where
+    <allegro.h>: Allegro 4.2
+see load_datafile

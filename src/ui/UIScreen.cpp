@@ -489,7 +489,14 @@ UIWidget *UIScreen::keyTarget() const
     return _focus ? _focus : _root;
 }
 
+/* The key, then what the tooltip it hid was no longer counts (UITooltips::hiddenByKey). */
 void UIScreen::dispatchKey(const PlatEvent &ev)
+{
+    deliverKey(ev);
+    _tooltips.keyHandled();
+}
+
+void UIScreen::deliverKey(const PlatEvent &ev)
 {
     UIWidget *m = modal();
     UIWidget *start = keyTarget();

@@ -1,0 +1,223 @@
+# The PC's interrupts a DOS program calls: the BIOS's, DOS's, the mouse driver's, and the
+# hardware's it hooks. The format: ide/help/IDEHelpBook.h.
+book DOS and BIOS interrupts
+shelf MS-DOS
+place 43
+languages x86asm c cpp
+ignorecase
+text
+    The services a DOS program calls with INT n (int86 in C):
+
+    - the BIOS's: video, keyboard, time;
+    - DOS's;
+    - the mouse driver's and DPMI's.
+
+    And the hardware interrupts a game hooks: the timer and the keyboard.
+
+    AH (or AX) says the function; the other registers are its arguments. After a call, CF
+    set means an error, with its code in AX.
+
+section The BIOS
+
+topic INT 10h
+also 10h, 0x10
+syntax
+    AH=00h  set a video mode: AL the mode (03h text 80x25, 13h 320x200 256 colors,
+            12h 640x480 16 colors); bit 7 keeps the memory
+    AH=01h  the cursor's shape: CH the first line (20h: hidden), CL the last
+    AH=02h  move the cursor: BH the page, DH the row, DL the column
+    AH=03h  read the cursor: BH the page -> DH, DL the place, CH, CL the shape
+    AH=05h  the page shown: AL
+    AH=06h  scroll a window up: AL lines (0: clear), BH the attribute, CH,CL - DH,DL corners
+    AH=09h  write a character and its attribute: AL, BL, BH the page, CX how many times
+    AH=0Ch  write a pixel: AL the color, CX the column, DX the row
+    AH=0Eh  write a character as a teletype: AL
+    AH=0Fh  the mode now -> AL the mode, AH the columns, BH the page
+    AX=1010h set a DAC color: BX the index, DH red, CH green, CL blue (0-63)
+    AX=1012h set DAC colors: BX the first, CX how many, ES:DX 3 bytes each
+    AX=1112h the 8x8 font: 50 rows (43 in 350 lines)
+    AH=12h  BL=30h: the text modes' scan lines from the next mode set: AL 0 200, 1 350, 2 400
+    AX=4F00h VESA: the card's information to ES:DI; AX=4F01h a mode's; AX=4F02h set mode BX
+            (bit 14: the linear frame buffer)
+text
+    The video BIOS.
+
+    The modes and how their memory is laid out: [[Video modes]]. VESA's modes: [[VESA]].
+example
+    mov ax,0013h
+    int 10h          ; VGA 320x200, 256 colors: the screen at A000:0000
+see Video modes, VESA, INT 16h, INT 21h
+
+topic INT 16h
+also 16h, 0x16
+syntax
+    AH=00h  wait for a key -> AH its scan code, AL its character (0: an extended key)
+    AH=01h  is a key waiting? -> ZF clear: AX as AH=00h gives it, left in the buffer
+    AH=02h  the shift keys -> AL (bit 0 right shift, 1 left, 2 Ctrl, 3 Alt)
+    AH=10h  wait for a key of the 101-key keyboard (F11, F12, the grey keys apart)
+    AH=11h  is one waiting?
+text
+    The keyboard BIOS.
+
+    A game reads the keyboard itself instead ([[INT 09h]], port 60h), to know every key held
+    down at once.
+example
+    mov ah,0
+    int 16h          ; wait for a key: AL its character
+see INT 09h, INT 10h
+
+topic INT 1Ah
+also 1Ah, 0x1A
+syntax
+    AH=00h  the ticks since midnight -> CX:DX (18.2 a second), AL a day passed
+    AH=02h  the real-time clock's time -> CH hours, CL minutes, DH seconds (BCD)
+    AH=04h  its date -> CH century, CL year, DH month, DL day (BCD)
+text
+    The BIOS's time.
+see INT 08h, INT 21h
+
+section DOS
+
+topic INT 21h
+also 21h, 0x21
+syntax
+    AH=01h  read a character, echoed -> AL
+    AH=02h  write a character: DL
+    AH=06h  direct console: DL=FFh reads (ZF set: none), else writes DL
+    AH=07h  read a character, no echo, no Ctrl+C -> AL
+    AH=09h  write a string ended by '$': DS:DX
+    AH=0Ah  read a line: DS:DX a buffer (its size, then the length read, the text)
+    AH=0Bh  is a character waiting? -> AL FFh yes
+    AH=25h  set an interrupt vector: AL the interrupt, DS:DX the handler
+    AH=2Ch  the time -> CH hour, CL minute, DH second, DL hundredths
+    AH=2Ah  the date -> CX year, DH month, DL day, AL the day of the week
+    AH=30h  DOS's version -> AL major, AH minor
+    AH=35h  read an interrupt vector: AL -> ES:BX
+    AH=3Ch  create a file: DS:DX its name, CX attributes -> AX a handle
+    AH=3Dh  open a file: DS:DX its name, AL 0 read, 1 write, 2 both -> AX a handle
+    AH=3Eh  close a file: BX the handle
+    AH=3Fh  read: BX the handle, CX bytes, DS:DX where -> AX bytes read
+    AH=40h  write: BX the handle, CX bytes, DS:DX what -> AX bytes written
+    AH=41h  delete a file: DS:DX its name
+    AH=42h  move a file's pointer: BX, AL 0 start 1 here 2 end, CX:DX the distance -> DX:AX
+    AH=48h  allocate memory: BX paragraphs -> AX its segment (BX the largest free)
+    AH=49h  free memory: ES its segment
+    AH=4Ah  resize a block: ES, BX paragraphs
+    AH=4Ch  end the program: AL its exit code (ERRORLEVEL)
+    AH=4Eh  find the first file: DS:DX a pattern, CX attributes (in the DTA)
+    AH=4Fh  find the next one
+text
+    DOS's services.
+
+    - File names are ASCIIZ: ended by a 0. Only AH=09h's string ends with '$'.
+    - CF set after a call: an error, with its code in AX.
+
+    The usual error codes:
+
+        2   file not found
+        3   path not found
+        4   too many open files
+        5   access denied
+        8   not enough memory
+example
+            mov ah,9
+            mov dx,message
+            int 21h
+            mov ax,4C00h
+            int 21h
+    message db "HELLO$"
+see INT 10h, INT 16h
+
+topic INT 33h
+also 33h, 0x33
+syntax
+    AX=0000h  reset the driver -> AX FFFFh with a mouse, BX its buttons
+    AX=0001h  show the pointer; AX=0002h hide it
+    AX=0003h  the place and the buttons -> CX column, DX row, BX bit 0 left, 1 right
+    AX=0004h  move the pointer: CX, DX
+    AX=0007h  the columns it moves in: CX min, DX max; AX=0008h the rows
+    AX=000Bh  the movement since the last call (mickeys) -> CX, DX
+    AX=000Ch  a routine called on events: CX the mask, ES:DX the routine
+text
+    The mouse driver: MOUSE.COM, or the one of the DOS box.
+
+    In 320 × 200 the columns come doubled, 0-639: divide them by 2.
+example
+    mov ax,0
+    int 33h
+    cmp ax,0FFFFh
+    jne no_mouse
+see INT 10h
+
+topic INT 31h
+also 31h, 0x31
+syntax
+    AX=0100h  allocate DOS memory: BX paragraphs -> AX its segment, DX a selector
+    AX=0101h  free it: DX the selector
+    AX=0200h  a real mode interrupt vector: BL -> CX:DX
+    AX=0204h  a protected mode interrupt vector: BL -> CX:EDX
+    AX=0205h  set it: BL, CX:EDX
+    AX=0300h  call a real mode interrupt: BL, ES:EDI the registers' structure
+    AX=0600h  lock a region: BX:CX its linear address, SI:DI its size
+text
+    DPMI's services, for programs in protected mode: under DOS/4GW, PMODE/W or DJGPP's
+    CWSDPMI.
+
+    DJGPP's __dpmi_ functions call them.
+see INT 21h
+
+section Hardware interrupts
+
+topic INT 08h
+also 08h, 0x08
+syntax
+    INT 08h  the timer (IRQ 0): 18.2 times a second, or as the PIT's channel 0 is set
+text
+    The timer. A game that wants its own rate:
+
+    - reprograms the PIT: [[Port 43h]], then [[Port 40h]] with 1193182 / rate;
+    - hooks INT 08h;
+    - still calls the old handler 18.2 times a second, for the clock to keep the time.
+
+    To keep it simple, hook [[INT 1Ch]] instead, at the BIOS's rate.
+
+    A handler of a hardware interrupt ends with OUT 20h,20h (the PIC's end of interrupt),
+    unless it chains to the old handler, which does it.
+example
+    mov al,36h
+    out 43h,al
+    mov ax,19886     ; 1193182 / 60: 60 a second
+    out 40h,al
+    mov al,ah
+    out 40h,al
+see INT 09h, INT 1Ah, INT 1Ch
+
+topic INT 1Ch
+also 1Ch, 0x1C
+syntax
+    INT 1Ch  the user's tick
+text
+    The BIOS's handler of [[INT 08h]] calls it at each tick, 18.2 times a second.
+
+    Hook it for a periodic routine without touching the timer. Its handler does not
+    acknowledge the PIC.
+see INT 08h
+
+topic INT 09h
+also 09h, 0x09
+syntax
+    INT 09h  the keyboard (IRQ 1): a key pressed or released
+text
+    The keyboard's interrupt. Its handler:
+
+    - reads the key's scan code from [[Port 60h]] (bit 7 set: released);
+    - acknowledges the interrupt: OUT 20h,20h.
+
+    A game hooks it to know every key held down. The BIOS's own handler fills the buffer
+    that [[INT 16h]] reads.
+example
+    in al,60h        ; the scan code
+    mov bl,al
+    mov al,20h
+    out 20h,al       ; end of interrupt
+see INT 16h, INT 08h

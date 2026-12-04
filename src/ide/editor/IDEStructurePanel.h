@@ -9,7 +9,7 @@
  *   C MAX_SPRITES
  *
  * Each declaration its language's analysis indexes (IDEFileIndex; not parameters and locals)
- * with its kind's letter in its colour (completion's badges), its parameters and type dimmed;
+ * with its kind's letter in its color (completion's badges), its parameters and type dimmed;
  * the members of a type under it (those of a type without a name under the declaration that
  * names it: "typedef struct { ... } Point"); a method defined outside its class as
  * "Class::name". It follows the current document and is made again each time its text is

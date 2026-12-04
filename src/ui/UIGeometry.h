@@ -1,5 +1,5 @@
 /*
- * ui/UIGeometry.h - Points, sizes, rectangles and colours.
+ * ui/UIGeometry.h - Points, sizes, rectangles and colors.
  *
  * Coordinates are in units of the active style (03 §2): cells in retro,
  * logical pixels in modern. Rectangles are half-open: x..x+w-1, y..y+h-1.

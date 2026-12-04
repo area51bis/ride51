@@ -1,0 +1,586 @@
+# The Amstrad CPC's hardware (D-091): the Gate Array, the CRTC, the PPI, the AY, the
+# keyboard, the memory, the firmware's entry points; checked against cpc51 (src/emu/cpc).
+# The format: ide/help/IDEHelpBook.h.
+book Amstrad CPC hardware
+shelf Amstrad CPC
+place 55
+languages z80asm z51 c
+ignorecase
+text
+    The CPC's hardware, for programs that talk to it straight.
+
+    Each device is chosen by one line of the address's high byte, low:
+
+    - A15 (with A14 high): the Gate Array, 7Fxxh;
+    - A14: the CRTC, BCxxh-BFxxh;
+    - A13: the upper ROM's choice, DFxxh;
+    - A11: the PPI, F4xxh-F7xxh.
+
+    So a device is reached with OUT (C),r, B holding the port's high byte. The firmware does
+    the same.
+
+# ---------------------------------------------------------------------------------------
+section Gate Array
+
+topic Port 7Fxxh
+also 7F00h, 0x7F00, #7F00
+syntax
+    ld bc,7F00h
+    out (c),c         ; or any value: its bits 7-6 say what it does
+text
+    The Gate Array, chosen by A15 low and A14 high. It cannot be read.
+
+    The value's bits 7-6 say what a write does:
+
+    - 00: [[Pen select]];
+    - 01: [[Pen color]];
+    - 10: [[Mode and ROMs]];
+    - 11: the 6128's [[RAM configuration]].
+see Pen select, Pen color, Mode and ROMs, RAM configuration
+
+topic Pen select
+syntax
+    out (c),000bpppp  ; B = 7Fh
+text
+    Chooses the pen that the next [[Pen color]] gives a color.
+
+    - Bits 0-3: the pen, 0-15.
+    - Bit 4: the border instead of a pen.
+see Port 7Fxxh, Pen color
+
+topic Pen color
+syntax
+    out (c),010ccccc  ; B = 7Fh; ccccc the hardware color (0-31)
+text
+    Gives the selected pen a color, by the hardware's number. The firmware numbers the 27
+    colors differently ([[SCR SET INK]]):
+
+        firmware  hardware  color            firmware  hardware  color
+           0        54h     black                14       5Fh     pastel blue
+           1        44h     blue                 15       4Eh     orange
+           2        55h     bright blue          16       47h     pink
+           3        5Ch     red                  17       4Fh     pastel magenta
+           4        58h     magenta              18       52h     bright green
+           5        5Dh     mauve                19       42h     sea green
+           6        4Ch     bright red           20       53h     bright cyan
+           7        45h     purple               21       5Ah     lime
+           8        4Dh     bright magenta       22       59h     pastel green
+           9        56h     green                23       5Bh     pastel cyan
+          10        46h     cyan                 24       4Ah     bright yellow
+          11        57h     sky blue             25       43h     pastel yellow
+          12        5Eh     yellow               26       4Bh     bright white
+          13        40h     white
+
+    The hardware has 32 numbers: the other five repeat some of these colors.
+example
+            ld bc,7F00h       ; pen 0
+            out (c),c
+            ld c,54h          ; black
+            out (c),c
+see Pen select, SCR SET INK
+
+topic Mode and ROMs
+syntax
+    out (c),100irumm  ; B = 7Fh
+text
+    The screen mode, the ROMs, and the interrupt counter:
+
+    - Bits 0-1 (mm): the screen mode, taken at the next line: 0 160 × 200 in 16 colors,
+      1 320 × 200 in 4, 2 640 × 200 in 2 ([[Screen modes]]).
+    - Bit 2 (l): the lower ROM (0000h-3FFFh) off, so the RAM below shows.
+    - Bit 3 (u): the upper ROM (C000h-FFFFh) off.
+    - Bit 4 (i): resets the interrupt counter. The interrupt comes every 52 lines, six a
+      frame.
+example
+            ld bc,7F8Dh       ; mode 1, both ROMs off
+            out (c),c
+see Port 7Fxxh, Memory map
+
+topic RAM configuration
+syntax
+    out (c),11bbbccc  ; B = 7Fh, the 6128's
+text
+    The 6128's second 64K, banks 4-7. The configuration (ccc) says which bank is at each of
+    the four 16K slots:
+
+        ccc   0000h  4000h  8000h  C000h
+         0      0      1      2      3       the 464's
+         1      0      1      2      7
+         2      4      5      6      7
+         3      0      3      2      7
+         4      0      4      2      3
+         5      0      5      2      3
+         6      0      6      2      3
+         7      0      7      2      3
+
+    Configurations 4-7 put one bank at 4000h: the usual way to reach them.
+
+    bbb chooses a 64K of a larger memory expansion.
+see Port 7Fxxh, Memory map
+
+# ---------------------------------------------------------------------------------------
+section CRTC
+
+topic Port BCxxh
+also BC00h, 0xBC00, #BC00
+syntax
+    ld bc,0BC00h + register
+    out (c),c
+text
+    Selects a [[CRTC registers|register]] of the CRTC (a 6845). [[Port BDxxh]] then writes
+    it.
+example
+            ld bc,0BC01h      ; R1: characters a line
+            out (c),c
+            ld bc,0BD20h      ; 32
+            out (c),c
+see Port BDxxh, Port BFxxh, CRTC registers
+
+topic Port BDxxh
+also BD00h, 0xBD00, #BD00
+syntax
+    ld b,0BDh
+    out (c),value
+text
+    Writes the CRTC register that [[Port BCxxh]] selected.
+see Port BCxxh, CRTC registers
+
+topic Port BFxxh
+also BF00h, 0xBF00, #BF00
+syntax
+    ld b,0BFh
+    in a,(c)
+text
+    Reads the CRTC. What it gives depends on the CRTC's type (0-4, by the CPC's model):
+    registers 12-17 on some, a status on others.
+see Port BCxxh
+
+topic CRTC registers
+syntax
+    register  what                       the firmware's value
+    R0        horizontal total - 1       63
+    R1        characters a line          40
+    R2        HSYNC's position           46
+    R3        the syncs' widths          8Eh
+    R4        vertical total - 1         38
+    R5        vertical total adjust      0
+    R6        character rows shown       25
+    R7        VSYNC's position           30
+    R9        lines a row - 1            7
+    R12, R13  the screen's start         30h, 00h
+text
+    The 6845's registers, with the values the firmware sets for its 50 Hz screen. A
+    character is 2 bytes wide.
+
+    R12 and R13 say where the screen starts:
+
+    - R12's bits 4-5: the 16K page (3: C000h).
+    - R12's bits 2-3: 3 for a screen of 32K ([[Overscan]]).
+    - R12's bits 0-1 and R13: the offset in words, the [[Hardware scroll]].
+see Port BCxxh, Port BDxxh
+
+# ---------------------------------------------------------------------------------------
+section PPI, AY and keyboard
+
+topic Port F4xxh
+also F400h, 0xF400, #F400
+syntax
+    ld b,0F4h
+    out (c),value
+text
+    The PPI's port A: the AY's data bus. It carries a register's number, a value, or what the
+    AY gives when read.
+see Port F6xxh, AY through the PPI
+
+topic Port F5xxh
+also F500h, 0xF500, #F500
+syntax
+    ld b,0F5h
+    in a,(c)
+text
+    The PPI's port B, read:
+
+    - Bit 0: VSYNC, 1 during the frame's sync. Wait for it to change the screen without
+      tearing.
+    - Bits 1-3: the manufacturer (7: Amstrad).
+    - Bit 4: 50 Hz.
+    - Bit 7: the cassette's input.
+example
+            ld b,0F5h
+    sync:   in a,(c)
+            rra
+            jr nc,sync        ; wait for the VSYNC
+see MC WAIT FLYBACK
+
+topic Port F6xxh
+also F600h, 0xF600, #F600
+syntax
+    ld b,0F6h
+    out (c),value
+text
+    The PPI's port C:
+
+    - Bits 0-3: the [[Keyboard|keyboard's]] line to read.
+    - Bit 4: the cassette's motor.
+    - Bit 5: the cassette's output.
+    - Bits 6-7: the AY's function: 00 inactive, 01 read, 10 write, 11 select a register.
+see AY through the PPI, Keyboard
+
+topic Port F7xxh
+also F700h, 0xF700, #F700
+syntax
+    ld bc,0F782h
+    out (c),c
+text
+    The PPI's control.
+
+    - 82h: port A an output, to write the AY.
+    - 92h: port A an input, to read it.
+    - With bit 7 clear, it sets or clears one bit of port C.
+see AY through the PPI
+
+topic AY through the PPI
+syntax
+    ld bc,0F400h + register  ; the register's number on port A
+    out (c),c
+    ld bc,0F6C0h             ; select it
+    out (c),c
+    ld bc,0F600h             ; inactive
+    out (c),c
+    ld bc,0F400h + value     ; the value on port A
+    out (c),c
+    ld bc,0F680h             ; write it
+    out (c),c
+    ld bc,0F600h
+    out (c),c
+text
+    The AY-3-8912 is reached through the PPI: its data on [[Port F4xxh|port A]], its function
+    on bits 6-7 of [[Port F6xxh|port C]].
+
+    Its registers are the Spectrum 128K's:
+
+        0-5     the three tones' periods
+        6       the noise's period
+        7       the mixer
+        8-10    the three volumes
+        11-13   the envelope
+        14      port A: the keyboard
+see Port F4xxh, Port F6xxh, Keyboard
+
+topic Keyboard
+syntax
+    port C = 40h + line            ; the AY's read function, the line
+    AY register 14 on port A       ; the line's 8 keys, 0 when pressed
+text
+    Ten lines of eight keys, read through the AY's port A (its register 14). To read a line:
+
+    - select AY register 14 ([[AY through the PPI]]);
+    - make port A an input: 92h to [[Port F7xxh]];
+    - put the read function and the line on port C: 40h + line;
+    - read port A: a 0 bit is a key down;
+    - make port A an output again: 82h to Port F7xxh.
+
+    Line 9 is the joystick:
+
+        bit   7  6     5        4        3       2      1      0
+              -  -   FIRE 1   FIRE 2   RIGHT   LEFT   DOWN    UP
+see AY through the PPI, KM TEST KEY
+
+topic Port DFxxh
+also DF00h, 0xDF00, #DF00
+syntax
+    ld bc,0DF00h + rom
+    out (c),c
+text
+    Chooses the upper ROM, seen at C000h-FFFFh when enabled: 0 BASIC, 7 AMSDOS (the 6128's
+    disk system).
+see Mode and ROMs
+
+topic Port FB7Eh
+also FB7Eh, 0xFB7E, #FB7E, FB7Fh, 0xFB7F, #FB7F
+syntax
+    ld bc,0FB7Eh
+    in a,(c)          ; the status
+    inc c             ; FB7Fh: the data
+text
+    The disk controller, a µPD765:
+
+    - FB7Eh: its main status;
+    - FB7Fh: its data, commands and results;
+    - FA7Eh: the drives' motor, 1 on and 0 off.
+see Port DFxxh
+
+# ---------------------------------------------------------------------------------------
+section Memory
+
+topic Memory map
+syntax
+    0000h-3FFFh  RAM; the lower ROM (the firmware) over it when enabled
+    4000h-BFFFh  RAM; the firmware's variables at the top, A600h-BFFFh
+    C000h-FFFFh  the screen (16K); the upper ROM over it when enabled
+text
+    64K of RAM. Where a ROM is enabled ([[Mode and ROMs]]), reads come from the ROM; writes
+    always go to the RAM.
+
+    The 6128's other 64K is reached through the [[RAM configuration]].
+see Screen memory, RAM configuration
+
+topic Screen memory
+syntax
+    address = C000h + (y / 8) * 80 + (y & 7) * 800h + x_byte
+text
+    16K at C000h: 200 lines of 80 bytes. The CRTC can start it elsewhere ([[Hardware
+    scroll]]).
+
+    The lines are not in order:
+
+    - a character row is 8 lines, and they are 800h bytes apart;
+    - the next row starts 80 bytes (50h) on.
+
+        C000h  line 0 (row 0)       C050h  line 8  (row 1)
+        C800h  line 1 (row 0)       C850h  line 9  (row 1)
+        D000h  line 2                  ...
+         ...
+        F800h  line 7 (row 0)       F850h  line 15 (row 1)
+        C780h  line 192 (row 24)    FF80h  line 199
+
+    So one line down inside a character is 800h on (ADD A,8 to the high byte). From the
+    last line of a character to the next row: back 3800h, then 50h on.
+
+    The last 48 bytes of each 2K (C7D0h-C7FFh, CFD0h-CFFFh...) are not shown.
+
+    A byte holds 2, 4 or 8 pixels: [[Screen modes]].
+example
+            ; HL one line down (HL: a screen address at C000h)
+    down:   ld a,h
+            add a,8           ; the next line of the character
+            ld h,a
+            ret nc            ; still inside the 16K
+            ld bc,0C050h      ; the next row: -4000h + 50h, and back into C000h
+            add hl,bc
+            ret
+see Screen modes, Memory map, CRTC registers
+
+topic Screen modes
+syntax
+    mode 0  160 × 200, 16 colors: 2 pixels a byte
+    mode 1  320 × 200,  4 colors: 4 pixels a byte
+    mode 2  640 × 200,  2 colors: 8 pixels a byte
+text
+    The mode ([[Mode and ROMs]], or the firmware's [[SCR SET MODE]]) says how the Gate Array
+    reads a byte of the screen. The bits are the pens of its pixels, mixed, not one pixel
+    after another:
+
+        bit       7    6    5    4    3    2    1    0
+
+        mode 0   p0.0 p1.0 p0.2 p1.2 p0.1 p1.1 p0.3 p1.3      2 pixels, pens 0-15
+        mode 1   p0.0 p1.0 p2.0 p3.0 p0.1 p1.1 p2.1 p3.1      4 pixels, pens 0-3
+        mode 2   p0   p1   p2   p3   p4   p5   p6   p7        8 pixels, pens 0-1
+
+    - p1.2 is pixel 1's pen, bit 2.
+    - Pixel 0 is the leftmost.
+    - In mode 1 a pixel's two bits are 4 apart: pixel 3 is bits 4 and 0.
+
+    Every mode has 80 bytes a line. The pens' colors come from [[Pen color]].
+example
+            ; mode 1: A = the byte for 4 pixels of pens 0, 1, 2, 3 (left to right)
+            ld a,01010011b    ; p1.0 p3.0 (bits 6, 4), p2.1 p3.1 (bits 1, 0)
+            ld (0C000h),a
+see Screen memory, Mode and ROMs, Pen color
+
+topic Hardware scroll
+syntax
+    R12 = 00ppssaa        ; pp the 16K page (3: C000h), ss 3 for 32K, aa the offset's 8-9
+    R13 = the offset      ; its bits 0-7, in words (2 bytes)
+text
+    The CRTC starts the picture where R12 and R13 say ([[CRTC registers]]). Changing the
+    start moves the whole screen at once, with no copying:
+
+    - one word on: the screen 2 bytes to the left (8 pixels in mode 1);
+    - 40 words on: one character row up.
+
+    The screen wraps within its 16K: what leaves at the top comes back at the bottom. Draw
+    the new column or row there.
+
+    The change is taken at the next frame: write it during the vertical sync
+    ([[Port F5xxh]]).
+example
+            ; the screen 2 bytes to the left: the start one word on
+            ld hl,(start)     ; the offset in words (0-3FFh)
+            inc hl
+            ld a,h
+            and 3
+            ld h,a
+            ld (start),hl
+            ld bc,0BC0Ch      ; R12: page 3 (C000h), the offset's bits 8-9
+            out (c),c
+            ld a,h
+            or 30h
+            ld b,0BDh
+            out (c),a
+            ld bc,0BC0Dh      ; R13: its bits 0-7
+            out (c),c
+            ld b,0BDh
+            out (c),l
+see CRTC registers, Overscan, Screen memory
+
+topic Overscan
+syntax
+    R1 = 48, R2 = 50, R6 = 34, R7 = 35     ; wider and taller: no border
+    R12 = 2Ch, R13 = 0                     ; 32K: 8000h-BFFFh, then C000h-FFFFh
+text
+    The picture can fill the border:
+
+    - more characters a line (R1), centred again with R2;
+    - more rows (R6), with the VSYNC moved by R7.
+
+    It no longer fits in 16K. With R12's bits 2-3 both set, the CRTC's address carries from
+    one 16K page into the next, so the screen takes two (32K). R12 says which two:
+
+        R12   first    then
+        0Ch   0000h    4000h
+        1Ch   4000h    8000h
+        2Ch   8000h    C000h
+        3Ch   C000h    0000h
+
+    A line is 96 bytes instead of 80. The address of a line is (row * 96) + (line * 800h)
+    in the first page, carrying into the second.
+see Hardware scroll, CRTC registers
+
+# ---------------------------------------------------------------------------------------
+section Firmware
+
+topic TXT OUTPUT
+also BB5Ah, 0xBB5A, #BB5A
+syntax
+    ld a,'A'
+    call 0BB5Ah
+text
+    Prints a character at the text cursor. Control codes are obeyed.
+param A
+    the character
+see TXT SET CURSOR
+
+topic TXT SET CURSOR
+also BB75h, 0xBB75, #BB75
+syntax
+    ld h,column
+    ld l,row
+    call 0BB75h
+text
+    Moves the text cursor, inside the current window.
+param H
+    the column, from 1
+param L
+    the row, from 1
+see TXT OUTPUT
+
+topic KM WAIT CHAR
+also BB06h, 0xBB06, #BB06
+syntax
+    call 0BB06h
+text
+    Waits for a key.
+returns
+    A: its character.
+see KM READ CHAR
+
+topic KM READ CHAR
+also BB09h, 0xBB09, #BB09
+syntax
+    call 0BB09h
+text
+    Takes a key's character, if one is waiting; it does not wait.
+returns
+    Carry set and A the character; carry clear when there is none.
+see KM WAIT CHAR
+
+topic KM TEST KEY
+also BB1Eh, 0xBB1E, #BB1E
+syntax
+    ld a,key
+    call 0BB1Eh
+text
+    Whether a key is down now. Games use it: several keys can be down at once.
+param A
+    the key's number, 0-79
+returns
+    NZ when it is down.
+see Keyboard
+
+topic SCR SET MODE
+also BC0Eh, 0xBC0E, #BC0E
+syntax
+    ld a,1
+    call 0BC0Eh
+text
+    Sets the screen mode, and clears the screen.
+param A
+    the mode: 0, 1 or 2
+see Mode and ROMs
+
+topic SCR SET INK
+also BC32h, 0xBC32, #BC32
+syntax
+    ld a,pen
+    ld b,color
+    ld c,color
+    call 0BC32h
+text
+    Gives a pen its colors, by the firmware's numbers ([[Pen color]]). Two different
+    colors flash.
+param A
+    the pen
+param B, C
+    the two colors, 0-26
+see Pen color, SCR SET BORDER
+
+topic SCR SET BORDER
+also BC38h, 0xBC38, #BC38
+syntax
+    ld b,color
+    ld c,color
+    call 0BC38h
+text
+    Gives the border its colors. Two different colors flash.
+param B, C
+    the two colors, 0-26
+see SCR SET INK
+
+topic MC WAIT FLYBACK
+also BD19h, 0xBD19, #BD19
+syntax
+    call 0BD19h
+text
+    Waits for the frame's sync: the moment to change the screen.
+see Port F5xxh
+
+topic GRA PLOT ABSOLUTE
+also BBEAh, 0xBBEA, #BBEA
+syntax
+    ld de,x
+    ld hl,y
+    call 0BBEAh
+text
+    Plots a point in the graphics pen (GRA SET PEN, BBDEh).
+
+    The coordinates are 640 × 400 whatever the mode, with the origin at the bottom left.
+param DE
+    x
+param HL
+    y
+see GRA LINE ABSOLUTE
+
+topic GRA LINE ABSOLUTE
+also BBF6h, 0xBBF6, #BBF6
+syntax
+    ld de,x
+    ld hl,y
+    call 0BBF6h
+text
+    Draws a line from the graphics cursor to (x, y), in the graphics pen.
+param DE
+    x
+param HL
+    y
+see GRA PLOT ABSOLUTE

@@ -3,8 +3,9 @@
  * active configurations (D-053, D-055): what Build, Run and Debug act on.
  *
  * One project at a time. While one is open, Build, Run and Debug act on
- * it in its active build and run configurations (the user, 2026-11-23:
- * always the project); without one, on the current document as a loose
+ * it in its active build configuration, target and run configuration (the
+ * user, 2026-11-23: always the project; D-093), the platform the active
+ * target's; without one, on the current document as a loose
  * file (setLooseFile) of the global platform (MS-DOS until the selector
  * exists, 05 §1), or of the first platform whose toolchains take it when
  * the global one's do not (a .z51 is the Spectrum's), over that
@@ -20,11 +21,11 @@
  * (setEditorSettings) under the open project's code style, whatever the
  * document is (as the context of a build).
  *
- * Which configurations are active is the user's state, not the project's:
+ * Which entries are active is the user's state, not the project's:
  * `<project>/.ride51/workspace.json` (D-072, D-075), {"format": 1, "config": "debug",
- * "run": "Default"} and the parts of the state clients (the debugger's
+ * "target": "zx48", "run": "Default"} and the parts of the state clients (the debugger's
  * "breakpoints" and "watches", the recent files), written when it changes; a name the
- * project no longer has falls back to its first configuration. Without a project the
+ * project no longer has falls back to its list's first. Without a project the
  * clients' parts are kept in the IDE's own state file (setLooseStateFile:
  * config/ride51/workspace.json, D-081), the loose files' state.
  *
@@ -51,7 +52,7 @@ class IDEWorkspace;
 /* What changed in the workspace (bits). */
 enum IDEWorkspaceChange {
     IDE_WORKSPACE_PROJECT = 1 << 0,    /* a project was opened or closed */
-    IDE_WORKSPACE_ACTIVE = 1 << 1,     /* the active build or run configuration */
+    IDE_WORKSPACE_ACTIVE = 1 << 1,     /* the active configuration, target or run configuration */
     IDE_WORKSPACE_CONTENTS = 1 << 2,   /* the project's file: members, settings, configurations */
     IDE_WORKSPACE_FILES = 1 << 3       /* files of the project were added, renamed or removed */
 };
@@ -128,30 +129,32 @@ public:
      * exists and is not empty, or something cannot be written. */
     bool create(const IDENewProjectSpec &spec, UIString *starter, CoreError *err);
     /* The project becomes `edited` (the settings dialog's copy) and is
-     * written; the configurations named `config` and `run` become the
-     * active ones (missing: the first). */
-    bool update(const IDEProject &edited, const char *config, const char *run, CoreError *err);
+     * written; the entries named `active` become the active ones of their lists
+     * (missing: the first). */
+    bool update(const IDEProject &edited, const UIString active[IDE_LIST_COUNT],
+                CoreError *err);
     /* Writes the open project's file and tells IDE_WORKSPACE_CONTENTS. */
     bool save(CoreError *err);
     /* Sets `key` to `value` where the settings dialogs keep it, and writes it: a Run setting
-     * in the active run configuration, another in the project's own settings (every
-     * configuration's); without a project, in the platform's settings (Tools ▸ Platform
-     * settings). Tells IDE_WORKSPACE_CONTENTS. */
+     * in the active run configuration, another in the highest active layer that gives it
+     * (the active target's own for the active configuration, the target, the
+     * configuration), else in the project's own settings; without a project, in the
+     * platform's settings (Tools ▸ Platform settings). Tells IDE_WORKSPACE_CONTENTS. */
     bool setSetting(const char *key, const char *value, CoreError *err);
 
-    /* The active configurations (-1 without a project). */
-    int  activeConfig() const { return _open ? _config : -1; }
-    int  activeRun() const { return _open ? _run : -1; }
-    void setActiveConfig(int index);
-    void setActiveRun(int index);
+    /* The active entry of `list` (-1 without a project). */
+    int  active(IDEProjectList list) const { return _open ? _active[list] : -1; }
+    void setActive(IDEProjectList list, int index);
 
     /* The current loose file (absolute; "" for none or a new document): without a project, the
      * context's platform is its own. Tells IDE_WORKSPACE_ACTIVE when that platform changes. */
     void                    setLooseFile(const char *path);
-    /* The project's platform, or the current loose file's (see above). */
+    /* The active target's platform, or the current loose file's (see above). */
     const char             *platform() const;
-    /* The project's platform, or loose file `file`'s. */
+    /* The active target's platform, or loose file `file`'s. */
     const char             *platformOf(const char *file) const;
+    /* Each platform's globals (not owned; NULL: none). */
+    IDEPlatformGlobals     *platformGlobals() const { return _globals; }
     /* `platform`'s globals, or NULL without them. */
     const IDESettingsLayer *globals(const char *platform) const;
     /* The settings of the context (see above). */
@@ -175,7 +178,7 @@ private:
     const IDEEditorLayers *_editor;
     IDEProject          _project;
     bool                _open;
-    int                 _config, _run;
+    int                 _active[IDE_LIST_COUNT];   /* by IDEProjectList */
     CoreArray           _listeners;   /* IDEWorkspaceListener* */
     CoreArray           _stateClients;   /* IDEWorkspaceState* */
     UIString            _looseState;     /* the state file without a project */

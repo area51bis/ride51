@@ -30,4 +30,7 @@ Design notes:
   picture of the shared screen; `rdp_server_wait` answers requests without
   running (the emulator between frames), `rdp_client_wait` waits on the
   connection from another thread (the IDE's waker).
+- Version 6: tracepoints, a breakpoint's trace (`rdp_cond.h`: what its
+  message's expressions take) captured by `rdp_goals` instead of a stop,
+  sent as a TRACE event while the goal goes on.
 - Loopback only, with a token in HELLO; one debugger at a time.

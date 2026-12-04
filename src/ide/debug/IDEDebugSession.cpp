@@ -68,6 +68,13 @@ void IDEDebugListener::debugScreen(IDEDebugSession &session)
     CORE_UNUSED(session);
 }
 
+void IDEDebugListener::debugTrace(IDEDebugSession &session, const uint8_t *records, size_t size)
+{
+    CORE_UNUSED(session);
+    CORE_UNUSED(records);
+    CORE_UNUSED(size);
+}
+
 /* ---- The emulators ------------------------------------------------------------- */
 
 /* Variables: ${dir} and ${file} of the program, ${token} of the session. */
@@ -116,6 +123,7 @@ static const char *const CPC51_DEBUG[] = { "--debug-port", "0", "--debug-token",
                                            "${file}", NULL };
 static const char *const CPC51_LOAD[] = { "--auto-load", NULL };
 static const IDEToolchainOption CPC51_SETTINGS[] = {
+    { "run.fastLoad", "true", "--fast-load", NULL }, { "run.fastLoad", "false", "", NULL },
     { "cpc.machine", "464", "--machine 464", NULL },
     { "cpc.machine", "6128", "--machine 6128", NULL },
     { "cpc.crtc", "model", "", NULL },
@@ -125,6 +133,7 @@ static const IDEToolchainOption CPC51_SETTINGS[] = {
     { NULL, NULL, NULL, NULL },
 };
 static const IDEToolchainOption ZX51_SETTINGS[] = {
+    { "run.fastLoad", "true", "--fast-load", NULL }, { "run.fastLoad", "false", "", NULL },
     { "zx.machine", "48k", "--machine 48k", NULL },
     { "zx.machine", "128k", "--machine 128k", NULL },
     { "zx.machine", "plus2a", "--machine plus2a", NULL },
@@ -528,6 +537,11 @@ void IDEDebugSession::event(const RdpEvent &e)
         rdp_client_quit(_client, NULL);   /* the emulator ends too */
         disconnect();
         setState(IDE_DEBUG_ENDED);
+        break;
+    case RDP_TRACE:
+        if (_listener != NULL && _debug) {
+            _listener->debugTrace(*this, e.bytes, e.size);
+        }
         break;
     default:
         break;   /* OUTPUT: the program's screen shows it */

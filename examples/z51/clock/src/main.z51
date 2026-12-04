@@ -1,0 +1,69 @@
+// clock — the time since the program started. The interrupt function runs 50 times a second
+// (at every frame of the screen) and counts; the program only prints when it changes.
+// The same source for the ZX Spectrum and the Amstrad CPC: the text is placed with COLUMNS and
+// ROWS; only the colors are behind #if CPC.
+
+import "screen"
+import "text"
+
+var frames: byte
+var seconds: byte
+var minutes: byte
+var hours: byte
+var changed = true                      // print the first time at once
+
+interrupt fn tick() {
+    frames++
+    if frames < 50 {
+        return
+    }
+    frames = 0
+    changed = true
+    seconds++
+    if seconds < 60 {
+        return
+    }
+    seconds = 0
+    minutes++
+    if minutes < 60 {
+        return
+    }
+    minutes = 0
+    hours++
+}
+
+fn two_digits(n: byte) {
+    print_digits((word)n, 2)
+}
+
+fn main() {
+#if CPC
+    set_pen_color(0, BLACK)
+    set_pen_color(1, BRIGHT_WHITE)
+    set_pen_color(2, BRIGHT_CYAN)
+    set_pen(2)                          // the title's
+#else
+    set_attr(Attr { ink: CYAN, paper: BLACK, bright: true })
+#endif
+    set_border(BLACK)
+    clear_screen()
+    set_cursor_pos((COLUMNS - 10) / 2, ROWS / 2 - 3)
+    print("Z51  CLOCK\0")
+#if CPC
+    set_pen(1)                          // the time's
+#else
+    set_attr(Attr { ink: WHITE, paper: BLACK })
+#endif
+    loop {
+        halt()
+        if changed {
+            changed = false
+            set_cursor_pos((COLUMNS - 8) / 2, ROWS / 2)
+            two_digits(hours)
+            print(":\0")
+            two_digits(minutes)
+            print(":\0")
+            two_digits(seconds)
+        }
+    }
+}

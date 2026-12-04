@@ -11,6 +11,13 @@
  * (UIScreen::watchCommands): when one is enabled or disabled, by a focus
  * change or by the application, it repaints before the next frame.
  *
+ * An item may hold several commands that take turns in its place
+ * (IntelliJ's Run that becomes Rerun while the program runs): it shows
+ * the first of the others that replaces the first one now (by default,
+ * one that is enabled; or as its chooser says), else the first
+ * (addAlternative). The choice is asked again before
+ * each frame, as the enabled states are.
+ *
  * The bars do not take the focus: their commands are reached from the
  * keyboard through their shortcuts and the menus.
  *
@@ -23,6 +30,16 @@
 #include "core/array.h"
 #include "ui/UILook.h"
 
+/* Says which command an item of several shows: whoever knows the state
+ * they depend on (a debugger, a builder). */
+class UICommandChooser {
+public:
+    virtual ~UICommandChooser() {}
+    /* Whether `id`, one of an item's other commands, takes the place of
+     * its first one now. */
+    virtual bool commandReplaces(UICommandId id) const = 0;
+};
+
 class UICommandStrip : public UIWidget {
 public:
     virtual ~UICommandStrip();
@@ -30,7 +47,7 @@ public:
     UICommandTable *commands() const { return _commands; }
     void            clear();
     int             itemCount() const { return (int)_items.count; }
-    /* The command of item `i`; empty for a separator. */
+    /* The command item `i` shows; empty for a separator. */
     UICommandId     itemCommand(int i) const { return item(i).id; }
     bool            isSeparator(int i) const { return item(i).separator; }
 
@@ -50,6 +67,9 @@ protected:
     /* `text` is what the bar shows for it (may be NULL: the subclass
      * decides from the command). */
     void addItem(UICommandId id, const char *text, bool separator);
+    /* Another command for the item added last, shown in its place while it is enabled, or
+     * when `chooser` (not owned; NULL: by the enabled state) says so. */
+    void addAlternative(UICommandId id, const char *text, const UICommandChooser *chooser);
     const UIString &itemText(int i) const { return item(i).text; }
 
     /* Items laid out from the start of the bar. Default: all of them. */
@@ -64,17 +84,24 @@ protected:
 
 private:
     struct Item {
-        UICommandId id;
-        UIString    text;
-        bool        separator;
-        bool        shownEnabled;   /* state when last painted */
+        UICommandId             id;         /* the one shown */
+        UIString                text;
+        bool                    separator;
+        bool                    shownEnabled;   /* state when last painted */
+        Item                   *next;      /* the next of an item's commands, or NULL */
+        const UICommandChooser *chooser;   /* of the others: when they are shown, or NULL */
+        Item                   *painted;   /* of an item's first: the command last painted */
     };
 
     UICommandTable *_commands;
     CoreArray       _items;     /* Item* */
     int             _pressed;   /* item held down, or -1 */
 
-    Item &item(int i) const { return **CORE_ARRAY_AT(&_items, Item *, (size_t)i); }
+    Item &item(int i) const { return *shown(*CORE_ARRAY_AT(&_items, Item *, (size_t)i)); }
+    /* The command of an item that shows now. */
+    Item        *shown(Item *it) const;
+    static Item *make(UICommandId id, const char *text, bool separator,
+                      const UICommandChooser *chooser);
 };
 
 #endif /* UI_WIDGETS_COMMAND_STRIP_H */

@@ -18,7 +18,7 @@
 
 class UIComboBox : public UIWidget, public UIDropDownOwner {
 public:
-    enum { MAX_PREFERRED_CHARS = 32 };
+    enum { MAX_PREFERRED_CHARS = 32, MINIMUM_CHARS = 6 };
 
     UIComboBox();
 
@@ -27,6 +27,10 @@ public:
     void setSelected(int index);
     /* The chosen item's text ("" when none). */
     const char *selectedText() const;
+
+    /* The characters of the chosen item it shows at least when there is little room
+     * (MINIMUM_CHARS by default; fewer for a toolbar's lists that share a narrow row). */
+    void setMinimumChars(int chars) { _minimumChars = chars; }
 
     /* Opens the list, as Alt+Down does. */
     void openList();
@@ -45,6 +49,7 @@ protected:
 
 private:
     int _selected;
+    int _minimumChars;
 
     /* A choice made by the user: select and notify if it changed. */
     void choose(int index);

@@ -6,6 +6,7 @@
 #include "core/alloc.h"
 #include "core/assert.h"
 #include "emu/cpc/cpc_amsdos.h"
+#include "fileformat/cpc/fmt_cpc_cdt.h"
 
 #include <string.h>
 
@@ -113,9 +114,9 @@ static void fetch(CpcMachine *m, CpcFetched *f)
     }
 }
 
-/* A character's 16 pixels in `ga`'s colours: black while a sync blanks
+/* A character's 16 pixels in `ga`'s colors: black while a sync blanks
  * them, the character fetched the µs before, or the border. */
-static void colour_char(const CpcMachine *m, const CpcGa *ga, uint8_t pixels[16])
+static void color_char(const CpcMachine *m, const CpcGa *ga, uint8_t pixels[16])
 {
     uint16_t blank = cpc_ga_blank(ga);
     unsigned i;
@@ -126,7 +127,7 @@ static void colour_char(const CpcMachine *m, const CpcGa *ga, uint8_t pixels[16]
     }
     for (i = 0; blank != 0; i++, blank >>= 1) {
         if (blank & 1u) {
-            pixels[i] = CPC_COLOUR_BLACK;
+            pixels[i] = CPC_COLOR_BLACK;
         }
     }
 }
@@ -150,20 +151,20 @@ static void video_char(CpcMachine *m)
     /* the ASICs (types 3, 4) see HSYNC a µs late, as they show characters */
     cpc_ga_character(ga, asic ? m->asic_hsync : c->hsync, c->vsync, &SYNCS[c->type]);
     m->asic_hsync = c->hsync;
-    colour_char(m, ga, pixels);
+    color_char(m, ga, pixels);
     /* Longshot's 9.1, 9.2.2: the Gate Arrays but the 40489 (type 3) show
      * mode 2 a pixel sooner than the other modes; the 40226 (type 4) all its
      * pixels a pixel sooner than the others (Shaker on AMSpiriT); an ink
      * changes on the same pixel in every mode, but on the 40226 */
     bool mode2_sooner = ga->mode == 2 && c->type != 3;
     if (m->ink_change.pending && m->video_t == m->ink_change.t) {
-        /* an ink written in this character: its first half in the colours before */
+        /* an ink written in this character: its first half in the colors before */
         CpcGa before = *ga;
         uint8_t old[16];
         unsigned split = (c->type == 3 ? 5u : 8u)      /* the ASIC 40489 a little sooner */
                          + (mode2_sooner && c->type != 4 ? 1u : 0u);
         memcpy(before.ink, m->ink_change.ink, sizeof before.ink);
-        colour_char(m, &before, old);
+        color_char(m, &before, old);
         memcpy(pixels, old, split);
         m->ink_change.pending = false;
     }
@@ -282,11 +283,95 @@ static void on_rst(void *user, Z80 *z, uint8_t address)
     z80_watches_vector(&((CpcMachine *)user)->watch, z, address);
 }
 
+/* CAS READ's routine with fast load: the next record on the tape of the sync byte in A
+ * (quiet blocks and records of another sync skipped, as the routine skips them), its DE
+ * bytes to HL, the tape at the block after it, carry set and the routine's RET done. False
+ * (the routine reads the tape itself) if the tape has begun a block or the record is not
+ * one the firmware could read whole (a custom loader's, a bad CRC). */
+static bool tape_read(CpcMachine *m)
+{
+    Z80Regs *r = &m->z.r;
+    size_t block = m->tape.cursor.block, length, i;
+    const uint8_t *bytes;
+    uint8_t *data;
+    bool ok;
+    if (!tape_block_unstarted(&m->tape)) {
+        return false;
+    }
+    for (;; block++) {
+        while (tape_block_quiet(&m->tape, block)) {
+            block++;
+        }
+        if (!tape_block_bytes(&m->tape, block, &bytes, &length) || length == 0) {
+            return false;
+        }
+        if (bytes[0] == r->af.b.h) {
+            break;
+        }
+    }
+    data = (uint8_t *)core_alloc((size_t)r->de.w + 1u);
+    ok = fmt_cpc_cdt_record(bytes, length, r->af.b.h, r->de.w, data);
+    for (i = 0; ok && i < r->de.w; i++) {
+        cpc_machine_poke(m, (uint16_t)(r->hl.w + i), data[i]);
+    }
+    core_free(data);
+    if (!ok) {
+        return false;
+    }
+    tape_go_to_block(&m->tape, block + 1u, cpc_machine_now(m));
+    r->af.b.l = Z80_FLAG_C;
+    r->pc.b.l = cpc_machine_peek(m, r->sp.w++);       /* the routine's RET */
+    r->pc.b.h = cpc_machine_peek(m, r->sp.w++);
+    return true;
+}
+
+/* The wait for the motor's speed with fast load: over at once, as when it ends unbroken
+ * (BC and A 0, carry and zero set), through its RET. */
+static void tape_wait(CpcMachine *m)
+{
+    Z80Regs *r = &m->z.r;
+    r->bc.w = 0;
+    r->af.b.h = 0;
+    r->af.b.l = Z80_FLAG_C | Z80_FLAG_Z;
+    r->pc.b.l = cpc_machine_peek(m, r->sp.w++);
+    r->pc.b.h = cpc_machine_peek(m, r->sp.w++);
+}
+
+/* A breakpoint stops; with fast load and the lower ROM in, CAS READ's routine loads at once
+ * (tape_read) and the motor's wait ends at once (tape_wait). */
 static Z80MarkResult on_mark(void *user, Z80 *z)
 {
-    (void)user;
-    (void)z;
-    return Z80_MARK_STOP;
+    CpcMachine *m = (CpcMachine *)user;
+    if (cpc_machine_breakpoint(m, z->r.pc.w)) {
+        return Z80_MARK_STOP;
+    }
+    if (cpc_machine_page_rom(m, 0)) {
+        if (z->r.pc.w == m->model->tape_read) {
+            tape_read(m);
+        } else if (z->r.pc.w == m->model->tape_wait) {
+            tape_wait(m);
+        }
+    }
+    return Z80_MARK_RUN;
+}
+
+static bool trap_at(const CpcMachine *m, uint16_t address)
+{
+    return m->tape_traps && tape_loaded(&m->tape) &&
+           (address == m->model->tape_read || address == m->model->tape_wait);
+}
+
+
+static void update_mark(CpcMachine *m, uint16_t address)
+{
+    z80_set_mark(&m->z, address, cpc_machine_breakpoint(m, address) || trap_at(m, address));
+}
+
+/* The fast load's marks, after a change of the tape or of fast load. */
+static void update_trap_marks(CpcMachine *m)
+{
+    update_mark(m, m->model->tape_read);
+    update_mark(m, m->model->tape_wait);
 }
 
 /* ---- Tape -------------------------------------------------------------------------- */
@@ -557,7 +642,15 @@ static void sched_sooner(void *user, EmuTime when)
 
 /* ---- Typing ------------------------------------------------------------------------ */
 
-#define TYPE_FRAMES 4u   /* held, then released */
+/* Typing's times, in quarters of a frame, quicker than a person's: a key held 2 frames
+ * (the firmware scans once a frame; a program reading the keys itself may look less
+ * often), up 1, 2 before the same key again; 10 after ENTER (RUN" flushes the keys before
+ * its "Press PLAY then any key"). Measured: test_cpc cpc_machine/test_typed_fast,
+ * cpc_tape. */
+#define TYPE_HOLD    8uLL
+#define TYPE_RELEASE 4uLL
+#define TYPE_REPEAT  8uLL
+#define TYPE_ENTER   40uLL
 
 static bool keys_of(char c, int keys[2])
 {
@@ -641,9 +734,16 @@ CpcMachine *cpc_machine_create(const CpcModel *model, unsigned crtc_type)
     emu_sound_init(&m->sound, &m->sched, CPC_CPU_HZ);
     ay_init(&m->ay, &m->sound, CPC_AY_HZ, CPC_CPU_HZ, 1);
     ay_set_stereo(&m->ay, 0, AY_ABC);
-    emu_typing_init(&m->typing, &m->sched, TYPE_FRAMES * CPC_FRAME_TSTATES, keys_of, press_key,
-                    m);
+    {
+        EmuTypingTimes times;
+        times.hold = TYPE_HOLD * CPC_FRAME_TSTATES / 4u;
+        times.release = TYPE_RELEASE * CPC_FRAME_TSTATES / 4u;
+        times.repeat = TYPE_REPEAT * CPC_FRAME_TSTATES / 4u;
+        times.enter = TYPE_ENTER * CPC_FRAME_TSTATES / 4u;
+        emu_typing_init(&m->typing, &m->sched, &times, keys_of, press_key, m);
+    }
     disk_upd_init(&m->upd, CPC_CPU_HZ, DRIVES);
+    m->tape_traps = true;
     cpc_machine_power_on(m);
     return m;
 }
@@ -813,6 +913,7 @@ CoreStatus cpc_machine_insert_tape(CpcMachine *m, const uint8_t *data, size_t si
     m->tape.mode_48k = false;          /* a Spectrum's 48K stop is not the CPC's */
     m->tape_pressed = true;
     tape_turn(m);
+    update_trap_marks(m);
     return CORE_STATUS_OK;
 }
 
@@ -823,6 +924,13 @@ void cpc_machine_eject_tape(CpcMachine *m)
     }
     tape_close(&m->tape);
     m->tape_pressed = false;
+    update_trap_marks(m);
+}
+
+void cpc_machine_set_tape_traps(CpcMachine *m, bool on)
+{
+    m->tape_traps = on;
+    update_trap_marks(m);
 }
 
 void cpc_machine_press_play(CpcMachine *m, bool down)
@@ -888,7 +996,7 @@ void cpc_machine_set_breakpoint(CpcMachine *m, uint16_t address, bool on)
     } else {
         m->breaks[address >> 3] &= (uint8_t)~bit;
     }
-    z80_set_mark(&m->z, address, on);
+    update_mark(m, address);
 }
 
 void cpc_machine_set_ssm(CpcMachine *m, CpcSsmFn fn, void *user)

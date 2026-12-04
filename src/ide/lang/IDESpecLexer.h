@@ -2,7 +2,7 @@
  * ide/lang/IDESpecLexer.h - One lexer for many languages (04 §3, 11 §2):
  * what tells C from Z80 assembly or a batch file is a descriptor
  * (IDELexerSpec: comments, strings, numbers, keyword tables, labels),
- * not code per language. It colours the editor (UITextLexer); the
+ * not code per language. It colors the editor (UITextLexer); the
  * parsers and indexers of the language services come later.
  *
  * Keywords are looked up by binary search in sorted tables (lower case for
@@ -11,7 +11,7 @@
  * "struct" is a type, a name before '(' a function, a name after '.' or
  * "->" a member, a NAME_IN_CAPITALS a constant or a macro, a name ending
  * in "_t" a type. Inside strings, escapes ("\n") and printf conversions
- * ("%-5d") have their own kind. A preprocessor line colours its directive
+ * ("%-5d") have their own kind. A preprocessor line colors its directive
  * ("#include", and the file or the macro it names); the rest is lexed as
  * code. Variables, parameters and the program's own types need the
  * language's parser (later): they are plain text here.
@@ -51,7 +51,7 @@ struct IDELexerSpec {
     size_t             keywordSets;
     const char        *identifierStart;  /* besides letters and '_' */
     const char        *numberPrefixes;   /* before a hex or binary digit: "$#%" */
-    const char        *operators;        /* characters coloured as operators */
+    const char        *operators;        /* characters colored as operators */
     bool               labels;           /* assembly: "name:" and names in column 0 */
     bool               batch;            /* REM and "::" comments, ":label", %vars% */
     bool               ini;              /* [section], key = value */

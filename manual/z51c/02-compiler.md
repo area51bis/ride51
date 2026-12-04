@@ -52,7 +52,7 @@ bank 3 {
 
 - **cpc464**, **cpc6128**: the Amstrad CPC. The program takes the
   machine: both ROMs are paged out (the firmware is not called), the
-  screen is in the program's mode with the firmware's colours (blue
+  screen is in the program's mode with the firmware's colors (blue
   paper, yellow, cyan, red; a blue border), the stack under the screen
   (C000h), the code from `--org` (1000h) up to A600h (the firmware's
   memory, which a tape or disk's loading still uses). The mode is

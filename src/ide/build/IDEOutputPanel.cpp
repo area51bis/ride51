@@ -1,5 +1,8 @@
 #include "ide/build/IDEOutputPanel.h"
 
+#include "ui/widgets/UIBox.h"
+#include "ui/widgets/UITextButton.h"
+
 IDEDiagnosticNavigator::~IDEDiagnosticNavigator() {}
 
 struct IDEOutputView::Line {
@@ -100,17 +103,37 @@ bool IDEOutputView::onMouse(const UIMouseEvent &e)
 
 /* ---- The panel ----------------------------------------------------------- */
 
+const char IDE_CLEAR_ALL[] = "panel.clearAll";
+
+UIWidget *ideConsoleContent(UIWidget *view)
+{
+    UIBox    *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
+    UIBox    *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);
+    UIButton *clear = new UITextButton("Clear All", IDE_CLEAR_ALL);
+    clear->setIcon(UI_ICON_CLEAR);
+    clear->setFocusable(false);   /* as a toolbar's */
+    row->add(clear, 0);
+    row->addStretch(1);
+    body->add(row, 0);
+    body->add(view, 1);
+    return body;
+}
+
 IDEOutputPanel::IDEOutputPanel(IDEDiagnosticNavigator *navigator, const char *id,
                                const char *label)
     : UIDockPanel(id, label, UI_DOCK_BOTTOM), _view(new IDEOutputView()),
       _navigator(navigator)
 {
-    setContent(_view);
+    setContent(ideConsoleContent(_view));
 }
 
 bool IDEOutputPanel::onNotify(const UINotification &n)
 {
     int diagnostic;
+    if (n.kind == UI_NOTIFY_COMMAND && n.command == UICommandId(IDE_CLEAR_ALL)) {
+        _view->clear();
+        return true;
+    }
     if (n.source != _view || n.kind != UI_NOTIFY_ACTIVATED) {
         return UIDockPanel::onNotify(n);
     }

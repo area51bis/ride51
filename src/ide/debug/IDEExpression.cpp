@@ -62,7 +62,27 @@ static bool hexOf(const char *text, size_t n, uint64_t *out)
     return n > 0;
 }
 
-/* A number: 0x2A, 2Ah, 42, 'A', 1.5, 1e3. */
+/* `text` as binary digits ("101010b", "0b101010"); false when it is not. */
+static bool binaryOf(const char *text, size_t n, uint64_t *out)
+{
+    if (n > 2 && text[0] == '0' && (text[1] | 0x20) == 'b') {
+        text += 2, n -= 2;
+    } else if (n > 1 && (text[n - 1] | 0x20) == 'b') {
+        n--;
+    } else {
+        return false;
+    }
+    *out = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (text[i] != '0' && text[i] != '1') {
+            return false;
+        }
+        *out = *out << 1 | (uint64_t)(text[i] - '0');
+    }
+    return n > 0 && n <= 64;
+}
+
+/* A number: 0x2A, 2Ah, 0FFh, 101010b, 0b101010, 42, 'A', 1.5, 1e3. */
 static bool lexNumber(const char *p, Token *t)
 {
     size_t n = 0;
@@ -78,6 +98,10 @@ static bool lexNumber(const char *p, Token *t)
     if (hexPrefix || hexSuffix) {
         t->kind = T_NUMBER;
         return hexOf(p, n, &t->number);
+    }
+    if (binaryOf(p, n, &t->number)) {
+        t->kind = T_NUMBER;
+        return true;
     }
     char *end;
     t->number = strtoull(p, &end, 10);
@@ -1179,6 +1203,19 @@ bool IDEExpression::evaluate(const IDEFrames &frames, int frame, IDEExprValue *o
 
 /* ---- Assigning ------------------------------------------------------------------------------ */
 
+bool IDEExpression::evaluateNumber(const IDEFrames &frames, int frame, int64_t *out,
+                                   UIString *why) const
+{
+    UIString     ignored;
+    UIString    *reason = why != NULL ? why : &ignored;
+    IDEExprValue v;
+    if (!evaluate(frames, frame, &v, reason)) {
+        return false;
+    }
+    Evaluator ev = { *this, frames, frame, frames.session()->symbols().variables(), reason };
+    return ev.number(&v, out);
+}
+
 bool IDEExpression::assign(const IDEFrames &frames, int frame, const char *text,
                            UIString *why) const
 {
@@ -1733,10 +1770,88 @@ bool IDEExpression::compile(const IDEVariables &vars, const RdpDescription *d, i
     return c.node(_root, &v) && c.value(&v);
 }
 
+bool IDEExpression::compileCapture(const IDEVariables &vars, const RdpDescription *d,
+                                   int scope, unsigned space, CoreArray *code, IDECapture *out,
+                                   UIString *why) const
+{
+    UIString      ignored;
+    CompiledValue v;
+    Compiler      c = { *this, vars, d, scope, space, code, why != NULL ? why : &ignored };
+    core_array_clear(code);
+    memset(out, 0, sizeof(*out));
+    out->shape.reg = -1;
+    out->space = space;
+    if (_root < 0) {
+        c.fail("an empty expression");
+        return false;
+    }
+    if (!c.node(_root, &v)) {
+        return false;
+    }
+    if (v.kind == CompiledValue::ADDRESS && v.bitSize == 0) {   /* its bytes, whatever it is */
+        unsigned size = vars.type(v.type).size;
+        if (size == 0) {
+            return c.fail("it has no size");
+        }
+        if (size > RDP_CAPTURE_MAX) {
+            return c.fail("too large to log");
+        }
+        out->bytes = true;
+        out->length = size;
+        out->shape.kind = IDEExprValue::OBJECT;
+        out->shape.type = v.type;
+        return true;
+    }
+    if (!c.value(&v)) {
+        return false;
+    }
+    out->shape.kind = v.kind == CompiledValue::POINTER ? IDEExprValue::POINTER
+                                                        : IDEExprValue::NUMBER;
+    out->shape.type = v.type;
+    out->shape.levels = v.levels;
+    out->shape.far = v.far;
+    out->shape.isUnsigned = !v.isSigned;
+    return true;
+}
+
+void IDEExpression::showCapture(const IDEFrames &frames, const IDECapture &c,
+                                const uint8_t *data, UIString *text)
+{
+    UIString     type;
+    IDEExprValue v = c.shape;
+    uint64_t     n = 0;
+    if (c.bytes) {
+        frames.session()->symbols().variables().format(c.shape.type, data, c.length, 120, text);
+        return;
+    }
+    for (unsigned k = 8; k > 0; k--) {
+        n = n << 8 | data[k - 1];
+    }
+    v.number = (int64_t)n;
+    v.address.space = (uint8_t)c.space;
+    v.address.segment = (uint32_t)(n >> 32);
+    v.address.offset = n & 0xFFFFFFFFu;
+    show(frames, v, &type, text);
+}
+
 /* ---- Showing ------------------------------------------------------------------------------- */
 
+/* The bits a number an expression made is shown in: a register's, else as few of 16, 32 and
+ * 64 as hold it. */
+static unsigned numberBits(const IDEExprValue &v)
+{
+    int64_t n = v.number;
+    if (v.reg >= 0) {
+        return v.regWidth;
+    }
+    if (v.isUnsigned || n >= 0) {
+        return (uint64_t)n <= 0xFFFFu ? 16 : (uint64_t)n <= 0xFFFFFFFFu ? 32 : 64;
+    }
+    return n >= -0x8000 ? 16 : n >= -(int64_t)0x80000000 ? 32 : 64;
+}
+
 void IDEExpression::show(const IDEFrames &frames, const IDEExprValue &value, UIString *type,
-                         UIString *text)
+                         UIString *text, IDEValueFormat as)
 {
     const IDEVariables &vars = frames.session()->symbols().variables();
     IDEExprValue        v = value;
@@ -1748,7 +1863,7 @@ void IDEExpression::show(const IDEFrames &frames, const IDEExprValue &value, UIS
         unsigned size = vars.type(v.type).size;
         vars.typeName(v.type, type);
         if (load(frames, &v)) {
-            vars.format(v.type, v.bytes, size, 120, text);
+            vars.format(v.type, v.bytes, size, 120, text, as);
         } else if (v.inMemory && v.bitSize == 0 && size <= SHOWN_BYTES) {
             /* larger than a value holds (a struct, an array): read for its text */
             uint8_t *bytes = (uint8_t *)core_alloc(size);
@@ -1759,7 +1874,7 @@ void IDEExpression::show(const IDEFrames &frames, const IDEExprValue &value, UIS
             r.ok = false;
             if (rdp_client_read(frames.session()->client(), &r, 1, NULL) == CORE_STATUS_OK &&
                 r.ok) {
-                vars.format(v.type, bytes, size, 120, text);
+                vars.format(v.type, bytes, size, 120, text, as);
             } else {
                 text->set("cannot be read");
             }
@@ -1773,12 +1888,14 @@ void IDEExpression::show(const IDEFrames &frames, const IDEExprValue &value, UIS
         return;
     }
     case IDEExprValue::NUMBER:
-        if (v.number < 0 && !v.isUnsigned) {
+        if (as != IDE_FORMAT_DEFAULT) {
+            ideFormatBits((uint64_t)v.number, numberBits(v), !v.isUnsigned, as, &b);
+        } else if (v.number < 0 && !v.isUnsigned) {
             ideAppendNumber(0 - (uint64_t)v.number, true, &b);
         } else {
             ideAppendNumber((uint64_t)v.number, false, &b);
         }
-        if (v.reg >= 0) {   /* a register: its hex too */
+        if (as == IDE_FORMAT_DEFAULT && v.reg >= 0) {   /* a register: its hex too */
             char hex[40];
             ideFormatHex(rdp_value_of((uint64_t)v.number), v.regWidth, hex);
             core_strbuf_append_fmt(&b, " (%sh)", hex);
@@ -1806,6 +1923,8 @@ void IDEExpression::show(const IDEFrames &frames, const IDEExprValue &value, UIS
         core_strbuf_clear(&b);
         if (v.address.offset == 0 && (!v.far || v.address.segment == 0)) {
             core_strbuf_append_cstr(&b, "NULL");
+        } else if (as != IDE_FORMAT_DEFAULT && !v.far) {
+            ideFormatBits(v.address.offset, v.address.offset <= 0xFFFFu ? 16 : 32, false, as, &b);
         } else if (v.far) {
             core_strbuf_append_fmt(&b, "%04X:%04lXh", (unsigned)v.address.segment,
                                    (unsigned long)v.address.offset);

@@ -71,7 +71,7 @@ static bool walkEntry(const char *name, bool isDir, void *user)
     return true;
 }
 
-void IDEBuildRequest::forProject(const IDEProject &project, int configIndex,
+void IDEBuildRequest::forProject(const IDEProject &project, int configIndex, int target,
                                  const IDESettingsLayer *globals)
 {
     UIStringList skip;
@@ -80,15 +80,17 @@ void IDEBuildRequest::forProject(const IDEProject &project, int configIndex,
     CoreStrBuf   text;
     int          i;
 
-    project.resolve(configIndex, -1, globals, &config);
+    project.resolve(configIndex, target, -1, globals, &config);
     loose = false;
     dir = project.dir();
     name.set(project.name());
     core_strbuf_init(&text);
-    core_strbuf_append_fmt(&text, "%s (%s)", project.name(), project.configName(configIndex));
+    core_strbuf_append_fmt(&text, "%s (%s | %s)", project.name(),
+                           project.name(IDE_LIST_TARGET, target),
+                           project.name(IDE_LIST_CONFIG, configIndex));
     label.set(core_strbuf_cstr(&text));
     core_strbuf_fini(&text);
-    project.buildDir(configIndex, &build);
+    project.buildDir(configIndex, target, &build);
     core_strbuf_init(&text);
     core_strbuf_append_cstr(&text, build.cStr());
     core_path_append(&text, CORE_STR_LIT("obj"));
@@ -103,9 +105,10 @@ void IDEBuildRequest::forProject(const IDEProject &project, int configIndex,
     skip.add(path.cStr());
     project.absolute(project.dist().cStr(), &path);
     skip.add(path.cStr());
-    /* D-053: the program into dist on every platform; MS-DOS's resources are copied beside
-     * it, the Spectrum's are read into the program (INCBIN), from the include path */
-    dist = path;
+    /* D-053: the program into the target's dist on every platform; MS-DOS's resources are
+     * copied beside it, the Spectrum's are read into the program (INCBIN), from the
+     * include path */
+    project.distDir(target, &dist);
     resources.clear();
     includes.clear();
     for (i = 0; i < project.resources().count(); i++) {
@@ -113,7 +116,7 @@ void IDEBuildRequest::forProject(const IDEProject &project, int configIndex,
         project.absolute(project.resources().at(i).cStr(), &resource);
         IDEResources::root(resource.cStr(), &folder);   /* where its pattern starts */
         PlatFileInfo info;
-        if (strcmp(project.platform().cStr(), "msdos") == 0) {
+        if (strcmp(project.targetPlatform(target), "msdos") == 0) {
             resources.add(resource.cStr());
         } else if (plat_file_info(folder.cStr(), &info, NULL) == CORE_STATUS_OK &&
                    info.is_dir && includes.find(folder.cStr()) < 0) {
@@ -137,12 +140,13 @@ void IDEBuildRequest::forProject(const IDEProject &project, int configIndex,
 void IDEBuildRequest::forFile(const char *path, const char *platform,
                               const IDESettingsLayer *globals)
 {
-    const IDESettingsLayer *layers[IDE_ORIGIN_COUNT] = { NULL, globals, NULL, NULL, NULL };
+    const IDESettingsLayer *layers[IDE_ORIGIN_COUNT] = { NULL };
     CoreStr    source = core_str_from_cstr(path);
     CoreStr    file = core_path_filename(source);
     CoreStr    ext = core_path_extension(file);
     CoreStrBuf text;
 
+    layers[IDE_ORIGIN_PLATFORM] = globals;
     config.resolve(platform, layers);
     loose = true;
     dir.set(core_path_parent(source).ptr, core_path_parent(source).len);

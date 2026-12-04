@@ -1,0 +1,638 @@
+# SjASMPlus's directives (version 1.24, the one RIDE51 installs). The format:
+# ide/help/IDEHelpBook.h.
+book SjASMPlus directives
+shelf Z80 assembly
+place 21
+languages z80asm
+tools sjasmplus
+ignorecase
+text
+    The directives of SjASMPlus, the assembler of the ZX Spectrum and Amstrad CPC projects
+    that build with it.
+
+    - Its instructions are the [[ld|Z80's]].
+    - Its directives may be written in capitals or not.
+
+section Where code goes
+
+topic org
+syntax
+    org address
+text
+    Where what follows goes in memory: the address of the next byte.
+example
+        org 8000h
+    start:
+        ld a,2
+see phase, device, align
+
+topic align
+syntax
+    align n
+    align n, value
+text
+    Goes on to the next address that is a multiple of n (a power of 2), filling with value (0
+    by default) when the bytes are written.
+example
+        align 256
+    table:
+        ds 256
+see org, ds
+
+topic phase
+also disp
+syntax
+    phase address
+    ...
+    dephase
+text
+    For code that is copied elsewhere before it runs.
+
+    - The code between them is assembled as if it were at address: its labels have the
+      addresses it will run at.
+    - Its bytes go where org put them.
+
+    disp and ent are other names of phase and dephase.
+see org, dephase
+
+topic dephase
+also ent
+syntax
+    dephase
+text
+    Ends a [[phase]]: what follows is assembled where org puts it again.
+see phase
+
+topic device
+syntax
+    device zxspectrum48
+    device zxspectrum128
+    device amstradcpc6128
+text
+    Gives the assembler a machine's memory, with its pages, so that the program can be saved
+    as a snapshot or a tape of that machine ([[savesna]], [[savetap]]).
+
+    The project's build in RIDE51 says which machine.
+see slot, page, savesna
+
+topic slot
+syntax
+    slot n
+text
+    Which of the device's slots (16K windows of the Z80's 64K) [[page]] changes.
+see page, device
+
+topic page
+syntax
+    page n
+text
+    Puts page (bank) n of the device's memory in the slot chosen with [[slot]]: what follows
+    org in that window goes into that bank.
+example
+    slot 3
+    page 4
+    org 0C000h
+    incbin "level4.bin"
+see slot, device
+
+section Data
+
+topic db
+also defb, byte, dm, defm
+syntax
+    db value, ...
+    db "text", ...
+text
+    Bytes: numbers, expressions and texts (each character a byte). dm and defm are for texts,
+    abyte n adds n to each.
+example
+    db 1, 2, 0FFh
+    db "SCORE", 0
+see dw, dz, dc, ds, abyte
+
+topic abyte
+syntax
+    abyte n value, ...
+text
+    Bytes, n added to each: abyte 1 "AB" is 42h, 43h.
+see db
+
+topic dz
+syntax
+    dz "text", ...
+text
+    Texts ended by a 0 byte.
+see db, dc
+
+topic dc
+syntax
+    dc "text", ...
+text
+    Texts whose last character has bit 7 set (as the Spectrum's ROM ends its words).
+see db, dz
+
+topic dw
+also defw, word
+syntax
+    dw value, ...
+text
+    Words of 16 bits, the low byte first.
+example
+    dw start, 1234h
+see db, dd
+
+topic dd
+also dword
+syntax
+    dd value, ...
+text
+    Words of 32 bits, the lowest byte first.
+see dw, d24
+
+topic d24
+syntax
+    d24 value, ...
+text
+    Values of 24 bits, the lowest byte first.
+see dd
+
+topic ds
+also defs, block
+syntax
+    ds count
+    ds count, value
+text
+    count bytes, each value (0 by default).
+example
+    buffer: ds 256
+see db, align
+
+topic incbin
+syntax
+    incbin "file"
+    incbin "file", offset
+    incbin "file", offset, length
+text
+    A file's bytes, here: all of them, or from offset on, or length of them.
+example
+    font:   incbin "font.bin"
+see include, db
+
+section Names and values
+
+topic equ
+syntax
+    name equ value
+text
+    Gives a label a value instead of an address. It cannot be given another.
+example
+    SCREEN equ 4000h
+see defl, define
+
+topic defl
+also =
+syntax
+    name defl value
+    name = value
+text
+    Gives a label a value that may be changed further on (in a [[rept]], a [[macro]]).
+see equ
+
+topic define
+syntax
+    define NAME
+    define NAME text
+text
+    A name for the preprocessor: [[ifdef]] tests it, and with a text each NAME in the source
+    becomes it. undefine forgets it. RIDE51 gives the project's defines this way.
+see ifdef, equ, undefine
+
+topic undefine
+syntax
+    undefine NAME
+text
+    Forgets a [[define]].
+see define
+
+topic struct
+syntax
+    struct name
+    field byte value
+    field word value
+    ...
+    ends
+text
+    A structure.
+
+    - Each field is a label of its offset: name.field.
+    - name is a label of its size.
+    - A label followed by the structure's name makes one in memory.
+example
+        struct sprite
+    x       byte 0
+    y       byte 0
+    frame   word 0
+        ends
+    player  sprite
+        ld a,(ix+sprite.y)
+see ends
+
+topic ends
+syntax
+    ends
+text
+    Ends a [[struct]].
+see struct
+
+topic module
+syntax
+    module name
+    ...
+    endmodule
+text
+    The labels between them are name.label outside; inside, by their own names.
+see endmodule
+
+topic endmodule
+syntax
+    endmodule
+text
+    Ends a [[module]].
+see module
+
+section Conditions and repetition
+
+topic if
+syntax
+    if condition
+    ...
+    else
+    ...
+    endif
+text
+    Assembles the lines only when the condition (an expression, not 0) holds; else the
+    others.
+example
+    if LEVEL > 2
+    call boss
+    endif
+see ifdef, ifndef, else, endif
+
+topic else
+syntax
+    else
+text
+    The other branch of an [[if]].
+see if
+
+topic endif
+syntax
+    endif
+text
+    Ends an [[if]], ifdef or ifndef.
+see if
+
+topic ifdef
+syntax
+    ifdef NAME
+text
+    [[if]] NAME is defined (a label or a [[define]]).
+see ifndef, if, define
+
+topic ifndef
+syntax
+    ifndef NAME
+text
+    [[if]] NAME is not defined.
+see ifdef, if
+
+topic macro
+syntax
+    macro name parameter, ...
+    ...
+    endm
+text
+    A macro: name with its arguments, further on, is replaced by the lines between, each
+    parameter by its argument.
+example
+    macro border color
+    ld a,color
+    out (0FEh),a
+    endm
+
+    border 2
+see rept, endm
+
+topic endm
+syntax
+    endm
+text
+    Ends a [[macro]].
+see macro
+
+topic rept
+also dup
+syntax
+    rept count
+    ...
+    endr
+text
+    The lines between, count times. dup and edup are other names.
+example
+    rept 8
+    rlca
+    endr
+see macro, endr
+
+topic endr
+also edup
+syntax
+    endr
+text
+    Ends a [[rept]].
+see rept
+
+section Files and output
+
+topic include
+syntax
+    include "file.asm"
+text
+    Assembles another file's text here.
+see incbin
+
+topic savesna
+syntax
+    savesna "file.sna", start
+text
+    Saves the device's memory as a snapshot that starts at start (a ZX Spectrum or Amstrad
+    CPC device). RIDE51's build saves the program through its defines.
+see savebin, savetap, device
+
+topic savebin
+syntax
+    savebin "file", address, length
+text
+    Saves length bytes from address of the device's memory to a file.
+see savesna, output
+
+topic savetap
+syntax
+    savetap "file.tap", start
+text
+    Saves the device's memory as a ZX Spectrum tape that loads and starts at start.
+see savesna
+
+topic output
+syntax
+    output "file"
+    ...
+    outend
+text
+    The bytes assembled from here go to that file too, until outend (or the next output).
+see savebin, outend
+
+topic outend
+syntax
+    outend
+text
+    Ends an [[output]]: what follows goes to no file.
+see output
+
+topic end
+syntax
+    end
+text
+    The source ends here: what follows is not assembled.
+
+section Messages and checks
+
+topic assert
+syntax
+    assert condition
+text
+    An error when the condition does not hold.
+example
+    assert $ < 0C000h
+see error, display
+
+topic display
+syntax
+    display "text", value, ...
+text
+    Prints texts and values while assembling (in the build's Output).
+see assert
+
+topic error
+syntax
+    error "text"
+text
+    Stops with an error and the text.
+see assert
+
+topic lua
+syntax
+    lua allpass
+    ...
+    endlua
+text
+    Lua code run while assembling, which may emit bytes (sj.add_byte) or lines.
+see endlua
+
+topic endlua
+syntax
+    endlua
+text
+    Ends a [[lua]] block.
+see lua
+
+topic opt
+syntax
+    opt option ...
+text
+    Changes options of the command line from here on (opt --syntax=abf).
+
+section Expressions
+
+topic Expressions
+syntax
+    low address
+text
+    What an expression takes:
+
+        numbers        1234h  0x12  $12  %1010  'A'
+        names          labels, and $: the address of the line
+        arithmetic     + - * / %          (% the remainder)
+        shifts         << >>
+        bitwise        & | ^ ~
+        logical        ! && ||            (1 or 0)
+        comparisons    == != < > <= >=    (1 or 0)
+        a word's bytes high, low
+
+    Parentheses group.
+example
+    ld hl,table + 2 * 8
+    jr $ + 3
+    ld a,high screen
+see equ, if, $, +, -, *, /, %, <<, >>, &, |, ^, ~, !, &&, ||, ==, !=, <=, >=, high, low
+
+topic $
+syntax
+    $
+text
+    The address of the line being assembled. In an expression the assembler computes.
+see Expressions
+
+topic +
+syntax
+    a + b
+text
+    The sum. In an expression the assembler computes.
+see Expressions
+
+topic -
+syntax
+    a - b
+text
+    The difference; -a the negative. In an expression the assembler computes.
+see Expressions
+
+topic *
+syntax
+    a * b
+text
+    The product. In an expression the assembler computes.
+see Expressions
+
+topic /
+syntax
+    a / b
+text
+    The quotient. In an expression the assembler computes.
+see Expressions
+
+topic %
+syntax
+    a % b
+text
+    The remainder. In an expression the assembler computes.
+see Expressions
+
+topic <<
+syntax
+    a << b
+text
+    Shifted left. In an expression the assembler computes.
+see Expressions
+
+topic >>
+syntax
+    a >> b
+text
+    Shifted right. In an expression the assembler computes.
+see Expressions
+
+topic &
+syntax
+    a & b
+text
+    AND of each bit. In an expression the assembler computes.
+see Expressions
+
+topic |
+syntax
+    a | b
+text
+    OR of each bit. In an expression the assembler computes.
+see Expressions
+
+topic ^
+syntax
+    a ^ b
+text
+    XOR of each bit. In an expression the assembler computes.
+see Expressions
+
+topic ~
+syntax
+    ~ a
+text
+    Every bit inverted. In an expression the assembler computes.
+see Expressions
+
+topic !
+syntax
+    ! a
+text
+    1 when 0, else 0. In an expression the assembler computes.
+see Expressions
+
+topic &&
+syntax
+    a && b
+text
+    1 when both are not 0. In an expression the assembler computes.
+see Expressions
+
+topic ||
+syntax
+    a || b
+text
+    1 when either is not 0. In an expression the assembler computes.
+see Expressions
+
+topic ==
+syntax
+    a == b
+text
+    1 when equal. In an expression the assembler computes.
+see Expressions
+
+topic !=
+syntax
+    a != b
+text
+    1 when different. In an expression the assembler computes.
+see Expressions
+
+topic <
+syntax
+    a < b
+text
+    1 when less. In an expression the assembler computes.
+see Expressions
+
+topic >
+syntax
+    a > b
+text
+    1 when greater. In an expression the assembler computes.
+see Expressions
+
+topic <=
+syntax
+    a <= b
+text
+    1 when less or equal. In an expression the assembler computes.
+see Expressions
+
+topic >=
+syntax
+    a >= b
+text
+    1 when greater or equal. In an expression the assembler computes.
+see Expressions
+
+topic high
+syntax
+    high a
+text
+    A word's high byte. In an expression the assembler computes.
+see Expressions
+
+topic low
+syntax
+    low a
+text
+    A word's low byte. In an expression the assembler computes.
+see Expressions

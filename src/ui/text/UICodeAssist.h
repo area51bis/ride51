@@ -1,6 +1,6 @@
 /*
  * ui/text/UICodeAssist.h - What the code editor asks of a language service
- * besides colours (04 §2, §3, D-047): the candidates that may complete the
+ * besides colors (04 §2, §3, D-047): the candidates that may complete the
  * word at the cursor, the documentation of a name, the signature of the
  * call being typed, and going to the declaration of a name. The IDE
  * implements it (an editor page and its analysis); the ui knows no

@@ -17,6 +17,7 @@
 #define Z51_Z51_H
 
 #include "core/defs.h"
+#include "core/str.h"
 #include "z51/z51_asm.h"
 
 CORE_EXTERN_C_BEGIN
@@ -171,7 +172,8 @@ typedef struct Z51Symbol {
                                   and arrays) or, for an enum's name, the enum; -1 */
     bool seen;                 /* named from the file analyzed (its own, or public in a module
                                   it imports) */
-    char doc[200];             /* the /// lines above its declaration, joined */
+    const char *doc;           /* the /// lines above its declaration, joined by spaces, an
+                                  empty /// line ending a paragraph ('\n'); "" none */
 } Z51Symbol;
 
 /* The file read, parsed and checked as the start of a program, nothing
@@ -179,6 +181,9 @@ typedef struct Z51Symbol {
  * errors (as far as they could be read). */
 bool z51_analyze_file(Z51 *r, const char *path);
 size_t z51_symbol_count(const Z51 *r);
+/* What a module's text says it is: its first lines' /// comments, joined as a symbol's doc is
+ * (Z51Symbol.doc), appended to `out` (nothing when it starts otherwise). */
+void z51_module_doc(const char *text, CoreStrBuf *out);
 const Z51Symbol *z51_symbol_at(const Z51 *r, size_t i);
 
 /* True without errors. */

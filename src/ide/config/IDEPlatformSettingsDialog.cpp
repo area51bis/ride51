@@ -144,3 +144,10 @@ void IDEPlatformSettingsDialog::settingFocused(IDESettingsPage &page, const IDES
     IDESettingsPage::describe(info, problem, &text);
     _description->setText(text.cStr());
 }
+
+/* Nothing described once the focus leaves the settings: the note again. */
+void IDEPlatformSettingsDialog::settingLeft(IDESettingsPage &page)
+{
+    CORE_UNUSED(page);
+    _description->setText(NOTE);
+}

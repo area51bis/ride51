@@ -45,6 +45,9 @@ public:
      * is not valid ("" if it is). */
     virtual void settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
                                 const char *problem) = 0;
+    /* The focus left the page's rows (to another row, settingFocused follows): what
+     * described the setting goes. */
+    virtual void settingLeft(IDESettingsPage &page) = 0;
 };
 
 class IDESettingsPage : public UIGrid {
@@ -109,6 +112,7 @@ private:
     void show(int row);
     void changed(int row);
     void focused(int row);
+    void left();
     int  rowOf(const UIWidget *w) const;
     bool layerValue(int row, const CoreJsonValue **value, CoreError *why) const;
 

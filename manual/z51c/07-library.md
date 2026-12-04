@@ -18,30 +18,39 @@ column, 0-31, or a pixel, 0-255) and `y` (a row, 0-23, or a pixel line,
 
 ## Screen and text
 
-**screen** — the colours, attributes, clearing and scrolling, the border.
+**screen** — the colors, attributes, clearing and scrolling, the border.
+One set of colors (`set_ink`, `set_paper`, `set_bright`, `set_flash`, or
+`set_attr` all at once): the cells text is printed in, and those
+`clear_screen`, `clear_rect` and `scroll_up` clear, get it whole (black
+ink on white paper until one is set); points, lines and shapes give a
+cell only the colors set, the rest of its attribute kept (`KEEP`, the
+default: the cells untouched). The same calls clear the CPC's screen (in
+its background's pen).
 
 | Name | What it is |
 |------|------------|
-| `BLACK` ... `WHITE` | The colours 0-7: `BLACK`, `BLUE`, `RED`, `MAGENTA`, `GREEN`, `CYAN`, `YELLOW`, `WHITE` |
+| `BLACK` ... `WHITE` | The colors 0-7: `BLACK`, `BLUE`, `RED`, `MAGENTA`, `GREEN`, `CYAN`, `YELLOW`, `WHITE` |
 | `Attr` | An attribute: `bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }` |
-| `set_border(c)` | The border's colour |
-| `clear_screen(a)` | Pixels off, every attribute `a` |
-| `clear_rect(x, y, w, h, a)` | The same in a rectangle of cells |
-| `fill_attr(x, y, w, h, a)` | A rectangle of cells coloured |
-| `scroll_up(a)` | The screen one row up, the new row `a` |
+| `set_border(c)` | The border's color |
+| `clear_screen()` | Pixels off, every cell in the colors set |
+| `clear_rect(x, y, w, h)` | The same in a rectangle of cells |
+| `fill_attr(x, y, w, h, a)` | A rectangle of cells colored `a` |
+| `scroll_up()` | The screen one row up, the new row cleared |
 | `get_attr_addr(x, y)` | A cell's attribute address |
 | `get_cell_addr(x, y)` | A cell's first pixel byte |
 | `get_cell_pixels(a)` | The pixel address of the cell of an attribute address |
-| `set_ink(c)`, `set_paper(c)` | The ink and paper the cells points, lines and shapes are drawn in get (**graphics**) |
-| `KEEP` | For `set_ink` and `set_paper`: the cells keep theirs, as BASIC's `INK 8` (the default: **graphics** leaves the attributes alone) |
-| `set_cell_colour(p)` | The cell of the pixel byte `p` in those colours |
+| `set_ink(c)`, `set_paper(c)` | The ink and paper of the cells drawn in |
+| `set_bright(on)`, `set_flash(on)` | Their bright and flash |
+| `set_attr(a)`, `get_attr()` | All four at once, as an `Attr` |
+| `KEEP` | For `set_ink` and `set_paper`: the cells points, lines and shapes are drawn in keep theirs, as BASIC's `INK 8` (the default); text and clearing keep the last color set |
+| `set_cell_color(p)` | The cell of the pixel byte `p` in those colors |
 
 **text** — text at the cursor, at any pixel, and larger.
 
 | Name | What it does |
 |------|--------------|
+| `COLUMNS`, `ROWS` | The cells: 32 x 24 (the CPC's by its mode) |
 | `set_cursor_pos(x, y)` | Where the next character goes (a cell) |
-| `set_attr(a)`, `get_attr()` | The attribute the text gets |
 | `print(s, n)` | `n` characters of `s`, or up to its 0 without `n` |
 | `print_codes(s, n)` | The same, with the Spectrum's control codes: `INK`, `PAPER`, `FLASH`, `BRIGHT`, `INVERSE`, `OVER`, `AT`, `TAB`, each followed by its value (`"\{INK, RED}HI\0"`); a code's value 0 (`\{INK, BLACK}`) does not end the text |
 | `print_char(c)` | One character |
@@ -137,7 +146,7 @@ const TUNE: byte[] = [NOTE_C4, 10, NOTE_E4, 10, NOTE_G4, 20, REST, 10, TUNE_END]
 | `TUNE_END`, `TUNE_LOOP` | A tune's end: it stops, it starts again |
 
 **sound** — the beeper. Each sound takes the processor while it plays,
-with interrupts off (on again after it); the border keeps its colour.
+with interrupts off (on again after it); the border keeps its color.
 Pitches are the 48K's: the 128K's are 1% higher.
 
 | Name | What it does |
@@ -236,46 +245,57 @@ The CPC's library has **screen**, **graphics**, **text**, **keys**,
 `common/`). The functions with the Spectrum's names do what the
 Spectrum's do; the screen is the program's mode (`CPC_MODE`,
 [The compiler](02-compiler.md)): 160 x 200 pixels in 16 pens (mode 0),
-320 x 200 in 4 (mode 1), 640 x 200 in 2 (mode 2). An x is a `Px`: a byte
-in mode 0, a word in modes 1 and 2; `SCREEN_W` (a `Px`) and `SCREEN_H`
-are the screen's size. A program for both machines declares its x as `Px`.
+320 x 200 in 4 (mode 1), 640 x 200 in 2 (mode 2). An x is a `ScreenX`: a byte
+in mode 0, a word in modes 1 and 2; `SCREEN_W` (a `ScreenX`) and `SCREEN_H`
+are the screen's size. A program for both machines declares its x as `ScreenX`.
 
-Colours are pens: each pixel is in a pen, and the palette gives each pen
-one of the CPC's 27 colours.
+Colors are pens (BASIC's `PEN`, `PAPER` and `INK`): each pixel keeps a
+pen, and each pen has one of the CPC's 27 colors; changing a pen's color
+changes at once what was drawn with it. Points, lines, shapes and text
+are drawn with the pen `set_pen` chose (pen 1 at the start) on the
+background's (`set_background_pen`: pen 0). `clear_screen()`,
+`clear_rect` and `scroll_up()` are the Spectrum's calls: only how the
+colors are chosen differs, so a program for both machines keeps only that
+under `#if CPC`.
 
 **screen**
 
 | Name | What it is |
 |------|------------|
-| `BLACK` ... `BRIGHT_WHITE` | The 27 colours, the firmware's numbers 0-26 (`BLUE` 1, `BRIGHT_YELLOW` 24, `PASTEL_GREEN` 25...) |
-| `set_palette(pen, colour)` | A pen's colour (pens 0-15; 16 is the border) |
-| `set_border(colour)` | The border's colour |
-| `clear_screen(pen)` | Every pixel in the pen |
-| `clear_rect(x, y, w, h, pen)` | A rectangle of cells (8 x 8 pixels) in the pen |
-| `scroll_up(pen)` | The screen one row of cells up, the new row in the pen |
-| `set_ink(pen)`, `set_paper(pen)` | The pen lines, shapes and text are drawn in; the pen of text's background and of `DRAW_RESET` |
-| `KEEP` | For `set_ink` and `set_paper`: pen 1 to draw and pen 0 to clear, the palette untouched (the default) |
+| `BLACK` ... `BRIGHT_WHITE` | The 27 colors, the firmware's numbers 0-26 (`BLUE` 1, `BRIGHT_YELLOW` 24, `PASTEL_GREEN` 25...) |
+| `set_pen(pen)` | The pen points, lines, shapes and text are drawn with (`PEN`) |
+| `set_background_pen(pen)` | The background's pen: text's background, `DRAW_RESET`'s, what the clearing leaves (`PAPER`) |
+| `set_pen_color(pen, color)` | A pen's color (pens 0-15; 16 is the border; `INK`) |
+| `set_border(color)` | The border's color |
+| `clear_screen()` | Every pixel in the background's pen |
+| `clear_rect(x, y, w, h)` | A rectangle of cells (8 x 8 pixels) in it |
+| `scroll_up()` | The screen one row of cells up, the new row in it |
 
 **graphics** — the Spectrum's functions. Points, lines and shapes
 (`set_draw_mode`, `draw_pixel`, `get_pixel`, `draw_line`, `draw_rect`,
-`fill_rect`, `draw_circle`) are drawn in the ink's pen (`DRAW_SET`), the
-paper's (`DRAW_RESET`) or the ink's XORed (`DRAW_XOR`); `get_pen(x, y)`
-gives a point's pen. The graphics are the Spectrum's bytes, one bit a
-pixel (`draw_xor`, `draw_or`, `draw_mask`, `save_rect`, `restore_rect`,
-`get_pixel_addr`, `get_next_line`): their 1s are drawn in the ink (XORed
-with `draw_xor`), a masked one's other pixels under its mask in the
-paper. A graphic's `w` columns take `w` x 4, 2 or 1 of the screen's
-bytes (modes 0, 1, 2), one column more for the shift. What falls outside
-the screen is not drawn.
+`fill_rect`, `draw_circle`) are drawn with the pen (`DRAW_SET`), the
+background's (`DRAW_RESET`) or the pen XORed (`DRAW_XOR`); `get_pen(x, y)`
+gives a point's pen. The graphics (`draw_xor`, `draw_or`, `draw_mask`,
+`save_rect`, `restore_rect`, `get_pixel_addr`, `get_next_line`) have the
+Spectrum's names and are in the mode's own bytes, as the screen holds
+them: each pixel's pen in its bits, 2 pixels a byte in mode 0, 4 in mode
+1, 8 in mode 2; `w` is the graphic's bytes a line, as on the Spectrum.
+`draw_xor` XORs its bits into the screen's, `draw_or` ORs them, and
+`draw_mask` puts the graphic's bits where its mask's are 1. Each machine
+and mode has its own graphics: a program for several keeps each one's
+behind `#if` (`examples/z51/bounce`). At any x, a graphic takes one
+byte more of each line for the shift. What falls outside the screen is
+not drawn.
 
 **text** — the cells are 8 x 8 pixels: 20, 40 or 80 columns by the mode
 (`COLUMNS`), 25 rows (`ROWS`). The characters are the firmware's, copied
-from its ROM the first time one is printed, in the ink on the paper:
+from its ROM the first time one is printed, with the pen on the
+background's:
 `set_cursor_pos`, `print`, `print_char`, `print_num`, `print_digits`,
 `print_hex`, `print_hex_word`, `print_px` and `print_px_xor` (its
 pixels in the ink, ORed or XORed, the others untouched), `print_tall`,
 `print_big`, `set_font`, `get_char_gfx`, `set_scroll` (the new row in
-the paper).
+the background's pen).
 
 **keys** — the keyboard read directly: `is_key_down`,
 `is_any_key_down`, `wait_key` and the CPC's keys: `KEY_A` ... `KEY_Z`,
@@ -293,9 +313,8 @@ import "screen"
 import "graphics"
 
 fn main() {
-    set_palette(1, BRIGHT_YELLOW)
-    clear_screen(0)
-    set_ink(1)
+    set_pen_color(1, BRIGHT_YELLOW)
+    clear_screen()
     draw_circle(SCREEN_W / 2, 100, 60)   // the middle in any mode
     loop { halt() }
 }
@@ -313,7 +332,7 @@ again, so its files are the disk's.
 | `rom_putc(c)`, `rom_print(s, n)`, `rom_set_cursor_pos(x, y)`, `rom_print_num(n)` | Text as PRINT writes it (TXT OUTPUT), with its control codes |
 | `rom_set_pen(p)`, `rom_set_paper(p)` | The text's pens |
 | `rom_clear_screen()` | CLS |
-| `rom_set_mode(m)`, `rom_set_ink(pen, colour)`, `rom_set_border(colour)` | MODE, INK, BORDER |
+| `rom_set_mode(m)`, `rom_set_ink(pen, color)`, `rom_set_border(color)` | MODE, INK, BORDER |
 | `rom_get_key()`, `rom_wait_key()` | The last key pressed (0: none); a key, waited for |
 | `rom_plot(x, y)`, `rom_move_to(x, y)`, `rom_draw_to(x, y)` | PLOT, MOVE, DRAW: x 0-639, y 0-399 from the bottom |
 | `rom_sound(period, length, volume)` | SOUND on channel A; false if its queue is full |

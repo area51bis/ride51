@@ -4,16 +4,19 @@ Part of the [RIDE51 manual](README.md).
 
 ## What a project is
 
-A folder with a `ride51.json`: the program's name, its platform, its
-toolchain and the settings it changes. A project builds one program.
+A folder with a `ride51.json`: the program's name, its targets (the
+machines it is built for), its toolchain and the settings it changes. A
+project builds one program, for each of its targets.
 
 ```
 mygame/
   ride51.json     the project: kept in version control
   src/            the sources: every file in it is built
   res/            the resources (graphics, data): copied beside the program
-  build/          what the build writes, one folder per build configuration
-  dist/           the program and its resources, ready to run or to give away
+  build/          what the build writes, a folder per target and build
+                  configuration (build/zx48/debug/)
+  dist/           the program and its resources, ready to run or to give
+                  away, a folder per target (dist/zx48/)
   .ride51/        your state of the project (open configurations,
                   breakpoints, watches): leave it out of version control
 ```
@@ -45,20 +48,38 @@ menu, is the one Build uses. A configuration only keeps what it changes
 from the project: its optimization, or the program's file (a `tape` and a
 `disk` configuration make both of the same program).
 
+## Targets
+
+The machines the program is built for: each a name and a platform, with
+the settings it changes. A new project has one, named after its
+platform; more are added in Project settings ▸ Build ▸ Target ▸ New...:
+a Spectrum 48K and a 128K, or a Spectrum and a CPC from the same Z51
+source (`#if ZX`, `#if CPC` for what differs; see the example
+`examples/z51/lines`). The active one, chosen above the Project
+panel or in **Project ▸ Target**, is the one Build, Run and Debug use;
+**Build ▸ Build all targets** builds every one in the active build
+configuration.
+
+A setting of another platform in the project's or a configuration's
+settings (the CPC's mode in a project that also builds for the Spectrum)
+applies only to that platform's targets.
+
 ## Run configurations
 
 How the program runs: its command line, the screen (in the Screen panel
 or in the emulator's own window) and the emulated machine (on MS-DOS the
 CPU, clock, memory, video and sound card; on the Spectrum the model and
-ROMs; on the CPC the model and the CRTC type). There can be several, and one is active.
+ROMs; on the CPC the model and the CRTC type). On the Spectrum and the CPC,
+**Fast tape loading** (on by default) loads a tape's program at once; off,
+it loads at the tape's speed, as on the machine. There can be several, and one is active.
 
 ## Project settings
 
 **Project ▸ Project settings...** edits all of it, in tabs:
 
-- **General**: name, platform, toolchain, main file, the source, resource
-  and dist folders.
-- **Build**: per configuration, or for all: optimization, debug
+- **General**: name, toolchain, main file, the source, resource and dist
+  folders.
+- **Build**: per configuration and per target, or for all: optimization, debug
   information, defines, include and library folders, warnings, memory
   model or protected mode (MS-DOS), output format (Spectrum: `.sna`,
   `.tap`, a TR-DOS or a +3DOS disk; CPC: `.cdt`, `.sna` or `.dsk`) and
@@ -68,7 +89,7 @@ ROMs; on the CPC the model and the CRTC type). There can be several, and one is 
   [Settings](05-settings.md)).
 
 Each setting shows where its value comes from (default, platform,
-project, configuration) and can be reset.
+project, a configuration, a target, `zx48 | debug`) and can be reset.
 
 ## Files without a project
 

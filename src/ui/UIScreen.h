@@ -216,6 +216,7 @@ private:
     UIWidget *keyTarget() const;
     void notifyFocusWithin(UIWidget *oldFocus, UIWidget *newFocus);
     void dispatchKey(const PlatEvent &ev);
+    void deliverKey(const PlatEvent &ev);
     void dispatchKeyUp(const PlatEvent &ev);
     void modifierKey(const PlatEvent &ev);
     void dispatchText(const PlatEvent &ev);

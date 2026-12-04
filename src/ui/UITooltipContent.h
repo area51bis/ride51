@@ -1,11 +1,11 @@
 /*
  * ui/UITooltipContent.h - What a tooltip shows (D-047): plain text, or, for
- * code, a line of code coloured by syntax (a declaration, the signature of
+ * code, a line of code colored by syntax (a declaration, the signature of
  * a call) with a range emphasized (the parameter being typed), the text
  * that documents it, and a dimmed footer (where it is declared).
  *
  * Each part may be empty; a plain tooltip has only text. The roles give
- * the colour of each byte of the code (none: the tooltip's colour).
+ * the color of each byte of the code (none: the tooltip's color).
  *
  * Ownership: owns copies of everything. Thread-safety: none.
  */
@@ -47,7 +47,7 @@ public:
     void clear();
     bool empty() const { return code.empty() && text.empty() && footer.empty(); }
     bool equals(const UITooltipContent &other) const;
-    /* The colour of each byte of the code (`count` roles; 0: none). */
+    /* The color of each byte of the code (`count` roles; 0: none). */
     void setRoles(const UIRole *roles, size_t count);
     UITooltipView view() const;
 

@@ -85,7 +85,7 @@ public:
      * them (UILook::splitterThickness): in the retro look they take no
      * room and the panels' frames move them instead. */
     void setQuietBars(bool quiet);
-    /* Lined bars (UISections) are a line between sections in the panel's frame colour. */
+    /* Lined bars (UISections) are a line between sections in the panel's frame color. */
     void setLinedBars(bool lined);
     /* Moves bar `index` as the user does (clamped by the minimum sizes of
      * the panes at both sides; notifies); the distance it moved. */

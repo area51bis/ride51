@@ -1,0 +1,2155 @@
+# The standard C library: the functions the three toolchains share, what each does. Where
+# says which declare it (read from their headers). The format: ide/help/IDEHelpBook.h.
+book C library
+shelf C
+place 31
+languages c cpp
+tools openwatcom djgpp z88dk
+text
+    The standard C library (C89, and C99's snprintf): its functions as Open Watcom, DJGPP and
+    z88dk declare them.
+
+    - Where says which of them has each function, and in which header.
+    - z88dk's two libraries, classic and new, do not always have the same functions.
+    - A program uses a function by including its header.
+
+# ---------------------------------------------------------------------------------------
+section Input and output
+
+topic printf
+syntax
+    int printf(const char *format, ...);
+text
+    Writes text to the standard output: the format's characters as they are, and each
+    conversion (%) replaced by the next argument.
+
+        %d %i      a signed int
+        %u         an unsigned int
+        %x %X      hexadecimal
+        %o         octal
+        %c         a character
+        %s         a string
+        %f %e %g   a double
+        %p         a pointer
+        %%         a %
+
+    Between the % and its letter, in this order:
+
+    - flags: - left-aligned, 0 zeros in front, + always a sign, a space before positives;
+    - a width;
+    - .precision;
+    - l for a long (%ld).
+
+    z88dk's printf takes only the conversions its build links in
+    (-pragma-define:CLIB_OPT_PRINTF).
+param format
+    the text, with its conversions
+param ...
+    a value for each conversion
+returns
+    The characters written; negative on an error.
+example
+    printf("Score: %5d  Lives: %d\n", score, lives);
+    printf("%04X\n", address);
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fprintf, sprintf, puts, scanf
+
+topic fprintf
+syntax
+    int fprintf(FILE *stream, const char *format, ...);
+text
+    As [[printf]], to a stream: stdout, stderr or a file opened with [[fopen]].
+param stream
+    where it writes
+param format
+    as printf's
+returns
+    The characters written; negative on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see printf, fputs
+
+topic sprintf
+syntax
+    int sprintf(char *s, const char *format, ...);
+text
+    As [[printf]], into the array s, ended by a 0. Nothing checks that s is long enough:
+    [[snprintf]] does.
+param s
+    where the text goes
+param format
+    as printf's
+returns
+    The characters written, the 0 not counted.
+example
+    char line[32];
+    sprintf(line, "Level %d", level);
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see snprintf, printf
+
+topic snprintf
+syntax
+    int snprintf(char *s, size_t n, const char *format, ...);
+text
+    As [[sprintf]], writing at most n characters with the 0: the text is cut to fit.
+param s
+    where the text goes
+param n
+    s's size
+param format
+    as printf's
+returns
+    The characters the whole text has (n or more: it was cut).
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see sprintf
+
+topic vprintf
+syntax
+    int vprintf(const char *format, va_list args);
+text
+    As [[printf]], with the values taken from a [[va_list]]: for a function of variable
+    arguments that prints them.
+
+    vfprintf, vsprintf and vsnprintf are the same for fprintf, sprintf and snprintf.
+param format
+    as printf's
+param args
+    started with va_start
+returns
+    The characters written.
+example
+    void log_line(const char *format, ...)
+    {
+        va_list args;
+        va_start(args, format);
+        vprintf(format, args);
+        va_end(args);
+    }
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see printf, va_start, vfprintf, vsprintf, vsnprintf
+
+topic vfprintf
+syntax
+    int vfprintf(FILE *stream, const char *format, va_list args);
+text
+    As [[fprintf]], the values from a va_list.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see vprintf
+
+topic vsprintf
+syntax
+    int vsprintf(char *s, const char *format, va_list args);
+text
+    As [[sprintf]], the values from a va_list.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see vprintf
+
+topic vsnprintf
+syntax
+    int vsnprintf(char *s, size_t n, const char *format, va_list args);
+text
+    As [[snprintf]], the values from a va_list.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see vprintf
+
+topic puts
+syntax
+    int puts(const char *s);
+text
+    Writes a string and a new line to the standard output.
+param s
+    the string
+returns
+    Not negative; EOF on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fputs, printf, putchar
+
+topic putchar
+syntax
+    int putchar(int c);
+text
+    Writes a character to the standard output.
+param c
+    the character
+returns
+    The character; EOF on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see putc, puts, getchar
+
+topic getchar
+syntax
+    int getchar(void);
+text
+    Reads a character from the standard input (the keyboard, line by line on most systems:
+    nothing comes until Enter).
+returns
+    The character as an unsigned char, or EOF at the end or on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see getc, putchar, fgets
+
+topic gets
+syntax
+    char *gets(char *s);
+text
+    Reads a line from the standard input into s, without its new line. Nothing limits what
+    it writes: a longer line overflows s. Use [[fgets]].
+param s
+    where the line goes
+returns
+    s; NULL at the end or on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fgets
+
+topic scanf
+syntax
+    int scanf(const char *format, ...);
+text
+    Reads values from the standard input, as the format says. Each argument is the address
+    where a value goes.
+
+        %d         an int
+        %u %x      an unsigned int, in decimal or hexadecimal
+        %c         a character
+        %s         a word
+        %f         a float (%lf a double)
+
+    A blank in the format skips blanks.
+param format
+    what to read
+param ...
+    the addresses of the values
+returns
+    How many values it read; EOF at the end before any.
+example
+    int level;
+    if (scanf("%d", &level) == 1) {
+        start(level);
+    }
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see sscanf, fscanf, printf
+
+topic sscanf
+syntax
+    int sscanf(const char *s, const char *format, ...);
+text
+    As [[scanf]], from a string.
+param s
+    the text read
+param format
+    as scanf's
+returns
+    How many values it read.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see scanf
+
+topic fscanf
+syntax
+    int fscanf(FILE *stream, const char *format, ...);
+text
+    As [[scanf]], from a stream.
+param stream
+    what it reads
+param format
+    as scanf's
+returns
+    How many values it read; EOF at the end before any.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see scanf
+
+topic fopen
+syntax
+    FILE *fopen(const char *name, const char *mode);
+text
+    Opens a file as a stream. The mode:
+
+        "r"   reads
+        "w"   writes, to an empty file
+        "a"   adds at its end
+        "+"   added: reads and writes
+        "b"   added: its bytes as they are
+
+    On DOS, "t" or no "b" turns CR LF into '\n'.
+
+    On the Spectrum, z88dk needs a disk system for files.
+param name
+    the file's name
+param mode
+    how to open it
+returns
+    The stream; NULL when it cannot be opened (errno says why).
+example
+    FILE *f = fopen("SCORES.DAT", "rb");
+    if (f != NULL) {
+        fread(table, sizeof(table), 1, f);
+        fclose(f);
+    }
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fclose, fread, fwrite, fgets, fprintf
+
+topic fclose
+syntax
+    int fclose(FILE *stream);
+text
+    Writes what the stream keeps and closes it.
+param stream
+    the stream
+returns
+    0; EOF on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fopen, fflush
+
+topic fflush
+syntax
+    int fflush(FILE *stream);
+text
+    Writes now what an output stream keeps in its buffer.
+param stream
+    the stream
+returns
+    0; EOF on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fclose, setvbuf
+
+topic freopen
+syntax
+    FILE *freopen(const char *name, const char *mode, FILE *stream);
+text
+    Closes a stream and opens a file in it: stdout to a file.
+param name
+    the file
+param mode
+    as fopen's
+param stream
+    the stream reused
+returns
+    stream; NULL on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fopen
+
+topic setvbuf
+syntax
+    int setvbuf(FILE *stream, char *buffer, int mode, size_t size);
+text
+    Chooses a stream's buffer before its first use: _IOFBF fills it, _IOLBF writes it at
+    each line, _IONBF has none. setbuf(stream, buffer) is the short form.
+param stream
+    the stream
+param buffer
+    NULL: its own
+param mode
+    _IOFBF, _IOLBF or _IONBF
+param size
+    the buffer's
+returns
+    0; not 0 on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP
+see fflush, setbuf
+
+topic setbuf
+syntax
+    void setbuf(FILE *stream, char *buffer);
+text
+    Gives a stream a buffer of BUFSIZ bytes, or none (NULL): setvbuf(stream, buffer, buffer
+    ? _IOFBF : _IONBF, BUFSIZ).
+where
+    <stdio.h>: Open Watcom, DJGPP
+see setvbuf
+
+topic fread
+syntax
+    size_t fread(void *buffer, size_t size, size_t count, FILE *stream);
+text
+    Reads count items of size bytes.
+param buffer
+    where they go
+param size
+    an item's bytes
+param count
+    how many
+param stream
+    what it reads
+returns
+    The items read whole: fewer at the end or on an error (feof, ferror).
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fwrite, fopen
+
+topic fwrite
+syntax
+    size_t fwrite(const void *buffer, size_t size, size_t count, FILE *stream);
+text
+    Writes count items of size bytes.
+param buffer
+    what is written
+param size
+    an item's bytes
+param count
+    how many
+param stream
+    where
+returns
+    The items written whole: fewer on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fread
+
+topic fgets
+syntax
+    char *fgets(char *s, int n, FILE *stream);
+text
+    Reads a line into s, at most n - 1 characters, its '\n' kept, ended by a 0.
+param s
+    where the line goes
+param n
+    s's size
+param stream
+    what it reads (stdin: the keyboard)
+returns
+    s; NULL at the end or on an error.
+example
+    char name[16];
+    fgets(name, sizeof(name), stdin);
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see gets, fputs, fgetc
+
+topic fputs
+syntax
+    int fputs(const char *s, FILE *stream);
+text
+    Writes a string, without adding a new line.
+param s
+    the string
+param stream
+    where
+returns
+    Not negative; EOF on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see puts, fgets
+
+topic fgetc
+also getc
+syntax
+    int fgetc(FILE *stream);
+text
+    Reads a character. getc is the same, maybe a macro.
+param stream
+    what it reads
+returns
+    The character as an unsigned char; EOF at the end or on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fputc, ungetc
+
+topic fputc
+also putc
+syntax
+    int fputc(int c, FILE *stream);
+text
+    Writes a character. putc is the same, maybe a macro.
+param c
+    the character
+param stream
+    where
+returns
+    The character; EOF on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fgetc
+
+topic ungetc
+syntax
+    int ungetc(int c, FILE *stream);
+text
+    Puts a character back: the next read gives it.
+param c
+    the character
+param stream
+    the stream
+returns
+    c; EOF when it cannot.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fgetc
+
+topic fseek
+syntax
+    int fseek(FILE *stream, long offset, int origin);
+text
+    Moves where the stream reads and writes: offset bytes from the start (SEEK_SET), from
+    where it is (SEEK_CUR) or from the end (SEEK_END).
+param stream
+    the stream
+param offset
+    bytes
+param origin
+    SEEK_SET, SEEK_CUR or SEEK_END
+returns
+    0; not 0 on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see ftell, rewind, fgetpos
+
+topic ftell
+syntax
+    long ftell(FILE *stream);
+text
+    Where the stream reads and writes, from its start.
+param stream
+    the stream
+returns
+    The position; -1L on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fseek
+
+topic rewind
+syntax
+    void rewind(FILE *stream);
+text
+    Back to the start of the stream, its error cleared.
+param stream
+    the stream
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fseek
+
+topic fgetpos
+syntax
+    int fgetpos(FILE *stream, fpos_t *pos);
+text
+    Keeps where the stream is, for fsetpos to go back there.
+param stream
+    the stream
+param pos
+    where it is kept
+returns
+    0; not 0 on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see ftell, fsetpos
+
+topic fsetpos
+syntax
+    int fsetpos(FILE *stream, const fpos_t *pos);
+text
+    Goes back to where [[fgetpos]] said the stream was.
+returns
+    0; not 0 on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fgetpos
+
+topic feof
+syntax
+    int feof(FILE *stream);
+text
+    Whether a read reached the end of the stream.
+param stream
+    the stream
+returns
+    Not 0 at the end.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see ferror, clearerr
+
+topic ferror
+syntax
+    int ferror(FILE *stream);
+text
+    Whether an error happened on the stream.
+param stream
+    the stream
+returns
+    Not 0 after an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see feof, clearerr, perror
+
+topic clearerr
+syntax
+    void clearerr(FILE *stream);
+text
+    Clears the stream's end and error marks.
+param stream
+    the stream
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see feof, ferror
+
+topic perror
+syntax
+    void perror(const char *s);
+text
+    Writes s, ": " and what errno says to the standard error.
+param s
+    what failed
+example
+    if (f == NULL) {
+        perror("SCORES.DAT");
+    }
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see errno, strerror
+
+topic remove
+syntax
+    int remove(const char *name);
+text
+    Deletes a file.
+param name
+    the file
+returns
+    0; not 0 on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk's classic library
+see rename
+
+topic rename
+syntax
+    int rename(const char *old, const char *new);
+text
+    Changes a file's name.
+param old
+    its name
+param new
+    the new one
+returns
+    0; not 0 on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk's classic library
+see remove
+
+topic tmpfile
+syntax
+    FILE *tmpfile(void);
+text
+    Opens a new temporary file ("wb+"), deleted when closed.
+returns
+    The stream; NULL on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP
+see tmpnam
+
+topic tmpnam
+syntax
+    char *tmpnam(char *s);
+text
+    A name no file has yet.
+param s
+    where it goes (L_tmpnam characters), or NULL: a buffer of its own
+returns
+    The name.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk's new library
+see tmpfile
+
+# ---------------------------------------------------------------------------------------
+section Strings and memory
+
+topic strlen
+syntax
+    size_t strlen(const char *s);
+text
+    The length of a string: its characters before the 0.
+param s
+    the string
+returns
+    The length.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcpy
+
+topic strcpy
+syntax
+    char *strcpy(char *to, const char *from);
+text
+    Copies a string with its 0. Nothing checks that to is long enough.
+param to
+    where
+param from
+    the string
+returns
+    to.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strncpy, strcat, memcpy
+
+topic strncpy
+syntax
+    char *strncpy(char *to, const char *from, size_t n);
+text
+    Copies at most n characters.
+
+    - When from is shorter, 0s fill up to n.
+    - When it is n or longer, no 0 is added: to is not ended.
+param to
+    where
+param from
+    the string
+param n
+    how many characters
+returns
+    to.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcpy
+
+topic strcat
+syntax
+    char *strcat(char *to, const char *from);
+text
+    Adds a string at the end of another.
+param to
+    the string added to
+param from
+    what is added
+returns
+    to.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strncat, strcpy
+
+topic strncat
+syntax
+    char *strncat(char *to, const char *from, size_t n);
+text
+    Adds at most n characters of a string, and a 0.
+param to
+    the string added to
+param from
+    what is added
+param n
+    how many
+returns
+    to.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcat
+
+topic strcmp
+syntax
+    int strcmp(const char *a, const char *b);
+text
+    Compares two strings, character by character.
+param a
+    a string
+param b
+    another
+returns
+    Below 0 when a comes first, 0 when they are equal, above 0 when b comes first.
+example
+    if (strcmp(command, "QUIT") == 0) {
+        quit();
+    }
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strncmp, memcmp
+
+topic strncmp
+syntax
+    int strncmp(const char *a, const char *b, size_t n);
+text
+    Compares at most n characters of two strings.
+param a
+    a string
+param b
+    another
+param n
+    how many
+returns
+    As strcmp's.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcmp
+
+topic strcoll
+syntax
+    int strcoll(const char *a, const char *b);
+text
+    Compares two strings as the locale orders them (in the C locale, as strcmp).
+param a
+    a string
+param b
+    another
+returns
+    As strcmp's.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcmp, strxfrm
+
+topic strxfrm
+syntax
+    size_t strxfrm(char *to, const char *from, size_t n);
+text
+    Turns a string into one that strcmp orders as strcoll would.
+param to
+    where
+param from
+    the string
+param n
+    to's size
+returns
+    The length of the whole result.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcoll
+
+topic strchr
+syntax
+    char *strchr(const char *s, int c);
+text
+    Finds a character's first place in a string.
+param s
+    the string
+param c
+    the character
+returns
+    A pointer to it; NULL when it is not there.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strrchr, strstr, memchr
+
+topic strrchr
+syntax
+    char *strrchr(const char *s, int c);
+text
+    Finds a character's last place in a string.
+param s
+    the string
+param c
+    the character
+returns
+    A pointer to it; NULL when it is not there.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strchr
+
+topic strstr
+syntax
+    char *strstr(const char *s, const char *part);
+text
+    Finds a string inside another.
+param s
+    where
+param part
+    what
+returns
+    A pointer to its first place; NULL when it is not there.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strchr
+
+topic strspn
+syntax
+    size_t strspn(const char *s, const char *set);
+text
+    How many characters at the start of s are in set.
+param s
+    the string
+param set
+    the characters
+returns
+    The count.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcspn
+
+topic strcspn
+syntax
+    size_t strcspn(const char *s, const char *set);
+text
+    How many characters at the start of s are not in set.
+param s
+    the string
+param set
+    the characters
+returns
+    The count.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strspn, strpbrk
+
+topic strpbrk
+syntax
+    char *strpbrk(const char *s, const char *set);
+text
+    Finds the first character of s that is in set.
+param s
+    the string
+param set
+    the characters
+returns
+    A pointer to it; NULL when none.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcspn
+
+topic strtok
+syntax
+    char *strtok(char *s, const char *separators);
+text
+    Splits a string into words: the first call takes the string, the next ones NULL. It
+    writes 0s into the string and keeps where it is (one string at a time).
+param s
+    the string, then NULL
+param separators
+    the characters between words
+returns
+    The next word; NULL when there are no more.
+example
+    char *word = strtok(line, " ,");
+    while (word != NULL) {
+        use(word);
+        word = strtok(NULL, " ,");
+    }
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strspn
+
+topic strerror
+syntax
+    char *strerror(int error);
+text
+    What an error number (errno) means, as text.
+param error
+    an errno value
+returns
+    The text.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see errno, perror
+
+topic memcpy
+syntax
+    void *memcpy(void *to, const void *from, size_t n);
+text
+    Copies n bytes. The two areas must not overlap: [[memmove]] copies those.
+param to
+    where
+param from
+    what
+param n
+    how many bytes
+returns
+    to.
+example
+    memcpy(screen_copy, (void *)0x4000, 6912);
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see memmove, memset, strcpy
+
+topic memmove
+syntax
+    void *memmove(void *to, const void *from, size_t n);
+text
+    Copies n bytes, also between areas that overlap.
+param to
+    where
+param from
+    what
+param n
+    how many bytes
+returns
+    to.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see memcpy
+
+topic memset
+syntax
+    void *memset(void *s, int c, size_t n);
+text
+    Fills n bytes with a value.
+param s
+    where
+param c
+    the value (a byte)
+param n
+    how many bytes
+returns
+    s.
+example
+    memset(attributes, 0x38, 768);
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see memcpy
+
+topic memcmp
+syntax
+    int memcmp(const void *a, const void *b, size_t n);
+text
+    Compares n bytes.
+param a
+    an area
+param b
+    another
+param n
+    how many bytes
+returns
+    As strcmp's, by the first byte that differs.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strcmp
+
+topic memchr
+syntax
+    void *memchr(const void *s, int c, size_t n);
+text
+    Finds a byte in n bytes.
+param s
+    where
+param c
+    the byte
+param n
+    how many bytes
+returns
+    A pointer to it; NULL when it is not there.
+where
+    <string.h>: Open Watcom, DJGPP, z88dk
+see strchr
+
+# ---------------------------------------------------------------------------------------
+section Characters
+
+topic isalnum
+syntax
+    int isalnum(int c);
+text
+    Whether a character is a letter or a digit.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isalpha
+syntax
+    int isalpha(int c);
+text
+    Whether a character is a letter.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic iscntrl
+syntax
+    int iscntrl(int c);
+text
+    Whether a character is a control character.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isdigit
+syntax
+    int isdigit(int c);
+text
+    Whether a character is a decimal digit.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isgraph
+syntax
+    int isgraph(int c);
+text
+    Whether a character is printable, not a space.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic islower
+syntax
+    int islower(int c);
+text
+    Whether a character is a small letter.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isprint
+syntax
+    int isprint(int c);
+text
+    Whether a character is printable, a space too.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic ispunct
+syntax
+    int ispunct(int c);
+text
+    Whether a character is printable, not a letter, a digit or a space.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isspace
+syntax
+    int isspace(int c);
+text
+    Whether a character is a space, a tab, a new line, a carriage return, a vertical tab or
+    a form feed.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isupper
+syntax
+    int isupper(int c);
+text
+    Whether a character is a capital letter.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic isxdigit
+syntax
+    int isxdigit(int c);
+text
+    Whether a character is a hexadecimal digit.
+param c
+    the character (an unsigned char or EOF)
+returns
+    Not 0 when it is.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, toupper
+
+topic tolower
+syntax
+    int tolower(int c);
+text
+    A capital letter as a small one.
+param c
+    the character
+returns
+    The small letter, or c when it is none.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see toupper, isupper
+
+topic toupper
+syntax
+    int toupper(int c);
+text
+    A small letter as a capital.
+param c
+    the character
+returns
+    The capital, or c when it is none.
+where
+    <ctype.h>: Open Watcom, DJGPP, z88dk
+see tolower, islower
+
+# ---------------------------------------------------------------------------------------
+section Numbers and conversions
+
+topic atoi
+syntax
+    int atoi(const char *s);
+text
+    The int a string starts with (blanks skipped, a sign). atol gives a long, atof a double.
+param s
+    the string
+returns
+    The number; 0 when there is none.
+example
+    int level = atoi(argv[1]);
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see strtol, atol, atof
+
+topic atol
+syntax
+    long atol(const char *s);
+text
+    As [[atoi]], a long.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see atoi
+
+topic atof
+syntax
+    double atof(const char *s);
+text
+    The double a string starts with (as [[strtod]] without its end).
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see atoi
+
+topic strtol
+syntax
+    long strtol(const char *s, char **end, int base);
+text
+    The number a string starts with, in base 2 to 36. Base 0 reads it as C writes it: 0x
+    hexadecimal, 0 octal.
+
+    strtoul gives an unsigned long, strtod a double.
+param s
+    the string
+param end
+    where the number ended goes there (NULL: not wanted)
+param base
+    the base
+returns
+    The number; LONG_MIN or LONG_MAX when out of range (errno ERANGE).
+example
+    char *end;
+    long address = strtol(text, &end, 16);
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see atoi, strtoul, strtod
+
+topic strtoul
+syntax
+    unsigned long strtoul(const char *s, char **end, int base);
+text
+    As [[strtol]], an unsigned long (ULONG_MAX out of range).
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see strtol
+
+topic strtod
+syntax
+    double strtod(const char *s, char **end);
+text
+    The floating point number a string starts with (1.5, -2e3): where it ended in *end.
+    HUGE_VAL out of range.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see strtol
+
+topic rand
+syntax
+    int rand(void);
+text
+    A pseudo-random number, the same series for the same [[srand]].
+returns
+    A number from 0 to RAND_MAX (32767 or more).
+example
+    int dice = rand() % 6 + 1;
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see srand
+
+topic srand
+syntax
+    void srand(unsigned seed);
+text
+    Starts rand's series: the same seed, the same numbers.
+param seed
+    where it starts
+example
+    srand(time(NULL));
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see rand, time
+
+topic abs
+syntax
+    int abs(int n);
+text
+    A number without its sign. labs is long's.
+param n
+    the number
+returns
+    Its absolute value.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see div, fabs, labs
+
+topic labs
+syntax
+    long labs(long n);
+text
+    A long without its sign.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see abs
+
+topic div
+syntax
+    div_t div(int a, int b);
+text
+    The quotient and the remainder at once (quot, rem). ldiv is long's.
+param a
+    the dividend
+param b
+    the divisor
+returns
+    A div_t: quot and rem.
+where
+    <stdlib.h>: Open Watcom, DJGPP
+see abs, ldiv
+
+topic ldiv
+syntax
+    ldiv_t ldiv(long a, long b);
+text
+    As [[div]], of longs: an ldiv_t.
+where
+    <stdlib.h>: Open Watcom, DJGPP
+see div
+
+topic qsort
+syntax
+    void qsort(void *base, size_t count, size_t size,
+               int (*compare)(const void *, const void *));
+text
+    Sorts an array, comparing its elements with compare.
+param base
+    the array
+param count
+    its elements
+param size
+    an element's bytes
+param compare
+    below 0, 0 or above 0, as strcmp
+example
+    static int by_score(const void *a, const void *b)
+    {
+        return ((const Entry *)b)->score - ((const Entry *)a)->score;
+    }
+    qsort(table, 10, sizeof(Entry), by_score);
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see bsearch
+
+topic bsearch
+syntax
+    void *bsearch(const void *key, const void *base, size_t count, size_t size,
+                  int (*compare)(const void *, const void *));
+text
+    Finds an element in a sorted array.
+param key
+    what is looked for
+param base
+    the array
+param count
+    its elements
+param size
+    an element's bytes
+param compare
+    as qsort's, the key first
+returns
+    A pointer to the element; NULL when it is not there.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see qsort
+
+# ---------------------------------------------------------------------------------------
+section Memory and the program
+
+topic malloc
+syntax
+    void *malloc(size_t size);
+text
+    Takes a block of memory of size bytes from the heap. Its contents are unknown.
+
+    On z88dk the heap must be given memory first: the classic library's mallinit and sbrk,
+    or the new library's -DAMALLOC.
+param size
+    how many bytes
+returns
+    The block; NULL when there is not enough memory.
+example
+    Sprite *s = malloc(sizeof(Sprite));
+    if (s == NULL) {
+        out_of_memory();
+    }
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see free, calloc, realloc
+
+topic calloc
+syntax
+    void *calloc(size_t count, size_t size);
+text
+    As [[malloc]], for count elements of size bytes, every byte 0.
+param count
+    how many elements
+param size
+    an element's bytes
+returns
+    The block; NULL when there is not enough memory.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see malloc, free
+
+topic realloc
+syntax
+    void *realloc(void *block, size_t size);
+text
+    Changes a block's size, its contents kept (maybe moved elsewhere).
+param block
+    the block (NULL: as malloc)
+param size
+    its new size
+returns
+    The block; NULL when it cannot (the old one is still there).
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see malloc, free
+
+topic free
+syntax
+    void free(void *block);
+text
+    Gives a block of malloc, calloc or realloc back. NULL does nothing.
+param block
+    the block
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see malloc
+
+topic exit
+syntax
+    void exit(int status);
+text
+    Ends the program: the functions of [[atexit]] run, the streams are closed. The status
+    goes to the system (DOS's ERRORLEVEL).
+param status
+    0 or EXIT_SUCCESS: it went well; EXIT_FAILURE: it did not
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see atexit, abort
+
+topic atexit
+syntax
+    int atexit(void (*function)(void));
+text
+    A function that runs when the program ends (the last given first): to put the screen
+    mode back.
+param function
+    what runs
+returns
+    0; not 0 when it cannot.
+example
+    atexit(restore_screen);
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see exit
+
+topic abort
+syntax
+    void abort(void);
+text
+    Ends the program at once, abnormally (SIGABRT): nothing is closed.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see exit, assert
+
+topic getenv
+syntax
+    char *getenv(const char *name);
+text
+    An environment variable's value (DOS's SET).
+param name
+    the variable
+returns
+    Its value; NULL when it is not set.
+example
+    const char *blaster = getenv("BLASTER");
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see system
+
+topic system
+syntax
+    int system(const char *command);
+text
+    Runs a command of the system's shell (COMMAND.COM).
+param command
+    the command line
+returns
+    What the shell returns.
+where
+    <stdlib.h>: Open Watcom, DJGPP, z88dk
+see getenv, exit
+
+topic assert
+syntax
+    void assert(int condition);
+text
+    Ends the program with a message (the condition, the file and the line) when the
+    condition does not hold. With NDEBUG defined, it is nothing.
+param condition
+    what must hold
+example
+    assert(lives <= MAX_LIVES);
+where
+    <assert.h>: Open Watcom, DJGPP, z88dk
+see abort
+
+topic errno
+syntax
+    extern int errno;
+text
+    The number of the last error a function of the library met (EDOM, ERANGE, ENOENT...).
+    Functions only set it: clear it to 0 before the call to see what that one did.
+where
+    <errno.h>: Open Watcom, DJGPP, z88dk
+see perror, strerror
+
+topic setjmp
+syntax
+    int setjmp(jmp_buf where);
+text
+    Keeps the place of the program (its registers) to come back with [[longjmp]] from any
+    function it calls.
+param where
+    where it is kept
+returns
+    0 when it keeps it; longjmp's value when it comes back.
+example
+    jmp_buf restart;
+    if (setjmp(restart) != 0) {
+        /* back from longjmp */
+    }
+where
+    <setjmp.h>: Open Watcom, DJGPP, z88dk
+see longjmp
+
+topic longjmp
+syntax
+    void longjmp(jmp_buf where, int value);
+text
+    Goes back to where setjmp kept it, the functions between left.
+param where
+    what setjmp kept
+param value
+    what setjmp then returns (not 0)
+where
+    <setjmp.h>: Open Watcom, DJGPP, z88dk
+see setjmp
+
+topic signal
+syntax
+    void (*signal(int sig, void (*handler)(int)))(int);
+text
+    What happens on a signal: SIGINT (Ctrl+C, Ctrl+Break), SIGFPE, SIGSEGV...
+
+    - a function: it is called;
+    - SIG_DFL: the default;
+    - SIG_IGN: nothing.
+param sig
+    the signal
+param handler
+    what runs
+returns
+    The handler before; SIG_ERR on an error.
+where
+    <signal.h>: Open Watcom, DJGPP
+see raise
+
+topic raise
+syntax
+    int raise(int sig);
+text
+    Sends a signal to the program.
+param sig
+    the signal
+returns
+    0; not 0 on an error.
+where
+    <signal.h>: Open Watcom, DJGPP
+see signal
+
+topic va_start
+syntax
+    void va_start(va_list args, last);
+text
+    The arguments of a function with "...":
+
+    - va_start begins after the last named parameter;
+    - va_arg gives the next one, as its type: a char or a short comes as an int, a float as
+      a double;
+    - va_end ends.
+param args
+    a va_list
+param last
+    the last named parameter
+example
+    int sum(int count, ...)
+    {
+        va_list args;
+        int total = 0;
+        va_start(args, count);
+        while (count-- > 0) {
+            total += va_arg(args, int);
+        }
+        va_end(args);
+        return total;
+    }
+where
+    <stdarg.h>: Open Watcom, DJGPP, z88dk
+see vprintf, va_arg, va_end, va_list
+
+topic va_arg
+syntax
+    type va_arg(va_list args, type);
+text
+    The next argument of a "..." as type (a char or a short comes as an int, a float as a
+    double), after [[va_start]].
+where
+    <stdarg.h>: Open Watcom, DJGPP, z88dk
+see va_start
+
+topic va_end
+syntax
+    void va_end(va_list args);
+text
+    Ends the reading of a "..." [[va_start]] began.
+where
+    <stdarg.h>: Open Watcom, DJGPP, z88dk
+see va_start
+
+topic va_list
+syntax
+    va_list args;
+text
+    The type of what reads a function's "..." arguments: va_start, va_arg and va_end take
+    it; vprintf too.
+where
+    <stdarg.h>: Open Watcom, DJGPP, z88dk
+see va_start
+
+# ---------------------------------------------------------------------------------------
+section Mathematics
+
+topic sin
+syntax
+    double sin(double x);
+text
+    The sine of x, in radians. On the Z80 (z88dk) in software: thousands of T-states; tables
+    or fixed point are faster.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic cos
+syntax
+    double cos(double x);
+text
+    The cosine of x, in radians. On the Z80 (z88dk) in software: thousands of T-states;
+    tables or fixed point are faster.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic tan
+syntax
+    double tan(double x);
+text
+    The tangent of x, in radians.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic asin
+syntax
+    double asin(double x);
+text
+    The angle whose sine is x (-1 to 1), in radians.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic acos
+syntax
+    double acos(double x);
+text
+    The angle whose cosine is x (-1 to 1), in radians.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic atan
+syntax
+    double atan(double x);
+text
+    The angle whose tangent is x, -π/2 to π/2.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see atan2, pow
+
+topic sinh
+syntax
+    double sinh(double x);
+text
+    The hyperbolic sine of x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic cosh
+syntax
+    double cosh(double x);
+text
+    The hyperbolic cosine of x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic tanh
+syntax
+    double tanh(double x);
+text
+    The hyperbolic tangent of x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic exp
+syntax
+    double exp(double x);
+text
+    e to the power x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see atan2, pow
+
+topic log
+syntax
+    double log(double x);
+text
+    The natural logarithm of x (above 0).
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic log10
+syntax
+    double log10(double x);
+text
+    The base 10 logarithm of x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic sqrt
+syntax
+    double sqrt(double x);
+text
+    The square root of x (0 or above). On the Z80 (z88dk) in software: thousands of
+    T-states; tables or fixed point are faster.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic fabs
+syntax
+    double fabs(double x);
+text
+    x without its sign.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic ceil
+syntax
+    double ceil(double x);
+text
+    The smallest whole number not below x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic floor
+syntax
+    double floor(double x);
+text
+    The largest whole number not above x.
+param x
+    the value
+returns
+    The result; errno EDOM out of its range.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+
+topic atan2
+syntax
+    double atan2(double y, double x);
+text
+    The angle of the point (x, y) from the x axis, -π to π: a direction from a difference of
+    coordinates.
+param y
+    the vertical part
+param x
+    the horizontal part
+returns
+    The angle in radians.
+example
+    double angle = atan2(target_y - y, target_x - x);
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see atan
+
+topic pow
+syntax
+    double pow(double x, double y);
+text
+    x to the power y.
+param x
+    the base
+param y
+    the power
+returns
+    The result; errno EDOM or ERANGE when it cannot.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see exp, sqrt
+
+topic fmod
+syntax
+    double fmod(double x, double y);
+text
+    The remainder of x / y, with x's sign.
+param x
+    the dividend
+param y
+    the divisor
+returns
+    The remainder.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see modf
+
+topic modf
+syntax
+    double modf(double x, double *whole);
+text
+    Splits a number into its whole part and its fraction.
+param x
+    the number
+param whole
+    where the whole part goes
+returns
+    The fraction.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see floor, fmod
+
+topic frexp
+syntax
+    double frexp(double x, int *exponent);
+text
+    Splits a number into a fraction (0.5 to 1) and a power of 2: x = fraction × 2^exponent.
+param x
+    the number
+param exponent
+    where the power goes
+returns
+    The fraction.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see ldexp
+
+topic ldexp
+syntax
+    double ldexp(double x, int exponent);
+text
+    x × 2^exponent.
+param x
+    the fraction
+param exponent
+    the power of 2
+returns
+    The result.
+where
+    <math.h>: Open Watcom, DJGPP, z88dk
+see frexp
+
+# ---------------------------------------------------------------------------------------
+section Time
+
+topic time
+syntax
+    time_t time(time_t *t);
+text
+    The time now, in seconds since 1 January 1970 (on a machine without a clock: what the
+    system says).
+param t
+    where it goes too (NULL: not wanted)
+returns
+    The time; (time_t)-1 when there is none.
+example
+    srand(time(NULL));
+where
+    <time.h>: Open Watcom, DJGPP, z88dk
+see clock, localtime, difftime
+
+topic clock
+syntax
+    clock_t clock(void);
+text
+    The processor time the program has used, in CLOCKS_PER_SEC a second: to measure.
+returns
+    The time; (clock_t)-1 when there is none.
+example
+    clock_t start = clock();
+    draw_frame();
+    printf("%ld\n", (long)(clock() - start));
+where
+    <time.h>: Open Watcom, DJGPP, z88dk's classic library
+see time
+
+topic difftime
+syntax
+    double difftime(time_t end, time_t start);
+text
+    The seconds from start to end.
+param end
+    the later time
+param start
+    the earlier
+returns
+    The seconds.
+where
+    <time.h>: Open Watcom, DJGPP
+see time
+
+topic localtime
+syntax
+    struct tm *localtime(const time_t *t);
+text
+    A time as its date and hour here: tm_year (since 1900), tm_mon (0-11), tm_mday, tm_hour,
+    tm_min, tm_sec, tm_wday, tm_yday. gmtime gives them in UTC.
+param t
+    the time
+returns
+    A struct tm of the library's own (the next call changes it).
+where
+    <time.h>: Open Watcom, DJGPP, z88dk's classic library
+see mktime, strftime, asctime, gmtime
+
+topic gmtime
+syntax
+    struct tm *gmtime(const time_t *t);
+text
+    As [[localtime]], in UTC (Greenwich's time).
+where
+    <time.h>: Open Watcom, DJGPP, z88dk's classic library
+see localtime
+
+topic mktime
+syntax
+    time_t mktime(struct tm *date);
+text
+    A date and hour as a time; it also puts the date's fields right (32 January is 1
+    February).
+param date
+    the date
+returns
+    The time; (time_t)-1 when it cannot.
+where
+    <time.h>: Open Watcom, DJGPP, z88dk's classic library
+see localtime
+
+topic strftime
+syntax
+    size_t strftime(char *s, size_t n, const char *format, const struct tm *date);
+text
+    Writes a date as the format says: %Y the year, %m the month, %d the day, %H %M %S the
+    hour, minutes and seconds, %A the day's name...
+param s
+    where
+param n
+    s's size
+param format
+    the text, its conversions
+param date
+    the date
+returns
+    The characters written; 0 when they do not fit.
+where
+    <time.h>: Open Watcom, DJGPP
+see asctime
+
+topic asctime
+syntax
+    char *asctime(const struct tm *date);
+text
+    A date as text: "Wed Dec  2 14:30:00 2026\n".
+
+    ctime(t) is asctime(localtime(t)).
+param date
+    the date
+returns
+    The text, the library's own.
+where
+    <time.h>: Open Watcom, DJGPP, z88dk's classic library
+see strftime, ctime
+
+topic ctime
+syntax
+    char *ctime(const time_t *t);
+text
+    A time as text, here: asctime(localtime(t)).
+where
+    <time.h>: Open Watcom, DJGPP, z88dk's classic library
+see asctime
+
+# ---------------------------------------------------------------------------------------
+section Definitions
+
+topic NULL
+syntax
+    #define NULL ((void *)0)
+text
+    A pointer to nothing.
+where
+    <stddef.h>: Open Watcom, DJGPP, z88dk
+see size_t
+
+topic size_t
+syntax
+    typedef unsigned size_t;
+text
+    The type of sizes and counts: what sizeof gives (16 bits on DOS's 16-bit models and the
+    Z80, 32 on DJGPP and the 32-bit models).
+where
+    <stddef.h>: Open Watcom, DJGPP, z88dk
+see NULL, offsetof
+
+topic offsetof
+syntax
+    size_t offsetof(type, member);
+text
+    Where a member is in a structure, in bytes from its start.
+param type
+    the structure
+param member
+    its member
+returns
+    The offset.
+where
+    <stddef.h>: Open Watcom, DJGPP, z88dk
+see size_t
+
+topic FILE
+syntax
+    typedef struct ... FILE;
+text
+    A stream: what fopen gives and the functions of input and output take. stdin, stdout and
+    stderr are open when the program starts.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fopen, EOF
+
+topic EOF
+syntax
+    #define EOF (-1)
+text
+    What the functions that read characters give at the end of a stream or on an error.
+where
+    <stdio.h>: Open Watcom, DJGPP, z88dk
+see fgetc, feof

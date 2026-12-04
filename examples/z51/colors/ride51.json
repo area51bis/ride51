@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "name": "colors",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx48": {
+      "platform": "zxspectrum",
+      "settings": {}
+    },
+    "cpc-mode0": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.mode": "0",
+        "cpc.output": "dsk"
+      }
+    },
+    "cpc-mode1": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.mode": "1",
+        "cpc.output": "dsk"
+      }
+    },
+    "cpc-mode2": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.mode": "2",
+        "cpc.output": "dsk"
+      }
+    }
+  }
+}

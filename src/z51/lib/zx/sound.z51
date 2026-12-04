@@ -1,6 +1,6 @@
 /// sound.z51 — the beeper: tones, notes and tunes (notes.z51's), noise.
 /// Each sound takes the processor while it plays, with interrupts off (they are on again after
-/// it). The border keeps its colour. Pitches are the 48K's (3.5 MHz): the 128K's are 1% higher.
+/// it). The border keeps its color. Pitches are the 48K's (3.5 MHz): the 128K's are 1% higher.
 import "screen"
 import "notes"
 
@@ -60,7 +60,7 @@ cycle:
     ld l,a
     and 16              ; its bit 4 the speaker
     ld b,a
-    ld a,(border_colour)
+    ld a,(border_color)
     or b
     out (254),a
 wait0:
@@ -80,7 +80,7 @@ asm fn _beep(period: word in HL, cycles: word in DE, flip: byte in C) {
     ld a,c
     ld (turn+1),a
     ld (wait0+1),hl
-    ld a,(border_colour)
+    ld a,(border_color)
     ld c,a              ; C: the speaker's level and the border
     di
 cycle:

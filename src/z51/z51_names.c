@@ -4,11 +4,91 @@
 #include "z51/z51_internal.h"
 
 #include "core/alloc.h"
+#include "core/str.h"
 
 #include <stdio.h>
 #include <string.h>
 
 /* ---------------------------------------------------------------- the names, for an editor */
+
+/* Whether line `l` is a /// comment; `*text` its text after the /// and a space. */
+static bool doc_line(const char *l, const char **text)
+{
+    while (*l == ' ' || *l == '\t') {
+        l++;
+    }
+    if (strncmp(l, "///", 3)) {
+        return false;
+    }
+    l += 3;
+    *text = *l == ' ' ? l + 1 : l;
+    return true;
+}
+
+/* The `count` /// lines from `l` on joined by spaces, an empty one ending a paragraph ('\n'),
+ * appended to `out`. */
+static void doc_join(const char *l, int count, CoreStrBuf *out)
+{
+    for (int i = 0; i < count; i++) {
+        const char *t;
+        doc_line(l, &t);
+        const char *e = strchr(t, '\n');
+        size_t len = e ? (size_t)(e - t) : strlen(t);
+        l = e ? e + 1 : t + len;
+        while (len && (t[len - 1] == '\r' || t[len - 1] == ' ')) {
+            len--;
+        }
+        bool open = out->len && out->data[out->len - 1] != '\n';
+        if (len == 0) {
+            if (open) {
+                core_strbuf_append_char(out, '\n');
+            }
+            continue;
+        }
+        if (open) {
+            core_strbuf_append_char(out, ' ');
+        }
+        core_strbuf_append(out, t, len);
+    }
+    if (out->len && out->data[out->len - 1] == '\n') {
+        core_strbuf_truncate(out, out->len - 1);
+    }
+}
+
+/* The /// lines right above line `line` (1-based) of `f`, joined (doc_join), in the arena; ""
+ * when there are none. */
+static const char *dsym_doc(Z51 *r, const Z51SourceFile *f, int line)
+{
+    const char *text;
+    int first = line; /* the first of the /// lines right above (none: line) */
+    while (first > 1 && doc_line(f->text + f->line_at[first - 2], &text)) {
+        first--;
+    }
+    if (first == line) {
+        return "";
+    }
+    CoreStrBuf doc;
+    core_strbuf_init(&doc);
+    doc_join(f->text + f->line_at[first - 1], line - first, &doc);
+    const char *kept = z51_str_n(r, doc.data ? doc.data : "", doc.len);
+    core_strbuf_fini(&doc);
+    return kept;
+}
+
+void z51_module_doc(const char *text, CoreStrBuf *out)
+{
+    const char *l = text, *rest;
+    int count = 0;
+    while (doc_line(l, &rest)) {
+        count++;
+        const char *e = strchr(l, '\n');
+        if (!e) {
+            break;
+        }
+        l = e + 1;
+    }
+    doc_join(text, count, out);
+}
 
 static int dsym_add(Z51 *r, const char *name, int kind, int unit, int line, int col)
 {
@@ -19,41 +99,7 @@ static int dsym_add(Z51 *r, const char *name, int kind, int unit, int line, int 
     d->name = name, d->kind = kind, d->file = p.file, d->line = p.line, d->col = col;
     d->parent = d->members = -1;
     d->seen = unit == 0;
-    /* the /// lines just above it */
-    if (p.file >= 0 && p.line > 1) {
-        const Z51SourceFile *f = &r->files[p.file];
-        int first = p.line; /* the first of the /// lines right above (none: p.line) */
-        while (first > 1) {
-            const char *l = f->text + f->line_at[first - 2];
-            while (*l == ' ' || *l == '\t') {
-                l++;
-            }
-            if (strncmp(l, "///", 3)) {
-                break;
-            }
-            first--;
-        }
-        size_t k = 0;
-        for (int ln = first; ln < p.line && k + 1 < sizeof d->doc; ln++) {
-            const char *l = f->text + f->line_at[ln - 1];
-            while (*l == ' ' || *l == '\t') {
-                l++;
-            }
-            if (strncmp(l, "///", 3)) {
-                continue;
-            }
-            l += 3;
-            if (*l == ' ') {
-                l++;
-            }
-            const char *e = strchr(l, '\n');
-            int len = e ? (int)(e - l) : (int)strlen(l);
-            while (len && (l[len - 1] == '\r' || l[len - 1] == ' ')) {
-                len--;
-            }
-            k += (size_t)snprintf(d->doc + k, sizeof d->doc - k, "%s%.*s", k ? " " : "", len, l);
-        }
-    }
+    d->doc = p.file >= 0 && p.line > 1 ? dsym_doc(r, &r->files[p.file], p.line) : "";
     return r->ndsyms++;
 }
 
@@ -208,7 +254,7 @@ static void collect_names(Z51 *r)
         Z51Symbol *d = &r->dsyms[i];
         if (d->parent >= 0 && d->parent != i && r->dsyms[d->parent].line == d->line &&
             r->dsyms[d->parent].file == d->file) {
-            d->doc[0] = 0;
+            d->doc = "";
         }
     }
     core_free(of_type);

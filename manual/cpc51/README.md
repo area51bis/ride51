@@ -1,6 +1,6 @@
 # cpc51 manual
 
-This manual describes cpc51 0.9.0, the Amstrad CPC emulator. RIDE51 runs
+This manual describes cpc51 0.10.0, the Amstrad CPC emulator. RIDE51 runs
 and debugs CPC programs in it; it also runs on its own.
 
 ## Starting cpc51
@@ -70,8 +70,8 @@ Each follows Longshot's *Amstrad CPC CRTC Compendium*: its counters,
 its last line and vertical adjust, its VSYNC and HSYNC, the interlace
 modes, the registers it reads back.
 
-**Monitor** (Options ▸ Monitor, `--green`): the colour CTM644, or the
-green GT65 (the colours as shades of green). Fields interlaced by the
+**Monitor** (Options ▸ Monitor, `--green`): the color CTM644, or the
+green GT65 (the colors as shades of green). Fields interlaced by the
 CRTC (R8) are drawn half a line apart, each over the other's lines.
 
 ## ROMs
@@ -89,9 +89,15 @@ snapshot...** saves the machine as an `.sna` (version 3).
 
 **Tapes.** Opening a tape puts it in the deck with PLAY down, as one
 does before typing `RUN"`; the firmware's motor control starts and stops
-it, and the machine runs at full speed while it turns. The Tape menu has
-Play, Rewind, Browse... (the tape's blocks: loading goes on from the one
-you pick) and Eject.
+it. The Tape menu has Play, Rewind, Browse... (the tape's blocks: loading
+goes on from the one you pick), Eject and Fast load.
+
+- **Fast load** (off by default, as on the machine; `--fast-load` turns
+  it on, and the IDE's Run does unless its Fast tape loading is off):
+  each record the firmware reads (headers and data, BASIC and binary
+  files, what a program loads through the firmware) goes to memory at
+  once; the machine runs at full speed while the program is typed in and
+  while the tape turns, so a custom loader's blocks are quick too.
 
 **Disks** (the 6128's drive, and drive B, an FD-1; either is a 3.5"
 drive for a disk of 80 tracks or two sides): the Disk menu
@@ -127,7 +133,7 @@ it.
 |------|-------|
 | File | Open..., Save snapshot..., Exit |
 | Machine | Capture keyboard, Pause, Reset; Model; CRTC |
-| Tape | Play, Rewind, Browse..., Eject |
+| Tape | Play, Rewind, Browse..., Eject; Fast load |
 | Disk | Drive; Insert..., Eject, Save as...; Write protect |
 | Options | Sound, Full speed; Monitor |
 | View | Style (retro or modern), Theme, Zoom, Font and Font Size |
@@ -175,6 +181,7 @@ where the screenshots go.
 | `--green` | The green monitor |
 | `--rom-dir DIR` | Where the ROMs are (default `data/cpc` beside cpc51) |
 | `--auto-load` | A tape: start its program (a binary at once, else `RUN"` typed); a disk: run its program |
+| `--fast-load` | Tapes load at once (each record the firmware reads, the rest at full speed) |
 | `--input TEXT` | Keys typed when BASIC is ready |
 | `--mute`, `--unlimited` | No sound; full speed |
 | `--style retro\|modern` | The window's style |

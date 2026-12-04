@@ -1,6 +1,6 @@
 /*
  * ui/modern/UIModernLook.h - The modern look (D-034): flat surfaces, thin
- * borders, an accent colour, antialiased rounded corners and soft shadows,
+ * borders, an accent color, antialiased rounded corners and soft shadows,
  * drawn in logical pixels with the modern font (UIPixelFont: the built-in
  * 8x16 one or a system font, D-077) (03 §7).
  *
@@ -143,6 +143,7 @@ public:
                                  const UIComboView &view) const;
     virtual void paintComboArrow(UIPaintContext &ctx, const UIRect &r,
                                  const UIComboView &view) const;
+    virtual int    treeTextX(const UITreeRowView &view) const;
     virtual void paintTreeRow(UIPaintContext &ctx, const UIRect &r,
                               const UITreeRowView &view) const;
     virtual void paintCompletionRow(UIPaintContext &ctx, const UIRect &r,
@@ -214,13 +215,13 @@ private:
     int separatorHeight() const { return 9; }
     /* y of one line of text centred in `r`. */
     int textY(const UIRect &r) const;
-    /* A kind's letter in a circle of `role`'s colour at `x`, centred in row `r`. */
+    /* A kind's letter in a circle of `role`'s color at `x`, centred in row `r`. */
     void drawBadge(UIPixelPainter &p, const UITheme &t, int x, const UIRect &r, uint32_t badge,
                    UIRole role) const;
     /* A tab's width with `chars` characters. */
     int tabWidthFor(size_t chars) const;
     /* A filled box with a border `borderWidth` thick (the focus ring is a
-     * thicker border in the ring colour, inside the box). */
+     * thicker border in the ring color, inside the box). */
     void paintProblemWave(UIPixelPainter &p, const UIRect &r, const UITextLineView &view,
                           const UIProblemSpan &s, UIColor color) const;
     void paintBox(UIPixelPainter &p, const UIRect &r, int radius, UIColor fill, UIColor border,

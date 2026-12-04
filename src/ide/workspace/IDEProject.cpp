@@ -10,12 +10,33 @@
 
 const char IDEProject::FILE_NAME[] = "ride51.json";
 
-/* A build or run configuration: its name, its settings and (a run
- * configuration's) members it does not know. */
+/* An entry of a list: its name, its settings and (a run configuration's, a target's)
+ * members it does not know; a target's platform and its own settings for build
+ * configurations (`configs`: Named*, each named after its configuration). */
 struct IDEProject::Named {
     UIString         name;
     IDESettingsLayer settings;
     IDESettingsLayer extra;
+    UIString         platform;
+    CoreArray        configs;
+
+    Named() { core_array_init(&configs, sizeof(Named *)); }
+    ~Named()
+    {
+        clearNamed(&configs);
+        core_array_fini(&configs);
+    }
+};
+
+/* A list: what its entries are called. */
+struct IDEProject::ListInfo {
+    const char *what;
+};
+
+const IDEProject::ListInfo IDEProject::LISTS[IDE_LIST_COUNT] = {
+    { "build configuration" },
+    { "target" },
+    { "run configuration" },
 };
 
 /* A member of the file: how it is read and written, and its default as
@@ -30,7 +51,6 @@ struct IDEProject::Member {
 
 const IDEProject::Member IDEProject::MEMBERS[] = {
     { "name", &IDEProject::readName, &IDEProject::writeName, "\"\"" },
-    { "platform", &IDEProject::readPlatform, &IDEProject::writePlatform, NULL },
     { "sources", &IDEProject::readSources, &IDEProject::writeSources, "[\"./src\"]" },
     { "main", &IDEProject::readMain, &IDEProject::writeMain, "\"\"" },
     { "resources", &IDEProject::readResources, &IDEProject::writeResources, "[\"./res/*\"]" },
@@ -40,6 +60,7 @@ const IDEProject::Member IDEProject::MEMBERS[] = {
       "{\"debug\":{\"build.optimize\":\"none\",\"build.debugInfo\":\"full\"},"
       "\"release\":{\"build.optimize\":\"speed\",\"build.debugInfo\":\"none\","
       "\"build.defines\":[\"NDEBUG\"]}}" },
+    { "targets", &IDEProject::readTargets, &IDEProject::writeTargets, NULL },
     { "run", &IDEProject::readRuns, &IDEProject::writeRuns,
       "[{\"name\":\"Default\",\"settings\":{}}]" },
     { "codeStyle", &IDEProject::readCodeStyle, &IDEProject::writeCodeStyle, "{}" },
@@ -51,17 +72,20 @@ static const char FORMAT_KEY[] = "format";
 
 IDEProject::IDEProject() : _given(0)
 {
-    core_array_init(&_configs, sizeof(Named *));
-    core_array_init(&_runs, sizeof(Named *));
+    int l;
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        core_array_init(&_lists[l], sizeof(Named *));
+    }
     reset("");
 }
 
 IDEProject::~IDEProject()
 {
-    clearNamed(&_configs);
-    clearNamed(&_runs);
-    core_array_fini(&_configs);
-    core_array_fini(&_runs);
+    int l;
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        clearNamed(&_lists[l]);
+        core_array_fini(&_lists[l]);
+    }
 }
 
 void IDEProject::clearNamed(CoreArray *list)
@@ -82,7 +106,12 @@ IDEProject::Named *IDEProject::addNamed(CoreArray *list, const char *name)
     return named;
 }
 
-/* Every member at its default, in `dir`. */
+IDEProject::Named *IDEProject::named(IDEProjectList list, int index) const
+{
+    return *CORE_ARRAY_AT(&_lists[list], Named *, index);
+}
+
+/* Every member at its default, in `dir`; no targets. */
 void IDEProject::reset(const char *dir)
 {
     size_t    i;
@@ -91,7 +120,7 @@ void IDEProject::reset(const char *dir)
 
     _dir.set(dir);
     _dirName.set(dirName.ptr, dirName.len);
-    _platform.set("");
+    clearNamed(&_lists[IDE_LIST_TARGET]);
     _extra.clear();
     _settings.setSource(_file.cStr());
     core_arena_init(&arena, 4096);
@@ -118,7 +147,20 @@ void IDEProject::create(const char *dir, const char *platform)
     _file.set(core_strbuf_cstr(&file));
     core_strbuf_fini(&file);
     reset(dir);
-    _platform.set(platform);
+    if (platform[0]) {
+        add(IDE_LIST_TARGET, platform, -1, platform);
+    }
+}
+
+/* `to` takes `from`'s settings, members, platform and own configurations. */
+void IDEProject::copyInto(Named *to, const Named &from, const char *source)
+{
+    to->settings.assign(from.settings);
+    to->settings.setSource(source);
+    to->extra.assign(from.extra);
+    to->platform = from.platform;
+    clearNamed(&to->configs);
+    copyNamed(&to->configs, from.configs);
 }
 
 void IDEProject::copyNamed(CoreArray *to, const CoreArray &from)
@@ -128,14 +170,14 @@ void IDEProject::copyNamed(CoreArray *to, const CoreArray &from)
         const Named *other = *CORE_ARRAY_AT(&from, Named *, i);
         Named       *named = new Named;
         named->name = other->name;
-        named->settings.assign(other->settings);
-        named->extra.assign(other->extra);
+        copyInto(named, *other, other->settings.source().cStr());
         core_array_append(to, &named);
     }
 }
 
 void IDEProject::assign(const IDEProject &other)
 {
+    int l;
     if (&other == this) {
         return;
     }
@@ -143,17 +185,16 @@ void IDEProject::assign(const IDEProject &other)
     _dir = other._dir;
     _dirName = other._dirName;
     _name = other._name;
-    _platform = other._platform;
     _sources.assign(other._sources);
     _resources.assign(other._resources);
     _main = other._main;
     _dist = other._dist;
     _settings.assign(other._settings);
     _codeStyle.assign(other._codeStyle);
-    clearNamed(&_configs);
-    clearNamed(&_runs);
-    copyNamed(&_configs, other._configs);
-    copyNamed(&_runs, other._runs);
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        clearNamed(&_lists[l]);
+        copyNamed(&_lists[l], other._lists[l]);
+    }
     _given = other._given;
     _extra.assign(other._extra);
 }
@@ -227,8 +268,8 @@ bool IDEProject::readRoot(const CoreJsonValue &root, CoreError *err)
             _extra.set(member.key.ptr, *member.value);
         }
     }
-    if (ok && _platform.empty()) {
-        core_error_set(err, CORE_STATUS_PARSE_ERROR, "%s: the project names no platform",
+    if (ok && count(IDE_LIST_TARGET) == 0) {
+        core_error_set(err, CORE_STATUS_PARSE_ERROR, "%s: the project has no targets",
                        _file.cStr());
         ok = false;
     }
@@ -265,26 +306,6 @@ bool IDEProject::readName(const CoreJsonValue &v, CoreError *err)
         return fail(err, v, "name must be a string");
     }
     _name.set(v.as.string.ptr);
-    return true;
-}
-
-bool IDEProject::readPlatform(const CoreJsonValue &v, CoreError *err)
-{
-    if (!isText(v) || !IDEToolchains::isPlatform(v.as.string.ptr)) {
-        CoreStrBuf why;
-        int        i;
-        core_strbuf_init(&why);
-        core_strbuf_append_cstr(&why, "platform must be one of the IDE's (");
-        for (i = 0; i < IDEToolchains::platformCount(); i++) {
-            core_strbuf_append_fmt(&why, "%s\"%s\"", i > 0 ? ", " : "",
-                                   IDEToolchains::platformId(i));
-        }
-        core_strbuf_append_cstr(&why, ")");
-        fail(err, v, core_strbuf_cstr(&why));
-        core_strbuf_fini(&why);
-        return false;
-    }
-    _platform.set(v.as.string.ptr);
     return true;
 }
 
@@ -335,19 +356,111 @@ bool IDEProject::readCodeStyle(const CoreJsonValue &v, CoreError *err)
     return true;
 }
 
-bool IDEProject::readConfigs(const CoreJsonValue &v, CoreError *err)
+/* Whether `v` is an object of named objects (none if `empty`); where it is not in `at`, and
+ * the member that is not one in `badMember`. */
+static bool readLayers(const CoreJsonValue &v, bool empty, const char **badMember,
+                       const CoreJsonValue **at)
 {
     size_t i;
-    if (v.type != CORE_JSON_OBJECT || v.as.object.count == 0) {
-        return fail(err, v, "configs must be an object of one build configuration or more");
+    *at = &v;
+    if (v.type != CORE_JSON_OBJECT || (!empty && v.as.object.count == 0)) {
+        return false;
     }
-    clearNamed(&_configs);
     for (i = 0; i < v.as.object.count; i++) {
         const CoreJsonMember &m = v.as.object.members[i];
         if (m.value->type != CORE_JSON_OBJECT || m.key.len == 0) {
-            return fail(err, *m.value, "a build configuration must be a named object");
+            *at = m.value;
+            *badMember = m.key.ptr;
+            return false;
         }
-        addNamed(&_configs, m.key.ptr)->settings.read(*m.value);
+    }
+    return true;
+}
+
+bool IDEProject::readConfigs(const CoreJsonValue &v, CoreError *err)
+{
+    const char          *bad = NULL;
+    const CoreJsonValue *at;
+    size_t               i;
+    if (!readLayers(v, false, &bad, &at)) {
+        return fail(err, *at, bad ? "a build configuration must be a named object"
+                                  : "configs must be an object of one build configuration or "
+                                    "more");
+    }
+    clearNamed(&_lists[IDE_LIST_CONFIG]);
+    for (i = 0; i < v.as.object.count; i++) {
+        const CoreJsonMember &m = v.as.object.members[i];
+        addNamed(&_lists[IDE_LIST_CONFIG], m.key.ptr)->settings.read(*m.value);
+    }
+    return true;
+}
+
+bool IDEProject::readTargets(const CoreJsonValue &v, CoreError *err)
+{
+    size_t i;
+    if (v.type != CORE_JSON_OBJECT || v.as.object.count == 0) {
+        return fail(err, v, "targets must be an object of one target or more");
+    }
+    clearNamed(&_lists[IDE_LIST_TARGET]);
+    for (i = 0; i < v.as.object.count; i++) {
+        if (!readTarget(v.as.object.members[i], err)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A target: {"platform": ..., "settings": {...}, "configs": {"debug": {...}}}. */
+bool IDEProject::readTarget(const CoreJsonMember &m, CoreError *err)
+{
+    const CoreJsonValue &entry = *m.value;
+    const CoreJsonValue *platform, *settings, *configs, *at;
+    const char          *bad = NULL;
+    Named               *target;
+    size_t               i;
+
+    if (entry.type != CORE_JSON_OBJECT || !validName(m.key.ptr, NULL)) {
+        return fail(err, entry, "a target must be an object named as a build configuration");
+    }
+    platform = core_json_object_get(&entry, "platform");
+    settings = core_json_object_get(&entry, "settings");
+    configs = core_json_object_get(&entry, "configs");
+    if (!platform || platform->type != CORE_JSON_STRING ||
+        !IDEToolchains::isPlatform(platform->as.string.ptr)) {
+        CoreStrBuf why;
+        int        p;
+        core_strbuf_init(&why);
+        core_strbuf_append_cstr(&why, "a target's platform must be one of the IDE's (");
+        for (p = 0; p < IDEToolchains::platformCount(); p++) {
+            core_strbuf_append_fmt(&why, "%s\"%s\"", p > 0 ? ", " : "",
+                                   IDEToolchains::platformId(p));
+        }
+        core_strbuf_append_cstr(&why, ")");
+        fail(err, platform ? *platform : entry, core_strbuf_cstr(&why));
+        core_strbuf_fini(&why);
+        return false;
+    }
+    if (settings && settings->type != CORE_JSON_OBJECT) {
+        return fail(err, *settings, "a target's settings must be an object");
+    }
+    if (configs && !readLayers(*configs, true, &bad, &at)) {
+        return fail(err, *at, "a target's configs must be an object of build configurations");
+    }
+    target = addNamed(&_lists[IDE_LIST_TARGET], m.key.ptr);
+    target->platform.set(platform->as.string.ptr);
+    if (settings) {
+        target->settings.read(*settings);
+    }
+    for (i = 0; configs && i < configs->as.object.count; i++) {
+        const CoreJsonMember &c = configs->as.object.members[i];
+        addNamed(&target->configs, c.key.ptr)->settings.read(*c.value);
+    }
+    for (i = 0; i < entry.as.object.count; i++) {
+        const char *key = entry.as.object.members[i].key.ptr;
+        if (strcmp(key, "platform") != 0 && strcmp(key, "settings") != 0 &&
+            strcmp(key, "configs") != 0) {
+            target->extra.set(key, *entry.as.object.members[i].value);
+        }
     }
     return true;
 }
@@ -358,7 +471,7 @@ bool IDEProject::readRuns(const CoreJsonValue &v, CoreError *err)
     if (v.type != CORE_JSON_ARRAY || v.as.array.count == 0) {
         return fail(err, v, "run must be a list of one run configuration or more");
     }
-    clearNamed(&_runs);
+    clearNamed(&_lists[IDE_LIST_RUN]);
     for (i = 0; i < v.as.array.count; i++) {
         const CoreJsonValue &entry = *v.as.array.items[i];
         const CoreJsonValue *name = core_json_object_get(&entry, "name");
@@ -367,13 +480,13 @@ bool IDEProject::readRuns(const CoreJsonValue &v, CoreError *err)
         if (!name || !isText(*name)) {
             return fail(err, entry, "a run configuration must have a name");
         }
-        if (findRun(name->as.string.ptr) >= 0) {
+        if (find(IDE_LIST_RUN, name->as.string.ptr) >= 0) {
             return fail(err, *name, "two run configurations have that name");
         }
         if (settings && settings->type != CORE_JSON_OBJECT) {
             return fail(err, *settings, "a run configuration's settings must be an object");
         }
-        run = addNamed(&_runs, name->as.string.ptr);
+        run = addNamed(&_lists[IDE_LIST_RUN], name->as.string.ptr);
         if (settings) {
             run->settings.read(*settings);
         }
@@ -405,7 +518,6 @@ static void writeList(CoreJsonWriter *w, const UIStringList &list)
 }
 
 void IDEProject::writeName(CoreJsonWriter *w) const { writeString(w, _name); }
-void IDEProject::writePlatform(CoreJsonWriter *w) const { writeString(w, _platform); }
 void IDEProject::writeSources(CoreJsonWriter *w) const { writeList(w, _sources); }
 void IDEProject::writeResources(CoreJsonWriter *w) const { writeList(w, _resources); }
 void IDEProject::writeMain(CoreJsonWriter *w) const { writeString(w, _main); }
@@ -414,32 +526,83 @@ void IDEProject::writeSettings(CoreJsonWriter *w) const { _settings.write(w); }
 
 void IDEProject::writeCodeStyle(CoreJsonWriter *w) const { _codeStyle.write(w); }
 
-void IDEProject::writeConfigs(CoreJsonWriter *w) const
+/* The entries of `list` as an object of their settings, each by its name. */
+static void writeLayers(CoreJsonWriter *w, const IDEProject &project, IDEProjectList list)
 {
     int i;
     core_json_write_begin_object(w);
-    for (i = 0; i < configCount(); i++) {
-        core_json_write_key(w, core_str_from_cstr(configName(i)));
-        config(i).write(w);
+    for (i = 0; i < project.count(list); i++) {
+        core_json_write_key(w, core_str_from_cstr(project.name(list, i)));
+        project.layer(list, i).write(w);
+    }
+    core_json_write_end_object(w);
+}
+
+/* The members an entry does not know. */
+static void writeExtra(CoreJsonWriter *w, const IDESettingsLayer &extra)
+{
+    int j;
+    for (j = 0; j < extra.count(); j++) {
+        core_json_write_key(w, core_str_from_cstr(extra.key(j)));
+        core_json_write_value(w, &extra.value(j));
+    }
+}
+
+void IDEProject::writeConfigs(CoreJsonWriter *w) const
+{
+    writeLayers(w, *this, IDE_LIST_CONFIG);
+}
+
+/* Each target: its platform, its settings and its own for the build configurations that
+ * have any. */
+void IDEProject::writeTargets(CoreJsonWriter *w) const
+{
+    int    i;
+    size_t c;
+    core_json_write_begin_object(w);
+    for (i = 0; i < count(IDE_LIST_TARGET); i++) {
+        const Named *t = named(IDE_LIST_TARGET, i);
+        bool         any = false;
+        core_json_write_key(w, core_str_from_cstr(t->name.cStr()));
+        core_json_write_begin_object(w);
+        core_json_write_key(w, CORE_STR_LIT("platform"));
+        writeString(w, t->platform);
+        core_json_write_key(w, CORE_STR_LIT("settings"));
+        t->settings.write(w);
+        for (c = 0; c < t->configs.count; c++) {
+            const Named *own = *CORE_ARRAY_AT(&t->configs, Named *, c);
+            if (own->settings.count() == 0) {
+                continue;
+            }
+            if (!any) {
+                core_json_write_key(w, CORE_STR_LIT("configs"));
+                core_json_write_begin_object(w);
+                any = true;
+            }
+            core_json_write_key(w, core_str_from_cstr(own->name.cStr()));
+            own->settings.write(w);
+        }
+        if (any) {
+            core_json_write_end_object(w);
+        }
+        writeExtra(w, t->extra);
+        core_json_write_end_object(w);
     }
     core_json_write_end_object(w);
 }
 
 void IDEProject::writeRuns(CoreJsonWriter *w) const
 {
-    int i, j;
+    int i;
     core_json_write_begin_array(w);
-    for (i = 0; i < runCount(); i++) {
-        const Named *r = *CORE_ARRAY_AT(&_runs, Named *, i);
+    for (i = 0; i < count(IDE_LIST_RUN); i++) {
+        const Named *r = named(IDE_LIST_RUN, i);
         core_json_write_begin_object(w);
         core_json_write_key(w, CORE_STR_LIT("name"));
         writeString(w, r->name);
         core_json_write_key(w, CORE_STR_LIT("settings"));
         r->settings.write(w);
-        for (j = 0; j < r->extra.count(); j++) {
-            core_json_write_key(w, core_str_from_cstr(r->extra.key(j)));
-            core_json_write_value(w, &r->extra.value(j));
-        }
+        writeExtra(w, r->extra);
         core_json_write_end_object(w);
     }
     core_json_write_end_array(w);
@@ -452,7 +615,6 @@ void IDEProject::writeMembers(CoreJsonWriter *w, void *user)
     const IDEProject *p = (const IDEProject *)user;
     CoreStrBuf        compact;
     size_t            i;
-    int               j;
 
     core_strbuf_init(&compact);
     for (i = 0; i < CORE_ARRAY_COUNT(MEMBERS); i++) {
@@ -466,10 +628,7 @@ void IDEProject::writeMembers(CoreJsonWriter *w, void *user)
             (p->*MEMBERS[i].write)(w);
         }
     }
-    for (j = 0; j < p->_extra.count(); j++) {
-        core_json_write_key(w, core_str_from_cstr(p->_extra.key(j)));
-        core_json_write_value(w, &p->_extra.value(j));
-    }
+    writeExtra(w, p->_extra);
     core_strbuf_fini(&compact);
 }
 
@@ -506,19 +665,29 @@ bool IDEProject::setDist(const char *path)
     return inside;
 }
 
-const char *IDEProject::configName(int index) const
+const char *IDEProject::what(IDEProjectList list)
 {
-    return (*CORE_ARRAY_AT(&_configs, Named *, index))->name.cStr();
+    return LISTS[list].what;
 }
 
-IDESettingsLayer &IDEProject::config(int index)
+int IDEProject::count(IDEProjectList list) const
 {
-    return (*CORE_ARRAY_AT(&_configs, Named *, index))->settings;
+    return (int)_lists[list].count;
 }
 
-const IDESettingsLayer &IDEProject::config(int index) const
+const char *IDEProject::name(IDEProjectList list, int index) const
 {
-    return (*CORE_ARRAY_AT(&_configs, Named *, index))->settings;
+    return named(list, index)->name.cStr();
+}
+
+IDESettingsLayer &IDEProject::layer(IDEProjectList list, int index)
+{
+    return named(list, index)->settings;
+}
+
+const IDESettingsLayer &IDEProject::layer(IDEProjectList list, int index) const
+{
+    return named(list, index)->settings;
 }
 
 int IDEProject::findNamed(const CoreArray &list, const char *name)
@@ -532,39 +701,40 @@ int IDEProject::findNamed(const CoreArray &list, const char *name)
     return -1;
 }
 
-int IDEProject::findConfig(const char *name) const
+int IDEProject::find(IDEProjectList list, const char *name) const
 {
-    return findNamed(_configs, name);
+    return findNamed(_lists[list], name);
 }
 
-int IDEProject::addConfig(const char *name, int from)
+const char *IDEProject::targetPlatform(int target) const
 {
-    return addNamedCopy(&_configs, name, from);
+    return named(IDE_LIST_TARGET, target)->platform.cStr();
 }
 
-bool IDEProject::renameConfig(int index, const char *name)
+void IDEProject::targetPlatforms(UIStringList *out) const
 {
-    return renameNamed(&_configs, index, name);
+    int i;
+    for (i = 0; i < count(IDE_LIST_TARGET); i++) {
+        if (out->find(targetPlatform(i)) < 0) {
+            out->add(targetPlatform(i));
+        }
+    }
 }
 
-bool IDEProject::removeConfig(int index)
+IDESettingsLayer &IDEProject::targetConfig(int target, int config)
 {
-    return removeNamed(&_configs, index);
+    Named *t = named(IDE_LIST_TARGET, target);
+    int    at = findNamed(t->configs, name(IDE_LIST_CONFIG, config));
+    return (at >= 0 ? *CORE_ARRAY_AT(&t->configs, Named *, at)
+                    : addNamed(&t->configs, name(IDE_LIST_CONFIG, config)))
+        ->settings;
 }
 
-int IDEProject::addRun(const char *name, int from)
+const IDESettingsLayer *IDEProject::findTargetConfig(int target, int config) const
 {
-    return addNamedCopy(&_runs, name, from);
-}
-
-bool IDEProject::renameRun(int index, const char *name)
-{
-    return renameNamed(&_runs, index, name);
-}
-
-bool IDEProject::removeRun(int index)
-{
-    return removeNamed(&_runs, index);
+    const Named *t = named(IDE_LIST_TARGET, target);
+    int          at = findNamed(t->configs, name(IDE_LIST_CONFIG, config));
+    return at >= 0 ? &(*CORE_ARRAY_AT(&t->configs, Named *, at))->settings : NULL;
 }
 
 enum { NAME_MAX_CHARS = 32 };
@@ -593,59 +763,70 @@ bool IDEProject::validName(const char *name, CoreError *why)
     return true;
 }
 
-int IDEProject::addNamedCopy(CoreArray *list, const char *name, int from)
+int IDEProject::add(IDEProjectList list, const char *name, int from, const char *platform)
 {
-    Named *named;
-    if (!validName(name, NULL) || findNamed(*list, name) >= 0) {
+    CoreArray *entries = &_lists[list];
+    Named     *entry;
+    if (!validName(name, NULL) || findNamed(*entries, name) >= 0 ||
+        (list == IDE_LIST_TARGET && !platform && from < 0)) {
         return -1;
     }
-    named = addNamed(list, name);
-    if (from >= 0 && from < (int)list->count - 1) {
-        const Named *other = *CORE_ARRAY_AT(list, Named *, from);
-        named->settings.assign(other->settings);
-        named->settings.setSource(_file.cStr());
+    entry = addNamed(entries, name);
+    if (from >= 0 && from < (int)entries->count - 1) {
+        copyInto(entry, *named(list, from), _file.cStr());
     }
-    return (int)list->count - 1;
+    if (platform) {
+        entry->platform.set(platform);
+    }
+    if (list == IDE_LIST_CONFIG && from >= 0) {
+        /* the targets' own settings for it, a copy of theirs for `from` */
+        int t;
+        for (t = 0; t < count(IDE_LIST_TARGET); t++) {
+            const IDESettingsLayer *own = findTargetConfig(t, from);
+            if (own) {
+                targetConfig(t, (int)entries->count - 1).assign(*own);
+            }
+        }
+    }
+    return (int)entries->count - 1;
 }
 
-bool IDEProject::renameNamed(CoreArray *list, int index, const char *name)
+bool IDEProject::rename(IDEProjectList list, int index, const char *name)
 {
-    int other = findNamed(*list, name);
+    int other = find(list, name);
+    int t;
     if (!validName(name, NULL) || (other >= 0 && other != index)) {
         return false;
     }
-    (*CORE_ARRAY_AT(list, Named *, index))->name.set(name);
+    for (t = 0; list == IDE_LIST_CONFIG && t < count(IDE_LIST_TARGET); t++) {
+        Named *target = named(IDE_LIST_TARGET, t);
+        int    own = findNamed(target->configs, this->name(list, index));
+        if (own >= 0) {
+            (*CORE_ARRAY_AT(&target->configs, Named *, own))->name.set(name);
+        }
+    }
+    named(list, index)->name.set(name);
     return true;
 }
 
-bool IDEProject::removeNamed(CoreArray *list, int index)
+bool IDEProject::remove(IDEProjectList list, int index)
 {
-    if (list->count <= 1) {
+    CoreArray *entries = &_lists[list];
+    int        t;
+    if (entries->count <= 1) {
         return false;
     }
-    delete *CORE_ARRAY_AT(list, Named *, index);
-    core_array_remove(list, (size_t)index);
+    for (t = 0; list == IDE_LIST_CONFIG && t < count(IDE_LIST_TARGET); t++) {
+        Named *target = named(IDE_LIST_TARGET, t);
+        int    own = findNamed(target->configs, name(list, index));
+        if (own >= 0) {
+            delete *CORE_ARRAY_AT(&target->configs, Named *, own);
+            core_array_remove(&target->configs, (size_t)own);
+        }
+    }
+    delete named(list, index);
+    core_array_remove(entries, (size_t)index);
     return true;
-}
-
-const char *IDEProject::runName(int index) const
-{
-    return (*CORE_ARRAY_AT(&_runs, Named *, index))->name.cStr();
-}
-
-IDESettingsLayer &IDEProject::run(int index)
-{
-    return (*CORE_ARRAY_AT(&_runs, Named *, index))->settings;
-}
-
-const IDESettingsLayer &IDEProject::run(int index) const
-{
-    return (*CORE_ARRAY_AT(&_runs, Named *, index))->settings;
-}
-
-int IDEProject::findRun(const char *name) const
-{
-    return findNamed(_runs, name);
 }
 
 void IDEProject::absolute(const char *path, UIString *out) const
@@ -657,27 +838,43 @@ void IDEProject::absolute(const char *path, UIString *out) const
     core_strbuf_fini(&full);
 }
 
-void IDEProject::buildDir(int config, UIString *out) const
+void IDEProject::buildDir(int config, int target, UIString *out) const
 {
     CoreStrBuf dir;
     core_strbuf_init(&dir);
     core_strbuf_append_cstr(&dir, _dir.cStr());
     core_path_append(&dir, CORE_STR_LIT("build"));
-    core_path_append(&dir, core_str_from_cstr(configName(config)));
+    core_path_append(&dir, core_str_from_cstr(name(IDE_LIST_TARGET, target)));
+    core_path_append(&dir, core_str_from_cstr(name(IDE_LIST_CONFIG, config)));
     out->set(core_strbuf_cstr(&dir));
     core_strbuf_fini(&dir);
 }
 
-void IDEProject::resolve(int config, int run, const IDESettingsLayer *platformGlobals,
-                         IDEResolvedConfig *out) const
+void IDEProject::distDir(int target, UIString *out) const
+{
+    CoreStrBuf dir;
+    absolute(_dist.cStr(), out);
+    core_strbuf_init(&dir);
+    core_strbuf_append_cstr(&dir, out->cStr());
+    core_path_append(&dir, core_str_from_cstr(name(IDE_LIST_TARGET, target)));
+    out->set(core_strbuf_cstr(&dir));
+    core_strbuf_fini(&dir);
+}
+
+void IDEProject::resolve(int config, int target, int run,
+                         const IDESettingsLayer *platformGlobals, IDEResolvedConfig *out) const
 {
     const IDESettingsLayer *layers[IDE_ORIGIN_COUNT];
+    UIStringList            shared;
     layers[IDE_ORIGIN_DEFAULT] = NULL;
     layers[IDE_ORIGIN_PLATFORM] = platformGlobals;
     layers[IDE_ORIGIN_PROJECT] = &_settings;
-    layers[IDE_ORIGIN_CONFIG] = config >= 0 ? &this->config(config) : NULL;
-    layers[IDE_ORIGIN_RUN] = run >= 0 ? &this->run(run) : NULL;
-    out->resolve(_platform.cStr(), layers);
+    layers[IDE_ORIGIN_CONFIG] = config >= 0 ? &layer(IDE_LIST_CONFIG, config) : NULL;
+    layers[IDE_ORIGIN_TARGET] = &layer(IDE_LIST_TARGET, target);
+    layers[IDE_ORIGIN_TARGET_CONFIG] = config >= 0 ? findTargetConfig(target, config) : NULL;
+    layers[IDE_ORIGIN_RUN] = run >= 0 ? &layer(IDE_LIST_RUN, run) : NULL;
+    targetPlatforms(&shared);
+    out->resolve(targetPlatform(target), layers, &shared);
 }
 
 /* ---- Files ---------------------------------------------------------------- */

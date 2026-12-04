@@ -1,8 +1,0 @@
-{
-  "format": 1,
-  "name": "z51-snake",
-  "platform": "zxspectrum",
-  "settings": {
-    "toolchain": "z51"
-  }
-}

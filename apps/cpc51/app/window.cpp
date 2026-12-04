@@ -10,13 +10,15 @@
  *             machine switched on again with it)
  *   Tape      Play (PLAY down: the tape turns while the motor runs), Rewind,
  *             Browse... (the blocks: the one picked is where it goes on
- *             from), Eject. Open puts a tape in with PLAY down; RUN"
- *             (|TAPE first on the 6128) loads it, at full speed.
+ *             from), Eject; Fast load (each record the firmware reads at
+ *             once, the rest at full speed while it loads; off: as on the
+ *             machine). Open puts a tape in with PLAY down; RUN" (|TAPE
+ *             first on the 6128) loads it.
  *   Disk      Drive (A, B), Insert... (a .dsk, or from a ZIP archive; on a 464
  *             the 6128 is made),
  *             Eject, Save as..., Write protect. A disk's changes are
  *             written back to its file when it is ejected or cpc51 ends.
- *   Options   Sound, Full speed; Monitor (Colour CTM644, Green GT65)
+ *   Options   Sound, Full speed; Monitor (Color CTM644, Green GT65)
  *   View      Style, Theme
  *   Status    Right Ctrl Menu, Ctrl+Alt+G Capture, Pause, Exit
  * While a debugger drives the machine, Open, Model, CRTC, Reset and Pause
@@ -65,6 +67,9 @@ public:
         if (id == UICommandId("tape.play")) {
             return _f->m->tape_pressed;
         }
+        if (id == UICommandId("tape.fastLoad")) {
+            return _f->tape_traps;
+        }
         if (id == UICommandId("disk.writeProtect")) {
             return hasDisk() && cpc_machine_disk(_f->m, _drive)->write_protected;
         }
@@ -89,7 +94,7 @@ protected:
 
     virtual void machineReset() { cpc_machine_reset(_f->m); }
 
-    /* A tape loading: at full speed. */
+    /* Fast load: a program loading (typed in, the tape turning) at full speed. */
     virtual bool machineWantsFullSpeed() { return front_loading(_f); }
 
     virtual bool machineRun(EmuTime target, int *result)
@@ -126,6 +131,8 @@ protected:
                    UI_CONDITION(Cpc51Window, hasTape));
         addCommand("tape.eject", "&Eject", UIShortcut(), UI_ACTION(Cpc51Window, eject),
                    UI_CONDITION(Cpc51Window, hasTape));
+        addCommand("tape.fastLoad", "&Fast load", UIShortcut(),
+                   UI_ACTION(Cpc51Window, fastLoad));
         file->addCommand("file.open");
         file->addCommand("file.saveSnapshot");
         file->addSeparator();
@@ -134,6 +141,8 @@ protected:
         tape->addCommand("tape.rewind");
         tape->addCommand("tape.browse");
         tape->addCommand("tape.eject");
+        tape->addSeparator();
+        tape->addCommand("tape.fastLoad");
         disk->addSubmenu(choiceMenu("&Drive", DRIVES, CORE_ARRAY_COUNT(DRIVES)));
         disk->addSeparator();
         disk->addCommand("disk.insert");
@@ -236,7 +245,7 @@ private:
     void chooseMonitor(bool green)
     {
         _f->green = green;
-        _f->pictures = 0;   /* drawn again in its colours */
+        _f->pictures = 0;   /* drawn again in its colors */
     }
 
     /* ---- Files and the tape ------------------------------------------------ */
@@ -290,6 +299,8 @@ private:
     }
 
     void eject() { cpc_machine_eject_tape(_f->m); }
+
+    void fastLoad() { front_set_tape_traps(_f, !_f->tape_traps); }
 
     /* The tape's blocks (the current one marked): the one picked is where
      * it goes on from, PLAY up. */
@@ -381,7 +392,7 @@ private:
         disk->write_protected = !disk->write_protected;
     }
 
-    void colour() { chooseMonitor(false); }
+    void color() { chooseMonitor(false); }
 
     void green() { chooseMonitor(true); }
 };
@@ -400,7 +411,7 @@ const EmuWindow::Choice Cpc51Window::CRTCS[CPC_CRTC_TYPES] = {
 };
 
 const EmuWindow::Choice Cpc51Window::MONITORS[2] = {
-    { "options.monitorColour", "&Colour (CTM644)", 0, UI_ACTION(Cpc51Window, colour) },
+    { "options.monitorColor", "&Color (CTM644)", 0, UI_ACTION(Cpc51Window, color) },
     { "options.monitorGreen", "&Green (GT65)", 1, UI_ACTION(Cpc51Window, green) },
 };
 

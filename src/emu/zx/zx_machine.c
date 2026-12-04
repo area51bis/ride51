@@ -566,7 +566,7 @@ static void tape_trap(ZxMachine *m)
         return;
     }
     tape_sound(m, zx_machine_now(m));
-    tape_next_block(&m->tape, zx_machine_now(m));
+    tape_go_to_block(&m->tape, m->tape.cursor.block + 1, zx_machine_now(m));
     ok = length > 0 && bytes[0] == r->af2.b.h;     /* the flag byte the caller wants */
     parity = length > 0 ? bytes[0] : 0;
     while (ok && r->de.w > 0 && i < length) {
@@ -633,7 +633,15 @@ static void sched_sooner(void *user, EmuTime when)
 
 /* ---- Typing ---------------------------------------------------------------------- */
 
-#define TYPE_FRAMES 4u   /* held, then released */
+/* Typing's times, in quarters of a frame, quicker than a person's: a key held 3 frames
+ * (the ROM's KEYBOARD takes one held 2; floatspy's own reading needs 3), up 1, 5 before
+ * the same key again (the ROM's guard against a key's bounce); 10 after ENTER (the editor
+ * lists and makes the line again before it reads keys; one typed meanwhile is lost).
+ * Measured: test_zx zx_rom/test_basic_typed_fast, zx_hardware. */
+#define TYPE_HOLD    12uLL
+#define TYPE_RELEASE 4uLL
+#define TYPE_REPEAT  20uLL
+#define TYPE_ENTER   40uLL
 
 static bool keys_of(char c, int keys[2])
 {
@@ -715,8 +723,14 @@ ZxMachine *zx_machine_create(const ZxModel *model)
     if (model->devices & ZX_DEVICE_FDC765) {
         disk_upd_init(&m->upd, model->cpu_hz, PLUS3_DRIVES);
     }
-    emu_typing_init(&m->typing, &m->sched, TYPE_FRAMES * model->frame_tstates, keys_of,
-                    press_key, m);
+    {
+        EmuTypingTimes times;
+        times.hold = TYPE_HOLD * model->frame_tstates / 4u;
+        times.release = TYPE_RELEASE * model->frame_tstates / 4u;
+        times.repeat = TYPE_REPEAT * model->frame_tstates / 4u;
+        times.enter = TYPE_ENTER * model->frame_tstates / 4u;
+        emu_typing_init(&m->typing, &m->sched, &times, keys_of, press_key, m);
+    }
     m->tape_traps = true;
     m->loader.on = true;
     zx_machine_power_on(m);
@@ -1111,7 +1125,8 @@ void zx_machine_stop_tape(ZxMachine *m)
 
 bool zx_machine_loading(const ZxMachine *m)
 {
-    return m->tape.playing && m->frames - m->tape_sampled <= 1u;
+    return (m->tape.playing && m->frames - m->tape_sampled <= 1u) ||
+           emu_typing_active(&m->typing);
 }
 
 void zx_machine_set_tape_traps(ZxMachine *m, bool on)

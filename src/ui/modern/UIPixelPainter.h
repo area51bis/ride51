@@ -6,7 +6,7 @@
  * in physical pixels, `scale` per unit, so rounded corners and shadows are
  * computed at the physical resolution and stay smooth on HiDPI screens.
  * Text is the modern font's (UIPixelFont): each character a cell of
- * coverage at the physical resolution, blended in the text's colour.
+ * coverage at the physical resolution, blended in the text's color.
  *
  * Shapes are antialiased only where they need it (corners and circles):
  * straight edges fall on whole pixels. Every primitive clips to the

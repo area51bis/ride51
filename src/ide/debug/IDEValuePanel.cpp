@@ -15,6 +15,11 @@ struct IDEValuePanel::Node {
     UIString    expression;   /* C's for it ("p->next[2]"), to set it; empty: none */
     UIString    shownType;    /* a row of no type of the program's: what it shows */
     UIString    shownValue;
+    UIString    shownPlain;   /* the same in the default format */
+    bool        shownNumber;  /* it is a number or a pointer (`number`) */
+    uint64_t    number;
+    unsigned    numberBits;
+    IDEValueFormat format;    /* how its numbers show (its own, or its parent's) */
     bool        group;
     bool        opens;        /* such a row has a part: what the pointer an expression made
                                * points at (`pointee`, of type `type` when opened) */
@@ -23,15 +28,17 @@ struct IDEValuePanel::Node {
     int         parent;
     int         type;
     const char *note;    /* shown instead of a value; NULL */
-    RdpAddress  at;      /* where its bytes are, when `read` */
+    RdpAddress  at;      /* where its bytes are, when `read` or `hasAt` */
+    bool        hasAt;
     bool        read;
     bool        ready;   /* `bytes` hold its value */
     CoreArray   bytes;   /* uint8_t */
     UIString    text;    /* a pointer to characters: the string it points at, quoted */
 
     Node()
-        : group(false), opens(false), pointeeType(-1), parent(-1), type(-1), note(NULL),
-          read(false), ready(false)
+        : shownNumber(false), number(0), numberBits(0), format(IDE_FORMAT_DEFAULT),
+          group(false), opens(false), pointeeType(-1), parent(-1), type(-1), note(NULL),
+          hasAt(false), read(false), ready(false)
     {
         memset(&at, 0, sizeof(at));
         memset(&pointee, 0, sizeof(pointee));
@@ -65,10 +72,11 @@ private:
 
 IDEValuePanel::IDEValuePanel()
     : _tree(new UITreeView()), _session(NULL), _frames(NULL), _frame(0), _stopSeen(0),
-      _frameSeen(0)
+      _frameSeen(0), _formats(NULL), _menus(NULL), _place(IDE_VALUE_IN_PANEL)
 {
     core_array_init(&_nodes, sizeof(Node *));
     addChild(_tree);
+    _tree->setExpandAllLevels(MAX_LEVELS);   /* a list that points back at itself never ends */
     _tree->setScrollBarsWhenNeeded(true);
     showMessage("Not debugging.");
 }
@@ -118,6 +126,10 @@ int IDEValuePanel::addNode(int parent, const char *name, const char *path, int t
     n->expression.set(expression != NULL ? expression : "");
     n->parent = parent;
     n->type = type;
+    {   /* its own format, or its parent's */
+        IDEValueFormat inherited = parent >= 0 ? node(parent)->format : IDE_FORMAT_DEFAULT;
+        n->format = _formats ? _formats->resolve(n->expression.cStr(), inherited) : inherited;
+    }
     core_array_append(&_nodes, &n);
     return (int)_nodes.count - 1;
 }
@@ -137,6 +149,7 @@ int IDEValuePanel::addVariable(int parent, const char *prefix, const IDEVariable
     case IDE_PLACE_MEMORY:
         n->at = place.at;
         n->read = true;
+        n->hasAt = true;
         break;
     case IDE_PLACE_BYTES:
         core_array_resize(&n->bytes, place.size);
@@ -176,10 +189,13 @@ int IDEValuePanel::addValue(const char *name, const char *path, const char *expr
     Node *n = node(index);
     if (error != NULL) {
         n->shownValue.set(error);
+        n->shownPlain.set(error);
         return index;
     }
     if (value.kind == IDEExprValue::OBJECT) {   /* of the program's types: as variables are */
         n->type = value.type;
+        n->at = value.at;
+        n->hasAt = value.inMemory;
         if (value.hasBytes) {
             core_array_resize(&n->bytes, _session->symbols().variables().type(value.type).size);
             memcpy(n->bytes.data, value.bytes, n->bytes.count);
@@ -196,8 +212,18 @@ int IDEValuePanel::addValue(const char *name, const char *path, const char *expr
         }
         return index;
     }
-    IDEExpression::show(*_frames, value, &n->shownType, &n->shownValue);
+    IDEExpression::show(*_frames, value, &n->shownType, &n->shownValue, n->format);
+    IDEExpression::show(*_frames, value, &n->shownType, &n->shownPlain);
     n->ready = true;
+    if (value.kind == IDEExprValue::NUMBER) {
+        n->shownNumber = true;
+        n->number = (uint64_t)value.number;
+        n->numberBits = value.reg >= 0 ? value.regWidth : 16;   /* a C int at least */
+    } else if (value.kind == IDEExprValue::POINTER && !value.far) {
+        n->shownNumber = true;
+        n->number = value.address.offset;
+        n->numberBits = 16;
+    }
     /* a pointer the expression made: what it points at, when it is opened */
     if (value.kind == IDEExprValue::POINTER && value.levels == 1 && value.type >= 0 &&
         _session->symbols().variables().type(value.type).size > 0 &&
@@ -293,11 +319,17 @@ void IDEValuePanel::addParts(const IDEVariables &vars, int i)
         return;
     }
     if (n->opens) {
+        unsigned elements = _formats ? _formats->arrayOf(n->expression.cStr()) : 0;
+        if (elements > 0) {
+            addElements(i, n->pointeeType, n->pointee, elements);
+            return;
+        }
         snprintf(path, sizeof(path), "%s*", n->path.cStr());
         snprintf(expr, sizeof(expr), "*(%s)", n->expression.cStr());
         int c = addNode(i, "*", path, n->pointeeType, expr);
         node(c)->at = node(i)->pointee;
         node(c)->read = true;
+        node(c)->hasAt = true;
         return;
     }
     if (!n->ready || n->type < 0) {
@@ -324,6 +356,11 @@ void IDEValuePanel::addParts(const IDEVariables &vars, int i)
         Node *c = node(addNode(i, name, path, type, n->expression.empty() ? NULL : expr));
         n = node(i);
         const uint8_t *bytes = CORE_ARRAY_DATA(&n->bytes, uint8_t);
+        if (n->hasAt) {   /* its bytes are its parent's from `offset` (a bit field's too) */
+            c->at = n->at;
+            c->at.offset += offset;
+            c->hasAt = true;
+        }
         core_array_resize(&c->bytes, size);
         if (f != NULL) {
             c->ready = vars.fieldBytes(*f, bytes, n->bytes.count,
@@ -338,13 +375,54 @@ void IDEValuePanel::addParts(const IDEVariables &vars, int i)
     if (t.kind == IDE_TYPE_POINTER && vars.type(t.element).size > 0 &&
         n->bytes.count >= t.size &&
         _frames->pointee(t, CORE_ARRAY_DATA(&n->bytes, uint8_t), &to)) {
+        unsigned shownAs = _formats ? _formats->arrayOf(n->expression.cStr()) : 0;
+        if (shownAs > 0) {
+            addElements(i, t.element, to, shownAs);
+            return;
+        }
         snprintf(name, sizeof(name), "*%s", n->name.cStr());
         snprintf(path, sizeof(path), "%s*", n->path.cStr());
         snprintf(expr, sizeof(expr), "*%s", n->expression.cStr());
         Node *c = node(addNode(i, name, path, t.element, n->expression.empty() ? NULL : expr));
         c->at = to;
         c->read = true;
+        c->hasAt = true;
     }
+}
+
+void IDEValuePanel::addElements(int i, int type, const RdpAddress &to, unsigned count)
+{
+    unsigned size = _session->symbols().variables().type(type).size;
+    char     name[32], path[400], expr[400];
+    for (unsigned k = 0; k < count; k++) {
+        const Node *n = node(i);
+        snprintf(name, sizeof(name), "[%u]", k);
+        snprintf(path, sizeof(path), "%s%s", n->path.cStr(), name);
+        /* a pointer an expression made: (p + 1)[2] */
+        snprintf(expr, sizeof(expr), n->opens ? "(%s)%s" : "%s%s", n->expression.cStr(), name);
+        Node *c = node(addNode(i, name, path, type, n->expression.empty() ? NULL : expr));
+        c->at = to;
+        c->at.offset += (uint64_t)k * size;
+        c->read = true;
+        c->hasAt = true;
+    }
+}
+
+bool IDEValuePanel::pointeeOf(const IDEVariables &vars, int i, RdpAddress *to, int *type) const
+{
+    const Node *n = node(i);
+    if (n->opens) {
+        *to = n->pointee;
+        *type = n->pointeeType;
+        return true;
+    }
+    if (n->type < 0 || !n->ready) {
+        return false;
+    }
+    const IDEType &t = vars.type(n->type);
+    *type = t.element;
+    return t.kind == IDE_TYPE_POINTER && n->bytes.count >= t.size &&
+           _frames->pointee(t, CORE_ARRAY_DATA(&n->bytes, const uint8_t), to);
 }
 
 /* From node `from` on, level by level: the nodes in memory read (and their strings), the
@@ -408,8 +486,8 @@ bool IDEValuePanel::changed(const char *path, const char *value) const
 }
 
 /* Node `i`'s row: "name = {type} value", where its value starts (-1: none) and the value. */
-void IDEValuePanel::rowText(const IDEVariables &vars, int i, UIString *text, int *valueAt,
-                            UIString *value) const
+void IDEValuePanel::rowText(const IDEVariables &vars, int i, IDEValueFormat as, UIString *text,
+                            int *valueAt, UIString *value) const
 {
     const Node *n = node(i);
     CoreStrBuf  line;
@@ -424,12 +502,12 @@ void IDEValuePanel::rowText(const IDEVariables &vars, int i, UIString *text, int
             core_strbuf_append_cstr(&line, " = ");
         }
         *valueAt = (int)line.len;
-        *value = n->shownValue;
+        *value = as == IDE_FORMAT_DEFAULT ? n->shownPlain : n->shownValue;
     } else if (n->type >= 0) {
         vars.typeName(n->type, &type);
         if (n->ready) {
             vars.format(n->type, CORE_ARRAY_DATA(&n->bytes, const uint8_t), n->bytes.count,
-                        VALUE_CHARS, value);
+                        VALUE_CHARS, value, as);
             pointsAt(vars, *n, value);
             if (!n->text.empty()) {
                 CoreStrBuf with;
@@ -453,17 +531,22 @@ void IDEValuePanel::rowText(const IDEVariables &vars, int i, UIString *text, int
 
 void IDEValuePanel::render(const IDEVariables &vars, int i, UITreeNode *parent)
 {
-    UIString text, value;
-    int      valueAt;
+    UIString text, value, plain, plainText;
+    int      valueAt, plainAt;
     bool     parts = false;
-    rowText(vars, i, &text, &valueAt, &value);
+    rowText(vars, i, node(i)->format, &text, &valueAt, &value);
+    if (node(i)->format != IDE_FORMAT_DEFAULT) {   /* changed or not by the value, not its look */
+        rowText(vars, i, IDE_FORMAT_DEFAULT, &plainText, &plainAt, &plain);
+    } else {
+        plain = value;
+    }
     Row *row = new Row(this, i, text.cStr());
     if (valueAt >= 0) {
-        if (node(i)->ready && changed(node(i)->path.cStr(), value.cStr())) {
+        if (node(i)->ready && changed(node(i)->path.cStr(), plain.cStr())) {
             row->setAccent(valueAt, UI_ROLE_DEBUG_CHANGED);
         }
         _nowPaths.add(node(i)->path.cStr());
-        _nowValues.add(value.cStr());
+        _nowValues.add(plain.cStr());
     }
     parent->addChild(row);
     for (size_t k = (size_t)i + 1; k < _nodes.count; k++) {
@@ -565,10 +648,99 @@ int IDEValuePanel::nodeOfRow(int row) const
     return t != NULL && t->data() != NULL ? static_cast<Row *>(t)->node() : -1;
 }
 
+bool IDEValuePanel::editValue(int row, const char *text, UITreeView::RowEditor *editor)
+{
+    int      i = nodeOfRow(row), valueAt;
+    UIString line, value;
+    if (i < 0 || _session == NULL) {
+        return false;
+    }
+    rowText(_session->symbols().variables(), i, node(i)->format, &line, &valueAt, &value);
+    return valueAt >= 0 && _tree->editRow(row, (int)core_utf8_count(line.cStr(), (size_t)valueAt),
+                                          text, editor);
+}
+
+/* Enter or a double click on a value without parts: the panel's activation (Set value). */
+bool IDEValuePanel::onNotify(const UINotification &n)
+{
+    UITreeNode *row = _tree->selectedNode();
+    if (n.source == _tree && n.kind == UI_NOTIFY_ACTIVATED && row != NULL &&
+        !row->expandable() && _commands.activate()) {
+        return true;
+    }
+    return UIWidget::onNotify(n);
+}
+
 const char *IDEValuePanel::expressionAt(int row) const
 {
     int i = nodeOfRow(row);
     return i >= 0 ? node(i)->expression.cStr() : "";
+}
+
+bool IDEValuePanel::valueAt(int row, IDEValueRef *out) const
+{
+    int      i = nodeOfRow(row);
+    UIString text;
+    int      valueAt;
+    out->clear();
+    if (i < 0 || node(i)->group || _session == NULL) {
+        return false;
+    }
+    const Node         *n = node(i);
+    const IDEVariables &vars = _session->symbols().variables();
+    const IDEType      *t = n->type >= 0 ? &vars.type(n->type) : NULL;
+    RdpAddress          to;
+    int                 element = -1;
+    rowText(vars, i, n->format, &text, &valueAt, &out->value);
+    if (t != NULL && n->ready) {
+        vars.editText(n->type, CORE_ARRAY_DATA(&n->bytes, const uint8_t), n->bytes.count,
+                      n->format, &out->edit);
+    } else if (t == NULL && n->shownNumber && n->numberBits >= 8 && n->numberBits <= 64) {
+        CoreStrBuf b;
+        core_strbuf_init(&b);
+        ideEditBits(n->number, n->numberBits, false, n->format, &b);
+        out->edit.set(core_strbuf_cstr(&b), b.len);
+        core_strbuf_fini(&b);
+    } else {
+        out->edit = out->value;
+    }
+    out->expression = n->expression;
+    out->name = n->name;
+    out->settable = !n->expression.empty();
+    out->formats = t != NULL ? vars.takesFormat(n->type) : n->shownNumber;
+    out->view = _formats;
+    out->inMemory = n->hasAt;
+    out->at = n->at;
+    if (pointeeOf(vars, i, &to, &element)) {
+        out->isAddress = true;
+        out->target = to;
+        out->pointer = element >= 0 && vars.type(element).size > 0;
+    } else if (t != NULL && n->ready && t->size >= 2 && t->size <= 8 &&
+               (t->kind == IDE_TYPE_INTEGER || t->kind == IDE_TYPE_ENUM)) {
+        uint64_t v = 0;
+        for (unsigned k = t->size; k > 0; k--) {
+            v = v << 8 | CORE_ARRAY_DATA(&n->bytes, const uint8_t)[k - 1];
+        }
+        out->isAddress = ideAddressFromNumber(*_session, v, &out->target);
+    } else if (t == NULL && n->shownNumber && n->numberBits >= 16) {
+        out->isAddress = ideAddressFromNumber(*_session, n->number, &out->target);
+    }
+    return true;
+}
+
+void IDEValuePanel::expandAll(int row)
+{
+    UITreeNode *t = _tree->nodeAt(row);
+    if (t != NULL) {
+        t->expandAll(MAX_LEVELS);
+    }
+}
+
+void IDEValuePanel::collapseAll()
+{
+    for (int i = 0; i < _tree->root()->childCount(); i++) {
+        _tree->root()->child(i)->collapseAll();
+    }
 }
 
 bool IDEValuePanel::isRootLine(int row) const
@@ -611,15 +783,20 @@ bool IDEValuePanel::onKey(const UIKeyEvent &e)
     return _commands.key(e) || UIWidget::onKey(e);
 }
 
-/* The context menu of the row under the pointer (chosen first), or of the chosen one. */
+/* The context menu of the row under the pointer (chosen first), or of the chosen one: its
+ * value's, or the panel's commands on a row of no value. */
 bool IDEValuePanel::onContextMenu(int x, int y, bool keyboard)
 {
+    IDEValueRef value;
     if (!keyboard) {
         UIPoint o = _tree->screenOrigin(), p = screenOrigin();
         int     row = _tree->itemAt(x + p.x - o.x, y + p.y - o.y);
         if (row >= 0) {
             _tree->setSelected(row);
         }
+    }
+    if (_menus != NULL && valueAt(currentRow(), &value)) {
+        return _menus->openValueMenu(this, x, y, _place, value, this);
     }
     return _commands.contextMenu(this, x, y);
 }

@@ -549,6 +549,10 @@ CoreStatus rdp_client_set_breakpoints(RdpClient *c, const RdpBreakpoint *list, u
         if (b->condition_size > 0) {
             rdp_put_bytes(&c->out, b->condition, b->condition_size);
         }
+        rdp_put_u16(&c->out, b->trace_size);
+        if (b->trace_size > 0) {
+            rdp_put_bytes(&c->out, b->trace, b->trace_size);
+        }
     }
     return request(c, RDP_BREAKPOINTS, &r, err);
 }

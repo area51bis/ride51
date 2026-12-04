@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "paint",
+  "settings": {
+    "toolchain": "openwatcom"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
+  }
+}

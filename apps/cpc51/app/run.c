@@ -85,6 +85,7 @@ bool front_make_machine(Front *f, const CpcModel *model, CoreError *err)
         cpc_machine_destroy(m);
         return false;
     }
+    cpc_machine_set_tape_traps(m, f->tape_traps);
     cpc_machine_power_on(m);
     cpc_machine_destroy(f->m);
     f->m = m;
@@ -98,6 +99,12 @@ void front_type_at_boot(Front *f, const char *text)
 {
     CpcMachine *m = f->m;
     cpc_machine_type(m, text, CORE_MAX(cpc_machine_now(m), f->ready), NULL, NULL);
+}
+
+void front_set_tape_traps(Front *f, bool on)
+{
+    f->tape_traps = on;
+    cpc_machine_set_tape_traps(f->m, on);
 }
 
 void front_run_to_boot(Front *f)
@@ -502,16 +509,16 @@ bool front_picture_due(Front *f)
 void front_render(const Front *f, uint32_t *pixels, int stride)
 {
     const uint8_t *picture = cpc_machine_picture(f->m);
-    uint32_t colours[CPC_COLOURS];
+    uint32_t colors[CPC_COLORS];
     unsigned x, y;
-    for (x = 0; x < CPC_COLOURS; x++) {
-        colours[x] = f->green ? cpc_colour_green(x) : cpc_colour_rgb(x);
+    for (x = 0; x < CPC_COLORS; x++) {
+        colors[x] = f->green ? cpc_color_green(x) : cpc_color_rgb(x);
     }
     for (y = 0; y < CPC_PICTURE_HEIGHT; y++) {
         uint32_t *row = pixels + (size_t)y * (size_t)stride;
         const uint8_t *from = picture + (size_t)y * CPC_PICTURE_WIDTH;
         for (x = 0; x < CPC_PICTURE_WIDTH; x++) {
-            row[x] = colours[from[x]];
+            row[x] = colors[from[x]];
         }
     }
 }

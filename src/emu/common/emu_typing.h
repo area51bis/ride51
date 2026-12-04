@@ -3,10 +3,13 @@
  * (--input, a front end's boot command, tests).
  *
  * Each character's keys (up to two: a key and its shift) are held for
- * `hold` of master time, then released for as long, which a ROM's
- * keyboard scan takes as one keystroke; a character no key gives is
- * skipped. It runs in the machine's time, whoever runs the machine (a
- * window, headless, a debugger): an event of its scheduler.
+ * `hold` of master time, then released for `release` (`repeat` before a
+ * character that presses one of them again): the least a ROM's keyboard
+ * scan takes as one keystroke, and `enter` after a line's end (the ROM
+ * deals with the line before it reads keys again); a character no key
+ * gives is skipped. It
+ * runs in the machine's time, whoever runs the machine (a window,
+ * headless, a debugger): an event of its scheduler.
  *
  * The machine says which keys give a character and presses them; keys are
  * its own numbers (EMU_TYPING_NO_KEY: none).
@@ -30,10 +33,18 @@ typedef void (*EmuPressFn)(void *machine, int key, bool down);
 /* Typing has ended. */
 typedef void (*EmuTypedFn)(void *user);
 
+/* How long a character's keys are down, and up after them (EmuTyping). */
+typedef struct EmuTypingTimes {
+    EmuTime hold;
+    EmuTime release;
+    EmuTime repeat;            /* up, when the next character presses one of the same keys */
+    EmuTime enter;             /* up, after '\r' */
+} EmuTypingTimes;
+
 typedef struct EmuTyping {
     EmuSched   *sched;
     unsigned    event;
-    EmuTime     hold;
+    EmuTypingTimes times;
     EmuKeysOfFn keys_of;
     EmuPressFn  press;
     void       *machine;
@@ -44,8 +55,8 @@ typedef struct EmuTyping {
     void       *user;
 } EmuTyping;
 
-void emu_typing_init(EmuTyping *typing, EmuSched *sched, EmuTime hold, EmuKeysOfFn keys_of,
-                     EmuPressFn press, void *machine);
+void emu_typing_init(EmuTyping *typing, EmuSched *sched, const EmuTypingTimes *times,
+                     EmuKeysOfFn keys_of, EmuPressFn press, void *machine);
 /* Stops (its keys released) and frees the text. */
 void emu_typing_fini(EmuTyping *typing);
 

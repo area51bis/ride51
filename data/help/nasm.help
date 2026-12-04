@@ -1,0 +1,397 @@
+# NASM's directives (version 3.02, the one RIDE51 installs). The format: ide/help/IDEHelpBook.h.
+book NASM directives
+shelf x86 assembly
+place 36
+languages x86asm
+tools nasm
+ignorecase
+text
+    The directives of NASM. It assembles:
+
+    - an MS-DOS project that builds with NASM alone;
+    - the .asm files of an Open Watcom or DJGPP project, as their profiles say.
+
+    Its instructions are the [[mov|x86's]].
+
+section Where code goes
+
+topic bits
+syntax
+    bits 16
+    bits 32
+text
+    Whether what follows runs in 16 or 32-bit code: the size of operands and addresses by
+    default (the other needs a prefix, which NASM adds).
+see cpu, org
+
+topic cpu
+syntax
+    cpu 8086
+    cpu 386
+text
+    The processor whose instructions are allowed: an error for one it has not.
+see bits
+
+topic org
+syntax
+    org address
+text
+    Where the program is loaded, for the flat binary format (-f bin): org 100h for a .COM.
+example
+            org 100h
+    start:  mov ah,9
+see section, bits
+
+topic section
+also segment
+syntax
+    section .text
+    section .data
+    section .bss
+    segment name
+text
+    The section that what follows goes in.
+
+    - With -f bin: .text, .data and .bss, one after another.
+    - With -f obj (OMF, for a linker): the program's segments.
+see org, absolute
+
+topic absolute
+syntax
+    absolute address
+text
+    Labels with addresses from address on and no bytes: a structure's offsets, variables at
+    fixed places (with resb).
+see struc, resb
+
+topic align
+syntax
+    align n
+text
+    Goes on to the next multiple of n, with NOPs (ALIGN) or as reserved space (ALIGNB, in
+    .bss).
+see alignb
+
+topic alignb
+syntax
+    alignb n
+text
+    As [[align]], the space reserved instead of NOPs: in .bss, or after absolute.
+see align
+
+section Data
+
+topic db
+syntax
+    db value, ...
+text
+    Data: bytes (db, texts too), words (dw), double words (dd, and floats), quad words (dq),
+    ten bytes (dt, an 80-bit float), the low byte first.
+example
+    message db "HELLO", 13, 10, "$"
+    table   dw 0, 320, 640
+see resb, times, incbin, dw, dd, dq, dt
+
+topic dw
+syntax
+    dw value, ...
+text
+    Words of 16 bits, the low byte first.
+see db
+
+topic dd
+syntax
+    dd value, ...
+text
+    Double words of 32 bits, or 32-bit floats (dd 1.5).
+see db
+
+topic dq
+syntax
+    dq value, ...
+text
+    Quad words of 64 bits, or 64-bit floats.
+see db
+
+topic dt
+syntax
+    dt value, ...
+text
+    Ten bytes: an 80-bit float, the 387's own.
+see db
+
+topic resb
+syntax
+    resb count
+text
+    Reserves space without values (in .bss, or after absolute): count bytes, words, double
+    or quad words.
+example
+    section .bss
+    buffer: resb 64000
+see db, resw, resd, resq
+
+topic resw
+syntax
+    resw count
+text
+    Reserves count words.
+see resb
+
+topic resd
+syntax
+    resd count
+text
+    Reserves count double words.
+see resb
+
+topic resq
+syntax
+    resq count
+text
+    Reserves count quad words.
+see resb
+
+topic times
+syntax
+    times count instruction
+text
+    The instruction or data, count times.
+example
+    times 510 - ($ - $$) db 0
+    dw 0AA55h               ; a boot sector's end
+see db, %rep
+
+topic incbin
+syntax
+    incbin "file"
+    incbin "file", offset, length
+text
+    A file's bytes, here.
+see %include
+
+topic equ
+syntax
+    name equ value
+text
+    A name for a value that never changes.
+example
+    SCREEN equ 0A000h
+see %define, %assign
+
+topic $
+syntax
+    $
+text
+    $ is the address of the line's start; $$ that of the section's: $ - $$ is how far into it.
+see times, $$
+
+topic $$
+syntax
+    $$
+text
+    The address of the current section's start: $ - $$ is how far into it.
+see $
+
+topic struc
+syntax
+    struc name
+    .field: resw 1
+text
+    A structure: name.field is each field's offset, name_size its size. istruc ... at ... iend
+    makes one with values.
+example
+    struc point
+    .x:     resw 1
+    .y:     resw 1
+    endstruc
+            mov ax,[bx + point.y]
+see endstruc, istruc, at, iend
+
+topic endstruc
+syntax
+    endstruc
+text
+    Ends a [[struc]].
+see struc
+
+topic istruc
+syntax
+    istruc name
+    at name.field, dw value
+    iend
+text
+    Makes a structure with values: at each field its data, then iend.
+see struc
+
+topic at
+syntax
+    at name.field, dw value
+text
+    A field's value inside [[istruc]].
+see struc
+
+topic iend
+syntax
+    iend
+text
+    Ends an [[istruc]].
+see struc
+
+section Names
+
+topic global
+syntax
+    global name
+text
+    For a program linked from several files (-f obj):
+
+    - GLOBAL makes a label seen by the other files;
+    - EXTERN uses one of theirs;
+    - COMMON declares a variable they share.
+see extern, common
+
+topic extern
+syntax
+    extern name
+text
+    A label another file of the program defines (GLOBAL there).
+see global
+
+topic common
+syntax
+    common name size
+text
+    A variable the files of the program share: the linker makes one of the size.
+see global
+
+section Preprocessor
+
+topic %define
+syntax
+    %define NAME text
+    %define NAME(a, b) text
+text
+    Text substitution, as C's #define: single line macros.
+
+    %assign gives a name a number it computes: a counter in %rep.
+see %macro, equ, %undef, %assign
+
+topic %undef
+syntax
+    %undef NAME
+text
+    Forgets a %define.
+see %define
+
+topic %assign
+syntax
+    %assign NAME expression
+text
+    A name for a number NASM computes, which may be given again (a counter in a %rep).
+see %define
+
+topic %macro
+syntax
+    %macro name count
+    ...
+    %endmacro
+text
+    A macro of count parameters.
+
+    - %1, %2... are its parameters, in its lines.
+    - %%label is a label of its own each time it is used.
+example
+    %macro wait_retrace 0
+            mov dx,3DAh
+    %%wait: in al,dx
+            test al,8
+            jz %%wait
+    %endmacro
+see %define, %rep, %endmacro
+
+topic %endmacro
+syntax
+    %endmacro
+text
+    Ends a [[%macro]].
+see %macro
+
+topic %if
+syntax
+    %if condition
+text
+    Assembles the lines only when the condition holds.
+see %ifdef, %elif, %else, %endif
+
+topic %elif
+syntax
+    %elif condition
+text
+    The next branch of an [[%if]], when no branch before was taken.
+see %if
+
+topic %else
+syntax
+    %else
+text
+    The last branch of an [[%if]].
+see %if
+
+topic %endif
+syntax
+    %endif
+text
+    Ends an [[%if]].
+see %if
+
+topic %ifdef
+syntax
+    %ifdef NAME
+text
+    [[%if]] NAME is %defined (or -D on the command line: a project's defines).
+see %if, %ifndef
+
+topic %ifndef
+syntax
+    %ifndef NAME
+text
+    Assembles the lines only when NAME is not defined.
+see %ifdef
+
+topic %include
+syntax
+    %include "file.inc"
+text
+    Assembles another file's text here.
+see incbin
+
+topic %rep
+syntax
+    %rep count
+    ...
+    %endrep
+text
+    The lines between, count times.
+see times, %macro, %endrep
+
+topic %endrep
+syntax
+    %endrep
+text
+    Ends a [[%rep]].
+see %rep
+
+topic %error
+syntax
+    %error "text"
+text
+    Stops (%error) or warns with the text.
+see %warning
+
+topic %warning
+syntax
+    %warning "text"
+text
+    Warns with the text, and goes on.
+see %error

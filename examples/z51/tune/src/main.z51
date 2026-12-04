@@ -1,0 +1,87 @@
+// tune — a tune in three voices on the AY chip, which the Spectrum 128K and the Amstrad CPC both
+// have: the same library (ay), the same notes (notes). The interrupt function moves the tunes
+// on 50 times a second; the program only reads the keyboard. SPACE stops and starts them.
+// The same source for both machines: only the colors are behind #if CPC.
+
+import "screen"
+import "text"
+import "keys"
+import "ay"
+import "notes"
+
+/// each voice a tune that loops, every bar 32 frames
+const MELODY: byte[] = [
+    NOTE_E4, 8, NOTE_G4, 8, NOTE_C4 + OCTAVE, 8, NOTE_B4, 8,
+    NOTE_A4, 8, NOTE_G4, 8, NOTE_E4, 16,
+    NOTE_F4, 8, NOTE_A4, 8, NOTE_D4 + OCTAVE, 8, NOTE_C4 + OCTAVE, 8,
+    NOTE_B4, 8, NOTE_G4, 8, NOTE_D4, 16,
+    TUNE_LOOP]
+const BASS: byte[] = [
+    NOTE_C4 - 2 * OCTAVE, 32, NOTE_A4 - 3 * OCTAVE, 32,
+    NOTE_F4 - 2 * OCTAVE, 32, NOTE_G4 - 2 * OCTAVE, 32,
+    TUNE_LOOP]
+const HARMONY: byte[] = [
+    NOTE_G4 - OCTAVE, 16, NOTE_E4 - OCTAVE, 16, NOTE_E4 - OCTAVE, 16, NOTE_C4, 16,
+    NOTE_A4 - OCTAVE, 16, NOTE_F4 - OCTAVE, 16, NOTE_B4 - OCTAVE, 16, NOTE_G4 - OCTAVE, 16,
+    TUNE_LOOP]
+
+var playing: bool
+
+interrupt fn tick() {
+    ay_update()
+}
+
+fn start() {
+    ay_play(AY_A, MELODY)
+    ay_play(AY_B, BASS)
+    ay_play(AY_C, HARMONY)
+    playing = true
+}
+
+/// the state on the screen's last line
+fn show_state() {
+    set_cursor_pos(2, ROWS - 2)
+    if playing {
+        print("Playing. SPACE stops \0")
+    } else {
+        print("Stopped. SPACE plays \0")
+    }
+}
+
+fn main() {
+#if CPC
+    set_pen_color(0, BLUE)
+    set_pen_color(1, BRIGHT_WHITE)
+    set_pen(1)
+#else
+    set_attr(Attr { ink: WHITE, paper: BLUE, bright: true })
+#endif
+    set_border(BLUE)
+    clear_screen()
+    set_cursor_pos(2, 2)
+    print("Z51 on the AY chip\0")
+    set_cursor_pos(2, 5)
+    print("A: the melody\0")
+    set_cursor_pos(2, 6)
+    print("B: the bass\0")
+    set_cursor_pos(2, 7)
+    print("C: the harmony\0")
+    ay_set_volume(AY_A, 13)
+    ay_set_volume(AY_B, 12)
+    ay_set_volume(AY_C, 9)
+    start()
+    show_state()
+    loop {
+        halt()
+        if is_key_down(KEY_SPACE) {
+            if playing {
+                ay_stop_all()
+                playing = false
+            } else {
+                start()
+            }
+            show_state()
+            while is_key_down(KEY_SPACE) { halt() }    // until it is let go
+        }
+    }
+}

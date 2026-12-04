@@ -1,8 +1,13 @@
-/// screen.z51 — the Spectrum's screen: its colours and attributes, where its cells and pixels
+/// screen.z51 — the Spectrum's screen: its colors and attributes, where its cells and pixels
 /// are, clearing and scrolling it, the border. Text is text.z51's.
 /// No system variables, IY free, any interrupt mode.
+///
+/// One set of colors (set_ink, set_paper, set_bright, set_flash, or set_attr all at once): the
+/// cells text is printed in and those clear_screen, clear_rect and scroll_up clear get them whole
+/// (cell_attr: black ink on white paper at the start); points, lines and shapes give a cell only
+/// those set, the rest of its attribute kept (KEEP, the default: none set, the cells untouched).
 
-/// the colours
+/// the colors
 const BLACK = 0
 const BLUE = 1
 const RED = 2
@@ -15,39 +20,108 @@ const WHITE = 7
 /// a cell's attribute: ink, paper, bright, flash
 bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }
 
-/// set_ink, set_paper: the cells drawn in keep that colour (BASIC's INK 8; the default)
+/// set_ink, set_paper: the cells points, lines and shapes are drawn in keep theirs (BASIC's INK
+/// 8; the default); text and clearing keep the last color set
 const KEEP = 8
 
-/// the ink and paper graphics.z51 gives the cells it draws in, in their places in an attribute, and
-/// the bits of a cell's attribute it keeps (all of them: the attributes untouched)
+/// the attribute text and clearing give a cell
+var cell_attr: byte = 0x38
+
+/// the colors graphics.z51 gives the cells it draws in, in their places in an attribute, and the
+/// bits of a cell's attribute it keeps (all of them: the attributes untouched)
 var ink_paper: byte
 var keep_bits: byte = 0xFF
 
-/// the ink of the cells points, lines and shapes are drawn in (KEEP: theirs kept)
-fn set_ink(c: byte) {
-    ink_paper &= 0xF8
-    if c == KEEP {
-        keep_bits |= 0x07
-    } else {
-        keep_bits &= 0xF8
-        ink_paper |= c & 7
-    }
+/// the ink (KEEP: the cells drawn in keep theirs)
+asm fn set_ink(c: byte in A) {
+    cp 8                ; KEEP
+    ld c,0xF8
+    jp z,_keep
+    and 7
+    ld b,a
+    jp _set_bits
 }
 
-/// their paper (KEEP: theirs kept)
-fn set_paper(c: byte) {
-    ink_paper &= 0xC7
-    if c == KEEP {
-        keep_bits |= 0x38
-    } else {
-        keep_bits &= 0xC7
-        ink_paper |= (c & 7) << 3
-    }
+/// the paper (KEEP: the cells drawn in keep theirs)
+asm fn set_paper(c: byte in A) {
+    cp 8                ; KEEP
+    ld c,0xC7
+    jp z,_keep
+    and 7
+    rlca
+    rlca
+    rlca
+    ld b,a
+    jp _set_bits
 }
 
-/// the attribute of the cell of the pixel byte p in set_ink's and set_paper's colours (keeps BC,
+/// bright, or not
+asm fn set_bright(on: bool in A) {
+    or a
+    jr z,off
+    ld a,0x40
+off:
+    ld b,a
+    ld c,0xBF
+    jp _set_bits
+}
+
+/// flashing, or not
+asm fn set_flash(on: bool in A) {
+    or a
+    jr z,off
+    ld a,0x80
+off:
+    ld b,a
+    ld c,0x7F
+    jp _set_bits
+}
+
+/// the colors' bits not in `others` to those of `value`, for text, clearing and graphics
+asm fn _set_bits(value: byte in B, others: byte in C) {
+    ld a,(cell_attr)
+    and c
+    or b
+    ld (cell_attr),a
+    ld a,(ink_paper)
+    and c
+    or b
+    ld (ink_paper),a
+    ld a,(keep_bits)
+    and c
+    ld (keep_bits),a
+    ret
+}
+
+/// the colors' bits not in `others` kept by the cells graphics draws in
+asm fn _keep(others: byte in C) {
+    ld a,(ink_paper)
+    and c
+    ld (ink_paper),a
+    ld a,c
+    cpl
+    ld c,a
+    ld a,(keep_bits)
+    or c
+    ld (keep_bits),a
+    ret
+}
+
+/// all the colors at once: ink, paper, bright, flash
+fn set_attr(a: Attr) {
+    cell_attr = (byte)a
+    ink_paper = (byte)a
+    keep_bits = 0
+}
+
+/// the colors text and clearing give a cell
+fn get_attr(): Attr {
+    return (Attr)cell_attr
+}
+
+/// the attribute of the cell of the pixel byte p in set_ink's and set_paper's colors (keeps BC,
 /// DE, HL)
-asm fn set_cell_colour(p: *byte in HL) {
+asm fn set_cell_color(p: *byte in HL) {
     push hl
     ld a,h              ; 5800h + the third * 256 + the cell's column and row in it (L)
     rrca
@@ -66,13 +140,13 @@ asm fn set_cell_colour(p: *byte in HL) {
     ret
 }
 
-/// the border's colour (the beeper keeps it)
-var border_colour: byte = WHITE
+/// the border's color (the beeper keeps it)
+var border_color: byte = WHITE
 
-/// the border's colour
+/// the border's color
 fn set_border(c: byte) {
-    border_colour = c & 7
-    out(0xFE, border_colour)
+    border_color = c & 7
+    out(0xFE, border_color)
 }
 
 /// the address of a cell's attribute (x 0-31, y 0-23)
@@ -120,10 +194,10 @@ asm fn get_cell_pixels(a: *byte in HL): *byte in HL {
     ret
 }
 
-/// every pixel off, every cell the attribute a (the text's cursor and attribute stay: text.z51)
-fn clear_screen(a: Attr) {
+/// every pixel off, every cell in the colors set (the text's cursor stays: text.z51)
+fn clear_screen() {
     fill(0x4000, 0, 6144)
-    fill(0x5800, (byte)a, 768)
+    fill(0x5800, cell_attr, 768)
 }
 
 /// the attribute of a rectangle of cells: w x h from (x, y)
@@ -135,8 +209,8 @@ fn fill_attr(x: byte, y: byte, w: byte, h: byte, a: Attr) {
     }
 }
 
-/// a rectangle of cells cleared: every pixel off, the attribute a
-fn clear_rect(x: byte, y: byte, w: byte, h: byte, a: Attr) {
+/// a rectangle of cells cleared: every pixel off, the cells in the colors set
+fn clear_rect(x: byte, y: byte, w: byte, h: byte) {
     for row in y..y + h - 1 {
         var p: *byte = get_cell_addr(x, row)
         repeat 8 {
@@ -144,11 +218,11 @@ fn clear_rect(x: byte, y: byte, w: byte, h: byte, a: Attr) {
             p += 256
         }
     }
-    fill_attr(x, y, w, h, a)
+    fill_attr(x, y, w, h, (Attr)cell_attr)
 }
 
-/// the whole screen up a row of cells (pixels and attributes); the last row cleared with a
-fn scroll_up(a: Attr) {
+/// the whole screen up a row of cells (pixels and attributes); the last row cleared
+fn scroll_up() {
     for row in 0..22 {
         var dst: *byte = get_cell_addr(0, row)
         var src: *byte = get_cell_addr(0, row + 1)
@@ -159,5 +233,5 @@ fn scroll_up(a: Attr) {
         }
     }
     copy((*byte)0x5800, (*byte)0x5820, 736)
-    clear_rect(0, 23, 32, 1, a)
+    clear_rect(0, 23, 32, 1)
 }

@@ -12,6 +12,12 @@ void UIToolBar::addCommand(UICommandId id, const char *text)
     addItem(id, text ? text : commands()->label(id).text().cStr(), false);
 }
 
+void UIToolBar::addAlternative(UICommandId id, const UICommandChooser *chooser, const char *text)
+{
+    UICommandStrip::addAlternative(id, text ? text : commands()->label(id).text().cStr(),
+                                   chooser);
+}
+
 void UIToolBar::addSeparator()
 {
     addItem(UICommandId(), NULL, true);

@@ -31,7 +31,7 @@
 #include "core/defs.h"
 #include "emu/x86/x86_float.h"
 #include "emu/x86/x86_mem.h"
-#include "emu/x86/x86_model.h"
+#include "x86isa/x86_model.h"
 
 CORE_EXTERN_C_BEGIN
 

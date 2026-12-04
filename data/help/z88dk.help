@@ -1,0 +1,782 @@
+# z88dk's classic library for the ZX Spectrum and the Amstrad CPC; declarations from its headers.
+# The format: ide/help/IDEHelpBook.h.
+book z88dk's C library
+shelf C
+place 32
+languages c cpp
+tools z88dk
+text
+    What z88dk's classic library adds to the C library for the ZX Spectrum and the Amstrad
+    CPC. RIDE51's z88dk projects use it by default.
+
+        input.h, games.h       the keyboard and the joysticks
+        graphics.h             simple graphics
+        sound.h                the beeper
+        arch/zx/spectrum.h     the ZX Spectrum's own
+        arch/cpc/cpc.h         the Amstrad CPC's own
+
+# ---------------------------------------------------------------------------------------
+section Keyboard and joysticks
+
+topic in_Inkey
+syntax
+    uint in_Inkey(void);
+text
+    The key pressed now, as its character, as BASIC's INKEY$: 0 when none (or too many) is
+    pressed.
+returns
+    The character; 0 none.
+example
+    while (in_Inkey() == 0) { }
+where
+    <input.h>: z88dk's classic library
+see in_KeyPressed, in_WaitForKey
+
+topic in_LookupKey
+syntax
+    uint in_LookupKey(uchar c);
+text
+    A key by its character (in_LookupKey gives its scan code once), then whether it is down
+    now (in_KeyPressed): several keys at once, as games need.
+param c
+    the key's character
+returns
+    The scan code; in_KeyPressed: not 0 when down.
+example
+    uint left = in_LookupKey('o'), right = in_LookupKey('p');
+    if (in_KeyPressed(left)) {
+        x--;
+    }
+where
+    <input.h>: z88dk's classic library
+see in_Inkey, joystick, in_KeyPressed
+
+topic in_KeyPressed
+syntax
+    uint in_KeyPressed(uint scancode);
+text
+    Whether the key of a scan code (in_LookupKey's) is down now; several keys at once.
+returns
+    Not 0 when it is down.
+where
+    <input.h>: z88dk's classic library
+see in_LookupKey
+
+topic in_WaitForKey
+syntax
+    void in_WaitForKey(void);
+text
+    Waits until a key is pressed, or until none is.
+where
+    <input.h>: z88dk's classic library
+see in_Inkey, in_Pause, in_WaitForNoKey
+
+topic in_WaitForNoKey
+syntax
+    void in_WaitForNoKey(void);
+text
+    Waits until no key is pressed.
+where
+    <input.h>: z88dk's classic library
+see in_WaitForKey
+
+topic in_Pause
+syntax
+    uint in_Pause(uint msec);
+text
+    Waits msec milliseconds. ZX Spectrum.
+
+    - in_Pause stops early when a key is pressed; with 0 it waits until one is.
+    - in_Wait waits all of it.
+param msec
+    milliseconds
+returns
+    in_Pause: the milliseconds left.
+where
+    <input.h>: z88dk's classic library
+see in_WaitForKey, in_Wait
+
+topic in_Wait
+syntax
+    void in_Wait(uint msec);
+text
+    Waits msec milliseconds, keys or not.
+where
+    <input.h>: z88dk's classic library
+see in_Pause
+
+topic joystick
+syntax
+    unsigned int joystick(int game_device);
+text
+    A joystick's state, as bits that may be set together: MOVE_RIGHT, MOVE_LEFT, MOVE_DOWN,
+    MOVE_UP, MOVE_FIRE.
+
+    The devices are those of joystick_type[], from 1: the keyboard's QAOP, Kempston,
+    Sinclair...
+param game_device
+    which one
+returns
+    The bits of what is pressed.
+example
+    unsigned int j = joystick(1);
+    if (j & MOVE_FIRE) {
+        fire();
+    }
+where
+    <games.h>: z88dk's classic library
+see in_KeyPressed, MOVE_UP, MOVE_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_FIRE
+
+topic MOVE_UP
+syntax
+    #define MOVE_UP 8
+text
+    The bit of joystick() for up.
+where
+    <games.h>: z88dk's classic library
+see joystick
+
+topic MOVE_DOWN
+syntax
+    #define MOVE_DOWN 4
+text
+    The bit of joystick() for down.
+where
+    <games.h>: z88dk's classic library
+see joystick
+
+topic MOVE_LEFT
+syntax
+    #define MOVE_LEFT 2
+text
+    The bit of joystick() for left.
+where
+    <games.h>: z88dk's classic library
+see joystick
+
+topic MOVE_RIGHT
+syntax
+    #define MOVE_RIGHT 1
+text
+    The bit of joystick() for right.
+where
+    <games.h>: z88dk's classic library
+see joystick
+
+topic MOVE_FIRE
+syntax
+    #define MOVE_FIRE 16
+text
+    The bit of joystick() for fire.
+where
+    <games.h>: z88dk's classic library
+see joystick
+
+# ---------------------------------------------------------------------------------------
+section Graphics
+
+topic plot
+syntax
+    void plot(int x, int y);
+text
+    Sets a pixel, clears it, inverts it; point says whether it is set.
+param x
+    the column
+param y
+    the row, from the top
+returns
+    point: not 0 when set.
+where
+    <graphics.h>: z88dk's classic library
+see draw, clg, unplot, xorplot, point
+
+topic unplot
+syntax
+    void unplot(int x, int y);
+text
+    Clears a pixel.
+where
+    <graphics.h>: z88dk's classic library
+see plot
+
+topic xorplot
+syntax
+    void xorplot(int x, int y);
+text
+    Inverts a pixel.
+where
+    <graphics.h>: z88dk's classic library
+see plot
+
+topic point
+syntax
+    int point(int x, int y);
+text
+    Whether a pixel is set.
+returns
+    Not 0 when it is.
+where
+    <graphics.h>: z88dk's classic library
+see plot
+
+topic draw
+syntax
+    void draw(int x1, int y1, int x2, int y2);
+text
+    A line between two points; drawto from the last point, drawr by a distance. undraw and
+    xordraw clear and invert.
+where
+    <graphics.h>: z88dk's classic library
+see plot, drawb, circle, drawto, drawr, undraw, xordraw
+
+topic drawto
+syntax
+    void drawto(int x2, int y2);
+text
+    A line from the last point to (x2, y2).
+where
+    <graphics.h>: z88dk's classic library
+see draw
+
+topic drawr
+syntax
+    void drawr(int px, int py);
+text
+    A line from the last point by a distance.
+where
+    <graphics.h>: z88dk's classic library
+see draw
+
+topic undraw
+syntax
+    void undraw(int x1, int y1, int x2, int y2);
+text
+    Clears the pixels of a line.
+where
+    <graphics.h>: z88dk's classic library
+see draw
+
+topic xordraw
+syntax
+    void xordraw(int x1, int y1, int x2, int y2);
+text
+    Inverts the pixels of a line.
+where
+    <graphics.h>: z88dk's classic library
+see draw
+
+topic drawb
+syntax
+    void drawb(int tlx, int tly, int width, int height);
+text
+    A box: its top left corner and size.
+where
+    <graphics.h>: z88dk's classic library
+see draw
+
+topic circle
+syntax
+    void circle(int x, int y, int radius, int skip);
+text
+    A circle; skip the angle's step between its points (1: every one).
+param skip
+    1: a full outline; larger: dotted, faster
+where
+    <graphics.h>: z88dk's classic library
+see draw, fill
+
+topic fill
+syntax
+    void fill(int x, int y);
+text
+    Fills the area around a point.
+where
+    <graphics.h>: z88dk's classic library
+see circle
+
+topic clg
+syntax
+    void clg(void);
+text
+    Clears the graphics screen.
+where
+    <graphics.h>: z88dk's classic library
+see plot
+
+topic putsprite
+syntax
+    void putsprite(int ortype, int x, int y, void *sprite);
+text
+    Draws a sprite at a pixel. The sprite's first two bytes are its width and height; then
+    come its rows of bits.
+
+        SPR_OR    draws it over what is there
+        SPR_XOR   inverts: drawn again, it is erased
+        SPR_AND   clears the sprite's pixels
+param ortype
+    how it is drawn
+param x
+    the column
+param y
+    the row
+param sprite
+    its bytes
+example
+    static unsigned char ship[] = { 8, 4, 0x18, 0x3C, 0x7E, 0xFF };
+    putsprite(SPR_XOR, x, y, ship);
+where
+    <games.h>: z88dk's classic library
+see plot, SPR_OR, SPR_XOR, SPR_AND
+
+topic SPR_OR
+syntax
+    SPR_OR
+text
+    putsprite's drawing over what is there.
+where
+    <games.h>: z88dk's classic library
+see putsprite
+
+topic SPR_XOR
+syntax
+    SPR_XOR
+text
+    putsprite's drawing inverting what is there: twice erases it.
+where
+    <games.h>: z88dk's classic library
+see putsprite
+
+topic SPR_AND
+syntax
+    SPR_AND
+text
+    putsprite's clearing the sprite's pixels.
+where
+    <games.h>: z88dk's classic library
+see putsprite
+
+# ---------------------------------------------------------------------------------------
+section Sound
+
+topic bit_beep
+syntax
+    void bit_beep(int duration, int period);
+text
+    A tone on the beeper (the Spectrum's speaker): its length in periods and its period
+    (larger: lower). Interrupts are off meanwhile.
+param duration
+    how many periods
+param period
+    its length
+example
+    bit_beep(100, 400);
+where
+    <sound.h>: z88dk's classic library
+see bit_click, bit_frequency
+
+topic bit_frequency
+syntax
+    void bit_frequency(double_t duration, double_t frequency);
+text
+    A tone of a frequency (Hz) for seconds.
+param duration
+    seconds
+param frequency
+    Hz
+where
+    <sound.h>: z88dk's classic library
+see bit_beep
+
+topic bit_click
+syntax
+    void bit_click(void);
+text
+    A click on the beeper.
+where
+    <sound.h>: z88dk's classic library
+see bit_beep
+
+# ---------------------------------------------------------------------------------------
+section ZX Spectrum
+
+topic zx_border
+syntax
+    void zx_border(uint color);
+text
+    The border's color, 0-7 (INK_BLACK... INK_WHITE).
+param color
+    0-7
+example
+    zx_border(INK_BLUE);
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cls
+
+topic zx_cls
+syntax
+    void zx_cls(void);
+text
+    Clears the screen.
+
+    zx_cls_attr clears it with an attribute: PAPER × 8 + INK, + 64 for BRIGHT, + 128 for
+    FLASH.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_border, zx_attr, zx_cls_attr
+
+topic zx_cls_attr
+syntax
+    void zx_cls_attr(int attr);
+text
+    Clears the screen with an attribute (PAPER × 8 + INK, + 64 BRIGHT, + 128 FLASH).
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cls
+
+topic zx_setink
+syntax
+    void zx_setink(uint i);
+text
+    The colors the console prints in: INK, PAPER, or an attribute.
+param i
+    0-7
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cls, zx_setpaper, zx_color
+
+topic zx_setpaper
+syntax
+    void zx_setpaper(uint p);
+text
+    The paper color the console prints on.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_setink
+
+topic zx_color
+syntax
+    void zx_color(uint color);
+text
+    The attribute the console prints in.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_setink
+
+topic zx_attr
+syntax
+    uint zx_attr(uchar row, uchar col);
+text
+    The attribute of a character cell (BASIC's ATTR), and the character there (SCREEN$).
+param row
+    0-23
+param col
+    0-31
+returns
+    The attribute; the character.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cxy2saddr, zx_screenstr
+
+topic zx_screenstr
+syntax
+    uint zx_screenstr(uchar row, uchar col);
+text
+    The character at a cell (BASIC's SCREEN$).
+returns
+    The character; 0 when none is recognised.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_attr
+
+topic zx_cxy2saddr
+syntax
+    uchar *zx_cxy2saddr(uchar row, uchar col);
+text
+    Addresses of the screen's memory: a character cell's first byte, and a pixel's byte
+    (zx_px2bitmask its bit), as the ULA lays them out (thirds, rows of 8).
+param row
+    0-23
+param col
+    0-31
+returns
+    The address.
+example
+    uchar *p = zx_pxy2saddr(x, y);
+    *p |= zx_px2bitmask(x);
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_attr, zx_pxy2saddr, zx_px2bitmask
+
+topic zx_pxy2saddr
+syntax
+    uchar *zx_pxy2saddr(uchar xcoord, uchar ycoord);
+text
+    The address of a pixel's byte in the screen's memory.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cxy2saddr
+
+topic zx_px2bitmask
+syntax
+    unsigned char zx_px2bitmask(unsigned char x);
+text
+    A pixel's bit in its byte.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cxy2saddr
+
+topic zx_scroll_up
+syntax
+    void zx_scroll_up(unsigned char rows, unsigned char attr);
+text
+    Scrolls the screen up by character rows, the new ones of an attribute.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_cls
+
+topic zx_model
+syntax
+    int zx_model(void);
+text
+    Which Spectrum runs the program.
+
+    - zx_type: 0 a 48K, 1 a 128K, 2 a TS2068.
+    - zx_128mode: whether the 128K's memory is there.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_type, zx_128mode
+
+topic zx_type
+syntax
+    int zx_type(void);
+text
+    Which machine: 0 a 48K, 1 a 128K, 2 a TS2068.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_model
+
+topic zx_128mode
+syntax
+    int zx_128mode(void);
+text
+    Whether the 128K's memory is there.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see zx_model
+
+topic tape_save
+syntax
+    int tape_save(char *name, size_t loadstart, void *start, size_t len);
+text
+    Saves memory to tape: with a header (as SAVE "name" CODE), or a block alone.
+
+    tape_load_block loads a block: type 0 a header, 255 data.
+param name
+    the file's
+param len
+    bytes
+returns
+    0; not 0 on an error (BREAK, a bad block).
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see tape_save_block, tape_load_block
+
+topic tape_save_block
+syntax
+    int tape_save_block(void *addr, size_t len, unsigned char type);
+text
+    Saves a block to tape without a header (type 255 data).
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see tape_save
+
+topic tape_load_block
+syntax
+    int tape_load_block(void *addr, size_t len, unsigned char type);
+text
+    Loads a block from tape (type 0 a header, 255 data).
+returns
+    0; not 0 on an error (BREAK, a bad block).
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see tape_save
+
+topic zx_im2_init
+syntax
+    void zx_im2_init(void *address, uint byte);
+text
+    Sets interrupt mode 2 with a table of 257 bytes at address (a multiple of 256), each
+    byte: the handler is then at byte × 257.
+where
+    <arch/zx/spectrum.h>: z88dk's classic library
+see in_Inkey
+
+# ---------------------------------------------------------------------------------------
+section Amstrad CPC
+
+topic cpc_SetMode
+syntax
+    int cpc_SetMode(int mode);
+text
+    The screen mode: 0 (160x200, 16 colors), 1 (320x200, 4), 2 (640x200, 2).
+param mode
+    0, 1 or 2
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetInk, cpc_ClrScr, cpc_setmode
+
+topic cpc_setmode
+text
+    The same as [[cpc_SetMode]], by another name.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetMode
+
+topic cpc_SetInk
+syntax
+    void cpc_SetInk(int pen, int color);
+text
+    A pen's color (0-26, the firmware's), and the border's.
+param pen
+    0-15
+param color
+    0-26
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetMode, cpc_SetBorder, cpc_set_palette
+
+topic cpc_SetBorder
+syntax
+    void cpc_SetBorder(int color);
+text
+    The border's color (0-26).
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetInk
+
+topic cpc_set_palette
+text
+    A pen's color, as [[cpc_SetInk]] (its hardware number).
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetInk
+
+topic cpc_ClrScr
+syntax
+    void cpc_ClrScr(void);
+text
+    Clears the screen.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetMode
+
+topic cpc_TestKey
+syntax
+    char cpc_TestKey(int key);
+text
+    Keys for a game:
+
+    - cpc_AssignKey gives one of 12 entries a key, by its code in the firmware's table;
+    - cpc_TestKey says whether an entry's key is down;
+    - cpc_AnyKeyPressed says whether any key is.
+param key
+    the entry
+returns
+    Not 0 when down.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_AssignKey, cpc_AnyKeyPressed, cpc_ScanKeyboard
+
+topic cpc_AssignKey
+syntax
+    void cpc_AssignKey(int key, int value);
+text
+    Gives one of 12 entries a key (its firmware code).
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_TestKey
+
+topic cpc_AnyKeyPressed
+syntax
+    char cpc_AnyKeyPressed(void);
+text
+    Whether any key is down.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_TestKey
+
+topic cpc_ScanKeyboard
+syntax
+    void cpc_ScanKeyboard(void);
+text
+    Reads the whole keyboard once, for the tests that follow.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_TestKey
+
+topic cpc_PutSp
+syntax
+    void cpc_PutSp(char *sprite, int height, int width, unsigned int address);
+text
+    Draws a sprite (its bytes, rows of width bytes) at an address of the screen's memory.
+    cpc_GetScrAddress gives the address of a byte column and a row.
+
+    - cpc_PutSpXOR draws it inverting what is there.
+    - cpc_PutMaskSp keeps the background where the mask says.
+param width
+    bytes a row
+param address
+    where on the screen
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_SetMode, cpc_GetScrAddress, cpc_PutSpXOR, cpc_PutMaskSp
+
+topic cpc_GetScrAddress
+syntax
+    unsigned int cpc_GetScrAddress(int x, int y);
+text
+    The address of the screen's memory of a byte column and a row.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_PutSp
+
+topic cpc_PutSpXOR
+text
+    As [[cpc_PutSp]], inverting what is there.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_PutSp
+
+topic cpc_PutMaskSp
+text
+    As [[cpc_PutSp]], keeping the background where its mask says.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_PutSp
+
+topic cpc_PrintGphStrXY
+syntax
+    void cpc_PrintGphStrXY(char *text, int x, int y);
+text
+    Writes text in graphics (mode 0; ...M1 for mode 1) at a byte column and a row.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_ClrScr
+
+topic cpc_DisableFirmware
+syntax
+    void cpc_DisableFirmware(void);
+text
+    Turns the firmware's interrupt off (the whole machine for the program), and back.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_EnableFirmware
+
+topic cpc_EnableFirmware
+syntax
+    void cpc_EnableFirmware(void);
+text
+    Turns the firmware's interrupt back on.
+where
+    <arch/cpc/cpc.h>: z88dk's classic library
+see cpc_DisableFirmware

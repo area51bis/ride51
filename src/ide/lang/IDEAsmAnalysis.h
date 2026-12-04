@@ -5,7 +5,7 @@
  * structures, and those of the files it includes, kept in indexes
  * (IDEFileIndex), so IDEAssist completes them (with the instructions,
  * registers and directives), documents them and finds their declarations
- * as for C; the editor colours them (nameKind).
+ * as for C; the editor colors them (nameKind).
  *
  * What declares a name, by the shape of the line, the same table for every
  * assembler (a word of one never names something in another):

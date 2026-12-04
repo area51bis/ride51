@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "name": "balls",
+  "settings": {
+    "toolchain": "djgpp",
+    "cpu": "486",
+    "dos.allegro": "release"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
+  }
+}

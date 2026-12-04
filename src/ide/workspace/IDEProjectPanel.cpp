@@ -131,29 +131,22 @@ const IDEProjectPanel::Command IDEProjectPanel::COMMANDS[] = {
 IDEProjectPanel::IDEProjectPanel(IDEWorkspace *workspace, IDEDocuments *documents,
                                  UICommandTable &commands)
     : UIDockPanel("project", "&Project", UI_DOCK_LEFT), _workspace(workspace),
-      _documents(documents), _tree(new UITreeView()), _configs(NULL),
-      _build(new UIComboBox()), _run(new UIComboBox())
+      _documents(documents), _tree(new UITreeView()), _configs(NULL)
 {
-    static const struct {
-        UIIcon      icon;
-        const char *name;
-    } LISTS[] = { { UI_ICON_BUILD, "Build configuration" }, { UI_ICON_RUN, "Run configuration" } };
-    UIComboBox *combos[] = { _build, _run };
-    UIBox      *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
-    UIBox      *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);
+    static const char *const NAMES[IDE_LIST_COUNT] = { "Build configuration", "Target",
+                                                       "Run configuration" };
+    UIBox *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
+    UIBox *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);   /* shared out evenly */
     size_t i;
-    /* as a toolbar's, the lists do not take the focus: it stays in the tree */
-    for (i = 0; i < CORE_ARRAY_COUNT(LISTS); i++) {
-        UIBox   *pair = new UIBox(UI_HORIZONTAL, UI_SPACING_NONE);   /* its icon by it */
-        UILabel *icon = new UILabel(LISTS[i].name, combos[i]);
-        icon->setIcon(LISTS[i].icon);
-        combos[i]->setFocusable(false);
-        combos[i]->setTooltip(LISTS[i].name);
-        pair->add(icon, 0);
-        pair->add(combos[i], 0);
-        row->add(pair, 0);
+    /* as Visual Studio's toolbar's: named in their tooltips; they do not take the focus,
+     * it stays in the tree */
+    for (i = 0; i < IDE_LIST_COUNT; i++) {
+        _lists[i] = new UIComboBox();
+        _lists[i]->setFocusable(false);
+        _lists[i]->setTooltip(NAMES[i]);
+        _lists[i]->setMinimumChars(3);
+        row->add(_lists[i], 1);
     }
-    row->addStretch(1);
     _configs = row;
     body->add(row, 0);
     body->add(_tree, 1);
@@ -299,13 +292,11 @@ bool IDEProjectPanel::onNotify(const UINotification &n)
         runOpen();
         return true;
     }
-    if (n.kind == UI_NOTIFY_CHANGED && (n.source == _build || n.source == _run)) {
-        if (n.source == _build) {
-            _workspace->setActiveConfig(_build->selected());
-        } else {
-            _workspace->setActiveRun(_run->selected());
+    for (int l = 0; n.kind == UI_NOTIFY_CHANGED && l < IDE_LIST_COUNT; l++) {
+        if (n.source == _lists[l]) {
+            _workspace->setActive((IDEProjectList)l, _lists[l]->selected());
+            return true;
         }
-        return true;
     }
     return UIDockPanel::onNotify(n);   /* a folder: the tree opens or closes it */
 }
@@ -349,6 +340,11 @@ bool IDEProjectPanel::onContextMenu(int x, int y, bool keyboard)
     }
     menu->addCommand("project.openFolder");
     menu->addCommand("project.refresh");
+    if (kindOf(selected()) == NODE_PROJECT) {   /* the project itself: the Project menu's */
+        menu->addSeparator();
+        menu->addCommand("project.settings");
+        menu->addCommand("project.close");
+    }
     return UIPopupMenu::show(this, menu, UIPoint(x, y));
 }
 
@@ -372,22 +368,19 @@ void IDEProjectPanel::workspaceChanged(IDEWorkspace &workspace, unsigned what)
 
 /* ---- The tree ---------------------------------------------------------------------- */
 
-/* The project's configurations in the lists, the active ones chosen; no row without one. */
+/* The project's lists, the active entries chosen; no row without one. */
 void IDEProjectPanel::showConfigs()
 {
     const IDEProject *project = _workspace->project();
-    int               i;
     _configs->setVisible(project != NULL);
-    _build->clearItems();
-    _run->clearItems();
-    for (i = 0; project && i < project->configCount(); i++) {
-        _build->addItem(project->configName(i));
+    for (int l = 0; l < IDE_LIST_COUNT; l++) {
+        IDEProjectList list = (IDEProjectList)l;
+        _lists[l]->clearItems();
+        for (int i = 0; project && i < project->count(list); i++) {
+            _lists[l]->addItem(project->name(list, i));
+        }
+        _lists[l]->setSelected(_workspace->active(list));
     }
-    for (i = 0; project && i < project->runCount(); i++) {
-        _run->addItem(project->runName(i));
-    }
-    _build->setSelected(_workspace->activeConfig());
-    _run->setSelected(_workspace->activeRun());
     _configs->parent()->layout();   /* the row shown or not, the lists' widths */
 }
 
@@ -418,7 +411,7 @@ void IDEProjectPanel::rebuild()
     }
     core_strbuf_init(&text);
     core_strbuf_append_fmt(&text, "%s (%s)", project->name(),
-                           IDEToolchains::platformName(project->platform().cStr()));
+                           IDEToolchains::platformName(_workspace->platform()));
     top = new Node(NODE_PROJECT, core_strbuf_cstr(&text), project->dir().cStr());
     _tree->root()->addChild(top);
     for (g = 0; g < 2; g++) {

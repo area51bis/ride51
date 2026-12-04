@@ -44,6 +44,13 @@ public:
     void declarationsAt(const IDEAssistPoint &at, CoreArray *out) const;
     bool describeAt(const IDEAssistPoint &at, UITooltipContent *out) const;
     bool signatureAt(const IDEAssistPoint &at, UITooltipContent *out, int *open) const;
+    /* The call whose arguments hold `at`: its name, the ',' before `at` at its depth, its '('
+     * at byte `*open`; false: none. */
+    bool callAt(const IDEAssistPoint &at, CoreStr *name, int *commas, int *open) const;
+    /* Bytes [*begin, *end) of `label` that hold parameter `index` of the parameters `params`
+     * ("(int x, int y)") it contains ("..." holds the rest); false: no such one. */
+    static bool parameterRange(const char *label, const char *params, int index, int *begin,
+                               int *end);
 
     /* What documents `refs[0]` (the declaration shown), with the first
      * documentation found among `count` declarations of it. */

@@ -13,8 +13,8 @@
 #define ON_CGA (1u << PC_VIDEO_CGA)
 #define ON_SVGA (1u << PC_VIDEO_SVGA)
 
-/* What a video mode is: text, 16-colour planar, 256 colours, the CGA's
- * interleaved 4-colour (modes 4, 5) and 2-colour (mode 6) pictures, or a
+/* What a video mode is: text, 16-color planar, 256 colors, the CGA's
+ * interleaved 4-color (modes 4, 5) and 2-color (mode 6) pictures, or a
  * VBE mode (where the BIOS draws nothing). */
 enum { BIOS_TEXT, BIOS_PLANAR, BIOS_256, BIOS_CGA4, BIOS_CGA2, BIOS_VBE };
 
@@ -41,7 +41,9 @@ typedef struct BiosVideoMode {
 } BiosVideoMode;
 
 /* Mode `mode` of `adapter`'s BIOS, or NULL if it has none (the SVGA's
- * are the VGA's; its VBE modes are bios_vbe.c's). */
-const BiosVideoMode *bios_video_mode(PcVideoAdapter adapter, unsigned mode);
+ * are the VGA's; its VBE modes are bios_vbe.c's). A text mode comes in
+ * `lines` scan lines (200, 350, 400) where the BIOS has it so, else in
+ * its only ones. */
+const BiosVideoMode *bios_video_mode(PcVideoAdapter adapter, unsigned mode, unsigned lines);
 
 #endif /* EMU_BIOS_BIOS_MODES_H */

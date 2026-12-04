@@ -1,7 +1,7 @@
 /*
  * ui/text/UILineStates.h - The lexer state at the start of every line of
  * a buffer (04 §3), kept in step with the edits: what lets the editor
- * colour any line without lexing the text before it each time.
+ * color any line without lexing the text before it each time.
  *
  * States are computed on demand, in order, up to the line asked for, and
  * stay valid until an edit; an edit invalidates the states after the

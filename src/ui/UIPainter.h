@@ -41,10 +41,10 @@ public:
      * damaged region; a painter may note it to present it later). */
     virtual void begin(const UIRect &surfaceClip);
 
-    /* Fills a rectangle with a solid colour (character cells become spaces). */
+    /* Fills a rectangle with a solid color (character cells become spaces). */
     virtual void fillRect(const UIRect &r, UIColor color) = 0;
 
-    /* Draws UTF-8 text starting at (x, y) with the given colours. One unit
+    /* Draws UTF-8 text starting at (x, y) with the given colors. One unit
      * per character in retro; the modern painter advances by its font
      * width. Returns the x coordinate after the last character. */
     virtual int drawText(int x, int y, const char *utf8, size_t len, UIColor fg,

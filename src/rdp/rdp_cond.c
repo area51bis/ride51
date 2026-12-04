@@ -174,22 +174,101 @@ static bool step(Machine *m)
     }
 }
 
+/* Runs `code`: true and the number it leaves, if it could be evaluated. */
+static bool eval(Machine *m, const uint8_t *code, size_t size, int64_t *result)
+{
+    m->code = code;
+    m->size = size;
+    m->at = 0;
+    m->depth = 0;
+    while (m->at < m->size) {
+        if (!step(m)) {
+            return false;
+        }
+    }
+    return pop(m, result);
+}
+
 bool rdp_condition_eval(const uint8_t *code, size_t size, const RdpTarget *target, bool *holds)
 {
     Machine m;
     int64_t result;
     memset(&m, 0, sizeof(m));
-    m.code = code;
-    m.size = size;
     m.target = target;
-    while (m.at < m.size) {
-        if (!step(&m)) {
-            return false;
-        }
-    }
-    if (!pop(&m, &result)) {
+    if (!eval(&m, code, size, &result)) {
         return false;
     }
     *holds = result != 0;
+    return true;
+}
+
+/* The trace's bytes from `at`: `n` of them as a number; false past its end. */
+static bool trace_take(const uint8_t *trace, size_t size, size_t *at, size_t n, uint64_t *out)
+{
+    size_t i;
+    if (*at + n > size) {
+        return false;
+    }
+    *out = 0;
+    for (i = 0; i < n; i++) {
+        *out |= (uint64_t)trace[*at + i] << (8 * i);
+    }
+    *at += n;
+    return true;
+}
+
+bool rdp_trace_capture(const uint8_t *trace, size_t size, const RdpTarget *target,
+                       CoreArray *out)
+{
+    Machine  m;
+    size_t   at = 0, start = out->count;
+    uint64_t count, kind, code_size, space, length;
+    unsigned i;
+    memset(&m, 0, sizeof(m));   /* the registers read once for all */
+    m.target = target;
+    if (!trace_take(trace, size, &at, 1, &count)) {
+        return false;
+    }
+    for (i = 0; i < count; i++) {
+        const uint8_t *code;
+        int64_t        result = 0;
+        uint8_t       *data;
+        bool           ok;
+        if (!trace_take(trace, size, &at, 1, &kind) || kind > RDP_CAPTURE_BYTES ||
+            !trace_take(trace, size, &at, 2, &code_size) || at + code_size > size) {
+            core_array_resize(out, start);
+            return false;
+        }
+        code = trace + at;
+        at += (size_t)code_size;
+        space = length = 0;
+        if (kind == RDP_CAPTURE_BYTES &&
+            (!trace_take(trace, size, &at, 1, &space) ||
+             !trace_take(trace, size, &at, 2, &length) || length > RDP_CAPTURE_MAX)) {
+            core_array_resize(out, start);
+            return false;
+        }
+        ok = eval(&m, code, (size_t)code_size, &result);
+        data = (uint8_t *)core_array_push_n(out, 1 + (kind == RDP_CAPTURE_VALUE ? 8
+                                                                                 : length));
+        if (kind == RDP_CAPTURE_VALUE) {
+            unsigned k;
+            for (k = 0; k < 8; k++) {
+                data[1 + k] = ok ? (uint8_t)((uint64_t)result >> (8 * k)) : 0;
+            }
+        } else if (ok) {
+            RdpAddress where;
+            where.space = (uint8_t)space;
+            where.segment = (uint32_t)((uint64_t)result >> 32);
+            where.offset = (uint64_t)result & 0xFFFFFFFFu;
+            ok = target->read_memory(target->user, &where, data + 1, (uint32_t)length);
+            if (!ok) {
+                memset(data + 1, 0, (size_t)length);
+            }
+        } else {
+            memset(data + 1, 0, (size_t)length);
+        }
+        data[0] = ok ? 1 : 0;
+    }
     return true;
 }

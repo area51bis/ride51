@@ -9,7 +9,7 @@
  * column of marks at their left (breakpoints, the debugger's stop) and,
  * when a language gives them, notes of lines at their right, the line
  * with the cursor highlighted, tabs to their stops, the selection also
- * without the focus, the syntax colours of a lexer (UITextLexer; only the
+ * without the focus, the syntax colors of a lexer (UITextLexer; only the
  * lines shown are lexed, from the states kept per line, UILineStates),
  * the meaning of names when a language knows it (UITextNames), and the
  * problems a language finds in lines (LineProblems: a compiler's errors
@@ -22,7 +22,7 @@
  * after '.', "->" and "::", and with Ctrl+Space (UI_COMMAND_COMPLETE);
  * resting the pointer on a name shows its documentation as a tooltip, and
  * Ctrl+Q (UI_COMMAND_DOCUMENTATION) shows that of the name at the cursor
- * (its declaration coloured by the lexer); Ctrl+click goes to the
+ * (its declaration colored by the lexer); Ctrl+click goes to the
  * declaration of the name clicked. Parameter info, as IntelliJ's: while
  * the cursor is in the arguments of a call, a hint above the line shows
  * the signature with the parameter being typed in bold; it opens on
@@ -117,10 +117,10 @@ public:
      * pair); false when there are none. */
     bool matchedBraces(UITextPos *at, UITextPos *match);
 
-    /* Colours the text with `lexer` (not owned; NULL: plain text). */
+    /* Colors the text with `lexer` (not owned; NULL: plain text). */
     void               setLexer(const UITextLexer *lexer);
     const UITextLexer *lexer() const { return _lexer; }
-    /* Colours names by their meaning (not owned; NULL: the lexer's guess
+    /* Colors names by their meaning (not owned; NULL: the lexer's guess
      * only). Call namesChanged() when the answers change. */
     void               setNames(const UITextNames *names);
     const UITextNames *names() const { return _names; }
@@ -128,7 +128,7 @@ public:
     /* Lines whose lexer state is known (measurements, tests). */
     int                lexedLines() const { return _states.known(); }
 
-    /* Lines shown in their own colours (a debugger's stop), over the
+    /* Lines shown in their own colors (a debugger's stop), over the
      * current line's background; replaces the earlier ones. They are line
      * numbers (from 0): edits do not move them. */
     struct LineHighlight {
@@ -281,6 +281,11 @@ public:
     virtual bool onContextMenu(int x, int y, bool keyboard);
     virtual bool focusCommandState(UICommandId id, bool *enabled) const;
     virtual void runFocusCommand(UICommandId id);
+    /* The name at `pos` (bytes [*begin, *end) of its line); false if none. */
+    bool nameAt(UITextPos pos, int *begin, int *end) const;
+    /* Where the last tooltip it gave is about (the start of its name; the pointer's place, the
+     * cursor's): what a key that hid it acts on (F1: its help). */
+    UITextPos lastTipAt() const { return _lastTip; }
 
 protected:
     virtual int  gutterWidth() const;
@@ -326,6 +331,7 @@ private:
     bool      _bracesStale;
     UITextPos _braceCursor;
     UITextPos _braceAt[2];
+    mutable UITextPos _lastTip;   /* lastTipAt */
     int       _braceCount;
     UIChangedLines _changed;
     /* Extend selection's steps: the selections before each (UITextSelection, `_extendCounts`
@@ -335,7 +341,7 @@ private:
     CoreArray _extended;
 
     /* The kind of every byte of `line` (`text`) into `out` (none without a lexer); with
-     * `names`, a name's as its meaning colours it. */
+     * `names`, a name's as its meaning colors it. */
     void lineKinds(int line, CoreStr text, bool names, CoreArray *out);
     /* Finds the matched braces again if the cursor or the text changed. */
     void updateBraces();
@@ -375,8 +381,8 @@ private:
     bool editKey(const UIKeyEvent &e);
     /* Whether typing `codepoint` (just inserted) starts completing. */
     bool startsCompletion(uint32_t codepoint) const;
-    /* The syntax colours of `content`'s code (its lexer's). */
-    void colourCode(UITooltipContent *content) const;
+    /* The syntax colors of `content`'s code (its lexer's). */
+    void colorCode(UITooltipContent *content) const;
     /* What a tooltip at `pos` tells: the problems there, then the name's documentation;
      * the bytes [*begin, *end) of the line it is about. False: nothing. */
     bool tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *end) const;
@@ -384,8 +390,6 @@ private:
     /* Problem `i` of `line` as display columns. */
     UIProblemSpan problemSpan(int line, int i) const;
     void closeParameterInfo();
-    /* The name at `pos` (bytes [*begin, *end) of its line); false if none. */
-    bool nameAt(UITextPos pos, int *begin, int *end) const;
 };
 
 #endif /* UI_WIDGETS_CODE_EDITOR_H */

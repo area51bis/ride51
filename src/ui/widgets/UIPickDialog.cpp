@@ -32,6 +32,13 @@ void UIPickDialog::filter()
     _list->setItems(&_items, &_order, _order.count > 0 ? 0 : -1);
 }
 
+void UIPickDialog::setFilter(const char *text)
+{
+    _field->setText(text);
+    _field->selectAll();
+    filter();
+}
+
 bool UIPickDialog::onKey(const UIKeyEvent &e)
 {
     if (!(e.modifiers & (PLAT_MOD_CTRL | PLAT_MOD_ALT | PLAT_MOD_SHIFT)) &&

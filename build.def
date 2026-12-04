@@ -45,7 +45,7 @@ lib  plat           linux:src/plat/linux_audio windows:src/plat/win
 lib  app            src/app
 lib  ui             src/ui src/ui/text src/ui/retro src/ui/modern src/ui/widgets src/ui/dock
 lib  ide            src/ide src/ide/editor src/ide/lang src/ide/tools src/ide/build
-lib  ide            src/ide/debug src/ide/config src/ide/workspace
+lib  ide            src/ide/debug src/ide/config src/ide/workspace src/ide/help
 lib  rdp            src/rdp
 lib  emucommon      src/emu/common
 lib  emufront       src/emu/front
@@ -59,6 +59,7 @@ lib  zx51app        apps/zx51/app
 lib  cpc51app       apps/cpc51/app
 lib  z51            src/z51
 lib  z80isa         src/z80isa
+lib  x86isa         src/x86isa
 lib  fileformat     src/fileformat src/fileformat/zx src/fileformat/cpc
 lib  testframework  tests/framework
 lib  testsupport    tests/support
@@ -72,11 +73,11 @@ exe  test_app    tests/unit/app | testframework testsupport app font plat core |
 exe  test_font   tests/unit/font | testframework testsupport app font plat core | plat
 exe  test_ui     tests/unit/ui | testframework testui testsupport ui app font plat core | plat
 exe  fake_tool   tests/unit/ide/fake_tool | plat core | plat
-exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa fileformat rdp ui app font plat core | plat
-exe  test_x86    tests/unit/x86 | testframework testsupport pccore emucommon app font rdp plat core | plat
+exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa x86isa fileformat rdp ui app font plat core | plat
+exe  test_x86    tests/unit/x86 | testframework testsupport pccore x86isa emucommon app font rdp plat core | plat
 exe  test_emu    tests/unit/emu | testframework emufront emucommon plat core | plat
-exe  test_pc     tests/unit/pc | testframework testsupport pccore emucommon app font rdp plat core | plat
-exe  test_dos    tests/unit/dos | testframework testsupport pccore emucommon app font rdp plat core | plat
+exe  test_pc     tests/unit/pc | testframework testsupport pccore x86isa emucommon app font rdp plat core | plat
+exe  test_dos    tests/unit/dos | testframework testsupport pccore x86isa emucommon app font rdp plat core | plat
 exe  test_z80    tests/unit/z80 | testframework testsupport emuchips z80isa fileformat plat core | plat
 exe  test_chips  tests/unit/chips | testframework testsupport emuchips emucommon plat core | plat
 exe  test_z80isa tests/unit/z80isa | testframework z80isa core | math
@@ -85,8 +86,8 @@ exe  test_zx     tests/unit/zx | testframework testzx testsupport zxcore z80debu
 exe  test_cpc    tests/unit/cpc | testframework testcpc testsupport cpccore z80debug emuchips z80isa fileformat emucommon rdp plat core | plat
 exe  test_zx51   tests/unit/zx51 | testframework testzx testui testsupport zx51app zxcore z80debug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
 exe  test_rdp    tests/unit/rdp | testframework rdp plat core | plat
-exe  ride51      apps/ride51 | ide z51 z80isa fileformat rdp ui app font plat core | plat
-exe  dos51       apps/dos51 | pccore emuwindow emufront emucommon rdp ui app font plat core | plat
+exe  ride51      apps/ride51 | ide z51 z80isa x86isa fileformat rdp ui app font plat core | plat
+exe  dos51       apps/dos51 | pccore x86isa emuwindow emufront emucommon rdp ui app font plat core | plat
 exe  cpc51       apps/cpc51 | cpc51app cpccore z80debug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
 exe  zx51        apps/zx51 | zx51app zxcore z80debug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
 exe  z51c        apps/z51c | z51 z80isa fileformat app font plat core | plat
@@ -111,6 +112,7 @@ icon  cpc51   data/icons/apps/cpc51.ico
 data  data/fonts                          fonts
 data  data/icons                          icons
 data  data/themes                         themes
+data  data/help                           help
 
 # Z51's library (z51c --lib's default)
 data  src/z51/lib                          z51/lib

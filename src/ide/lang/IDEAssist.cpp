@@ -404,8 +404,8 @@ static int openCall(const IDEAssistPoint &at, int *commas)
 
 /* Bytes [*begin, *end) of `label` that hold parameter `index` of the
  * parameters `params` it contains; false when there is no such one. */
-static bool parameterRange(const char *label, const char *params, int index, int *begin,
-                           int *end)
+bool IDEAssist::parameterRange(const char *label, const char *params, int index, int *begin,
+                               int *end)
 {
     const char *p = strstr(label, params), *start;
     int         depth = 0, n = 0;
@@ -445,14 +445,26 @@ static bool parameterRange(const char *label, const char *params, int index, int
     return false;
 }
 
+bool IDEAssist::callAt(const IDEAssistPoint &at, CoreStr *name, int *commas, int *open) const
+{
+    int paren = openCall(at, commas);
+    if (paren < 0 || !isWordToken(at, paren - 1, starts())) {
+        return false;
+    }
+    *name = tokenText(at, paren - 1);
+    *open = at.tokens[paren].start;
+    return true;
+}
+
 bool IDEAssist::signatureAt(const IDEAssistPoint &at, UITooltipContent *out, int *open) const
 {
     CoreArray    refs;
     IDESymbolRef type;
+    CoreStr      called;
     bool         found, member;
     int          commas, k, paren = openCall(at, &commas), name = paren - 1;
 
-    if (paren < 0 || !isWordToken(at, name, starts())) {
+    if (!callAt(at, &called, &commas, open)) {
         return false;
     }
     core_array_init(&refs, sizeof(IDESymbolRef));
@@ -487,7 +499,6 @@ bool IDEAssist::signatureAt(const IDEAssistPoint &at, UITooltipContent *out, int
         }
     }
     core_array_fini(&refs);
-    *open = at.tokens[paren].start;
     return found;
 }
 
@@ -680,6 +691,12 @@ bool IDEIndexedAnalysis::signatureAt(const IDEAssistPoint &at, UITooltipContent 
                                      int *open) const
 {
     return IDEAssist(*this).signatureAt(at, out, open);
+}
+
+bool IDEIndexedAnalysis::callAt(const IDEAssistPoint &at, CoreStr *name, int *commas,
+                                int *open) const
+{
+    return IDEAssist(*this).callAt(at, name, commas, open);
 }
 
 void IDEIndexedAnalysis::definitionsElsewhere(CoreStr name, const char *file,

@@ -7,7 +7,7 @@
  * each is seen (from its declaration to the end of its block). Names from
  * the files it includes come from IDEHeaders.
  *
- * It colours the editor (nameKind), and keeps every declaration in an
+ * It colors the editor (nameKind), and keeps every declaration in an
  * index (IDEFileIndex) with how it was declared, its type and its
  * documentation comment, for completion, documentation and going to a
  * declaration (IDEAssist).

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "sjasmplus-border",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "sjasmplus"
+  },
+  "targets": {
+    "zx48": {
+      "platform": "zxspectrum",
+      "settings": {}
+    }
+  }
+}

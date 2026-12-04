@@ -1,5 +1,7 @@
 #include "ide/debug/IDEDebugPanels.h"
 
+#include "ide/build/IDEOutputPanel.h"
+
 #include "ui/widgets/UIPopupMenu.h"
 
 #include "ui/widgets/UIBox.h"
@@ -18,7 +20,7 @@ struct IDEDebugView::Span {
     UIRole role;
 };
 
-IDEDebugView::IDEDebugView() : _items(false)
+IDEDebugView::IDEDebugView() : _items(false), _menu(NULL)
 {
     core_array_init(&_roles, sizeof(Line));
     core_array_init(&_spans, sizeof(Span));
@@ -30,6 +32,7 @@ IDEDebugView::IDEDebugView() : _items(false)
 
 IDEDebugView::~IDEDebugView()
 {
+    _edit.cancel();
     core_array_fini(&_roles);
     core_array_fini(&_spans);
     core_array_fini(&_starts);
@@ -38,6 +41,7 @@ IDEDebugView::~IDEDebugView()
 
 void IDEDebugView::begin()
 {
+    _edit.cancel();   /* what it was over goes */
     core_array_clear(&_roles);
     core_array_clear(&_spans);
     core_array_clear(&_starts);
@@ -82,7 +86,7 @@ UIRole IDEDebugView::roleAt(int line, int column) const
     return role;
 }
 
-/* The line's colour, then its spans' (added in line order). */
+/* The line's color, then its spans' (added in line order). */
 void IDEDebugView::lineColors(int line, int columns, CoreArray *out)
 {
     const Line *l;
@@ -157,8 +161,32 @@ PlatCursor IDEDebugView::cursorAt(int x, int y) const
     return _items ? PLAT_CURSOR_ARROW : UICodeEditor::cursorAt(x, y);
 }
 
+bool IDEDebugView::onContextMenu(int x, int y, bool keyboard)
+{
+    if (_menu != NULL) {
+        if (!keyboard && textRect().contains(x, y)) {
+            UITextPos at = positionAt(x, y);
+            goTo(at.line, at.column);
+        }
+        if (_menu->viewMenu(this, x, y)) {
+            return true;
+        }
+    }
+    return UICodeEditor::onContextMenu(x, y, keyboard);
+}
+
+bool IDEDebugView::editAt(int line, int column, const char *text,
+                          UIInlineEdit::Listener *listener)
+{
+    UIRect at = cellRect(uiTextPos(line, column));
+    return _edit.open(this, at.x, at.y, textRect().right(), text, listener);
+}
+
 bool IDEDebugView::onMouse(const UIMouseEvent &e)
 {
+    if (e.kind == UI_MOUSE_DOWN || e.kind == UI_MOUSE_WHEEL) {
+        _edit.cancel();   /* another place chosen, or the text moves under it */
+    }
     bool handled = UICodeEditor::onMouse(e);
     if (e.kind == UI_MOUSE_DOWN && e.button == PLAT_MOUSE_LEFT && e.clicks == 2) {
         notify(UI_NOTIFY_ACTIVATED);
@@ -197,6 +225,19 @@ void ideFormatHex(const RdpValue &v, unsigned bits, char *out)
     out[digits] = '\0';
 }
 
+bool ideAddressFromNumber(const IDEDebugSession &session, uint64_t value, RdpAddress *out)
+{
+    const RdpDescription *d = session.description();
+    const RdpAddress     &at = session.position();
+    unsigned bits = d != NULL && at.space < d->space_count ? d->spaces[at.space].offset_bits : 0;
+    if (bits == 0 || (bits < 64 && (value >> bits) != 0)) {
+        return false;
+    }
+    *out = at;
+    out->offset = value;
+    return true;
+}
+
 bool IDEPanelCommands::key(const UIKeyEvent &e) const
 {
     bool ours = false;
@@ -212,6 +253,17 @@ bool IDEPanelCommands::key(const UIKeyEvent &e) const
         }
     }
     return ours;
+}
+
+bool IDEPanelCommands::activate() const
+{
+    for (int i = 0; _table != NULL && i < _activateCount; i++) {
+        if (_table->enabled(_activate[i])) {
+            _table->execute(_activate[i]);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool IDEPanelCommands::contextMenu(UIWidget *widget, int x, int y) const
@@ -246,7 +298,7 @@ const char *ideDebugStateText(const IDEDebugSession &session)
 
 IDEDisassemblyPanel::IDEDisassemblyPanel()
     : UIDockPanel("disassembly", "&Disassembly", UI_DOCK_RIGHT), _view(new IDEDebugView()),
-      _shown(false)
+      _shown(false), _followedStop(0)
 {
     core_array_init(&_addresses, sizeof(RdpAddress));
     memset(&_start, 0, sizeof(_start));
@@ -306,9 +358,12 @@ void IDEDisassemblyPanel::update(IDEDebugSession &s, const RdpBreakpoint *breakp
         }
         return;
     }
-    /* Keep the window while the program stops inside it; else from the
-     * symbol before the stop, or from the stop. */
-    if (!_shown || !disassemble(s, _start, pos, insns, &got)) {
+    /* Keep the window while the program stops inside it (or showAt()'s, at the stop it was
+     * asked at); else from the symbol before the stop, or from the stop. */
+    if (_followedStop != 0 && _followedStop == s.stops()) {
+        disassemble(s, _start, pos, insns, &got);
+    } else if (!_shown || !disassemble(s, _start, pos, insns, &got)) {
+        _followedStop = 0;
         uint64_t distance = 0;
         const IDESymbol *sym = s.symbols().nearest(pos, &distance);
         _start = sym != NULL && distance <= 0x40 ? sym->at : pos;
@@ -359,6 +414,21 @@ void IDEDisassemblyPanel::update(IDEDebugSession &s, const RdpBreakpoint *breakp
     _view->end();
     if (execLine >= 0) {
         _view->goTo(execLine, 0);
+    }
+}
+
+void IDEDisassemblyPanel::showAt(IDEDebugSession &s, const RdpAddress &at,
+                                 const RdpBreakpoint *breakpoints, unsigned count)
+{
+    _start = at;
+    _shown = true;
+    _followedStop = s.stops();
+    update(s, breakpoints, count);
+    for (size_t i = 0; i < _addresses.count; i++) {
+        if (rdp_address_same(*CORE_ARRAY_AT(&_addresses, RdpAddress, i), at)) {
+            _view->goTo((int)i, 0);
+            return;
+        }
     }
 }
 
@@ -613,7 +683,16 @@ IDERunPanel::IDERunPanel()
     : UIDockPanel("run", "&Run", UI_DOCK_BOTTOM), _view(new IDEDebugView())
 {
     core_array_init(&_lineRoles, sizeof(UIRole));
-    setContent(_view);
+    setContent(ideConsoleContent(_view));
+}
+
+bool IDERunPanel::onNotify(const UINotification &n)
+{
+    if (n.kind == UI_NOTIFY_COMMAND && n.command == UICommandId(IDE_CLEAR_ALL)) {
+        clear();
+        return true;
+    }
+    return UIDockPanel::onNotify(n);
 }
 
 IDERunPanel::~IDERunPanel()
@@ -629,11 +708,40 @@ void IDERunPanel::clear()
     _view->end();
 }
 
-void IDERunPanel::say(const char *text, UIRole role)
+void IDERunPanel::add(const char *text, UIRole role)
 {
-    int i;
     _lines.add(text);
     *(UIRole *)core_array_push(&_lineRoles) = role;
+}
+
+void IDERunPanel::say(const char *text, UIRole role)
+{
+    add(text, role);
+    show();
+}
+
+void IDERunPanel::say(const UIStringList &lines, UIRole role)
+{
+    for (int i = 0; i < lines.count(); i++) {
+        add(lines.at(i).cStr(), role);
+    }
+    show();
+}
+
+/* The lines kept (the last MAX_LINES), the last one at the cursor. */
+void IDERunPanel::show()
+{
+    int i, over = _lines.count() - MAX_LINES;
+    if (over > 0) {
+        UIStringList kept;
+        for (i = over; i < _lines.count(); i++) {
+            kept.add(_lines.at(i).cStr());
+        }
+        _lines.assign(kept);
+        memmove(_lineRoles.data, CORE_ARRAY_AT(&_lineRoles, UIRole, (size_t)over),
+                (size_t)MAX_LINES * sizeof(UIRole));
+        core_array_resize(&_lineRoles, (size_t)MAX_LINES);
+    }
     _view->begin();
     for (i = 0; i < _lines.count(); i++) {
         _view->add(_lines.at(i).cStr(), *CORE_ARRAY_AT(&_lineRoles, UIRole, (size_t)i));

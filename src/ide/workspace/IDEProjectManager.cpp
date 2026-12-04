@@ -7,8 +7,16 @@
 
 #include <string.h>
 
-static const char CONFIG_PREFIX[] = "project.buildConfig.";
-static const char RUN_PREFIX[] = "project.runConfig.";
+/* The commands that make an entry of a list the active one, by IDEProjectList, and their
+ * submenus. */
+static const struct {
+    const char *prefix;
+    const char *menu;
+} LIST_MENUS[IDE_LIST_COUNT] = {
+    { "project.buildConfig.", "&Build configuration" },
+    { "project.target.", "&Target" },
+    { "project.runConfig.", "&Run configuration" },
+};
 static const char NO_PROJECT[] = "project.none";   /* the submenus' entry without a project */
 
 struct IDEProjectManager::Command {
@@ -37,10 +45,12 @@ const IDEProjectManager::Command IDEProjectManager::COMMANDS[] = {
 IDEProjectManager::IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *documents,
                                      UIDockArea *dock, UICommandTable &commands)
     : _workspace(workspace), _documents(documents), _dock(dock), _commands(commands),
-      _panel(new IDEProjectPanel(workspace, documents, commands)), _configMenu(NULL),
-      _runMenu(NULL)
+      _panel(new IDEProjectPanel(workspace, documents, commands))
 {
     size_t i;
+    for (i = 0; i < IDE_LIST_COUNT; i++) {
+        _listMenus[i] = NULL;
+    }
     for (i = 0; i < CORE_ARRAY_COUNT(COMMANDS); i++) {
         commands.add(COMMANDS[i].id, COMMANDS[i].label,
                      UIShortcut(COMMANDS[i].key, COMMANDS[i].modifiers), this);
@@ -68,19 +78,17 @@ const IDEProjectManager::Command *IDEProjectManager::find(UICommandId id)
     return NULL;
 }
 
-int IDEProjectManager::configOf(UICommandId id, bool *run) const
+int IDEProjectManager::entryOf(UICommandId id, IDEProjectList *list) const
 {
     const IDEProject *project = _workspace->project();
     const char       *text = id.text();
-    *run = strncmp(text, RUN_PREFIX, sizeof RUN_PREFIX - 1) == 0;
-    if (!project) {
-        return -1;
-    }
-    if (*run) {
-        return project->findRun(text + sizeof RUN_PREFIX - 1);
-    }
-    if (strncmp(text, CONFIG_PREFIX, sizeof CONFIG_PREFIX - 1) == 0) {
-        return project->findConfig(text + sizeof CONFIG_PREFIX - 1);
+    int               l;
+    for (l = 0; project && l < IDE_LIST_COUNT; l++) {
+        size_t n = strlen(LIST_MENUS[l].prefix);
+        if (strncmp(text, LIST_MENUS[l].prefix, n) == 0) {
+            *list = (IDEProjectList)l;
+            return project->find(*list, text + n);
+        }
     }
     return -1;
 }
@@ -88,21 +96,21 @@ int IDEProjectManager::configOf(UICommandId id, bool *run) const
 bool IDEProjectManager::commandEnabled(UICommandId id)
 {
     const Command *c = find(id);
-    bool           run;
-    return c ? (this->*c->enabled)() : configOf(id, &run) >= 0;
+    IDEProjectList list;
+    return c ? (this->*c->enabled)() : entryOf(id, &list) >= 0;
 }
 
 bool IDEProjectManager::commandChecked(UICommandId id)
 {
-    bool run;
-    int  index = configOf(id, &run);
-    return index >= 0 && index == (run ? _workspace->activeRun() : _workspace->activeConfig());
+    IDEProjectList list;
+    int            index = entryOf(id, &list);
+    return index >= 0 && index == _workspace->active(list);
 }
 
 void IDEProjectManager::commandExecute(UICommandId id)
 {
     const Command *c = find(id);
-    bool           run;
+    IDEProjectList list;
     int            index;
     if (c) {
         if ((this->*c->enabled)()) {
@@ -110,11 +118,9 @@ void IDEProjectManager::commandExecute(UICommandId id)
         }
         return;
     }
-    index = configOf(id, &run);
-    if (index >= 0 && run) {
-        _workspace->setActiveRun(index);
-    } else if (index >= 0) {
-        _workspace->setActiveConfig(index);
+    index = entryOf(id, &list);
+    if (index >= 0) {
+        _workspace->setActive(list, index);
     }
 }
 
@@ -123,53 +129,52 @@ void IDEProjectManager::commandExecute(UICommandId id)
 UIMenu *IDEProjectManager::createMenu(const char *label)
 {
     UIMenu *menu = new UIMenu(label);
-    _configMenu = new UIMenu("&Build configuration");
-    _runMenu = new UIMenu("&Run configuration");
+    int     l;
     menu->addCommand("project.new");
     menu->addCommand("project.open");
     menu->addCommand("project.close");
     menu->addSeparator();
-    menu->addSubmenu(_configMenu);
-    menu->addSubmenu(_runMenu);
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        _listMenus[l] = new UIMenu(LIST_MENUS[l].menu);
+        menu->addSubmenu(_listMenus[l]);
+    }
     menu->addSeparator();
     menu->addCommand("project.settings");
     fillMenus();
     return menu;
 }
 
-/* The submenus hold the project's configurations; their commands are made
- * the first time a name is seen and stay (a later project may have it). */
+/* The submenus hold the project's entries of their lists; their commands are made the
+ * first time a name is seen and stay (a later project may have it). */
 void IDEProjectManager::fillMenus()
 {
     const IDEProject *project = _workspace->project();
-    UIMenu           *menus[2];
     CoreStrBuf        id;
-    int               m, i;
+    int               l, i;
 
-    if (!_configMenu) {
+    if (!_listMenus[0]) {
         return;
     }
-    menus[0] = _configMenu;
-    menus[1] = _runMenu;
     core_strbuf_init(&id);
-    for (m = 0; m < 2; m++) {
-        int n = !project ? 0 : m == 0 ? project->configCount() : project->runCount();
-        menus[m]->clear();
+    for (l = 0; l < IDE_LIST_COUNT; l++) {
+        IDEProjectList list = (IDEProjectList)l;
+        int            n = project ? project->count(list) : 0;
+        _listMenus[l]->clear();
         if (n == 0) {
-            menus[m]->addCommand(NO_PROJECT);
+            _listMenus[l]->addCommand(NO_PROJECT);
         }
         for (i = 0; i < n; i++) {
-            const char *name = m == 0 ? project->configName(i) : project->runName(i);
+            const char *name = project->name(list, i);
             UICommandId command;
             core_strbuf_clear(&id);
-            core_strbuf_append_fmt(&id, "%s%s", m == 0 ? CONFIG_PREFIX : RUN_PREFIX, name);
+            core_strbuf_append_fmt(&id, "%s%s", LIST_MENUS[l].prefix, name);
             command = core_strbuf_cstr(&id);
             if (!_commands.exists(command)) {
                 command = _commands.add(command, name, UIShortcut(), this);
             } else {
                 command = _commands.setHandler(command, this);
             }
-            menus[m]->addCommand(command);
+            _listMenus[l]->addCommand(command);
         }
     }
     core_strbuf_fini(&id);
@@ -319,17 +324,18 @@ void IDEProjectManager::openSettings(IDEProjectSettingsDialog::Tab tab)
 {
     IDEProject *project = _workspace->project();
     CoreError   err;
-    IDEProjectSettingsDialog dialog(*project, _workspace->activeConfig(),
-                                    _workspace->activeRun(),
-                                    _workspace->globals(project->platform().cStr()),
+    int                      active[IDE_LIST_COUNT];
+    for (int l = 0; l < IDE_LIST_COUNT; l++) {
+        active[l] = _workspace->active((IDEProjectList)l);
+    }
+    IDEProjectSettingsDialog dialog(*project, active, _workspace->platformGlobals(),
                                     _workspace->editorSettings());
     dialog.showTab(tab);
     if (!editSettings(dialog)) {
         return;
     }
     core_error_clear(&err);
-    if (!_workspace->update(dialog.edited(), dialog.activeConfig().cStr(),
-                            dialog.activeRun().cStr(), &err)) {
+    if (!_workspace->update(dialog.edited(), dialog.activeNames(), &err)) {
         tell("Project settings", err.message);
     }
 }

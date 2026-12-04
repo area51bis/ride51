@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "sjasmplus-rasters",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "sjasmplus"
+  },
+  "targets": {
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {}
+    }
+  }
+}

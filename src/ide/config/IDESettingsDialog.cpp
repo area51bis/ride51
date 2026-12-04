@@ -201,6 +201,13 @@ void IDESettingsDialog::settingFocused(IDESettingsPage &page, const IDESettingIn
     _description->setText(text.cStr());
 }
 
+/* Nothing described once the focus leaves the settings: the note again. */
+void IDESettingsDialog::settingLeft(IDESettingsPage &page)
+{
+    CORE_UNUSED(page);
+    _description->setText("");
+}
+
 UICommandId IDESettingsDialog::commandAt(int row) const
 {
     return row >= 0 && row < _ids.count() ? UICommandId(_ids.at(row).cStr()) : UICommandId();

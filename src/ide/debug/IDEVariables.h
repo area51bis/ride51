@@ -52,6 +52,30 @@ enum IDETypeKind {
     IDE_TYPE_VOID       /* nothing (void, a function): size 0 */
 };
 
+/* How a value's numbers are shown (View as, 08 §5): as its type says, or its bits as a number
+ * in a base, as characters or as BCD digits. Integers, characters, enums, pointers and fixed
+ * point take them (a struct's and an array's numbers too); bools and floating point keep
+ * theirs. */
+enum IDEValueFormat {
+    IDE_FORMAT_DEFAULT,
+    IDE_FORMAT_SIGNED,     /* -1 */
+    IDE_FORMAT_UNSIGNED,   /* 65535 */
+    IDE_FORMAT_HEX,        /* 0FFFFh: as many digits as its size, a 0 before a letter */
+    IDE_FORMAT_BINARY,     /* 00101010b */
+    IDE_FORMAT_CHAR,       /* 'A', 'AB': its bytes in memory order */
+    IDE_FORMAT_BCD,        /* 0042h shown 42: a decimal digit a nibble */
+    IDE_FORMAT_COUNT
+};
+
+/* The low `bits` (8 to 64) of `raw` as `format` shows a number (DEFAULT: signed or not, as
+ * `isSigned`). */
+void ideFormatBits(uint64_t raw, unsigned bits, bool isSigned, IDEValueFormat format,
+                   CoreStrBuf *out);
+/* The same as Set value starts from: a number an expression reads back (BCD: its digits in
+ * hexadecimal, 42h). */
+void ideEditBits(uint64_t raw, unsigned bits, bool isSigned, IDEValueFormat format,
+                 CoreStrBuf *out);
+
 /* The language the names are written in (IDEVariables::typeName). */
 enum IDELanguage {
     IDE_LANGUAGE_Z51,   /* *Ship, byte[8] */
@@ -218,8 +242,16 @@ public:
 
     /* A value of `type` from its bytes (`size` of them: fewer, "?"), as the debugger shows it:
      * 5, -3, 1.5, true, ghost, 8000h (null for 0), 65 'A', "text", {x: 1, y: 2}, [1, 2, 3];
-     * at most `chars` characters (an ellipsis then). */
-    void format(int type, const uint8_t *bytes, size_t size, size_t chars, UIString *out) const;
+     * at most `chars` characters (an ellipsis then). Its numbers as `as` shows them. */
+    void format(int type, const uint8_t *bytes, size_t size, size_t chars, UIString *out,
+                IDEValueFormat as = IDE_FORMAT_DEFAULT) const;
+    /* What Set value starts from for a value of `type` (format's arguments): its number as
+     * `as` shows it (ideEditBits; a character's and a near pointer's a plain number), else
+     * as format shows it (an enum's name, a real). */
+    void editText(int type, const uint8_t *bytes, size_t size, IDEValueFormat as,
+                  UIString *out) const;
+    /* Whether `as` changes how a value of `type` shows (its numbers, or its parts'). */
+    bool takesFormat(int type) const;
     /* The type's name as the language writes it: byte, *Ship, byte[8]; char far *. */
     void typeName(int type, UIString *out) const;
 
@@ -236,7 +268,7 @@ private:
     int         _lastScope;
     IDELanguage _language;
 
-    void formatInto(int type, const uint8_t *bytes, size_t size, int depth,
+    void formatInto(int type, const uint8_t *bytes, size_t size, int depth, IDEValueFormat as,
                     CoreStrBuf *out) const;
 
     IDEVariables(const IDEVariables &);

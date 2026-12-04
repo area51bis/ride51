@@ -21,11 +21,11 @@
  * next sessions. A click on an editor's gutter, left of the line numbers,
  * sets or clears one on that line; the gutter shows them (a dot; a ring
  * while debugging when no code is there) and the line where the program
- * stopped (an arrow, and the line in the execution colours).
+ * stopped (an arrow, and the line in the execution colors).
  *
  * Source lines (the toolchain's line information, IDESymbols): when the
  * program stops on a line, its file opens at it and the line shows in the
- * debugging colour; Step into and Step over then go by lines (the
+ * debugging color; Step into and Step over then go by lines (the
  * emulator runs a line's address ranges, over or into its calls), and a
  * step into code without lines (the C library) comes back out and goes on
  * to the end of the line, as Borland's debugger does; a step into a
@@ -38,7 +38,7 @@
  * When the program stops, the call stack is unwound (IDEFrames) and the
  * Disassembly panel shows where, the CPU and Memory panels what it has,
  * the Call Stack panel its frames (Enter there chooses one: its line in
- * the editor, in the frame colours, and its variables), the Variables
+ * the editor, in the frame colors, and its variables), the Variables
  * panel the variables of the frame chosen (with the
  * program's types and variables: z51's, Open Watcom's DWARF), and the Run
  * panel what happened; a stop on a line of a program with variables
@@ -61,7 +61,10 @@
  * The Breakpoints panel lists them (Enter, Space, Delete).
  *
  * Expressions (IDEExpression): Add watch (Ctrl+F7), Evaluate/Modify, Set
- * value (F2 in Variables and Watches).
+ * value (F2 in Variables and Watches). A value's context menu (Variables,
+ * Watches, Evaluate's result, the editor's tooltip, the CPU panel's
+ * registers) has the commands on it (IDEValueCommands: View as, Follow in
+ * Memory...); each view's formats are kept with the watches.
  *
  * The program's screen is the Screen panel's (IDEScreenPanel; the
  * setting run.screen, D-051), shown when it starts (and focused when it
@@ -86,9 +89,12 @@
 #include "ide/debug/IDEExtender.h"
 #include "ide/debug/IDEFrames.h"
 #include "ide/debug/IDEScreenPanel.h"
+#include "ide/debug/IDEValueCommands.h"
 #include "ide/debug/IDEVariablesPanel.h"
 #include "ide/debug/IDEWatchesPanel.h"
+#include "ui/widgets/UICommandStrip.h"
 
+class IDEEvaluateDialog;
 class UIApplication;
 
 class IDEDebugger : public UICommandHandler,
@@ -99,6 +105,9 @@ class IDEDebugger : public UICommandHandler,
                     private IDECallStackPanel::Listener,
                     private IDEBuildFollower,
                     private IDEValueSource,
+                    private IDEValueCommands::Host,
+                    private UITreeView::RowEditor,
+                    public UICommandChooser,
                     public IDEWorkspaceState {
 public:
     /* The Run menu of its commands (owned by the caller). */
@@ -144,9 +153,13 @@ public:
 
     /* The program's registers or memory were changed: every panel reads them again. */
     void                 valuesChanged();
+    /* The commands on a value, and how values show. */
+    IDEValueCommands    &values() { return _values; }
 
     /* UICommandHandler */
     virtual bool commandEnabled(UICommandId id);
+    /* The tool bar's: Resume program in Debug's place while stopped (F9 also starts). */
+    virtual bool commandReplaces(UICommandId id) const;
     virtual void commandExecute(UICommandId id);
 
 private:
@@ -203,6 +216,11 @@ private:
     IDEFrames            _frames;        /* the call stack of the stop */
     int                  _frame;         /* the frame chosen in it */
     unsigned             _framesStop;    /* the stop _frames is of */
+    IDEValueCommands     _values;
+    UIString             _settingValue;   /* the expression a row edited in place sets */
+    IDEEvaluateDialog   *_evaluating;    /* Evaluate's, while it is open */
+    UIStringList         _traced;        /* tracepoints' messages not said yet */
+    bool                 _tracedPosted;  /* sayTraced is posted */
 
     static const Command *find(UICommandId id);
     void start(bool debug);
@@ -240,11 +258,20 @@ private:
     virtual void debugStateChanged(IDEDebugSession &session);
     virtual void debugMessage(IDEDebugSession &session, const char *text);
     virtual void debugScreen(IDEDebugSession &session);
+    virtual void debugTrace(IDEDebugSession &session, const uint8_t *records, size_t size);
     virtual void registersWritten();
     virtual void showInMemory(const RdpAddress &at);
+    virtual bool number(const char *text, int64_t *out, UIString *why);
     virtual void frameChosen(int frame);
     /* IDEValueSource: the editor's tooltips while stopped (IntelliJ's). */
     virtual UIWidget *valueView(const char *expression);
+    /* IDEValueCommands::Host */
+    virtual bool focusedValue(IDEValueRef *out, IDEValuePanel **panel) const;
+    virtual void showInDisassembly(const RdpAddress &at);
+    virtual bool hasSourceAt(const RdpAddress &at) const;
+    virtual void goToSourceAt(const RdpAddress &at);
+    virtual void formatsChanged();
+    virtual void leaving();
 
     /* Command actions and conditions. */
     void runRun();
@@ -254,6 +281,8 @@ private:
     void runStop() { _session.stop(); }
     void runRerun();
     static void startAgain(void *user);
+    static void sayTraced(void *user);
+    void        flushTraced();
     void runStepInto() { step(RDP_GO_STEP_INTO); }
     void runStepOver() { step(RDP_GO_STEP_OVER); }
     void runStepOut() { step(RDP_GO_STEP_OUT); }
@@ -289,6 +318,9 @@ private:
     bool canAddToWatches() const;
     void runEvaluate();
     void runSetValue();
+    /* Sets `expression` to the value `text` gives; says why not. */
+    void setValue(const char *expression, const char *text);
+    virtual void rowEdited(UITreeNode *node, const char *text);
     void runNewWatch();
     void runEditWatch();
     void runRemoveWatch();

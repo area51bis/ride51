@@ -154,7 +154,7 @@ struct Cost {
     uint64_t source; /* the line's text when made (lineSource) */
 };
 
-IDEZ51Analysis::Costs::Costs() : _chars(0)
+IDEZ51Analysis::Costs::Costs() : _chars(0), _family(Z51_SPECTRUM)
 {
     core_array_init(&_lines, sizeof(Cost));
 }
@@ -211,10 +211,20 @@ bool IDEZ51Analysis::Costs::lineNote(int line, char *out, size_t size) const
     return true;
 }
 
-/* What the margin's number of a line means (its tooltip). */
+/* What the margin's number of a line means (its tooltip), a line each: the number, what it
+ * is, the jumps' two, the machine's clock and what it leaves out. */
 bool IDEZ51Analysis::Costs::noteTip(int line, UIString *out) const
 {
-    char text[400];
+    static const char *const CLOCKS[] = {
+        /* by Z51Family */
+        "The Z80's clock cycles: 3.5 million a second.\n"
+        "Without the waits of contended memory.",
+        "The Z80's clock cycles: 4 million a second.\n"
+        "Without the Gate Array's waits, which round each\n"
+        "instruction up to a whole microsecond (4 T-states).",
+    };
+    char        text[400];
+    const char *clock = CLOCKS[_family == Z51_CPC ? 1 : 0];
     if (line < 0 || (size_t)line >= _lines.count) {
         return false;
     }
@@ -224,15 +234,15 @@ bool IDEZ51Analysis::Costs::noteTip(int line, UIString *out) const
     }
     if (c->lo == c->hi) {
         snprintf(text, sizeof(text),
-                 "%d T-states: the time the code of this line takes each time it runs "
-                 "(the Z80's clock cycles; 3.5 million a second), without the waits of "
-                 "contended memory", c->lo);
+                 "%d T-states\n"
+                 "The time this line's code takes each time it runs.\n%s",
+                 c->lo, clock);
     } else {
         snprintf(text, sizeof(text),
-                 "%d/%d T-states: the time the code of this line takes each time it runs, "
-                 "%d when its jumps are not taken, %d when they are (the Z80's clock cycles; "
-                 "3.5 million a second), without the waits of contended memory",
-                 c->lo, c->hi, c->lo, c->hi);
+                 "%d/%d T-states\n"
+                 "The time this line's code takes each time it runs:\n"
+                 "%d when its jumps are not taken, %d when they are.\n%s",
+                 c->lo, c->hi, c->lo, c->hi, clock);
     }
     out->set(text);
     return true;
@@ -541,6 +551,7 @@ void IDEZ51Analysis::annotate(const CoreStr *lines, int count, const char *file,
     Z51Build    build(path, headers);
     Z51        *r = build.compiler(&doc);
     _costs.clear();
+    _costs.setFamily(z51_machine_profile(r)->family);
     _problems.clear(true);
     if (z51_compile_file(r, path)) {
         addProblems(r, lines, count, path, true);

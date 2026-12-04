@@ -2,6 +2,9 @@
 
 Part of `pccore` (D-011). C99 (D-017). Prefix (D-030): `x86_` / `X86` / `X86_`.
 
+Its data, the opcode map and the CPU models, are the library `x86isa`
+(src/x86isa), shared with the IDE.
+
 An interpreter of the 386 DX and the 486 DX (07 §2, D-012, D-062): real,
 protected and V86 mode, task switches, paging; and the 387 (D-015), beside
 the 386 or inside the 486.
@@ -11,8 +14,6 @@ the 386 or inside the 486.
 | `x86_cpu.h/.c` | The public API: the CPU object, its architectural state, the run loop, interrupts and exceptions |
 | `x86_mem.h/.c` | The physical memory map: 4 KB pages with direct host pointers, slow handlers for the rest, write protection of pages holding decoded code |
 | `x86_cache.c` | Blocks of decoded instructions (uops): lookup, building, chaining, invalidation by code writes, the arena |
-| `x86_model.h/.c` | The CPU models as data: what the 486 DX adds to the 386 DX (EFLAGS and CR0 bits, its 387 inside, the queue, test registers, CPUID's answers, the costs of protected mode) |
-| `x86_opmap.h/.c` | The opcode map as data: mnemonic, operands in Intel's notation, each model's cycle counts and the first model of each instruction |
 | `x86_decode.h/.c` | The decoder, derived from the opcode map; shared by execution and disassembly |
 | `x86_disasm.h/.c` | The disassembler (MASM style) |
 | `x86_internal.h` | The CPU structure, lazy flags, memory access with limit checks (inline) |

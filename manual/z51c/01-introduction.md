@@ -28,13 +28,14 @@ small changes then.
 ## A first program
 
 ```
-// hello — a greeting in colour
+// hello — a greeting in color
 
 import "screen"
 import "text"
 
 fn main() {
-    clear_screen(Attr { ink: WHITE, paper: BLUE })
+    set_attr(Attr { ink: WHITE, paper: BLUE })
+    clear_screen()
     set_attr(Attr { ink: YELLOW, paper: BLUE, bright: true })
     set_cursor_pos(9, 11)
     print("HELLO, SPECTRUM\0")
@@ -46,7 +47,7 @@ fn main() {
 ```
 
 - `import "screen"` and `import "text"` bring in two modules of the
-  [library](07-library.md): the screen's colours and clearing, and text.
+  [library](07-library.md): the screen's colors and clearing, and text.
 - `fn main()` is where the program starts. When `main` returns, the
   program stops (interrupts off, `HALT`): a game or a demo ends in a
   `loop`.
@@ -63,8 +64,8 @@ toolchain, with a first source; that source is the program. **Run ▸ Run**
 (Shift+F10) builds it and runs it in zx51; **Run ▸ Debug** (Shift+F9)
 runs it under the debugger, line by line. The editor marks errors and
 warnings as you type and shows each line's T-states in the margin
-(the margin's context menu, or Settings ▸ Editor). The examples
-`zx/z51-snake`, `zx/z51-bounce` and `zx/z51-clock` are Z51 projects.
+(the margin's context menu, or Settings ▸ Editor). The examples in
+`examples/z51` are Z51 projects, each built for the Spectrum and the CPC.
 
 **From the command line**:
 

@@ -7,6 +7,9 @@
  * commands are greyed out (UICommandStrip). Resting the pointer on an item
  * shows its label and shortcut as a tooltip ("Run (F9)").
  *
+ * An item may hold several commands, one shown at a time (Build, and
+ * Cancel build while it builds: addAlternative).
+ *
  * When the items do not all fit, the bar ends in a "»" mark; pressing it
  * opens a popup menu (UIPopupMenu) with the commands that are not shown.
  *
@@ -25,6 +28,10 @@ public:
 
     /* `text` is what the bar shows (NULL: the command's label). */
     void addCommand(UICommandId id, const char *text = NULL);
+    /* A command that takes the place of the one added last while it is enabled, or when
+     * `chooser` says so (UICommandStrip). */
+    void addAlternative(UICommandId id, const UICommandChooser *chooser = NULL,
+                        const char *text = NULL);
     void addSeparator();
 
     /* Whether some items do not fit (the more mark is shown). */

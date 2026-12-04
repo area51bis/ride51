@@ -168,7 +168,7 @@ static bool applyColors(const CoreJsonValue *colors, UITheme *theme, const char 
         }
         if (m->value->type != CORE_JSON_STRING ||
             !UITheme::parseColor(m->value->as.string.ptr, &color)) {
-            core_error_set(err, CORE_STATUS_PARSE_ERROR, "%s: %s is not a \"#RRGGBB\" colour", path,
+            core_error_set(err, CORE_STATUS_PARSE_ERROR, "%s: %s is not a \"#RRGGBB\" color", path,
                            m->key.ptr);
             return false;
         }
@@ -264,7 +264,7 @@ bool UIThemeRegistry::parse(const char *path, const CoreJsonValue *root, UITheme
     }
     for (i = 0; whole && i < UI_ROLE_COUNT; i++) {
         if (!seen[i]) {
-            core_error_set(err, CORE_STATUS_PARSE_ERROR, "%s: no colour for %s", path,
+            core_error_set(err, CORE_STATUS_PARSE_ERROR, "%s: no color for %s", path,
                            UITheme::roleName((UIRole)i));
             return false;
         }

@@ -74,6 +74,13 @@ public:
      * there emphasized; its '(' at byte `*open` of the line. */
     virtual bool signatureAt(const IDEAssistPoint &at, UITooltipContent *out,
                              int *open) const = 0;
+    /* The call whose arguments hold `at`, known or not: its name, the ',' before `at` at its
+     * depth, its '(' at byte `*open`; false: none (by default). */
+    virtual bool callAt(const IDEAssistPoint &at, CoreStr *name, int *commas, int *open) const
+    {
+        (void)at, (void)name, (void)commas, (void)open;
+        return false;
+    }
     /* Makes the notes of the document's lines (lineNotes), slower than analyze(): the editor
      * asks once the text has been still a while, never for completion (Z51: the program
      * compiled for each line's T-states). Nothing by default. */
@@ -127,6 +134,7 @@ public:
     virtual void declarationsAt(const IDEAssistPoint &at, CoreArray *out) const;
     virtual bool describeAt(const IDEAssistPoint &at, UITooltipContent *out) const;
     virtual bool signatureAt(const IDEAssistPoint &at, UITooltipContent *out, int *open) const;
+    virtual bool callAt(const IDEAssistPoint &at, CoreStr *name, int *commas, int *open) const;
     virtual void definitionsElsewhere(CoreStr name, const char *file, IDEHeaders *headers,
                                       CoreArray *out) const;
     virtual void projectIndexes(const char *file, IDEHeaders *headers, bool withFile,

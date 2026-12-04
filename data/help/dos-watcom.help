@@ -1,0 +1,1032 @@
+# Open Watcom's DOS headers: conio.h, i86.h, dos.h, bios.h, graph.h.
+# The format: ide/help/IDEHelpBook.h.
+book Open Watcom for DOS
+shelf MS-DOS
+place 40
+languages c cpp
+tools openwatcom
+text
+    What Open Watcom adds for MS-DOS:
+
+        conio.h            the keyboard, the screen, ports
+        i86.h              interrupts
+        dos.h, bios.h      DOS's and the BIOS's services
+        graph.h            its graphics library
+
+    Real mode interrupts are called:
+
+    - by 16-bit programs (dos16) with [[int86]];
+    - by 32-bit ones (DOS/4GW, PMODE/W) with [[int386]], the registers then 32 bits wide
+      (r.x.eax; r.w.ax its low half).
+
+# ---------------------------------------------------------------------------------------
+section Keyboard and console
+
+topic kbhit
+syntax
+    int kbhit(void);
+text
+    Whether a key is waiting to be read (without reading it).
+returns
+    Not 0 when a key is waiting.
+example
+    while (!kbhit()) {
+        draw_frame();
+    }
+    key = getch();
+where
+    <conio.h>: Open Watcom
+see getch
+
+topic getch
+syntax
+    int getch(void);
+text
+    Reads a key, waiting for one, without showing it. An extended key (arrows, F1...) gives
+    0 first and its scan code at the next call. getche shows it.
+returns
+    The key's character.
+example
+    int key = getch();
+    if (key == 0) {
+        key = 256 + getch();   /* 256 + 72: up */
+    }
+where
+    <conio.h>: Open Watcom
+see kbhit, ungetch, _bios_keybrd, getche
+
+topic getche
+syntax
+    int getche(void);
+text
+    As [[getch]], showing the key.
+where
+    <conio.h>: Open Watcom
+see getch
+
+topic ungetch
+syntax
+    int ungetch(int c);
+text
+    Puts a key back: the next getch gives it.
+param c
+    the key
+returns
+    c; EOF when one is waiting already.
+where
+    <conio.h>: Open Watcom
+see getch
+
+topic cprintf
+syntax
+    int cprintf(const char *format, ...);
+text
+    As printf, straight to the console: never redirected. '\n' only goes down a line: write
+    "\r\n".
+
+    - cputs writes a string.
+    - cscanf reads as scanf.
+    - cgets reads a line: buffer[0] is its size, buffer[1] the length read.
+param format
+    as printf's
+returns
+    The characters written.
+where
+    <conio.h>: Open Watcom
+see getch, cputs, cscanf, cgets
+
+topic cputs
+syntax
+    int cputs(const char *s);
+text
+    Writes a string straight to the console, without adding a new line.
+where
+    <conio.h>: Open Watcom
+see cprintf
+
+topic cscanf
+syntax
+    int cscanf(const char *format, ...);
+text
+    As scanf, straight from the console.
+where
+    <conio.h>: Open Watcom
+see cprintf
+
+topic cgets
+syntax
+    char *cgets(char *buffer);
+text
+    Reads a line from the console: buffer[0] its size, buffer[1] the length read, the text
+    from buffer[2].
+where
+    <conio.h>: Open Watcom
+see cprintf
+
+# ---------------------------------------------------------------------------------------
+section Ports and interrupts
+
+topic inp
+syntax
+    unsigned inp(unsigned port);
+text
+    Reads a byte (inpw: a word) from a port: IN AL,DX. Inline with #include <conio.h>.
+param port
+    the port
+returns
+    The value read.
+example
+    while (inp(0x3DA) & 8) { }        /* wait out the vertical retrace */
+    while (!(inp(0x3DA) & 8)) { }     /* and for the next one */
+where
+    <conio.h>: Open Watcom
+see outp, inpw
+
+topic inpw
+syntax
+    unsigned inpw(unsigned port);
+text
+    Reads a word from a port: IN AX,DX.
+where
+    <conio.h>: Open Watcom
+see inp
+
+topic outp
+syntax
+    unsigned outp(unsigned port, unsigned value);
+text
+    Writes a byte (outpw: a word) to a port: OUT DX,AL.
+param port
+    the port
+param value
+    what is written
+returns
+    value.
+example
+    outp(0x3C8, 0);       /* VGA palette: color 0 */
+    outp(0x3C9, 63);      /* red */
+    outp(0x3C9, 0);
+    outp(0x3C9, 0);
+where
+    <conio.h>: Open Watcom
+see inp, outpw
+
+topic outpw
+syntax
+    unsigned outpw(unsigned port, unsigned value);
+text
+    Writes a word to a port: OUT DX,AX.
+where
+    <conio.h>: Open Watcom
+see outp
+
+topic int86
+syntax
+    int int86(int intno, const union REGS *in, union REGS *out);
+text
+    Calls a software interrupt with the registers of in, and puts those it leaves in out.
+
+    - The registers: r.h.ah, r.x.ax...; r.x.cflag is the carry.
+    - int86x also loads and keeps the segment registers of seg (ES, DS).
+
+    For 16-bit programs; 32-bit ones use [[int386]].
+param intno
+    the interrupt: 0x10 the video BIOS, 0x16 the keyboard, 0x21 DOS, 0x33 the mouse
+param in
+    the registers given
+param out
+    the registers it leaves
+returns
+    AX as it leaves it.
+example
+    union REGS r;
+    r.w.ax = 0x0013;            /* VGA 320x200, 256 colors */
+    int86(0x10, &r, &r);
+where
+    <i86.h>: Open Watcom
+see int386, intdos, segread, int86x, REGS, SREGS
+
+topic int86x
+syntax
+    int int86x(int intno, const union REGS *in, union REGS *out, struct SREGS *seg);
+text
+    As [[int86]], also loading and keeping ES and DS from seg.
+where
+    <i86.h>: Open Watcom
+see int86
+
+topic REGS
+syntax
+    union REGS r;
+text
+    The registers int86 and int386 take and give:
+
+        r.h.al       bytes
+        r.w.ax       words
+        r.x.ax       16-bit programs
+        r.x.eax      32-bit programs
+        r.x.cflag    the carry
+where
+    <i86.h>: Open Watcom
+see int86
+
+topic SREGS
+syntax
+    struct SREGS s;
+text
+    The segment registers int86x takes and gives: es, cs, ss, ds (fs, gs).
+where
+    <i86.h>: Open Watcom
+see int86
+
+topic int386
+syntax
+    int int386(int intno, const union REGS *in, union REGS *out);
+text
+    As [[int86]], for 32-bit programs (DOS/4GW, PMODE/W). The registers are 32 bits wide:
+    r.x.eax, and r.w.ax its low half.
+
+    The extender passes the common interrupts (video, DOS, mouse) to real mode. A pointer to
+    a buffer below 1 MB is then a linear address.
+param intno
+    the interrupt
+param in
+    the registers given
+param out
+    those it leaves
+returns
+    EAX as it leaves it.
+example
+    union REGS r;
+    r.w.ax = 0x0013;
+    int386(0x10, &r, &r);
+where
+    <i86.h>: Open Watcom
+see int86, int386x
+
+topic int386x
+syntax
+    int int386x(int intno, const union REGS *in, union REGS *out, struct SREGS *seg);
+text
+    As [[int386]], also loading and keeping the segment registers.
+where
+    <i86.h>: Open Watcom
+see int386
+
+topic intdos
+syntax
+    int intdos(const union REGS *in, union REGS *out);
+text
+    int86 of interrupt 21h, DOS's services (AH the function).
+param in
+    the registers given
+param out
+    those it leaves
+returns
+    AX as it leaves it.
+where
+    <dos.h>: Open Watcom
+see int86, bdos, intdosx
+
+topic intdosx
+syntax
+    int intdosx(const union REGS *in, union REGS *out, struct SREGS *seg);
+text
+    As [[intdos]], also loading and keeping ES and DS from seg.
+where
+    <dos.h>: Open Watcom
+see intdos
+
+topic bdos
+syntax
+    int bdos(int function, unsigned dx, unsigned al);
+text
+    Calls DOS (int 21h) with AH, DX and AL.
+param function
+    AH
+param dx
+    DX
+param al
+    AL
+returns
+    AX as it leaves it.
+where
+    <dos.h>: Open Watcom
+see intdos
+
+topic segread
+syntax
+    void segread(struct SREGS *seg);
+text
+    The segment registers now (CS, DS, ES, SS), for int86x.
+param seg
+    where they go
+where
+    <i86.h>: Open Watcom
+see int86
+
+topic _dos_setvect
+syntax
+    void _dos_setvect(unsigned intno, void (__interrupt __far *handler)());
+text
+    Sets the handler of an interrupt; _dos_getvect gives it.
+
+    - A handler is a function declared __interrupt: it saves every register and returns
+      with IRET.
+    - Keep the old handler, and put it back before the program ends.
+    - A handler of the timer (8) or the keyboard (9) either chains to the old one
+      ([[_chain_intr]]) or acknowledges the PIC: outp(0x20, 0x20).
+param intno
+    the interrupt
+param handler
+    the new handler
+example
+    static void (__interrupt __far *old_timer)();
+    static volatile unsigned long ticks;
+
+    static void __interrupt __far timer(void)
+    {
+        ticks++;
+        _chain_intr(old_timer);
+    }
+
+    old_timer = _dos_getvect(0x08);
+    _dos_setvect(0x08, timer);
+    /* ... */
+    _dos_setvect(0x08, old_timer);
+where
+    <dos.h>: Open Watcom
+see _chain_intr, _disable, _dos_getvect
+
+topic _dos_getvect
+syntax
+    void (__interrupt __far *_dos_getvect(unsigned intno))();
+text
+    An interrupt's handler: keep it to put it back.
+where
+    <dos.h>: Open Watcom
+see _dos_setvect
+
+topic _chain_intr
+syntax
+    void _chain_intr(void (__interrupt __far *handler)());
+text
+    Ends an interrupt handler by jumping to another (the one it replaced), the registers as
+    they were: that one returns to the interrupted program.
+param handler
+    the handler that goes on
+where
+    <dos.h>: Open Watcom
+see _dos_setvect
+
+topic _disable
+syntax
+    void _disable(void);
+text
+    Interrupts off (CLI), and on (_enable: STI).
+where
+    <i86.h>: Open Watcom
+see _dos_setvect, _enable
+
+topic _enable
+syntax
+    void _enable(void);
+text
+    Interrupts on (STI).
+where
+    <i86.h>: Open Watcom
+see _disable
+
+topic MK_FP
+syntax
+    void __far *MK_FP(unsigned segment, unsigned offset);
+text
+    A far pointer from a segment and an offset, and a far pointer's parts. 16-bit programs
+    reach the screen's memory with it.
+
+    32-bit programs reach the first megabyte at its linear address instead:
+    (char *)0xA0000.
+param segment
+    the segment
+param offset
+    the offset
+returns
+    The pointer.
+example
+    unsigned char __far *vga = MK_FP(0xA000, 0);
+    vga[y * 320 + x] = color;
+where
+    <i86.h>: Open Watcom
+see int86, FP_SEG, FP_OFF
+
+topic FP_SEG
+syntax
+    unsigned FP_SEG(void __far *p);
+text
+    A far pointer's segment.
+where
+    <i86.h>: Open Watcom
+see MK_FP
+
+topic FP_OFF
+syntax
+    unsigned FP_OFF(void __far *p);
+text
+    A far pointer's offset.
+where
+    <i86.h>: Open Watcom
+see MK_FP
+
+topic delay
+syntax
+    void delay(unsigned milliseconds);
+text
+    Waits milliseconds.
+param milliseconds
+    how long
+where
+    <i86.h>: Open Watcom
+see sound
+
+topic sound
+syntax
+    void sound(unsigned frequency);
+text
+    The PC speaker plays a tone of frequency Hz until nosound.
+param frequency
+    in Hz
+example
+    sound(440);
+    delay(200);
+    nosound();
+where
+    <i86.h>: Open Watcom
+see delay, nosound
+
+topic nosound
+syntax
+    void nosound(void);
+text
+    Stops the PC speaker.
+where
+    <i86.h>: Open Watcom
+see sound
+
+# ---------------------------------------------------------------------------------------
+section DOS
+
+topic _dos_findfirst
+syntax
+    unsigned _dos_findfirst(const char *path, unsigned attributes, struct find_t *found);
+text
+    Finds the files of a pattern ("*.PCX"): the first, then the next ones, each in found
+    (name, size, attrib, wr_date, wr_time). _A_NORMAL, _A_SUBDIR... say which.
+param path
+    the pattern
+param attributes
+    what to find besides files
+param found
+    where each one goes
+returns
+    0 for each one found; not 0 when there are no more.
+example
+    struct find_t f;
+    unsigned done = _dos_findfirst("*.LVL", _A_NORMAL, &f);
+    while (!done) {
+        add_level(f.name);
+        done = _dos_findnext(&f);
+    }
+    _dos_findclose(&f);
+where
+    <dos.h>: Open Watcom
+see _dos_findnext, _dos_findclose
+
+topic _dos_findnext
+syntax
+    unsigned _dos_findnext(struct find_t *found);
+text
+    The next file of [[_dos_findfirst]]'s pattern.
+returns
+    0 for one found; not 0 when there are no more.
+where
+    <dos.h>: Open Watcom
+see _dos_findfirst
+
+topic _dos_findclose
+syntax
+    unsigned _dos_findclose(struct find_t *found);
+text
+    Ends a search of [[_dos_findfirst]].
+where
+    <dos.h>: Open Watcom
+see _dos_findfirst
+
+topic _dos_open
+syntax
+    unsigned _dos_open(const char *path, unsigned mode, int *handle);
+text
+    DOS's own files (int 21h): opened (O_RDONLY, O_WRONLY, O_RDWR), created, read, written
+    and closed by handle, without the C library's buffers.
+param path
+    the file
+param handle
+    where the handle goes
+returns
+    0; DOS's error code otherwise.
+where
+    <dos.h>: Open Watcom
+see _dos_findfirst, _dos_creat, _dos_read, _dos_write, _dos_close
+
+topic _dos_creat
+syntax
+    unsigned _dos_creat(const char *path, unsigned attributes, int *handle);
+text
+    Creates a file (or empties it), by handle.
+where
+    <dos.h>: Open Watcom
+see _dos_open
+
+topic _dos_read
+syntax
+    unsigned _dos_read(int handle, void __far *buffer, unsigned count, unsigned *read);
+text
+    Reads count bytes of a handle's file.
+where
+    <dos.h>: Open Watcom
+see _dos_open
+
+topic _dos_write
+syntax
+    unsigned _dos_write(int handle, const void __far *buffer, unsigned count, unsigned *written);
+text
+    Writes count bytes to a handle's file.
+where
+    <dos.h>: Open Watcom
+see _dos_open
+
+topic _dos_close
+syntax
+    unsigned _dos_close(int handle);
+text
+    Closes a handle's file.
+where
+    <dos.h>: Open Watcom
+see _dos_open
+
+topic _dos_allocmem
+syntax
+    unsigned _dos_allocmem(unsigned paragraphs, void **segment);
+text
+    Memory from DOS, in paragraphs of 16 bytes (below 640K), and back.
+param paragraphs
+    the size / 16
+param segment
+    where its segment goes
+returns
+    0; DOS's error code otherwise (segment: the largest block free).
+where
+    <dos.h>: Open Watcom
+see _dos_freemem
+
+topic _dos_freemem
+syntax
+    unsigned _dos_freemem(void *segment);
+text
+    Gives memory of _dos_allocmem back to DOS.
+where
+    <dos.h>: Open Watcom
+see _dos_allocmem
+
+topic _dos_gettime
+syntax
+    void _dos_gettime(struct dostime_t *time);
+text
+    DOS's clock and date:
+
+        struct dostime_t   hour, minute, second, hsecond
+        struct dosdate_t   day, month, year, dayofweek
+
+    _dos_settime and _dos_setdate set them.
+param time
+    where it goes
+where
+    <dos.h>: Open Watcom
+see _bios_timeofday, _dos_getdate, _dos_settime, _dos_setdate
+
+topic _dos_getdate
+syntax
+    void _dos_getdate(struct dosdate_t *date);
+text
+    DOS's date: day, month, year, dayofweek.
+where
+    <dos.h>: Open Watcom
+see _dos_gettime
+
+topic _dos_settime
+syntax
+    unsigned _dos_settime(struct dostime_t *time);
+text
+    Sets DOS's clock.
+where
+    <dos.h>: Open Watcom
+see _dos_gettime
+
+topic _dos_setdate
+syntax
+    unsigned _dos_setdate(struct dosdate_t *date);
+text
+    Sets DOS's date.
+where
+    <dos.h>: Open Watcom
+see _dos_gettime
+
+topic _dos_keep
+syntax
+    void _dos_keep(unsigned status, unsigned paragraphs);
+text
+    Ends the program but keeps it in memory (a TSR: its interrupt handlers stay).
+param status
+    the exit code
+param paragraphs
+    the memory kept, / 16
+where
+    <dos.h>: Open Watcom
+
+topic _dos_getdrive
+syntax
+    void _dos_getdrive(unsigned *drive);
+text
+    The current drive (1 is A:), changed, and a drive's free space.
+param drive
+    the drive: 1 is A:. For _dos_getdiskfree, 0 is the current one
+where
+    <dos.h>: Open Watcom
+see _dos_setdrive, _dos_getdiskfree
+
+topic _dos_setdrive
+syntax
+    void _dos_setdrive(unsigned drive, unsigned *drives);
+text
+    Changes the current drive (1 is A:); drives gets how many there are.
+where
+    <dos.h>: Open Watcom
+see _dos_getdrive
+
+topic _dos_getdiskfree
+syntax
+    unsigned _dos_getdiskfree(unsigned drive, struct _diskfree_t *space);
+text
+    A drive's free space: total_clusters, avail_clusters, sectors_per_cluster,
+    bytes_per_sector.
+where
+    <dos.h>: Open Watcom
+see _dos_getdrive
+
+# ---------------------------------------------------------------------------------------
+section BIOS
+
+topic _bios_keybrd
+syntax
+    unsigned short _bios_keybrd(unsigned command);
+text
+    The BIOS's keyboard (int 16h):
+
+        _KEYBRD_READ          waits for a key
+        _KEYBRD_READY         whether one waits (0: none)
+        _KEYBRD_SHIFTSTATUS   the shift keys
+
+    _NKEYBRD_* are the same for the 101-key keyboard.
+param command
+    what to do
+returns
+    The key: its scan code in the high byte, its character in the low one.
+where
+    <bios.h>: Open Watcom
+see getch
+
+topic _bios_timeofday
+syntax
+    unsigned short _bios_timeofday(unsigned command, long *ticks);
+text
+    The BIOS's tick count since midnight, 18.2 a second (_TIME_GETCLOCK), or sets it
+    (_TIME_SETCLOCK).
+param command
+    get or set
+param ticks
+    the count
+where
+    <bios.h>: Open Watcom
+see _dos_gettime
+
+topic _bios_equiplist
+syntax
+    unsigned short _bios_equiplist(void);
+text
+    What the BIOS says the machine has (int 11h: drives, video, serial ports), and its
+    memory below 640K in KB (int 12h).
+where
+    <bios.h>: Open Watcom
+see _bios_memsize
+
+topic _bios_memsize
+syntax
+    unsigned short _bios_memsize(void);
+text
+    The memory below 640K, in KB (int 12h).
+where
+    <bios.h>: Open Watcom
+see _bios_equiplist
+
+# ---------------------------------------------------------------------------------------
+section Graphics
+
+topic _setvideomode
+syntax
+    short _setvideomode(short mode);
+text
+    Sets a video mode:
+
+        _MRES256COLOR    320 × 200, 256 colors
+        _VRES16COLOR     640 × 480, 16 colors
+        _TEXTC80         80 × 25 text
+        _DEFAULTMODE     the mode there was before
+
+    The graphics library is graph.lib.
+param mode
+    the mode
+returns
+    The rows of text it has; 0 when the adapter has no such mode.
+example
+    _setvideomode(_MRES256COLOR);
+    _setcolor(4);
+    _rectangle(_GFILLINTERIOR, 10, 10, 100, 50);
+    getch();
+    _setvideomode(_DEFAULTMODE);
+where
+    <graph.h>: Open Watcom
+see _getvideoconfig, _setcolor, _clearscreen
+
+topic _getvideoconfig
+syntax
+    struct videoconfig *_getvideoconfig(struct videoconfig *config);
+text
+    The mode now: numxpixels, numypixels, numtextcols, numtextrows, numcolors, bitsperpixel,
+    adapter, monitor...
+param config
+    where it goes
+returns
+    config.
+where
+    <graph.h>: Open Watcom
+see _setvideomode
+
+topic _setcolor
+syntax
+    grcolor _setcolor(grcolor pixel);
+text
+    The color (a pixel value) the drawing functions draw with.
+param pixel
+    the color
+returns
+    The color before.
+where
+    <graph.h>: Open Watcom
+see _setpixel, _remappalette, _getcolor
+
+topic _getcolor
+syntax
+    grcolor _getcolor(void);
+text
+    The color the drawing functions draw with.
+where
+    <graph.h>: Open Watcom
+see _setcolor
+
+topic _setpixel
+syntax
+    grcolor _setpixel(short x, short y);
+text
+    Draws a point in the color of _setcolor; _getpixel reads one.
+param x
+    the column
+param y
+    the row
+returns
+    The pixel's color before; -1 outside.
+where
+    <graph.h>: Open Watcom
+see _setcolor, _getpixel
+
+topic _getpixel
+syntax
+    grcolor _getpixel(short x, short y);
+text
+    A point's color; -1 outside.
+where
+    <graph.h>: Open Watcom
+see _setpixel
+
+topic _moveto
+syntax
+    struct xycoord _moveto(short x, short y);
+text
+    Moves the current point; _lineto draws a line from it to (x, y), which becomes the
+    current point.
+param x
+    the column
+param y
+    the row
+returns
+    _lineto: not 0 when something was drawn.
+example
+    _moveto(0, 0);
+    _lineto(319, 199);
+where
+    <graph.h>: Open Watcom
+see _rectangle, _lineto
+
+topic _lineto
+syntax
+    short _lineto(short x, short y);
+text
+    A line from the current point to (x, y), which becomes the current point.
+returns
+    Not 0 when something was drawn.
+where
+    <graph.h>: Open Watcom
+see _moveto
+
+topic _rectangle
+syntax
+    short _rectangle(short fill, short x1, short y1, short x2, short y2);
+text
+    A rectangle, or the ellipse inside it: _GBORDER its outline, _GFILLINTERIOR filled.
+param fill
+    _GBORDER or _GFILLINTERIOR
+param x1
+    a corner's column (y1 its row)
+param x2
+    the opposite corner's (y2)
+returns
+    Not 0 when something was drawn.
+where
+    <graph.h>: Open Watcom
+see _floodfill, _moveto, _ellipse
+
+topic _ellipse
+syntax
+    short _ellipse(short fill, short x1, short y1, short x2, short y2);
+text
+    The ellipse inside a rectangle: _GBORDER its outline, _GFILLINTERIOR filled.
+where
+    <graph.h>: Open Watcom
+see _rectangle
+
+topic _floodfill
+syntax
+    short _floodfill(short x, short y, grcolor boundary);
+text
+    Fills from (x, y) up to the color boundary, in the color of _setcolor.
+param x
+    the column
+param y
+    the row
+param boundary
+    where it stops
+returns
+    Not 0 when it filled.
+where
+    <graph.h>: Open Watcom
+see _rectangle
+
+topic _clearscreen
+syntax
+    void _clearscreen(short area);
+text
+    Clears the screen (_GCLEARSCREEN), the viewport (_GVIEWPORT) or the text window
+    (_GWINDOW).
+param area
+    what
+where
+    <graph.h>: Open Watcom
+see _setvideomode
+
+topic _outtext
+syntax
+    void _outtext(char *text);
+text
+    Writes text at the text position (1-based), in the text color, in text and graphics
+    modes.
+param text
+    the text
+example
+    _settextposition(1, 1);
+    _settextcolor(14);
+    _outtext("SCORE 0000");
+where
+    <graph.h>: Open Watcom
+see _clearscreen, _settextposition, _settextcolor, _gettextposition
+
+topic _settextposition
+syntax
+    struct rccoord _settextposition(short row, short column);
+text
+    Where text goes (row and column, 1-based).
+where
+    <graph.h>: Open Watcom
+see _outtext
+
+topic _settextcolor
+syntax
+    grcolor _settextcolor(grcolor color);
+text
+    The color text is written in.
+where
+    <graph.h>: Open Watcom
+see _outtext
+
+topic _gettextposition
+text
+    Where text goes now.
+where
+    <graph.h>: Open Watcom
+see _outtext
+
+topic _remappalette
+syntax
+    long _remappalette(short pixel, long color);
+text
+    Changes the color a pixel value shows: 0x00BBGGRR, each part 0 to 63 (the VGA's DAC).
+param pixel
+    the pixel value
+param color
+    its new color
+returns
+    The color before; -1 when it cannot.
+where
+    <graph.h>: Open Watcom
+see _setcolor, _remapallpalette
+
+topic _remapallpalette
+syntax
+    short _remapallpalette(long *colors);
+text
+    Changes every color at once: an array of 0x00BBGGRR.
+where
+    <graph.h>: Open Watcom
+see _remappalette
+
+topic _getimage
+syntax
+    void _getimage(short x1, short y1, short x2, short y2, char __huge *image);
+text
+    Keeps a rectangle of the screen (_imagesize bytes), and puts it back: _GPSET as it was,
+    _GXOR, _GOR, _GAND, _GPRESET.
+param image
+    its bytes
+param action
+    how it is put
+where
+    <graph.h>: Open Watcom
+see _setpixel, _putimage, _imagesize
+
+topic _putimage
+syntax
+    void _putimage(short x, short y, char __huge *image, short action);
+text
+    Puts back a rectangle of _getimage: _GPSET as it was, _GXOR, _GOR, _GAND, _GPRESET.
+where
+    <graph.h>: Open Watcom
+see _getimage
+
+topic _imagesize
+syntax
+    long _imagesize(short x1, short y1, short x2, short y2);
+text
+    The bytes _getimage needs for a rectangle.
+where
+    <graph.h>: Open Watcom
+see _getimage
+
+topic _setactivepage
+syntax
+    short _setactivepage(short page);
+text
+    The page drawing goes to, and the page shown: draw the next frame in the one not shown
+    (EGA, VGA 16 colors).
+param page
+    the page
+returns
+    The page before; negative on an error.
+where
+    <graph.h>: Open Watcom
+see _setvideomode, _setvisualpage
+
+topic _setvisualpage
+syntax
+    short _setvisualpage(short page);
+text
+    The page shown.
+where
+    <graph.h>: Open Watcom
+see _setactivepage

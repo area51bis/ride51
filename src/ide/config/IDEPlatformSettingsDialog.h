@@ -74,6 +74,7 @@ private:
     static void layerText(const IDESettingsLayer &layer, UIString *out);
     virtual void settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
                                 const char *problem);
+    virtual void settingLeft(IDESettingsPage &page);
 };
 
 #endif /* IDE_CONFIG_PLATFORM_SETTINGS_DIALOG_H */

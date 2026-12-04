@@ -54,14 +54,14 @@ asm fn rom_set_mode(mode: byte in A) {
     jp 0xBC0E
 }
 
-/// a pen's colour, one of the 27 (SCR SET INK, not flashing)
-asm fn rom_set_ink(pen: byte in A, colour: byte in B) {
+/// a pen's color, one of the 27 (SCR SET INK, not flashing)
+asm fn rom_set_ink(pen: byte in A, color: byte in B) {
     ld c,b
     jp 0xBC32
 }
 
-/// the border's colour (SCR SET BORDER, not flashing)
-asm fn rom_set_border(colour: byte in B) {
+/// the border's color (SCR SET BORDER, not flashing)
+asm fn rom_set_border(color: byte in B) {
     ld c,b
     jp 0xBC38
 }

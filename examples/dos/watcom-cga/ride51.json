@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "cga",
+  "settings": {
+    "toolchain": "openwatcom"
+  },
+  "targets": {
+    "dos": {
+      "platform": "msdos",
+      "settings": {}
+    }
+  }
+}

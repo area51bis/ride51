@@ -351,10 +351,12 @@ void zx_machine_stop_tape(ZxMachine *machine);
  * as pulses. */
 void zx_machine_set_tape_traps(ZxMachine *machine, bool on);
 
-/* A program is loading: the tape plays and port FEh's EAR was read in this
- * frame or the one before (a game that runs on with the tape playing and
- * does not listen to it is not loading). Front ends run the machine at
- * full speed then, so a turbo or custom loader is quick too. */
+/* A program is loading: typed in (zx_machine_type: LOAD "", the boot
+ * after power on included), or the tape plays and port FEh's EAR was read
+ * in this frame or the one before (a game that runs on with the tape
+ * playing and does not listen to it is not loading). Front ends with fast
+ * load run the machine at full speed then, so a turbo or custom loader is
+ * quick too. */
 bool zx_machine_loading(const ZxMachine *machine);
 
 /* Memory as the CPU sees it now (no contention, no side effects). */

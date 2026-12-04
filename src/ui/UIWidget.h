@@ -230,7 +230,7 @@ public:
     /* Whether Enter, unhandled by the focused control, activates this one
      * (the default button of a dialog). */
     virtual bool isDefaultAction() const;
-    /* Whether it is a dialog's face, whose colours the controls on it take (DIALOG_*, LABEL_*);
+    /* Whether it is a dialog's face, whose colors the controls on it take (DIALOG_*, LABEL_*);
      * elsewhere (a panel, a window) they take the window's. Default: false (UIDialog: true). */
     virtual bool isDialogFace() const { return false; }
     /* Whether it lies on a dialog's face (itself or an ancestor is one). */
