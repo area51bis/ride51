@@ -28,7 +28,11 @@
  * __ASM_LINE_ name the map has (the label at the section's offset there):
  * a section with no label the map knows has no lines.
  *
- * Addresses are the Spectrum's as the CPU sees them (space 0, as z51's).
+ * Addresses are the CPU's (space 0, as z51's); a banked section's (its
+ * crt's BANK_n: the bank's number << 16 plus the CPU's address, the CPC's
+ * its RAM configuration C4h-C7h) are in the target's banks (D-110): the
+ * ZX's and CPC's "bank", the MSX's and Master System's cartridge "rom", in
+ * 16 KB pages; a bank the target has not is left out.
  * Thread-safety: none (on the UI thread).
  */
 #ifndef IDE_DEBUG_Z88DK_H

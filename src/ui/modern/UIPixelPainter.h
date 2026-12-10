@@ -19,16 +19,9 @@
 #define UI_MODERN_PIXEL_PAINTER_H
 
 #include "ui/UIDamage.h"
+#include "ui/UIMask.h"
 #include "ui/UIPainter.h"
 #include "ui/modern/UIPixelFont.h"
-
-/* A monochrome image of at most 16 columns: a row a word, a bit a pixel (bit 15: the left
- * column; 1 = ink). */
-struct UIMask {
-    uint8_t         width;
-    uint8_t         height;
-    const uint16_t *rows;
-};
 
 class UIPixelPainter : public UIPainter {
 public:

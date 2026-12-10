@@ -12,12 +12,12 @@
  *
  * What a source includes comes from the tool (a make-style file: wcc -ad,
  * nasm -MD; readMakeDependencies) or from the IDE's reading of its
- * directives, for tools that write none: MASM's `include` (wasm:
- * the IDE_DEPENDENCIES_MASM_INCLUDES kind), SjASMPlus's INCLUDE and binaries
- * (INCBIN, INSERT, BINARY, INCHOB, INCTRD) and z88dk's z80asm's INCLUDE and
- * binaries (BINARY, INCBIN; scanIncludes); found through the
- * source's directory and the include directories, the included sources
- * read in turn; a file not found is not a dependency.
+ * directives, for tools that write none (IDE_DEPENDENCIES_SCAN), as the
+ * tool's syntax says (IDEIncludeDirectives, from the catalog: wasm's MASM
+ * `include`, SjASMPlus's INCLUDE and binaries, z80asm's INCLUDE and BINARY;
+ * scanIncludes); found through the source's directory and the include
+ * directories, the included sources read in turn; a file not found is not a
+ * dependency.
  *
  * Limits: a header found later in an earlier include directory does not
  * rebuild what used another of the same name; times are the files'
@@ -30,7 +30,7 @@
 
 #include "core/array.h"
 #include "core/status.h"
-#include "ide/build/IDEToolchains.h"
+#include "ide/tools/IDETools.h"
 #include "ui/UIStringList.h"
 
 class IDEBuildRecord {
@@ -54,9 +54,9 @@ public:
      * from `workingDir`), appended to `out`; false if it cannot be read. */
     static bool readMakeDependencies(const char *depfile, const char *workingDir,
                                      UIStringList *out);
-    /* The files `source` reads (its sources, read in turn, and binaries), as the assembler
-     * of `kind` writes its directives, appended to `out`; nothing for other kinds. */
-    static void scanIncludes(IDEDependencies kind, const char *source,
+    /* The files `source` reads (its sources, read in turn, and binaries), as an assembler
+     * of `syntax` writes its directives, appended to `out`. */
+    static void scanIncludes(const IDEIncludeDirectives &syntax, const char *source,
                              const UIStringList &includeDirs, UIStringList *out);
 
 private:

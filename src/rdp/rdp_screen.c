@@ -38,7 +38,7 @@ void rdp_screen_format(void *memory, unsigned max_width, unsigned max_height)
 
 static uint32_t *pixels(const RdpScreenHeader *h, int buffer)
 {
-    return (uint32_t *)((uint8_t *)h + header_bytes() +
+    return (uint32_t *)(void *)((uint8_t *)h + header_bytes() +
                         (size_t)buffer * buffer_bytes(h->max_width, h->max_height));
 }
 

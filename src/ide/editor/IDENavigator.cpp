@@ -589,7 +589,7 @@ void IDENavigator::projectIndexes(CoreArray *out)
         _documents->headers().sources(any.cStr(), &sources);
         for (int i = 0; i < sources.count() && !read; i++) {
             IDEDocumentAnalysis *reader =
-                IDELanguages::forFile(sources.at(i).cStr()).createAnalysis();
+                _documents->headers().languageOf(sources.at(i).cStr()).createAnalysis();
             if (reader != NULL) {
                 reader->projectIndexes(sources.at(i).cStr(), &_documents->headers(), true,
                                        &all);

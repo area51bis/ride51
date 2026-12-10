@@ -21,9 +21,30 @@ struct IDEHeaders::Entry {
 
 IDEBuildContext::~IDEBuildContext() {}
 
+const IDELanguageService &IDEHeaders::languageOf(const char *file) const
+{
+    UIString assembly;
+    if (_provider != NULL) {
+        _provider->assemblyLanguage(file, &assembly);
+    }
+    return IDELanguages::forFile(file, assembly.cStr());
+}
+
 void IDEBuildContext::compileTool(const char *file, UIString *out)
 {
     (void)file;
+    out->set("");
+}
+
+void IDEBuildContext::compilePlatform(const char *file, UIString *out)
+{
+    (void)file;
+    out->set("");
+}
+
+void IDEBuildContext::assemblyLanguage(const char *file, UIString *out)
+{
+    CORE_UNUSED(file);
     out->set("");
 }
 
@@ -31,6 +52,18 @@ void IDEBuildContext::sources(const char *file, UIStringList *out)
 {
     CORE_UNUSED(file);
     CORE_UNUSED(out);
+}
+
+void IDEBuildContext::buildDir(const char *file, UIString *out)
+{
+    CORE_UNUSED(file);
+    out->set("");
+}
+
+void IDEBuildContext::commandTools(const char *file, UIString *out)
+{
+    CORE_UNUSED(file);
+    out->set("");
 }
 
 IDEHeaders::IDEHeaders() : _provider(NULL), _reads(0)
@@ -204,7 +237,7 @@ void IDEHeaders::sourceEntries(const char *file, const IDESpecLexer &lexer, bool
                                CoreArray *out)
 {
     UIStringList sources;
-    const IDELanguageService *language = &IDELanguages::forFile(file);
+    const IDELanguageService *language = &languageOf(file);
     if (_provider == NULL) {
         return;
     }
@@ -212,7 +245,7 @@ void IDEHeaders::sourceEntries(const char *file, const IDESpecLexer &lexer, bool
     for (int i = 0; i < sources.count(); i++) {
         const char *path = sources.at(i).cStr();
         Entry      *e;
-        if ((withFile || strcmp(path, file) != 0) && &IDELanguages::forFile(path) == language &&
+        if ((withFile || strcmp(path, file) != 0) && &languageOf(path) == language &&
             (e = load(path, lexer)) != NULL) {
             core_array_append(out, &e);
         }

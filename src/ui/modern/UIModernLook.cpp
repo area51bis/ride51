@@ -1293,6 +1293,7 @@ void UIModernLook::paintSectionHeader(UIPaintContext &ctx, const UIRect &r,
 int UIModernLook::toolItemWidth(const UIToolItemView &item) const
 {
     return item.separator           ? TOOL_SEPARATOR_W
+         : item.widget > 0           ? item.widget + TOOL_SEPARATOR_W
          : item.icon != UI_ICON_NONE ? TOOL_ICON_W
                                      : chars(item.text, item.len) * _glyphW + 16;
 }
@@ -1313,7 +1314,7 @@ void UIModernLook::paintToolBar(UIPaintContext &ctx, const UIRect &bar,
         if (it.separator) {
             p.fillRect(UIRect(x + TOOL_SEPARATOR_W / 2, bar.y + 8, 1, bar.h - 16),
                        t.color(UI_ROLE_SEPARATOR));
-        } else {
+        } else if (it.widget == 0) {
             if (i == pressed) {
                 p.fillRounded(UIRect(x, bar.y + 4, w, bar.h - 8), _control,
                               t.color(UI_ROLE_HOVER_BG));

@@ -189,9 +189,65 @@ int run_headless(Front *f)
 
 /* ---- The screen's keyboard, mouse and picture ------------------------------------ */
 
+#define DOS_JOYSTICK_BUTTONS(gamepad)                                                          \
+    {                                                                                          \
+        { "up", "Up", { EMU_PAD(gamepad, DPAD_UP), EMU_PAD(gamepad, LEFT_UP), EMU_NONE } },    \
+        { "down", "Down",                                                                      \
+          { EMU_PAD(gamepad, DPAD_DOWN), EMU_PAD(gamepad, LEFT_DOWN), EMU_NONE } },            \
+        { "left", "Left",                                                                      \
+          { EMU_PAD(gamepad, DPAD_LEFT), EMU_PAD(gamepad, LEFT_LEFT), EMU_NONE } },            \
+        { "right", "Right",                                                                    \
+          { EMU_PAD(gamepad, DPAD_RIGHT), EMU_PAD(gamepad, LEFT_RIGHT), EMU_NONE } },          \
+        { "button1", "Button 1", { EMU_PAD(gamepad, SOUTH), EMU_NONE, EMU_NONE } },           \
+        { "button2", "Button 2", { EMU_PAD(gamepad, EAST), EMU_NONE, EMU_NONE } },            \
+    }
+
+enum { BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT, BUTTON_1 };
+
+static const EmuInputButton JOYSTICK_A[] = DOS_JOYSTICK_BUTTONS(0);
+static const EmuInputButton JOYSTICK_B[] = DOS_JOYSTICK_BUTTONS(1);
+
+const EmuController DOS_CONTROLLERS[DOS_CONTROLLER_COUNT] = {
+    { "joysticka", "Joystick A", JOYSTICK_A, (int)CORE_ARRAY_COUNT(JOYSTICK_A) },
+    { "joystickb", "Joystick B", JOYSTICK_B, (int)CORE_ARRAY_COUNT(JOYSTICK_B) },
+};
+
+/* A joystick as it is (EmuInputSetFn), into the game port: where its stick is, its buttons. */
+static void controller_set(void *user, int controller, uint32_t held)
+{
+    Front *f = (Front *)user;
+    PcGameStick *stick;
+    if (f->m == NULL || f->controllers == NULL) {
+        return;   /* applied by front_joysticks_init */
+    }
+    stick = &f->m->gameport.stick[controller];
+    stick->connected = emu_input_connected(f->controllers, controller);
+    stick->x = (int16_t)emu_input_axis(f->controllers, controller, BUTTON_LEFT, BUTTON_RIGHT);
+    stick->y = (int16_t)emu_input_axis(f->controllers, controller, BUTTON_UP, BUTTON_DOWN);
+    stick->buttons = (uint8_t)((held >> BUTTON_1) & 3u);
+}
+
+void front_joysticks_init(Front *f)
+{
+    int c;
+    f->controllers = emu_input_create("dos51", DOS_CONTROLLERS, DOS_CONTROLLER_COUNT,
+                                      controller_set, f);
+    for (c = 0; c < DOS_CONTROLLER_COUNT; c++) {
+        controller_set(f, c, emu_input_held(f->controllers, c));
+    }
+}
+
+void front_joysticks_fini(Front *f)
+{
+    emu_input_destroy(f->controllers);
+    f->controllers = NULL;
+}
+
 void front_key(Front *f, unsigned scancode, bool down)
 {
-    pc_kbc_host_key(&f->m->kbc, scancode, down);
+    if (!emu_input_key(f->controllers, scancode, down)) {
+        pc_kbc_host_key(&f->m->kbc, scancode, down);
+    }
 }
 
 void front_mouse_motion(Front *f, int dx, int dy, int width, int height)
@@ -346,6 +402,7 @@ bool run_integrated(Front *f)
     machine.now = machine_now;
     machine.draw = machine_draw;
     machine.picture_at = NULL;   /* its pictures end on its frames */
+    machine.input = f->controllers;
     rdp_server_set_input(f->server, front_input, f);
     emu_pace_init(&pace, f->m->config.cpu_hz, f->m->config.cpu_hz / 70u, pc_machine_now(f->m));
     emu_screen_run(screen, f->server, &pace, &machine, f->o->common.unlimited);

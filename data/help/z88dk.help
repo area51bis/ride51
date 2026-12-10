@@ -1,4 +1,5 @@
-# z88dk's classic library for the ZX Spectrum and the Amstrad CPC; declarations from its headers.
+# z88dk's classic library for the ZX Spectrum, the Amstrad CPC and the Master System;
+# declarations from its headers and sources.
 # The format: ide/help/IDEHelpBook.h.
 book z88dk's C library
 shelf C
@@ -6,14 +7,15 @@ place 32
 languages c cpp
 tools z88dk
 text
-    What z88dk's classic library adds to the C library for the ZX Spectrum and the Amstrad
-    CPC. RIDE51's z88dk projects use it by default.
+    What z88dk's classic library adds to the C library for the ZX Spectrum, the Amstrad CPC
+    and the Master System. RIDE51's z88dk projects use it by default.
 
         input.h, games.h       the keyboard and the joysticks
         graphics.h             simple graphics
         sound.h                the beeper
         arch/zx/spectrum.h     the ZX Spectrum's own
         arch/cpc/cpc.h         the Amstrad CPC's own
+        sms.h                  the Master System's own
 
 # ---------------------------------------------------------------------------------------
 section Keyboard and joysticks
@@ -780,3 +782,220 @@ text
 where
     <arch/cpc/cpc.h>: z88dk's classic library
 see cpc_DisableFirmware
+
+# ---------------------------------------------------------------------------------------
+section Master System
+
+topic load_tiles
+syntax
+    void load_tiles(unsigned char *data, int index, int count, int bpp);
+text
+    Tiles into the VRAM from tile index on (0-511; 256 and up the sprites'), 8 lines each:
+    bpp bytes a line (1-4: the first planes, the others 0), so a 1-bit font gives tiles in
+    color 1 on color 0.
+param data
+    the tiles, bpp bytes a line
+param index
+    the first tile, 0-511
+param count
+    how many
+param bpp
+    1-4, bit planes a line
+example
+    load_tiles(standard_font, 0, 255, 1);
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_palette, set_bkg_map, set_sprite
+
+topic load_palette
+syntax
+    void load_palette(unsigned char *data, int index, int count);
+text
+    Colors of the palettes from color index (0-15 the background's, 16-31 the sprites'), one
+    byte each: 00BBGGRR, each of red, green and blue 0-3.
+param data
+    the colors
+param index
+    the first, 0-31
+param count
+    how many
+example
+    unsigned char pal[2] = { 0x00, 0x3F };   /* black, white */
+    load_palette(pal, 0, 2);
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_tiles
+
+topic load_palette_gamegear
+syntax
+    void load_palette_gamegear(unsigned int *data, int index, int count);
+text
+    The Game Gear's palettes: as [[load_palette]], each color a word, 0000BBBBGGGGRRRR.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_palette
+
+topic set_bkg_map
+syntax
+    void set_bkg_map(unsigned int *data, int x, int y, int w, int h);
+text
+    A rectangle of the background's cells (32 x 28) from an array of words, by rows: each a tile
+    (0-511) and the flags BKG_ATTR_HFLIP, BKG_ATTR_VFLIP, BKG_ATTR_SPRPAL (the sprites'
+    palette), BKG_ATTR_PRIO (in front of the sprites). Nothing is checked.
+param x, y
+    the cell
+param w, h
+    the rectangle, in cells
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_tiles, scroll_bkg
+
+topic scroll_bkg
+syntax
+    void scroll_bkg(int x, int y);
+text
+    The background's scroll: VDP registers 8 (x) and 9 (y, 0-223).
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see set_bkg_map
+
+topic set_sprite
+syntax
+    void set_sprite(int n, int x, int y, int tile);
+text
+    Sprite n (0-63) at (x, y) with sprite tile tile (tile 256 + tile). y 208 (0xD0) ends
+    the list: the sprites after it are not shown.
+param n
+    0-63
+param tile
+    0-255, from tile 256
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_tiles
+
+topic read_joypad1
+syntax
+    int read_joypad1(void);
+text
+    Pad 1's buttons down: JOY_UP, JOY_DOWN, JOY_LEFT, JOY_RIGHT, JOY_FIREA (button 1), JOY_FIREB
+    (button 2).
+example
+    if (read_joypad1() & JOY_FIREA) { fire(); }
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see read_joypad2, add_pause_int
+
+topic read_joypad2
+syntax
+    int read_joypad2(void);
+text
+    Pad 2's buttons down, as [[read_joypad1]]'s.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see read_joypad1
+
+topic wait_vblank_noint
+syntax
+    int wait_vblank_noint(void);
+text
+    Waits for the end of the picture (the V counter at line 192), without interrupts.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see get_vcount
+
+topic get_vcount
+syntax
+    int get_vcount(void);
+text
+    The VDP's V counter: the line being drawn (read twice, until both are the same).
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see wait_vblank_noint
+
+topic clear_vram
+syntax
+    void clear_vram(void);
+text
+    Every byte of the VRAM 0.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_tiles
+
+topic gotoxy_sms
+also gotoxy
+syntax
+    void gotoxy_sms(int x, int y);
+text
+    Where printf writes next, a cell (32 x 28); gotoxy(x, y) is the same.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see standard_font
+
+topic set_vdp_reg
+also vdp_set_reg
+syntax
+    void set_vdp_reg(int reg, int value);
+text
+    A VDP register: reg is VDP_REG_FLAGS0 (0x80), VDP_REG_FLAGS1 (0x81)... with the register's
+    number + 0x80; the flags VDP_REG_FLAGS1_SCREEN (shown), _VINT (its interrupt), _8x16 (tall
+    sprites), _DOUBLE. vdp_set_reg is the same.
+example
+    set_vdp_reg(VDP_REG_FLAGS1, VDP_REG_FLAGS1_SCREEN);
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see scroll_bkg
+
+topic add_pause_int
+syntax
+    void add_pause_int(isr_t func);
+text
+    A function the pause button's interrupt (the NMI) calls; pause_flag changes between 0 and 1
+    at each press.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see pause_flag
+
+topic pause_flag
+syntax
+    extern unsigned char pause_flag;
+text
+    0 or 1, changed each time the pause button is pressed.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see add_pause_int
+
+topic set_sound_freq
+syntax
+    void set_sound_freq(int channel, int freq);
+text
+    A PSG tone channel's (0-2) period, 10 bits: 3579545 / (32 × the frequency in Hz).
+param channel
+    0-2
+param freq
+    the period, 1-1023
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see set_sound_volume
+
+topic set_sound_volume
+syntax
+    void set_sound_volume(int channel, int volume);
+text
+    A PSG channel's (0-2 tones, 3 noise) volume: 0 silent to 15 the loudest.
+param channel
+    0-3
+param volume
+    0-15
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see set_sound_freq
+
+topic standard_font
+syntax
+    extern unsigned char standard_font[];
+text
+    The library's 8 x 8 font, one bit a pixel, for load_tiles(standard_font, 0, 255, 1):
+    printf writes with it.
+where
+    <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
+see load_tiles, gotoxy_sms

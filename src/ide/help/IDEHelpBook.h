@@ -35,13 +35,19 @@
  *                          the Index find it by them. Something else, however near, has a
  *                          topic of its own (#undef is not #define), linked by `see`
  *   tools sjasmplus        (a book's) the tools it is about (IDEToolInfo ids): F1 in a file
- *                          one of them builds prefers its topics to another book's
+ *                          one of them builds prefers its topics to another book's; a file
+ *                          another tool builds never sees them
+ *   platforms msx          (a book's) the platforms it is about (IDEToolchains' ids): F1 in
+ *                          a file built for one of them prefers its topics (a port of two
+ *                          machines: the project's machine's); a file built for another
+ *                          platform never sees them
  *   shelf Z80 assembly     (a book's) where Contents lists it: under that title, with the
  *   place 20               other books of the shelf, in the order of their places (a shelf's
  *                          books together: the shelves follow their first book)
  *   ignorecase             (a book's) its names are found whatever their case (LDIR, ldir)
  *   forms z80              (a book's) each topic named as an instruction of that processor
- *                          shows its forms, made from the processor's own tables (IDEHelpZ80)
+ *                          shows its forms, made from the processor's own tables (z80, x86,
+ *                          6502: IDEHelpZ80, IDEHelpX86, IDEHelp6502)
  *
  * Books made by the IDE (the Z51 library's, from its /// comments: IDEHelpZ51) fill one
  * through the same calls; their topics may also say the file and line that declare them, and
@@ -113,6 +119,11 @@ public:
     bool        firstLanguage(const char *id) const;
     /* Whether it is about tool `id` (IDEToolInfo's; "": none). */
     bool        forTool(const char *id) const;
+    /* Whether it is about platform `id` ("": none). */
+    bool        forPlatform(const char *id) const;
+    /* Whether its topics may be about a file built by `tool` for `platform` ("": unknown):
+     * each of them, unknown, among those it names, or it names none. */
+    bool        fits(const char *tool, const char *platform) const;
 
     int                 topicCount() const { return (int)_topics.count; }
     const IDEHelpTopic &topic(int i) const
@@ -171,6 +182,7 @@ private:
     const char *_title;
     const char *_languages;  /* ' '-separated */
     const char *_tools;      /* ' '-separated */
+    const char *_platforms;  /* ' '-separated */
     const char *_description;
     const char *_forms;
     const char *_shelf;

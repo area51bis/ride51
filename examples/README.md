@@ -1,6 +1,6 @@
 # Examples
 
-Each folder is a RIDE51 project: open its `ride51.json` (File ▸ Open, or
+Each folder is a RIDE51 project: open it (File ▸ Open project, or
 `ride51 examples/<folder>/ride51.json`), then Build, Run or Debug. The
 toolchain a project uses is installed from Tools ▸ Platforms and tools.
 
@@ -39,25 +39,48 @@ toolchain a project uses is installed from Tools ▸ Platforms and tools.
 | `cpc/sjasmplus-scroll/` | SjASMPlus (a .cdt) | The CRTC's hardware scroll: R12 and R13 moved each frame, no byte copied; the arrows choose the way |
 | `cpc/z88dk-lines/` | z88dk (sccz80, classic library; a .dsk) | Lines and a circle with `<graphics.h>`, text with `printf`; a key draws them again |
 
+## MSX
+
+| Folder | Toolchain | What it shows |
+|--------|-----------|---------------|
+| `msx/sjasmplus-hello/` | SjASMPlus (a .rom) | A cartridge: its "AB" header, text through the BIOS's CHPUT; how a source saves the ROM where RIDE51 says (`RIDE51_OUTPUT`) |
+| `msx/z88dk-lines/` | z88dk (sccz80, classic library; a .rom) | Lines and a circle with `<graphics.h>` on SCREEN 2 (`msx_set_mode`); a key draws them again the other way |
+
+## Master System
+
+| Folder | Toolchain | What it shows |
+|--------|-----------|---------------|
+| `sms/sjasmplus-hello/` | SjASMPlus (a .sms) | A cartridge from 0000h: the VDP in mode 4, two colors, a message's tiles from a font of bit rows; how a source saves the ROM where RIDE51 says (`RIDE51_OUTPUT`) |
+| `sms/z88dk-pad/` | z88dk (sccz80, classic library; a .sms) | The library's font and `printf`, pad 1 read each frame: what is held, and a sprite moved with it |
+| `sms/z51-tiles/` | Z51 (a .sms, its code in the ROM) | Tiles of 16 colors scrolled under two fixed rows of text, a sprite moved by pad 1, a tune on the PSG, the pause button |
+
+## NES
+
+| Folder | Toolchain | What it shows |
+|--------|-----------|---------------|
+| `nes/cc65-pad/` | cc65 (a .nes, NROM) | The library's `conio` on the screen, pad 1 read each frame by a function in assembler (ca65) called from C: what is held |
+| `nes/asm6f-hello/` | asm6f (a .nes, NROM) | A whole cartridge in one source: its iNES header, the PPU started, a palette, a message's tiles of bit rows, the vectors |
+
 ## Z51
 
 Each one source for every machine Z51 supports, one target each (Project
-▸ Target, or Build ▸ Build all targets to build them all): the library
-gives both machines the same names (`clear_screen`, `print`,
-`draw_line`, `SCREEN_W`, `COLUMNS`, `ScreenX`...); behind `#if CPC` only
-the colors (the Spectrum's attributes, the CPC's pens) and the graphics,
+▸ Target, or Build ▸ Build all targets to build them all): the library's
+common modules (`screen`, `text`, `graphics`, `keys`, `sound`) give
+every machine the same names (`clear_screen`, `print`, `draw_line`,
+`SCREEN_W`, `COLUMNS`, `ScreenX`...); behind `#if` only what is each
+machine's, through its own prefixed names (the colors and the border:
+`zx_set_attr`, `cpc_set_pen_color`, `msx_set_ink`), and the graphics,
 each machine's and mode's own bytes.
 
 | Folder | Targets | What it shows |
 |--------|---------|---------------|
-| `z51/lines/` | `zx48`, `zx128`, `cpc6128` | Lines drawn with XOR bouncing off the screen's edges: `ScreenX` for an x coordinate, `SCREEN_W`, `draw_line` |
-| `z51/bounce/` | `zx48`, `cpc6128` | Sprites drawn with XOR, an array of structs walked by address, pointers to fields |
-| `z51/clock/` | `zx48`, `cpc6128` | An `interrupt fn` counting 50 times a second, text placed with `COLUMNS` and `ROWS` |
-| `z51/snake/` | `zx48`, `cpc6128` | A board of the screen's cells in an array, each drawn by clearing it in its color; an enum and a `when`, the keyboard, random numbers. Q A O P steer |
-| `z51/colors/` | `zx48`, `cpc-mode0`, `cpc-mode1`, `cpc-mode2` | Every color the screen shows at once: the Spectrum's 8, normal and bright; the CPC's pens in each mode (16, 4, 2), their colors turned without drawing again. The mode is the target's (`CPC_MODE`) |
-| `z51/sprite/` | `zx48`, `cpc6128`, `cpc-mode0` | A masked sprite moved with Q A O P over a picture: `save_rect` keeps what is under it, `restore_rect` puts it back; the ship in each machine's and mode's own bytes (the CPC's in three pens) |
-| `z51/text/` | `zx48`, `cpc6128`, `cpc-mode0` | The text functions: `print`, `print_tall`, `print_big`, `print_num`, `print_hex_word`, a word on a sine wave with `print_px_xor` and `int_sin`, a 6-digit BCD score (`bcd_add`, `bcd_to_text`) |
-| `z51/tune/` | `zx128`, `cpc6128` | A tune in three voices on the AY chip, both machines' (`ay`, `notes`), moved on by an `interrupt fn`. SPACE stops and starts it |
+| `z51/lines/` | `zx48`, `zx128`, `cpc6128`, `msx` | Lines drawn with XOR bouncing off the screen's edges: `ScreenX` for an x coordinate, `SCREEN_W`, `draw_line` |
+| `z51/clock/` | `zx48`, `cpc6128`, `msx`, `sms` | An `interrupt fn` counting 50 times a second, text placed with `COLUMNS` and `ROWS` |
+| `z51/snake/` | `zx48`, `cpc6128`, `msx`, `sms` | A board of the screen's cells in an array, each drawn by clearing it in its color; an enum and a `when`, `input`, random numbers. Player 1's input steers (O P Q A at the start) |
+| `z51/colors/` | `zx48`, `cpc-mode0`, `cpc-mode1`, `cpc-mode2`, `msx`, `sms` | Every color the screen shows at once: the Spectrum's 8, normal and bright; the CPC's pens in each mode (16, 4, 2) and the Master System's two palettes (32 of 64), their colors turned without drawing again. The mode is the target's (`CPC_MODE`) |
+| `z51/mask/` | `zx48`, `cpc6128`, `cpc-mode0`, `msx` | A masked graphic moved by player 1's `input` (O P Q A at the start) over a picture: `save_rect` keeps what is under it, `restore_rect` puts it back; the ship in each machine's and mode's own bytes (the CPC's in three pens) |
+| `z51/text/` | `zx48`, `cpc6128`, `cpc-mode0`, `msx`, `sms` | The text functions: `print`, `print_tall`, `print_big`, `print_num`, `print_hex_word`, a word on a sine wave with `print_px_xor` and `int_sin`, a 6-digit BCD score (`bcd_add`, `bcd_to_text`) |
+| `z51/tune/` | `zx128`, `cpc6128`, `msx`, `sms` | A tune in three voices on the AY chip, both machines' (`ay`, `notes`), moved on by an `interrupt fn`. Player 1's button 1 (SPACE at the start) stops and starts it |
 
 The CPC's targets make a disk (`.dsk`).
 

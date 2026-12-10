@@ -7,15 +7,20 @@
  *   -o FILE             the program: .sna (default: FILE.sna beside the
  *                       source), .tap (loaded by BASIC) or .bin; on the CPC
  *                       .cdt (RUN" loads it), .dsk (an AMSDOS disk with it),
- *                       .sna or .bin
- *   --machine zx48|zx128|cpc464|cpc6128
+ *                       .sna or .bin; on the MSX .rom (the default: a
+ *                       cartridge), .cas (BLOAD"CAS:",R) or .bin; on the
+ *                       Master System .sms (a cartridge)
+ *   --machine zx48|zx128|cpc464|cpc6128|msx1|msx2|sms
  *   -O balanced|speed|size   (also -Obalanced, -Ospeed, -Osize; B-10)
  *   -D NAME[=N]         a #define (also -DNAME[=N])
  *   -I DIR              another folder where import and #include look
  *   --org ADDR          where the program starts (default 0x8000)
+ *   --code rom|ram      the Master System's: its code in the cartridge's ROM
+ *                       (the default; the variables in the RAM) or copied to
+ *                       the RAM
  *   --lib DIR           the library's folder (default: data/z51/lib beside
- *                       the program); its machine's (zx/, cpc/) and
- *                       common/ are searched
+ *                       the program): common/ for import "name", the
+ *                       machines' modules as import "zx/name"
  *   --asm FILE          the assembly the compiler wrote
  *   --map FILE          the symbols: address, kind, size, file and calls
  *   --memory            what the program takes, on stdout
@@ -27,6 +32,10 @@
  *                       built
  *   --unsaved PATH=FILE read PATH's text from FILE (an editor's text not
  *                       saved yet)
+ *   --cache DIR         where the outputs of files through external commands
+ *                       are kept (D-102; default .ride51/commands, in the
+ *                       current folder, the project's); their commands are
+ *                       looked for in its tools/, then RIDE51's, then the PATH
  *   -h, --help
  *   --version           the version (alone)
  * Messages on stderr as GCC writes them: "file:line:col: error: text".
@@ -41,6 +50,7 @@
 #include "plat/fs.h"
 #include "plat/process.h"
 #include "z51/z51.h"
+#include "z51/z51_runner.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -55,7 +65,7 @@ typedef struct Unsaved {
 } Unsaved;
 
 typedef struct Options {
-    const char *source, *output, *lib, *asm_out, *map, *debug, *symbols, *deps;
+    const char *source, *output, *lib, *asm_out, *map, *debug, *symbols, *deps, *cache;
     Z51Options compiler; /* -O, -D, -I, --org, --machine: the library reads them */
     bool memory, help;
     Unsaved unsaved[MAX_LIST];
@@ -127,6 +137,12 @@ static bool opt_unsaved(Options *o, const char *v)
     return true;
 }
 
+static bool opt_cache(Options *o, const char *v)
+{
+    o->cache = v;
+    return true;
+}
+
 static bool opt_help(Options *o, const char *v)
 {
     CORE_UNUSED(v);
@@ -146,19 +162,22 @@ static const struct {
     { "--map", true, opt_map },         { "--memory", false, opt_memory },
     { "--debug", true, opt_debug },
     { "--deps", true, opt_deps },     { "--symbols", true, opt_symbols },
-    { "--unsaved", true, opt_unsaved }, { "-h", false, opt_help },
+    { "--unsaved", true, opt_unsaved }, { "--cache", true, opt_cache },
+    { "-h", false, opt_help },
     { "--help", false, opt_help },
 };
 
 static void usage(FILE *f)
 {
     fputs("usage: z51c [options] FILE.z51\n"
-          "  -o FILE             the program: .sna (default), .tap or .bin\n"
-          "  --machine zx48|zx128|cpc464|cpc6128\n"
+          "  -o FILE             the program: .sna (default), .tap, .bin; .cdt, .dsk (CPC);\n"
+          "                      .rom (default), .cas (MSX); .sms (Master System)\n"
+          "  --machine zx48|zx128|cpc464|cpc6128|msx1|msx2|sms\n"
           "  -O balanced|speed|size\n"
           "  -D NAME[=N]         a #define\n"
           "  -I DIR              also look there for import and #include\n"
           "  --org ADDR          where the program starts (default 0x8000)\n"
+          "  --code rom|ram      where the code runs (Master System: rom by default)\n"
           "  --lib DIR           the library's folder (default: data/z51/lib beside z51c)\n"
           "  --asm FILE          the assembly the compiler wrote\n"
           "  --map FILE          the symbols: address, kind, size, file and calls\n"
@@ -167,6 +186,7 @@ static void usage(FILE *f)
           "  --deps FILE         the files it was made from, as make reads them\n"
           "  --symbols FILE      only read the program: its names (JSON)\n"
           "  --unsaved PATH=FILE read PATH's text from FILE\n"
+          "  --cache DIR         external commands' outputs (default .ride51/commands)\n"
           "  -h, --help\n"
           "  --version\n",
           f);
@@ -261,7 +281,8 @@ static bool write_text(const char *path, char *text)
     return ok;
 }
 
-/* the library's folders: --lib, or data/z51/lib beside the program; its machine's and common/ */
+/* the library's folders: --lib, or data/z51/lib beside the program; common/ (import "graphics")
+ * and the library itself (a machine's module with its folder: import "zx/rom", D-101) */
 static void add_library(Z51 *r, const Options *o)
 {
     CoreStrBuf dir;
@@ -273,10 +294,9 @@ static void add_library(Z51 *r, const Options *o)
         core_path_append(&dir, CORE_STR_LIT("z51/lib"));
     }
     base = dir.len;
-    core_path_append(&dir, core_str_from_cstr(z51_machine_profile(r)->library));
+    core_path_append(&dir, CORE_STR_LIT("common"));
     z51_add_path(r, core_strbuf_cstr(&dir));
     core_strbuf_truncate(&dir, base);
-    core_path_append(&dir, CORE_STR_LIT("common"));
     z51_add_path(r, core_strbuf_cstr(&dir));
     core_strbuf_fini(&dir);
 }
@@ -306,16 +326,23 @@ static void make_word(CoreStrBuf *out, const char *path)
     }
 }
 
-/* "program: every file read", as make reads it */
-static bool write_deps(const Z51 *r, const Options *o, const char *program)
+/* "program: every file read", as make reads it (a command's input, not its output) */
+static bool write_deps(const Z51 *r, const Z51CommandRunner *runner, const Options *o,
+                       const char *program)
 {
     CoreStrBuf text;
     core_strbuf_init(&text);
     make_word(&text, program);
     core_strbuf_append_char(&text, ':');
     for (size_t i = 0; i < z51_file_count(r); i++) {
+        if (!z51_file_is_output(r, (int)i)) {
+            core_strbuf_append_cstr(&text, " \\\n  ");
+            make_word(&text, z51_file_name(r, (int)i));
+        }
+    }
+    for (size_t i = 0; i < z51_runner_input_count(runner); i++) {
         core_strbuf_append_cstr(&text, " \\\n  ");
-        make_word(&text, z51_file_name(r, (int)i));
+        make_word(&text, z51_runner_input(runner, i));
     }
     core_strbuf_append_char(&text, '\n');
     return write_text(o->deps, core_strbuf_detach(&text));
@@ -332,7 +359,7 @@ static void program_name(const Options *o, char *name, size_t cap)
 }
 
 /* the program in the format its name asks for */
-static bool write_program(const Z51 *r, const Options *o)
+static bool write_program(const Z51 *r, const Z51CommandRunner *runner, const Options *o)
 {
     CoreStrBuf path;
     CoreStr ext;
@@ -342,11 +369,13 @@ static bool write_program(const Z51 *r, const Options *o)
     core_strbuf_init(&path);
     if (o->output) {
         core_strbuf_append_cstr(&path, o->output);
-    } else { /* the source's name, .sna, beside it */
+    } else { /* the source's name beside it, the machine's first format (.sna, .rom) */
         CoreStr src = core_str_from_cstr(o->source);
         CoreStr old = core_path_extension(src); /* (without its dot) */
+        const char *formats = z51_machine_profile(r)->outputs;
         core_strbuf_append(&path, src.ptr, src.len - (old.len ? old.len + 1 : 0));
-        core_strbuf_append_cstr(&path, ".sna");
+        core_strbuf_append_char(&path, '.');
+        core_strbuf_append(&path, formats, strcspn(formats, ";"));
     }
     ext = core_path_extension(core_strbuf_view(&path));
     {
@@ -364,7 +393,7 @@ static bool write_program(const Z51 *r, const Options *o)
     }
     ok = ok && size && write_file(core_strbuf_cstr(&path), data, size);
     if (ok && o->deps) {
-        ok = write_deps(r, o, core_strbuf_cstr(&path));
+        ok = write_deps(r, runner, o, core_strbuf_cstr(&path));
     }
     core_free(data);
     core_strbuf_fini(&path);
@@ -378,6 +407,15 @@ static int run(const Options *o)
     Z51 *r = z51_create(read_source, (void *)o);
     bool ok;
     int status = 0;
+    CoreStrBuf tools;
+    core_strbuf_init(&tools);
+    bool has_tools = app_dir(APP_DIR_TOOLS, "z51c", &tools, NULL) == CORE_STATUS_OK;
+    /* --symbols only reads: the commands' outputs a build left */
+    Z51CommandRunner *runner =
+        z51_runner_create(NULL, has_tools ? core_strbuf_cstr(&tools) : NULL,
+                          o->cache ? o->cache : ".ride51/commands", o->symbols != NULL);
+    core_strbuf_fini(&tools);
+    z51_set_runner(r, z51_runner_run, runner);
     z51_options_apply(r, &o->compiler); /* its -I before the library */
     add_library(r, o);
     if (o->symbols) { /* only read: the names, also with errors */
@@ -385,6 +423,7 @@ static int run(const Options *o)
         print_messages(r);
         status = !write_text(o->symbols, z51_symbols_json(r)) ? 2 : ok ? 0 : 1;
         z51_destroy(r);
+        z51_runner_destroy(runner);
         return status;
     }
     {
@@ -409,11 +448,12 @@ static int run(const Options *o)
             z51_memory_summary(r, summary, sizeof summary);
             fputs(summary, stdout);
         }
-        if (!write_program(r, o)) {
+        if (!write_program(r, runner, o)) {
             status = 2;
         }
     }
     z51_destroy(r);
+    z51_runner_destroy(runner);
     return !ok ? 1 : status;
 }
 

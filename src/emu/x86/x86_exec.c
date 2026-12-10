@@ -33,11 +33,6 @@ CORE_FORCE_INLINE uint32_t ea_plus(const X86Uop *u, uint32_t delta)
     return (ea(u) + delta) & u->amask;
 }
 
-CORE_FORCE_INLINE unsigned vsize(const X86Uop *u)
-{
-    return (u->flags & X86_UOP_OP32) ? 4 : 2;
-}
-
 CORE_FORCE_INLINE uint32_t load(const uint8_t *p, unsigned size)
 {
     switch (size) {

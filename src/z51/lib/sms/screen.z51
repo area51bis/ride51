@@ -1,0 +1,208 @@
+/// screen.z51 — the Master System's screen, its VDP in mode 4: 32 x 24 cells of 8 x 8 pixels
+/// (256 x 192), each showing a tile of 16 colors (tiles.z51), and 64 sprites over them
+/// (sprites.z51). Its colors are two palettes of 16, each color one of 64: the background's
+/// (0-15) and the sprites' (16-31). The start-up gives both the TMS9918's colors (the names
+/// below, the MSX's), clears the VRAM (every cell tile 0, every tile's pixels color 0) and shows
+/// the screen, its interrupt once a frame.
+///
+/// The VRAM: the tiles from 0000h (32 bytes each; the sprites' from 2000h, tile 256), the
+/// names (each cell's tile, 2 bytes) at 3800h, the sprites' attributes at 3F00h.
+
+/// the TMS9918's colors, as the start-up sets both palettes
+const SMS_TRANSPARENT = 0
+const SMS_BLACK = 1
+const SMS_MEDIUM_GREEN = 2
+const SMS_LIGHT_GREEN = 3
+const SMS_DARK_BLUE = 4
+const SMS_LIGHT_BLUE = 5
+const SMS_DARK_RED = 6
+const SMS_CYAN = 7
+const SMS_MEDIUM_RED = 8
+const SMS_LIGHT_RED = 9
+const SMS_DARK_YELLOW = 10
+const SMS_LIGHT_YELLOW = 11
+const SMS_DARK_GREEN = 12
+const SMS_MAGENTA = 13
+const SMS_GRAY = 14
+const SMS_WHITE = 15
+
+/// the palettes' first colors (sms_set_palette_color)
+const SMS_PALETTE_BACKGROUND = 0
+const SMS_PALETTE_SPRITES = 16
+
+/// the VRAM's tables
+const SMS_VRAM_TILES = 0x0000
+const SMS_VRAM_SPRITE_TILES = 0x2000
+const SMS_VRAM_NAMES = 0x3800
+const SMS_VRAM_SPRITES = 0x3F00
+
+/// the cells
+const SMS_COLUMNS = 32
+const SMS_ROWS = 24
+/// the screen's pixels across and down
+const SMS_SCREEN_W: word = 256
+const SMS_SCREEN_H: byte = 192
+
+/// the VDP's ports (its data, its control and status)
+const SMS_VDP_DATA = 0xBE
+const SMS_VDP_CONTROL = 0xBF
+
+#include "vdp.inc"
+
+/// (vdp.inc's: the VDP's ports)
+const _VDP_DATA = SMS_VDP_DATA
+const _VDP_CONTROL = SMS_VDP_CONTROL
+
+/// the interrupts held (A and F changed); sms_release_interrupts gives them back as they were (one
+/// at a time: not nested). P/V read twice: an NMOS Z80 (the MSX's, the Master System's) gives
+/// P/V 0 when it takes an interrupt during LD A,I
+inline fn sms_hold_interrupts() {
+    _hold_interrupts()
+}
+
+inline fn sms_release_interrupts() {
+    _release_interrupts()
+}
+
+/// a VDP register
+inline fn sms_set_vdp_register(r: byte, v: byte) {
+    _set_vdp_register(r, v)
+}
+
+/// the VDP's address for writing, then a byte at a time on its data port (with the interrupts
+/// held)
+inline fn sms_set_vram_write(a: word) {
+    _set_vram_write(a)
+}
+
+/// the VDP's address for reading (the interrupts held): the VDP reads the byte ahead, so it waits
+inline fn sms_set_vram_read(a: word) {
+    _set_vram_read(a)
+}
+
+/// a VRAM byte
+inline fn sms_write_vram(a: word, v: byte) {
+    _write_vram(a, v)
+}
+
+/// a VRAM byte's value
+inline fn sms_read_vram(a: word): byte {
+    return _read_vram(a)
+}
+
+/// n VRAM bytes from `a` all v (each write 41 T-states after the last: the VDP's slots in the
+/// display, the TMS9918's and the Master System's)
+inline fn sms_fill_vram(a: word, v: byte, n: word) {
+    _fill_vram(a, v, n)
+}
+
+/// n bytes from `src` to the VRAM at `a`
+inline fn sms_copy_to_vram(a: word, src: *byte, n: word) {
+    _copy_to_vram(a, src, n)
+}
+
+/// n bytes of the VRAM at `a` to `dst`
+inline fn sms_copy_from_vram(a: word, dst: *byte, n: word) {
+    _copy_from_vram(a, dst, n)
+}
+
+/// VDP register 1 as the start-up leaves it (the screen shown, its interrupt on), and the
+/// sprites' size bits in it (sprites.z51's: sms_set_screen_visible keeps them)
+const _R1_SHOWN = 0xE0
+var sms_sprite_bits: byte
+
+/// a color of the 64 (each of red, green, blue 0-3)
+inline fn sms_get_rgb(r: byte, g: byte, b: byte): byte {
+    return (b & 3) << 4 | (g & 3) << 2 | (r & 3)
+}
+
+/// color i of the palettes (0-15 the background's, 16-31 the sprites') as rgb (sms_get_rgb)
+asm fn sms_set_palette_color(i: byte in L, rgb: byte in E) {
+    call sms_hold_interrupts
+    ld a,l
+    out (SMS_VDP_CONTROL),a
+    ld a,0xC0
+    out (SMS_VDP_CONTROL),a
+    ld a,e
+    out (SMS_VDP_DATA),a
+    jp sms_release_interrupts
+}
+
+/// n colors of the palettes from color i, from `colors` (sms_get_rgb's)
+asm fn sms_set_palette(i: byte in L, colors: *byte in DE, n: byte in B) {
+    call sms_hold_interrupts
+    ld a,l
+    out (SMS_VDP_CONTROL),a
+    ld a,0xC0
+    out (SMS_VDP_CONTROL),a
+    ex de,hl
+    ld c,SMS_VDP_DATA
+    otir
+    jp sms_release_interrupts
+}
+
+/// the border's color: the sprites' palette's color c (0-15)
+fn sms_set_border(c: byte) {
+    sms_set_vdp_register(7, c & 15)
+}
+
+/// the screen shown (the start's) or blank, in the border's color: blank, the VRAM may be
+/// written at any speed (more tiles in a frame)
+fn sms_set_screen_visible(on: bool) {
+    if on {
+        sms_set_vdp_register(1, _R1_SHOWN | sms_sprite_bits)
+    } else {
+        sms_set_vdp_register(1, (_R1_SHOWN & 0xBF) | sms_sprite_bits)
+    }
+}
+
+/// every cell tile 0 (the tiles are kept; the start's tile 0 is all color 0)
+fn sms_clear_screen() {
+    sms_fill_vram(SMS_VRAM_NAMES, 0, SMS_COLUMNS * SMS_ROWS * 2)
+}
+
+/// the frames a second (the interrupts, halt()): 60, or 50 on a European machine. The VDP's
+/// line counter says which: after DAh it goes to D5h with 262 lines, to DBh with 313. It waits
+/// for that line (a frame at most), the interrupts held (as sms_hold_interrupts, kept on the
+/// stack: psg.z51 asks it from the interrupt fn)
+asm fn sms_get_frame_rate(): byte in A {
+    ld a,i
+    jp pe,held
+    ld a,i
+held:
+    push af             ; P/V: whether they were on
+    di
+wait:
+    in a,(0x7E)
+    cp 0xDA
+    jr nz,wait
+same:
+    in a,(0x7E)
+    cp 0xDA
+    jr z,same
+    cp 0xDB
+    ld b,50
+    jr z,done
+    ld b,60
+done:
+    pop af
+    jp po,off
+    ei
+off:
+    ld a,b
+    ret
+}
+
+/// a row of names, sms_scroll_up's
+var _row_names: byte[SMS_COLUMNS * 2]
+
+/// every cell up a row (their tiles and flags); the last row tile 0
+fn sms_scroll_up() {
+    var a: word = SMS_VRAM_NAMES
+    for row in 1..<SMS_ROWS {
+        sms_copy_from_vram(a + SMS_COLUMNS * 2, &_row_names[0], SMS_COLUMNS * 2)
+        sms_copy_to_vram(a, &_row_names[0], SMS_COLUMNS * 2)
+        a += SMS_COLUMNS * 2
+    }
+    sms_fill_vram(a, 0, SMS_COLUMNS * 2)
+}

@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "cc65-pad",
+  "settings": {
+    "toolchain": "cc65"
+  },
+  "targets": {
+    "nes": {
+      "platform": "nes",
+      "settings": {}
+    }
+  }
+}

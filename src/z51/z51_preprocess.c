@@ -245,6 +245,33 @@ static bool pp_eval(Z51 *r, const char *s, int line, int32_t *v)
     return !e.bad;
 }
 
+/* A machine's module is imported with its library's folder (D-101: "zx/rom", "sms/vdp"), only
+ * in a program for that machine: the folder of another machine's library that `name` starts
+ * with, NULL when it is the program's own or no machine's (the common library's, the
+ * project's). */
+static const char *other_machine(const Z51 *r, const char *name)
+{
+    const char *slash = strchr(name, '/');
+    if (!slash) {
+        return NULL;
+    }
+    size_t n = (size_t)(slash - name);
+    for (int i = 0; i < Z51_MACHINE_COUNT; i++) {
+        const char *lib = z51_profile((Z51Machine)i)->library;
+        if (strlen(lib) == n && !strncmp(lib, name, n)) {
+            return strcmp(lib, r->profile->library) ? lib : NULL;
+        }
+    }
+    return NULL;
+}
+
+/* whether `name` is the machine's rom module ("zx/rom"): the program keeps the ROM */
+static bool is_rom_module(const Z51 *r, const char *name)
+{
+    size_t n = strlen(r->profile->library);
+    return !strncmp(name, r->profile->library, n) && name[n] == '/' && !strcmp(name + n + 1, "rom");
+}
+
 /* the text between quotes (#error, #include, import) */
 static bool pp_quoted(const char *s, char *out, size_t n)
 {
@@ -264,6 +291,37 @@ static bool pp_quoted(const char *s, char *out, size_t n)
     }
     out[k] = 0;
     return *s == '"';
+}
+
+/* after #include "file": its commands, | "cmd" each (D-102), into cmd; their count, or -1 for
+ * anything else there */
+static int pp_commands(const char *s, char cmd[][400], int cap)
+{
+    const char *q = strchr(s, '"');
+    q = q ? strchr(q + 1, '"') : NULL;
+    if (!q) {
+        return 0;
+    }
+    int n = 0;
+    for (s = q + 1;;) {
+        while (*s == ' ' || *s == '\t' || *s == '\r') {
+            s++;
+        }
+        if (!*s || *s == '\n' || (s[0] == '/' && s[1] == '/')) {
+            return n;
+        }
+        if (*s != '|') {
+            return -1;
+        }
+        for (s++; *s == ' ' || *s == '\t'; s++) {
+        }
+        q = *s == '"' ? strchr(s + 1, '"') : NULL;
+        if (!q || n == cap) {
+            return -1;
+        }
+        snprintf(cmd[n++], 400, "%.*s", (int)(q - s - 1), s + 1);
+        s = q + 1;
+    }
 }
 
 /* where the next line starts inside a block comment (they nest) */
@@ -471,17 +529,25 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                     z51_warn_at(r, ul, col, "%s", m);
                 }
             } else if (IS("include")) {
-                char name[400];
-                if (!pp_quoted(rest, name, sizeof name)) {
-                    z51_err_at(r, ul, col, "#include \"file\"");
+                char name[400], cmd[Z51_MAX_COMMANDS][400];
+                int ncmds = pp_commands(rest, cmd, Z51_MAX_COMMANDS);
+                if (!pp_quoted(rest, name, sizeof name) || ncmds < 0) {
+                    z51_err_at(r, ul, col, "#include \"file\", or #include \"file\" | \"command\"");
                 } else {
-                    int inc = z51_find_file(r, file, name);
+                    const char *cmds[Z51_MAX_COMMANDS];
+                    for (int i = 0; i < ncmds; i++) {
+                        cmds[i] = cmd[i];
+                    }
+                    int inc = ncmds ? z51_command_output(r, file, name, cmds, ncmds, u, ul, col)
+                                    : z51_find_file(r, file, name);
                     bool loop = false;
                     for (int i = 0; i <= depth; i++) {
                         loop |= stack[i] == inc;
                     }
                     if (inc < 0) {
-                        z51_err_at(r, ul, col, "cannot read %s", name);
+                        if (!ncmds) {
+                            z51_err_at(r, ul, col, "cannot read %s", name);
+                        }
                     } else if (loop) {
                         z51_err_at(r, ul, col, "%s includes itself", name);
                     } else if (depth + 1 >= Z51_MAX_INCLUDE) {
@@ -515,12 +581,17 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
             if (*q == '"' && pp_quoted(q, name, sizeof name)) {
                 char file_name[420];
                 snprintf(file_name, sizeof file_name, "%s.z51", name);
-                int m = z51_find_file(r, file, file_name);
-                if (m < 0) {
+                const char *other = other_machine(r, name);
+                int m = other ? -1 : z51_find_file(r, file, file_name);
+                if (other) {
+                    z51_err_at(r, ul, (int)(q - (f->text + s)) + 1,
+                               "%s is a module of lib/%s: the program is for %s", name, other,
+                               r->profile->name);
+                } else if (m < 0) {
                     z51_err_at(r, ul, (int)(q - (f->text + s)) + 1, "cannot read %s", file_name);
                 } else {
                     int mu = z51_load_unit(r, m, u, ul);
-                    if (!strcmp(name, "rom")) {
+                    if (is_rom_module(r, name)) {
                         r->rom = true, r->rom_line = (Z51SourcePos){ file, ln, 0 };
                     }
                     Z51Unit *un = &r->units[u];

@@ -64,6 +64,12 @@ the CPC interrupts six times a frame, and the `interrupt fn` runs on the
 frame's first (at the VSYNC), 50 times a second; `halt()` waits for that
 one, not for the next of the six. The other five only return.
 
+On the MSX the `interrupt fn` runs in IM 2 at each frame of the VDP (60
+times a second, 50 on a European MSX: `get_frame_rate()`), and reads the
+VDP's status first, which the interrupt needs. Without one, the BIOS's
+interrupt (IM 1) runs. The library's drawing routines may not be called
+from it.
+
 ## Inline assembly
 
 An `asm { }` block goes among the statements; it uses the program's

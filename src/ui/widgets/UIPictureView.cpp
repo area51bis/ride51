@@ -121,6 +121,29 @@ bool UIPictureView::onText(uint32_t codepoint, uint32_t modifiers)
     return true;   /* the keys went already */
 }
 
+void UIPictureListener::picturePoint(int x, int y)
+{
+    CORE_UNUSED(x);
+    CORE_UNUSED(y);
+}
+
+/* The image's pixel under the window's physical pixel (px, py), or (-1, -1) off the image. */
+void UIPictureView::pointAt(int px, int py, int *x, int *y) const
+{
+    UIScreen *s = screen();
+    *x = *y = -1;
+    if (s != NULL && _image.width > 0 && _image.height > 0) {
+        int uw = s->surface()->unitWidth(), uh = s->surface()->unitHeight();
+        UIPoint origin = screenOrigin();
+        UIRect picture = uiImageFit(_image, UIRect(0, 0, rect().w * uw, rect().h * uh));
+        int lx = px - origin.x * uw - picture.x, ly = py - origin.y * uh - picture.y;
+        if (!picture.empty() && lx >= 0 && ly >= 0 && lx < picture.w && ly < picture.h) {
+            *x = (int)((int64_t)lx * _image.width / picture.w);
+            *y = (int)((int64_t)ly * _image.height / picture.h);
+        }
+    }
+}
+
 static unsigned buttonBit(PlatMouseButton button)
 {
     static const unsigned BITS[] = { 1, 4, 2 };   /* left, middle, right */
@@ -132,7 +155,17 @@ bool UIPictureView::onMouse(const UIMouseEvent &e)
     UIScreen *s = screen();
     unsigned bit;
     switch (e.kind) {
+    case UI_MOUSE_LEAVE:
+        if (_listener) {
+            _listener->picturePoint(-1, -1);
+        }
+        return true;
     case UI_MOUSE_MOVE:
+        if (_listener) {
+            int x, y;
+            pointAt(e.pixelX, e.pixelY, &x, &y);
+            _listener->picturePoint(x, y);
+        }
         if (_listener && s && (e.moveX != 0 || e.moveY != 0)) {
             UIRect picture = uiImageFit(_image, UIRect(0, 0, rect().w * s->surface()->unitWidth(),
                                                        rect().h * s->surface()->unitHeight()));

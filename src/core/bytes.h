@@ -36,6 +36,12 @@ CORE_INLINE void core_put_le32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
+CORE_INLINE void core_put_le64(uint8_t *p, uint64_t v)
+{
+    core_put_le32(p, (uint32_t)v);
+    core_put_le32(p + 4, (uint32_t)(v >> 32));
+}
+
 CORE_EXTERN_C_END
 
 #endif /* CORE_BYTES_H */

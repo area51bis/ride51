@@ -69,13 +69,12 @@
  */
 #include "dos51.h"
 
+#include "app/clock.h"
 #include "app/dirs.h"
 #include "app/version.h"
 #include "core/alloc.h"
 #include "core/path.h"
-#include "emu/pc/pc_rtc.h"
 #include "plat/process.h"
-#include "plat/time.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -281,27 +280,6 @@ static void started(void *user, const char *name, uint16_t psp, uint16_t image)
     }
 }
 
-/* The host's local time as seconds since 1970 (the clock's start), and how
- * far local time is from UTC. */
-static int64_t local_now(int32_t *utc_offset)
-{
-    PlatDateTime now;
-    PcDateTime t;
-    int64_t unix_seconds = plat_unix_time_ns() / 1000000000;
-    int64_t local;
-    plat_local_time(&now);
-    memset(&t, 0, sizeof(t));
-    t.year = now.year;
-    t.month = (unsigned)now.month;
-    t.day = (unsigned)now.day;
-    t.hour = (unsigned)now.hour;
-    t.minute = (unsigned)now.minute;
-    t.second = (unsigned)now.second;
-    local = pc_date_to_seconds(&t);
-    *utc_offset = (int32_t)(local - unix_seconds);
-    return local;
-}
-
 /* Runs the program, or serves it to the debugger, headless or in the
  * window; the exit status. */
 static int run_front(Front *f)
@@ -376,10 +354,11 @@ static int run(Options *o)
     config.ram_kb = o->ram_kb;
     config.video = o->video;
     config.sound_card = o->sound;
-    config.rtc_start = local_now(&o->dos.utc_offset);
+    config.rtc_start = app_local_seconds(&o->dos.utc_offset);
     f.input = emu_input_unescape(o->common.input);
     f.next = f.input;
     f.m = pc_machine_create(&config);
+    front_joysticks_init(&f);
     if (!o->common.headless && !o->common.mute) {
         f.audio = emu_audio_open(&f.m->sound, "dos51");
     }
@@ -401,6 +380,7 @@ static int run(Options *o)
     emu_audio_close(f.audio);
     dos_destroy(f.dos);
     bios_destroy(f.bios);
+    front_joysticks_fini(&f);
     pc_machine_destroy(f.m);
     core_free(f.input);
     return result;

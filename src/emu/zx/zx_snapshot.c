@@ -745,16 +745,16 @@ static CoreStatus save_szx(const ZxMachine *m, uint8_t **out, size_t *size)
         at = b + SZX_AY;
     }
     if (model->devices & ZX_DEVICE_BETA) {
-        const ZxWd1793 *f = &m->beta.fdc;
+        const DiskWd1793 *f = &m->beta.fdc;
         b = szx_block(at, "B128", SZX_B128);
         core_put_le32(b, SZX_BETA_CONNECTED | (m->beta.paged ? SZX_BETA_PAGED : 0u) |
                      (f->step_in ? 0u : SZX_BETA_SEEKLOWER));
-        b[4] = ZX_WD_DRIVES;
+        b[4] = DISK_WD_DRIVES;
         b[5 + BETA_SYSTEM] = m->beta.system;
         b[5 + BETA_TRACK] = f->track;
         b[5 + BETA_SECTOR] = f->sector;
         b[5 + BETA_DATA] = f->data;
-        b[5 + BETA_STATUS] = (uint8_t)(f->status | (f->busy ? ZX_WD_BUSY : 0u));
+        b[5 + BETA_STATUS] = (uint8_t)(f->status | (f->busy ? DISK_WD_BUSY : 0u));
         at = b + SZX_B128;
     }
     if (model->devices & ZX_DEVICE_FDC765) {
@@ -834,12 +834,12 @@ CoreStatus zx_snapshot_load(ZxMachine *m, ZxSnapshotFormat format, const uint8_t
         }
         zx_machine_page_dos(m, s->dos_paged);
         if (s->has_beta && (m->model->devices & ZX_DEVICE_BETA)) {
-            ZxWd1793 *f = &m->beta.fdc;
+            DiskWd1793 *f = &m->beta.fdc;
             zx_beta_write(&m->beta, 0xFF, s->beta[BETA_SYSTEM], zx_machine_now(m));
             f->track = s->beta[BETA_TRACK];
             f->sector = s->beta[BETA_SECTOR];
             f->data = s->beta[BETA_DATA];
-            f->status = (uint8_t)(s->beta[BETA_STATUS] & (ZX_WD_NOT_FOUND | ZX_WD_CRC_ERROR));
+            f->status = (uint8_t)(s->beta[BETA_STATUS] & (DISK_WD_NOT_FOUND | DISK_WD_CRC_ERROR));
             f->step_in = s->beta_step_in;
         }
         if (m->model->devices & ZX_DEVICE_AY) {

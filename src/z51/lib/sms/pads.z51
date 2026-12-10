@@ -1,0 +1,56 @@
+/// pads.z51 — the Master System's control pads (two, each four directions and two buttons), and
+/// its pause and reset buttons. sms_get_pad gives a pad's buttons down now as bits:
+/// `if sms_get_pad(1) & SMS_PAD_LEFT != 0 { ... }`.
+
+/// a pad's bits
+const SMS_PAD_UP = 0x01
+const SMS_PAD_DOWN = 0x02
+const SMS_PAD_LEFT = 0x04
+const SMS_PAD_RIGHT = 0x08
+const SMS_PAD_BUTTON_1 = 0x10
+const SMS_PAD_BUTTON_2 = 0x20
+
+/// pad 1 or 2's buttons down now (PAD_ bits; 0 with none). Ports DCh and DDh have them, a bit 0
+/// for a button down: pad 1 in DCh's bits 0-5, pad 2 in DCh's 6-7 and DDh's 0-3
+asm fn sms_get_pad(n: byte in A): byte in A {
+    dec a
+    jr nz,two
+    in a,(0xDC)
+    cpl
+    and 0x3F
+    ret
+two:
+    in a,(0xDD)
+    add a,a
+    add a,a             ; DDh's bits 0-3 in 2-5
+    ld l,a
+    in a,(0xDC)
+    rlca
+    rlca                ; DCh's bits 6-7 in 0-1
+    xor l
+    and 3
+    xor l
+    cpl
+    and 0x3F
+    ret
+}
+
+/// whether the pause button was pressed since the last call (its interrupt, the NMI, sets a
+/// flag the start-up keeps)
+asm fn sms_is_pause_pressed(): bool in A {
+    ld hl,@pause
+    xor a
+    or (hl)
+    ld (hl),0
+    ret
+}
+
+/// whether the reset button is down (the Master System's; the Master System II has none)
+asm fn sms_is_reset_down(): bool in A {
+    in a,(0xDD)
+    cpl
+    and 0x10
+    ret z
+    ld a,1
+    ret
+}

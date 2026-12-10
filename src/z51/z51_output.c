@@ -1,5 +1,5 @@
 /*
- * z51/z51_output.c - The program's files: .sna, .bin, .tap.
+ * z51/z51_output.c - The program's files: .sna, .bin, .tap, .cdt, .dsk, .rom, .cas, .sms.
  */
 #include "z51/z51_internal.h"
 
@@ -7,6 +7,9 @@
 #include "fileformat/cpc/fmt_cpc_amsdos.h"
 #include "fileformat/cpc/fmt_cpc_cdt.h"
 #include "fileformat/cpc/fmt_cpc_sna.h"
+#include "fileformat/msx/fmt_msx_cas.h"
+#include "fileformat/msx/fmt_msx_rom.h"
+#include "fileformat/sms/fmt_sms_rom.h"
 #include "fileformat/zx/fmt_zx_sna.h"
 #include "fileformat/zx/fmt_zx_tap.h"
 
@@ -350,13 +353,87 @@ static bool output_dsk(const Z51 *r, const char *name, uint8_t **out, size_t *si
     return ok;
 }
 
+/* The MSX's (16 §6): the memory used, from its first byte, below the BIOS's work area (which
+ * loading uses) */
+static bool msx_range(const Z51 *r, uint16_t *lo, uint16_t *hi, char *why, size_t cap)
+{
+    if (!z51_asm_range(r->as, lo, hi) || *hi >= r->profile->loaded) {
+        snprintf(why, cap, "the program goes past %04Xh, the BIOS's work area",
+                 (unsigned)r->profile->loaded - 1u);
+        return false;
+    }
+    return true;
+}
+
+/* a cartridge whose start copies the program to the RAM */
+static bool output_rom(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    uint16_t lo, hi;
+    CORE_UNUSED(name);
+    if (!msx_range(r, &lo, &hi, why, cap)) {
+        return false;
+    }
+    *out = fmt_msx_rom_program(lo, z51_start(r), z51_asm_memory(r->as) + lo,
+                               (size_t)(hi + 1 - lo), (uint16_t)r->profile->loaded, size);
+    if (!*out) {
+        snprintf(why, cap, "a cartridge's program runs from 8000h and its copy passes through the "
+                           "RAM past its end: %u bytes from %04Xh do not fit (make a .cas)",
+                 (unsigned)(hi + 1 - lo), (unsigned)lo);
+        return false;
+    }
+    return true;
+}
+
+/* a binary BLOAD"CAS:",R loads and runs */
+static bool output_cas(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    uint16_t lo, hi;
+    if (!msx_range(r, &lo, &hi, why, cap)) {
+        return false;
+    }
+    *out = fmt_msx_cas_binary(name, lo, z51_start(r), z51_asm_memory(r->as) + lo,
+                              (size_t)(hi + 1 - lo), size);
+    return true;
+}
+
+/* A Master System cartridge: the ROM as the program made it (the code in the ROM), or one whose
+ * code copies the program to the RAM, its vectors jumping to the program's handlers */
+static bool output_sms(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    int32_t end, isr, nmi;
+    CORE_UNUSED(name);
+    if (r->in_rom) {
+        if (!z51_asm_symbol(r->as, "@rom.end", &end) ||
+            !(*out = fmt_sms_rom_image(z51_asm_memory(r->as), (size_t)end, size))) {
+            snprintf(why, cap, "the ROM's code does not fit under its header (7FF0h)");
+            return false;
+        }
+        return true;
+    }
+    if (!z51_asm_symbol(r->as, "@common.end", &end) || !z51_asm_symbol(r->as, "@isr", &isr) ||
+        !z51_asm_symbol(r->as, "@nmi", &nmi) ||
+        !(*out = fmt_sms_rom_program(r->org, z51_start(r), (uint16_t)isr, (uint16_t)nmi,
+                                     z51_asm_memory(r->as) + r->org, (size_t)(end - r->org),
+                                     size))) {
+        snprintf(why, cap, "the program does not fit in the RAM (%04Xh-%04Xh, %u bytes for the "
+                           "stack): put its code in the ROM (--code rom)",
+                 (unsigned)r->org, (unsigned)r->profile->top - 1u, FMT_SMS_ROM_STACK);
+        return false;
+    }
+    return true;
+}
+
 static const struct {
     const char *format;
     bool (*make)(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
                  size_t cap);
 } OUTPUTS[] = {
     { "sna", output_sna }, { "tap", output_tap }, { "bin", output_bin },
-    { "cdt", output_cdt }, { "dsk", output_dsk },
+    { "cdt", output_cdt }, { "dsk", output_dsk }, { "rom", output_rom }, { "cas", output_cas },
+    { "sms", output_sms },
 };
 
 /* Whether `format` is in the profile's list (';' between). */

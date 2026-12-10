@@ -13,9 +13,11 @@ Undo brings back the text before. If you had changes there too, RIDE51 asks
 which to keep, and it asks before saving over a file changed outside.
 
 **Languages** with syntax coloring: C, C++, x86 assembly (NASM and MASM
-syntax), Z80 assembly (SjASMPlus, z88dk), Z51, DOS batch, INI (and
-`CONFIG.SYS`), JSON. The language comes from the file's name; File ▸
-File properties ▸ Language chooses another.
+syntax), Z80 assembly (SjASMPlus, z88dk), 6502 assembly (asm6f, ca65),
+Z51, DOS batch, INI (and `CONFIG.SYS`), JSON. The language comes from the
+file's name; an assembler's file (`.asm`, `.inc`, `.s`) is in the
+assembly of the project's machine (of its active target). File ▸ File
+properties ▸ Language chooses another.
 
 **Encodings and line endings**: UTF-8, the DOS code pages 437 and 850,
 ISO-8859-1 and -15, and Windows-1252; a file that is not UTF-8 is asked about
@@ -29,9 +31,13 @@ File ▸ File properties.
 - Duplicate, delete and move lines.
 - **Multiple carets**: add one above or below, add the next occurrence of
   the selection, or select all of them, and type in every place at once.
-- Indentation kept on Enter; Tab and Shift+Tab indent selected lines.
+- Indentation kept on Enter; Tab and Shift+Tab go to the next or the
+  previous indent level (the selected lines, or the cursor's line).
+- Home goes to the line's first character past its indent, then to the
+  column 0, and back.
 - **Extend selection** (Ctrl+W): the word, then the call, the string,
-  the line, the whole function or block, what the brackets hold...;
+  the line, the whole function or block, what the brackets hold, a
+  `#if` branch, the whole `#if` ... `#endif`...;
   Ctrl+Shift+W goes back.
 - Matching brace highlighted; line numbers, whitespace, indent guides and
   a right margin, each optional.
@@ -95,8 +101,9 @@ The **Help** panel is a reference at hand, as Borland C++'s help was:
   topic, and Parameter info (Ctrl+P) its parameters.
 - **Help ▸ Index** (Shift+F1): every topic, found by typing part of its
   name.
-- **Help ▸ Contents**: the books by subject (Z51; Z80 assembly; C; x86
-  assembly; MS-DOS; ZX Spectrum; Amstrad CPC), each
+- **Help ▸ Contents**: the books by subject (Z51; Z80 assembly; 6502
+  assembly; C; x86 assembly; MS-DOS; ZX Spectrum; Amstrad CPC; MSX;
+  Master System; NES), each
   with its sections and topics.
 - A topic shows its syntax, what it does, its parameters, what it gives,
   where it exists, an example and other topics to see. **Tab** chooses a

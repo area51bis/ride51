@@ -3,6 +3,7 @@
 book DOS and BIOS interrupts
 shelf MS-DOS
 place 43
+platforms msdos
 languages x86asm c cpp
 ignorecase
 text

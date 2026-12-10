@@ -34,6 +34,8 @@ void UICellBuffer::resize(int cols, int rows)
         _cells[i].ch = ' ';
         _cells[i].fg = 0;
         _cells[i].bg = 0;
+        _cells[i].icon = NULL;
+        _shown[i].icon = NULL;
     }
     core_array_clear(&_images);
     invalidateScreen();
@@ -108,6 +110,17 @@ void UICellBuffer::invalidateScreen()
     }
 }
 
+/* An icon as a cell's rows: centred, what does not fit left out. */
+void UICellBuffer::iconRows(const UIMask &icon, int cellW, int cellH, uint8_t *rows)
+{
+    int left = (cellW - icon.width) / 2, top = (cellH - icon.height) / 2;
+    for (int y = 0; y < cellH; y++) {
+        int      from = y - top;
+        uint16_t bits = from >= 0 && from < icon.height ? icon.rows[from] : 0;
+        rows[y] = (uint8_t)((left >= 0 ? bits >> (8 + left) : bits << -left >> 8) & 0xFF);
+    }
+}
+
 size_t UICellBuffer::present(const PlatFramebuffer &fb, const UIFont &font, int scale,
                              int originX, int originY, CoreArray *dirty)
 {
@@ -123,7 +136,12 @@ size_t UICellBuffer::present(const PlatFramebuffer &fb, const UIFont &font, int 
         for (x = 0; x <= _cols; x++) {
             bool changed = x < _cols && want[x] != have[x];
             if (changed) {
-                if (want[x].ch != IMAGE_CHAR) {   /* images are drawn after the characters */
+                if (want[x].icon != NULL) {
+                    uint8_t rows[16];
+                    iconRows(*want[x].icon, font.cellWidth(), font.cellHeight(), rows);
+                    UIFont::drawRows(fb, originX + x * cw, originY + y * ch, scale, rows,
+                                     want[x].fg, want[x].bg);
+                } else if (want[x].ch != IMAGE_CHAR) {   /* images: after the characters */
                     font.draw(fb, originX + x * cw, originY + y * ch, scale, want[x].ch,
                               want[x].fg, want[x].bg);
                 }

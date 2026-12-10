@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 struct PlatShared {
@@ -80,9 +81,11 @@ CoreStatus plat_shared_create(size_t size, PlatShared **out, CoreError *err)
 
 CoreStatus plat_shared_open(const char *handle, PlatShared **out, CoreError *err)
 {
-    char *end = NULL;
-    long  fd = strtol(handle, &end, 10);
-    off_t size = end != handle && *end == '\0' && fd >= 0 ? lseek((int)fd, 0, SEEK_END) : -1;
+    char       *end = NULL;
+    long        fd = strtol(handle, &end, 10);
+    struct stat st;   /* its size: macOS's shared memory has no lseek */
+    off_t       size = end != handle && *end == '\0' && fd >= 0 && fstat((int)fd, &st) == 0
+                           ? st.st_size : -1;
     *out = NULL;
     if (size <= 0) {
         core_error_set(err, CORE_STATUS_NOT_FOUND, "no shared memory '%s'", handle);

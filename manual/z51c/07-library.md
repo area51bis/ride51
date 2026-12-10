@@ -3,11 +3,24 @@
 Part of the [Z51 manual](README.md).
 
 The library is Z51 source in `data/z51/lib` (`zx/` for the Spectrum,
-`cpc/` for the Amstrad CPC, `common/` for any machine), brought in with
-`import`. A module and a function have the same name and do the same on
-both machines where both have them; what differs on the CPC is in
-[The Amstrad CPC](#the-amstrad-cpc). Only the functions
-a program calls go into it. Each function's documentation shows in the
+`cpc/` for the Amstrad CPC, `msx/` for the MSX, `sms/` for the Master
+System, `common/` for any machine), brought in with `import`, in two layers:
+
+- **The common library**, imported by its name (`import "screen"`,
+  `import "text"`, `import "graphics"`, `import "keys"`, `import
+  "input"`, `import "sound"`, `import "notes"`, `import "sprites"`): the
+  same names on every machine that has the thing, no prefix. Its modules are made of the machine's and cost
+  nothing more (a call compiles to the machine's call).
+- **Each machine's library**, imported with its folder (`import
+  "zx/screen"`, `import "cpc/text"`): all of the machine, every name
+  with its prefix (`zx_`, `cpc_`, `msx_`, `sms_`; constants `ZX_`...;
+  types `ZxAttr`...). Colors, the border, the screen modes and what
+  only one machine has are there: a program for several machines sets
+  them under `#if ZX` / `#elif CPC`...
+
+What differs between machines is in [The Amstrad CPC](#the-amstrad-cpc),
+[The MSX](#the-msx) and [The Master System](#the-master-system). Only the
+functions a program calls go into it. Each function's documentation shows in the
 editor (hover, completion), and its T-states in the margin of its
 source.
 
@@ -18,41 +31,44 @@ column, 0-31, or a pixel, 0-255) and `y` (a row, 0-23, or a pixel line,
 
 ## Screen and text
 
-**screen** — the colors, attributes, clearing and scrolling, the border.
-One set of colors (`set_ink`, `set_paper`, `set_bright`, `set_flash`, or
-`set_attr` all at once): the cells text is printed in, and those
+**screen** (common) — the screen's size (`SCREEN_W`, `SCREEN_H`,
+`ScreenX`), clearing and scrolling. **zx/screen** — the Spectrum's
+colors, attributes and border, and its own names below.
+One set of colors (`zx_set_ink`, `zx_set_paper`, `zx_set_bright`, `zx_set_flash`, or
+`zx_set_attr` all at once): the cells text is printed in, and those
 `clear_screen`, `clear_rect` and `scroll_up` clear, get it whole (black
 ink on white paper until one is set); points, lines and shapes give a
-cell only the colors set, the rest of its attribute kept (`KEEP`, the
+cell only the colors set, the rest of its attribute kept (`ZX_KEEP`, the
 default: the cells untouched). The same calls clear the CPC's screen (in
 its background's pen).
 
 | Name | What it is |
 |------|------------|
-| `BLACK` ... `WHITE` | The colors 0-7: `BLACK`, `BLUE`, `RED`, `MAGENTA`, `GREEN`, `CYAN`, `YELLOW`, `WHITE` |
-| `Attr` | An attribute: `bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }` |
-| `set_border(c)` | The border's color |
+| `ZX_BLACK` ... `ZX_WHITE` | The colors 0-7: `ZX_BLACK`, `ZX_BLUE`, `ZX_RED`, `ZX_MAGENTA`, `ZX_GREEN`, `ZX_CYAN`, `ZX_YELLOW`, `ZX_WHITE` |
+| `ZxAttr` | An attribute: `bits ZxAttr { ink: 3, paper: 3, bright: 1, flash: 1 }` |
+| `zx_set_border(c)` | The border's color |
 | `clear_screen()` | Pixels off, every cell in the colors set |
 | `clear_rect(x, y, w, h)` | The same in a rectangle of cells |
-| `fill_attr(x, y, w, h, a)` | A rectangle of cells colored `a` |
+| `zx_fill_attr(x, y, w, h, a)` | A rectangle of cells colored `a` |
 | `scroll_up()` | The screen one row up, the new row cleared |
-| `get_attr_addr(x, y)` | A cell's attribute address |
-| `get_cell_addr(x, y)` | A cell's first pixel byte |
-| `get_cell_pixels(a)` | The pixel address of the cell of an attribute address |
-| `set_ink(c)`, `set_paper(c)` | The ink and paper of the cells drawn in |
-| `set_bright(on)`, `set_flash(on)` | Their bright and flash |
-| `set_attr(a)`, `get_attr()` | All four at once, as an `Attr` |
-| `KEEP` | For `set_ink` and `set_paper`: the cells points, lines and shapes are drawn in keep theirs, as BASIC's `INK 8` (the default); text and clearing keep the last color set |
-| `set_cell_color(p)` | The cell of the pixel byte `p` in those colors |
+| `Palette`, `set_palette(p)` | Colors of the machine's palette: `n` from `first`, in its own form (`imgconv --palette` makes them); the CPC's pens, the Master System's palettes, the MSX2's; nothing on the Spectrum and the MSX1 |
+| `zx_get_attr_addr(x, y)` | A cell's attribute address |
+| `zx_get_cell_addr(x, y)` | A cell's first pixel byte |
+| `zx_get_cell_pixels(a)` | The pixel address of the cell of an attribute address |
+| `zx_set_ink(c)`, `zx_set_paper(c)` | The ink and paper of the cells drawn in |
+| `zx_set_bright(on)`, `zx_set_flash(on)` | Their bright and flash |
+| `zx_set_attr(a)`, `zx_get_attr()` | All four at once, as an `ZxAttr` |
+| `ZX_KEEP` | For `zx_set_ink` and `zx_set_paper`: the cells points, lines and shapes are drawn in keep theirs, as BASIC's `INK 8` (the default); text and clearing keep the last color set |
+| `zx_set_cell_color(p)` | The cell of the pixel byte `p` in those colors |
 
-**text** — text at the cursor, at any pixel, and larger.
+**text** (common, on **zx/text**) — text at the cursor, at any pixel, and larger.
 
 | Name | What it does |
 |------|--------------|
 | `COLUMNS`, `ROWS` | The cells: 32 x 24 (the CPC's by its mode) |
 | `set_cursor_pos(x, y)` | Where the next character goes (a cell) |
 | `print(s, n)` | `n` characters of `s`, or up to its 0 without `n` |
-| `print_codes(s, n)` | The same, with the Spectrum's control codes: `INK`, `PAPER`, `FLASH`, `BRIGHT`, `INVERSE`, `OVER`, `AT`, `TAB`, each followed by its value (`"\{INK, RED}HI\0"`); a code's value 0 (`\{INK, BLACK}`) does not end the text |
+| `zx_print_codes(s, n)` | The same, with the Spectrum's control codes: `ZX_INK`, `ZX_PAPER`, `ZX_FLASH`, `ZX_BRIGHT`, `ZX_INVERSE`, `ZX_OVER`, `ZX_AT`, `ZX_TAB`, each followed by its value (`"\{ZX_INK, ZX_RED}HI\0"`); a code's value 0 (`\{ZX_INK, ZX_BLACK}`) does not end the text |
 | `print_char(c)` | One character |
 | `print_num(n)` | A word in decimal |
 | `print_digits(n, count)` | A word in `count` digits, with leading zeros |
@@ -60,18 +76,18 @@ its background's pen).
 | `print_px(x, y, s, n)`, `print_px_xor(...)` | At any pixel; XORed, printed again at the same place it is gone |
 | `print_tall(x, y, s, n)` | Twice as tall |
 | `print_big(x, y, s, n)` | Twice as tall and wide |
-| `set_font(f)`, `get_char_gfx(c)` | Another font (96 characters of 8 bytes, from the space; `ROM_FONT` is the ROM's), a character's 8 bytes |
+| `set_font(f)`, `get_char_gfx(c)` | Another font (96 characters of 8 bytes, from the space; `ZX_ROM_FONT` is the ROM's), a character's 8 bytes |
 | `set_scroll(on)` | Past the last row, the screen goes up a row (`true`) or the text goes on at the top (`false`, the default) |
 
-**graphics** — the pixels: points, lines, rectangles and circles, and
+**graphics** (common, on **zx/graphics**) — the pixels: points, lines, rectangles and circles, and
 graphics of any size at any pixel.
 
 Points, lines and shapes are drawn pixel by pixel in the draw mode; what
 falls outside the screen is not drawn (past the bottom, a circle's points
 past an edge, a rectangle past the right edge). No pixel of a shape is
 drawn twice, so a shape drawn with `DRAW_XOR` is whole, and drawn again it
-is gone. The cells drawn in get **screen**'s `set_ink` and `set_paper`
-(`KEEP`, the default: their attributes untouched).
+is gone. The cells drawn in get **screen**'s `zx_set_ink` and `zx_set_paper`
+(`ZX_KEEP`, the default: their attributes untouched).
 
 | Name | What it does |
 |------|--------------|
@@ -100,21 +116,56 @@ The graphics use IX.
 | `draw_or(x, y, w, h, gfx)` | ORed onto what is there |
 | `draw_mask(x, y, w, h, gfx)` | With its mask |
 | `save_rect(x, y, w, h, buf)`, `restore_rect(x, y, w, h, buf)` | `w` x `h` bytes of the screen from pixel (x, y)'s byte kept in `buf` (no header), and put back at the same place |
-| `get_pixel_addr(x, y)`, `get_next_line(p)` | A pixel's byte, the byte one line down |
+| `zx_get_pixel_addr(x, y)`, `zx_get_next_line(p)` | A pixel's byte, the byte one line down |
 
 ```
 const BALL: byte[8] = [0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C]
 draw_xor(120, 80, 1, 8, BALL)
 ```
 
+**zx/sprites** — sprites drawn in the bitmap (the Spectrum has none in
+its hardware): an image at a pixel, shown or hidden, sprite 0 in front.
+The program changes them and calls `zx_update_sprites()` once a frame,
+after `halt()`: what each covered is put back and every sprite drawn
+again, what is under it kept. `SPRITES` (default 8) sprites, each keeping
+`SPRITE_BYTES` (default 48: a 16 x 16 image) of what is under it: defines
+of the project (`-D`). An image whose lines do not fit there is drawn
+only down to those that do; what passes the right edge or the bottom is
+cut. The sprites take the ink of the cells they are in.
+
+| Name | What it does |
+|------|--------------|
+| `ZxImage { w, h, masked, data }` | An image: `w` bytes by `h` lines, a graphic as **graphics** takes it, with its mask or ORed |
+| `zx_set_sprite_image(s, img)` | Sprite `s` is `img` (a frame of an animation is another image) |
+| `zx_set_sprite_pos(s, x, y)` | Its top left corner |
+| `zx_show_sprite(s)`, `zx_hide_sprite(s)` | Shown, hidden |
+| `zx_update_sprites()` | Everything changed onto the screen |
+| `zx_set_sprites_xor()` | XORed instead: nothing kept (`SPRITE_BYTES` can be 1), each drawn again where it was to take it off; where they cross, their pixels turn over |
+| `zx_set_sprites_cell_color(ink)` | The cells a sprite covers in `ink` (their paper kept), what they were put back after; `SPRITE_CELLS` cells each (default 9), the rows past them not colored |
+
+```
+const SHIP: ZxImage = ZxImage { w: 2, h: 16, masked: true, data: &SHIP_DATA[0] }
+zx_set_sprite_image(0, &SHIP)
+zx_show_sprite(0)
+loop {
+    halt()
+    zx_set_sprite_pos(0, x, y)
+    zx_update_sprites()
+}
+```
+
+A 16 x 16 image with its mask costs about 12 000 T-states a frame, what
+it covered put back included; XORed, about 7 500 each time it is drawn
+(twice a frame when it moves).
+
 ## Keyboard
 
-**keys** — the keyboard read directly, by half-rows: several keys at
+**keys** (common, on **zx/keys**) — the keyboard read directly, by half-rows: several keys at
 once, no system variables.
 
 | Name | What it is |
 |------|------------|
-| `KEY_A` ... `KEY_Z`, `KEY_0` ... `KEY_9`, `KEY_ENTER`, `KEY_SPACE`, `KEY_SHIFT`, `KEY_SYMBOL` | The keys |
+| `KEY_A` ... `KEY_Z`, `KEY_0` ... `KEY_9`, `KEY_ENTER`, `KEY_SPACE`, `KEY_SHIFT`, `ZX_KEY_SYMBOL` | The keys |
 | `is_key_down(k)` | Whether key `k` is down now |
 | `is_any_key_down()` | Whether any key is down |
 | `wait_key()` | Waits for every key up, then for one down |
@@ -124,9 +175,62 @@ if is_key_down(KEY_O) { x -= 1 }
 if is_key_down(KEY_P) { x += 1 }
 ```
 
+`get_key_down()` gives a key down now (0 with none), for a menu's
+"press a key for left"; `zx_get_kempston()` the Kempston joystick's bits.
+
+## Input
+
+**input** (common) — two players' directions and buttons, the same on
+every machine. `get_input(player)` (1 or 2) gives the bits down now:
+`INPUT_UP`, `INPUT_DOWN`, `INPUT_LEFT`, `INPUT_RIGHT`, `INPUT_BUTTON_1`,
+`INPUT_BUTTON_2`. Where a player's bits come from is chosen as the
+program runs, `set_input_source(player, source)`; a source is a function,
+so only the sources a program names go into it, and a call is one call
+more (through a pointer).
+
+| Source | What it reads |
+|--------|---------------|
+| `read_keys` | The player's keys: `set_input_keys(player, left, right, up, down, button_1, button_2)` (0: none); player 1's at the start `KEY_O`, `KEY_P`, `KEY_Q`, `KEY_A`, `KEY_SPACE`, `KEY_M`, player 2's none |
+| `read_cursor` | The cursor keys and a button: the Spectrum's 5 8 7 6 and 0, the CPC's and COPY, the MSX's and SPACE |
+| `read_kempston` | The Spectrum's Kempston (port 1Fh; without the interface the port gives what the bus has) |
+| `read_sinclair_1`, `read_sinclair_2` | The Spectrum's Sinclair joysticks: 6 7 9 8 0, 1 2 4 3 5 |
+| `read_joystick_1`, `read_joystick_2` | The CPC's (fire 1 is button 1; joystick 2 on the keys 6 5 R T G F) and the MSX's ports |
+| `read_pad_1`, `read_pad_2` | The Master System's pads |
+
+At the start player 1 reads `read_keys` (the Master System's
+`read_pad_1`), player 2 `read_sinclair_2` (`read_joystick_2`,
+`read_pad_2`). A source without a second button (the keyboard
+joysticks, the Kempston) never gives `INPUT_BUTTON_2`.
+
+```
+import "input"
+import "keys"
+
+fn choose() {                        // "1 keys, 2 Kempston, 3 Sinclair"
+    loop {
+        if is_key_down(KEY_1) { return }
+        if is_key_down(KEY_2) {
+            set_input_source(1, read_kempston)
+            return
+        }
+        if is_key_down(KEY_3) {
+            set_input_source(1, read_sinclair_1)
+            return
+        }
+    }
+}
+
+fn step() {
+    var pad = get_input(1)
+    if pad & INPUT_LEFT != 0 { x -= 1 }
+    if pad & INPUT_BUTTON_1 != 0 { fire() }
+}
+```
+
 ## Sound
 
-**notes** — notes and tunes, as **sound** and **ay** play them. A note
+**notes** — notes and tunes, as **sound**, **zx/beeper**, the AY's and
+the PSG's modules play them. A note
 is MIDI's number: 60 the middle C (`NOTE_C4`), 69 the A of 440 Hz,
 `OCTAVE` (12) an octave; the notes played go from 24 (`NOTE_C1`) to 127,
 a number below 24 a rest (`REST`). A tune is a list of notes, each
@@ -145,21 +249,103 @@ const TUNE: byte[] = [NOTE_C4, 10, NOTE_E4, 10, NOTE_G4, 20, REST, 10, TUNE_END]
 | `NOTE_C1`, `OCTAVE`, `REST` | The lowest note, an octave, a rest |
 | `TUNE_END`, `TUNE_LOOP` | A tune's end: it stops, it starts again |
 
-**sound** — the beeper. Each sound takes the processor while it plays,
-with interrupts off (on again after it); the border keeps its color.
-Pitches are the 48K's: the 128K's are 1% higher.
+**sound** — notes and tunes on the machine's sound chip, the same on
+every machine that has one: the Spectrum 128K's, the CPC's and the
+MSX's AY, the Master System's PSG (the 48K has none: importing it is an
+error). `SOUND_CHANNELS` (3) channels of tone, numbered from 0, each
+with its volume. The functions write what the chip is to get;
+`update_sound()` gives it to the chip and moves the tunes on a frame, so
+it is called once a frame, from the program's `interrupt fn` or after
+`halt()` in its loop. Tunes keep a tempo of 50 frames a second on every
+machine. Each function compiles to the machine module's call: what else
+the chip does (the AY's noise and envelope, the PSG's noise) is in that
+module (**zx/ay**, **cpc/ay**, **msx/ay**, **sms/psg**).
+
+```
+import "sound"
+import "notes"
+
+interrupt fn frame() { update_sound() }
+
+fn main() {
+    set_volume(0, 12)
+    play_tune(0, TUNE)
+    ...
+}
+```
 
 | Name | What it does |
 |------|--------------|
-| `beep(period, cycles)` | A tone: the speaker in and out `cycles` times, each half `period` loops long (longer, lower) |
-| `beep_note(note, frames)` | A note for `frames` fiftieths of a second (below 24, silence) |
-| `beep_tune(tune)` | A tune, note after note, up to its `TUNE_END` or `TUNE_LOOP` (it does not play for ever) |
-| `beep_noise(period, cycles)` | Noise: the speaker at random `cycles` times, each `period` loops long (longer, lower) |
+| `set_note(ch, note)` | A channel's tone at a note (its tone on, its noise off) |
+| `set_volume(ch, v)` | Its volume: 0 (silent) to 15; its tune plays with it |
+| `play_tune(ch, tune)`, `is_tune_playing(ch)`, `stop_tune(ch)` | A tune on a channel, whether it still plays, stopped (the channel silent) |
+| `stop_sound()` | Every channel silent, every tune stopped |
+| `update_sound()` | A frame: the tunes on, the channels to the chip |
 
-**ay** — the AY-3-8912 of the 128K and the Pentagon: three channels
-(`AY_A`, `AY_B`, `AY_C`) of tone, one noise, one envelope, and tunes
+**sprites** — images at pixels, shown or hidden, sprite 0 in front, the
+same on every machine: drawn in the bitmap on the Spectrum and the CPC
+(**zx/sprites**, **cpc/sprites**), made of the sprite planes on the MSX
+and the Master System (**msx/sprites**, **sms/sprites**). An `Image` is
+the machine's (`ZxImage`, `CpcImage`, `MsxImage`, `SmsImage`), in its
+own format; its other ways (the Spectrum's cells' color) are in the
+machine's module. The program changes them and calls `update_sprites()`
+once a frame, after `halt()`. `SPRITES` (default 8) and `SPRITE_BYTES`
+are defines of the project (`-D`). Each function compiles to the
+machine module's call.
+
+The images are made from PNGs by RIDE51's `imgconv`: a folder's, or one:
+
+```
+import "sprites"
+#include "res/sprites" | "imgconv {machine} {file}"
+#include "res/logo.png" | "imgconv {machine} LOGO"
+```
+
+A folder's `.png` files, by name, are each an `Image` named as its file
+(`ship.png` is `SHIP`, `ship_1.png` `SHIP_1`; its bytes `SHIP_DATA`), their
+patterns or sprite tiles one after another. One PNG is the image named. Each pixel takes the
+machine's nearest color; a transparent one (alpha under 128) shows what
+is behind. The Spectrum: dark pixels are paper, the others ink. The
+CPC: the pens as the program starts (`--mode {CPC_MODE}` with a mode
+other than 1). The MSX: a layer for each color of the TMS9918's.
+The Master System: the sprites' palette as the program starts. The MSX
+and the Master System take `--piece 16` (16 x 16, 8 x 16) and `--first n`
+(the first pattern or sprite tile, 0 by default: two folders or images
+loaded must not share them; past the 256 there are, an error).
+`--palette` makes the images' colors the program's palette, `X_PALETTE`
+(X the image's name, or the folder's: `SPRITES_PALETTE`), for
+`set_palette` (the program imports `screen`): a PNG with a palette, its
+colors (index i is color i: a pen on the CPC, the sprites' color on the
+Master System and the MSX2, where 0 is transparent); one without, its
+colors as they come, from 1. A folder's PNGs: all with one palette or
+none. On the Spectrum and the MSX1 the palette is empty and the colors
+the nearest. The example `examples/z51/sprites` has a
+ship and six balls on every machine.
+
+| Name | What it does |
+|------|--------------|
+| `load_image(img)` | Its data where the sprites take it: the VRAM on the MSX and the Master System, nothing on the others |
+| `set_sprite_image(s, img)`, `set_sprite_pos(s, x, y)` | Sprite s's image (a frame is another image), its top left corner; what passes the right edge or the bottom is cut |
+| `show_sprite(s)`, `hide_sprite(s)` | Shown, hidden |
+| `update_sprites()` | Every change on the screen at once |
+| `set_sprites_xor()` | The bitmap's sprites XORed, no background kept (nothing on the MSX and the Master System) |
+| `set_sprites_no_turns()` | The planes always in the sprites' order (nothing on the Spectrum and the CPC) |
+
+**zx/beeper** — the Spectrum's speaker. Each sound takes the processor
+while it plays, with interrupts off (on again after it); the border
+keeps its color. Pitches are the 48K's: the 128K's are 1% higher.
+
+| Name | What it does |
+|------|--------------|
+| `zx_beeper_play_tone(period, cycles)` | A tone: the speaker in and out `cycles` times, each half `period` loops long (longer, lower) |
+| `zx_beeper_play_note(note, frames)` | A note for `frames` fiftieths of a second (below 24, silence) |
+| `zx_beeper_play_tune(tune)` | A tune, note after note, up to its `TUNE_END` or `TUNE_LOOP` (it does not play for ever) |
+| `zx_beeper_play_noise(period, cycles)` | Noise: the speaker at random `cycles` times, each `period` loops long (longer, lower) |
+
+**zx/ay** — the AY-3-8912 of the 128K and the Pentagon: three channels
+(`ZX_AY_A`, `ZX_AY_B`, `ZX_AY_C`) of tone, one noise, one envelope, and tunes
 played on the channels. The functions write what the chip is to get;
-`ay_update()` gives it to the chip and moves the tunes on a frame, so it is
+`zx_ay_update()` gives it to the chip and moves the tunes on a frame, so it is
 called 50 times a second, from the program's `interrupt fn` or after
 `halt()` in its loop. Nothing else writes the chip, so the interrupt and
 the program never meet halfway through a register. On a 48K nothing
@@ -177,14 +363,14 @@ fn main() {
 
 | Name | What it does |
 |------|--------------|
-| `ay_set_note(ch, note)`, `ay_set_tone(ch, period)` | A channel's tone: a note, or the chip's period (0-4095: 1773400 / (16 x Hz)) |
-| `ay_set_volume(ch, v)` | Its volume: 0 (silent) to 15, or `AY_ENVELOPE` (the envelope's); its tune plays with it |
-| `ay_set_mix(ch, tone, noise)` | What it plays: its tone, the noise, both or neither |
-| `ay_set_noise(period)` | The noise's period, 0-31 (larger, lower) |
-| `ay_set_envelope(period, shape)` | The envelope, started again: its period and its shape (0-15: 0 falls once, 8 falls again and again, 10 falls and rises, 12 rises again and again, 14 rises and falls, 13 rises and stays) |
-| `ay_play(ch, tune)`, `ay_is_playing(ch)`, `ay_stop(ch)` | A tune on a channel (its tone on), whether it still plays, stopped |
-| `ay_stop_all()` | Every channel silent, every tune stopped |
-| `ay_update()` | A frame: the tunes on, the registers to the chip |
+| `zx_ay_set_note(ch, note)`, `zx_ay_set_tone(ch, period)` | A channel's tone: a note, or the chip's period (0-4095: 1773400 / (16 x Hz)) |
+| `zx_ay_set_volume(ch, v)` | Its volume: 0 (silent) to 15, or `ZX_AY_ENVELOPE` (the envelope's); its tune plays with it |
+| `zx_ay_set_mix(ch, tone, noise)` | What it plays: its tone, the noise, both or neither |
+| `zx_ay_set_noise(period)` | The noise's period, 0-31 (larger, lower) |
+| `zx_ay_set_envelope(period, shape)` | The envelope, started again: its period and its shape (0-15: 0 falls once, 8 falls again and again, 10 falls and rises, 12 rises again and again, 14 rises and falls, 13 rises and stays) |
+| `zx_ay_play(ch, tune)`, `zx_ay_is_playing(ch)`, `zx_ay_stop(ch)` | A tune on a channel (its tone on), whether it still plays, stopped |
+| `zx_ay_stop_all()` | Every channel silent, every tune stopped |
+| `zx_ay_update()` | A frame: the tunes on, the registers to the chip |
 
 ## Memory and texts
 
@@ -242,18 +428,27 @@ first: scores past 65535 (6 digits in a `byte[3]`).
 
 The CPC's library has **screen**, **graphics**, **text**, **keys**,
 **ay** and **rom** (and **notes**, **strings**, **math**, **bcd** from
-`common/`). The functions with the Spectrum's names do what the
-Spectrum's do; the screen is the program's mode (`CPC_MODE`,
+`common/`). The common modules do the same on it, and its own names
+have `cpc_` where the Spectrum's have `zx_`; the screen is the program's mode (`CPC_MODE`,
 [The compiler](02-compiler.md)): 160 x 200 pixels in 16 pens (mode 0),
 320 x 200 in 4 (mode 1), 640 x 200 in 2 (mode 2). An x is a `ScreenX`: a byte
 in mode 0, a word in modes 1 and 2; `SCREEN_W` (a `ScreenX`) and `SCREEN_H`
 are the screen's size. A program for both machines declares its x as `ScreenX`.
 
+A program that changes the mode as it runs names the other modes it uses
+(`-D CPC_MODE_n`, or `-D CPC_MODE=any` for all three): only those modes'
+code and tables go into it, and a program with one mode is as if the
+others did not exist. With more than one mode `cpc_set_screen_mode(m)` sets
+one of them, `cpc_current_screen_mode` is the mode now, `ScreenX` is a word,
+and `SCREEN_W` and `COLUMNS` are variables (a constant cannot be made
+from them). Choosing the mode's code costs a little on each call (a
+point: 68 T-states more), never on each pixel.
+
 Colors are pens (BASIC's `PEN`, `PAPER` and `INK`): each pixel keeps a
 pen, and each pen has one of the CPC's 27 colors; changing a pen's color
 changes at once what was drawn with it. Points, lines, shapes and text
-are drawn with the pen `set_pen` chose (pen 1 at the start) on the
-background's (`set_background_pen`: pen 0). `clear_screen()`,
+are drawn with the pen `cpc_set_pen` chose (pen 1 at the start) on the
+background's (`cpc_set_background_pen`: pen 0). `clear_screen()`,
 `clear_rect` and `scroll_up()` are the Spectrum's calls: only how the
 colors are chosen differs, so a program for both machines keeps only that
 under `#if CPC`.
@@ -262,30 +457,45 @@ under `#if CPC`.
 
 | Name | What it is |
 |------|------------|
-| `BLACK` ... `BRIGHT_WHITE` | The 27 colors, the firmware's numbers 0-26 (`BLUE` 1, `BRIGHT_YELLOW` 24, `PASTEL_GREEN` 25...) |
-| `set_pen(pen)` | The pen points, lines, shapes and text are drawn with (`PEN`) |
-| `set_background_pen(pen)` | The background's pen: text's background, `DRAW_RESET`'s, what the clearing leaves (`PAPER`) |
-| `set_pen_color(pen, color)` | A pen's color (pens 0-15; 16 is the border; `INK`) |
-| `set_border(color)` | The border's color |
+| `CPC_BLACK` ... `CPC_BRIGHT_WHITE` | The 27 colors, the firmware's numbers 0-26 (`CPC_BLUE` 1, `CPC_BRIGHT_YELLOW` 24, `CPC_PASTEL_GREEN` 25...) |
+| `cpc_set_pen(pen)` | The pen points, lines, shapes and text are drawn with (`PEN`) |
+| `cpc_set_background_pen(pen)` | The background's pen: text's background, `DRAW_RESET`'s, what the clearing leaves (`PAPER`) |
+| `cpc_set_pen_color(pen, color)` | A pen's color (pens 0-15; 16 is the border; `INK`) |
+| `cpc_set_pen_colors(first, colors, n)` | n pens' colors from pen `first`, a byte each |
+| `cpc_set_border(color)` | The border's color |
+| `cpc_get_cell_addr(x, y)` | A cell's first line of pixels (the next ones 800h further each; 4, 2 or 1 bytes a line in modes 0, 1, 2) |
 | `clear_screen()` | Every pixel in the background's pen |
 | `clear_rect(x, y, w, h)` | A rectangle of cells (8 x 8 pixels) in it |
 | `scroll_up()` | The screen one row of cells up, the new row in it |
+| `cpc_set_screen_mode(m)` | With more than one mode: the screen in mode m (one of the program's), cleared to the background's pen, as BASIC's `MODE`; the pens keep their numbers |
+| `cpc_current_screen_mode` | With more than one mode: the mode now (read only) |
 
-**graphics** — the Spectrum's functions. Points, lines and shapes
+**graphics** — the common functions. Points, lines and shapes
 (`set_draw_mode`, `draw_pixel`, `get_pixel`, `draw_line`, `draw_rect`,
 `fill_rect`, `draw_circle`) are drawn with the pen (`DRAW_SET`), the
-background's (`DRAW_RESET`) or the pen XORed (`DRAW_XOR`); `get_pen(x, y)`
+background's (`DRAW_RESET`) or the pen XORed (`DRAW_XOR`); `cpc_get_pen(x, y)`
 gives a point's pen. The graphics (`draw_xor`, `draw_or`, `draw_mask`,
-`save_rect`, `restore_rect`, `get_pixel_addr`, `get_next_line`) have the
-Spectrum's names and are in the mode's own bytes, as the screen holds
+`save_rect`, `restore_rect`, `cpc_get_pixel_addr`, `cpc_get_next_line`) have the
+common names and are in the mode's own bytes, as the screen holds
 them: each pixel's pen in its bits, 2 pixels a byte in mode 0, 4 in mode
 1, 8 in mode 2; `w` is the graphic's bytes a line, as on the Spectrum.
 `draw_xor` XORs its bits into the screen's, `draw_or` ORs them, and
 `draw_mask` puts the graphic's bits where its mask's are 1. Each machine
 and mode has its own graphics: a program for several keeps each one's
-behind `#if` (`examples/z51/bounce`). At any x, a graphic takes one
+behind `#if` (`examples/z51/mask`). At any x, a graphic takes one
 byte more of each line for the shift. What falls outside the screen is
-not drawn.
+not drawn. `cpc_draw_xor_masked` XORs a masked graphic's graphic alone
+(its mask not used).
+
+**sprites** — as **zx/sprites** (`CpcImage`, `cpc_set_sprite_image`,
+`cpc_set_sprite_pos`, `cpc_show_sprite`, `cpc_hide_sprite`,
+`cpc_update_sprites`, `cpc_set_sprites_xor`), the images in the mode's
+own bytes, x a `ScreenX`. `SPRITE_BYTES` by default keeps a 16 x 16
+image in the program's mode (144 bytes in mode 0 or with more modes, 80
+in mode 1, 48 in mode 2). A mode set as the program runs: hide the
+sprites first. A 16 x 16 image with its mask in mode 1 costs about
+29 000 T-states a frame (a frame is about 80 000); at a byte's first
+pixel, about 18 000.
 
 **text** — the cells are 8 x 8 pixels: 20, 40 or 80 columns by the mode
 (`COLUMNS`), 25 rows (`ROWS`). The characters are the firmware's, copied
@@ -300,17 +510,17 @@ the background's pen).
 **keys** — the keyboard read directly: `is_key_down`,
 `is_any_key_down`, `wait_key` and the CPC's keys: `KEY_A` ... `KEY_Z`,
 `KEY_0` ... `KEY_9`, `KEY_SPACE`, `KEY_ENTER` (the big RETURN;
-`KEY_SMALL_ENTER` the keypad's), `KEY_SHIFT`, `KEY_CONTROL`, `KEY_COPY`,
-`KEY_ESC`, the cursor keys (`KEY_UP`...), `KEY_F0` ... `KEY_F9`, the rest
-by the name on the key, and the joystick (`KEY_JOY_UP`,
-`KEY_JOY_FIRE1`...).
+`CPC_KEY_SMALL_ENTER` the keypad's), `KEY_SHIFT`, `CPC_KEY_CONTROL`, `CPC_KEY_COPY`,
+`CPC_KEY_ESC`, the cursor keys (`CPC_KEY_UP`...), `CPC_KEY_F0` ... `CPC_KEY_F9`, the rest
+by the name on the key, and the joystick (`CPC_KEY_JOY_UP`,
+`CPC_KEY_JOY_FIRE1`...).
 
-**ay** — the same as the Spectrum's: the CPC's AY at 1 MHz, through
-its PPI; `ay_update()` from the `interrupt fn`.
+**cpc/ay** — **zx/ay**'s functions as `cpc_ay_...`: the CPC's AY at 1 MHz, through
+its PPI; `cpc_ay_update()` from the `interrupt fn`.
 
 ```
-import "screen"
-import "graphics"
+import "cpc/screen"
+import "cpc/graphics"
 
 fn main() {
     set_pen_color(1, BRIGHT_YELLOW)
@@ -329,18 +539,255 @@ again, so its files are the disk's.
 
 | Name | What it does |
 |------|--------------|
-| `rom_putc(c)`, `rom_print(s, n)`, `rom_set_cursor_pos(x, y)`, `rom_print_num(n)` | Text as PRINT writes it (TXT OUTPUT), with its control codes |
-| `rom_set_pen(p)`, `rom_set_paper(p)` | The text's pens |
-| `rom_clear_screen()` | CLS |
-| `rom_set_mode(m)`, `rom_set_ink(pen, color)`, `rom_set_border(color)` | MODE, INK, BORDER |
-| `rom_get_key()`, `rom_wait_key()` | The last key pressed (0: none); a key, waited for |
-| `rom_plot(x, y)`, `rom_move_to(x, y)`, `rom_draw_to(x, y)` | PLOT, MOVE, DRAW: x 0-639, y 0-399 from the bottom |
-| `rom_sound(period, length, volume)` | SOUND on channel A; false if its queue is full |
-| `rom_load(name, addr)`, `rom_save(name, addr, length)` | A binary file from or to the tape or the disk |
+| `cpc_rom_putc(c)`, `cpc_rom_print(s, n)`, `cpc_rom_set_cursor_pos(x, y)`, `cpc_rom_print_num(n)` | Text as PRINT writes it (TXT OUTPUT), with its control codes |
+| `cpc_rom_set_pen(p)`, `cpc_rom_set_paper(p)` | The text's pens |
+| `cpc_rom_clear_screen()` | CLS |
+| `cpc_rom_set_mode(m)`, `cpc_rom_set_ink(pen, color)`, `cpc_rom_set_border(color)` | MODE, INK, BORDER |
+| `cpc_rom_get_key()`, `cpc_rom_wait_key()` | The last key pressed (0: none); a key, waited for |
+| `cpc_rom_plot(x, y)`, `cpc_rom_move_to(x, y)`, `cpc_rom_draw_to(x, y)` | PLOT, MOVE, DRAW: x 0-639, y 0-399 from the bottom |
+| `cpc_rom_sound(period, length, volume)` | SOUND on channel A; false if its queue is full |
+| `cpc_rom_load(name, addr)`, `cpc_rom_save(name, addr, length)` | A binary file from or to the tape or the disk |
 
-Not yet on the CPC: graphics in the mode's own bytes (several pens), the
-beeper's **sound** (the CPC has none: **ay**), changing the mode while
-the program runs.
+Not yet on the CPC: graphics in the mode's own bytes (several pens).
+
+## The MSX
+
+The MSX's library has **screen**, **graphics**, **text**, **keys** and
+**ay** (and **notes**, **strings**, **math**, **bcd** from `common/`).
+The screen is the program's mode (`MSX_SCREEN`, [The compiler](02-compiler.md)),
+SCREEN 2 by default: 256 x 192 pixels, 32 x 24 cells, as the
+Spectrum's (`ScreenX` is a byte), in the VDP's memory (VRAM), which the
+library reads and writes through the VDP's ports with the interrupts
+held. The common modules do the same on it, and its own names have
+`msx_` where the Spectrum's have `zx_`.
+
+The other modes, as MSX-BASIC's SCREEN:
+
+- **SCREEN 0**: text of 40 x 24 characters (6 x 8 pixels, the font's
+  left 6), in one ink and paper for the whole screen (its paper is the
+  border too: `msx_set_border` does nothing). No graphics, no sprites.
+- **SCREEN 1**: text of 32 x 24 characters; `msx_set_ink` and `msx_set_paper`
+  color every character at once. No graphics.
+- **SCREEN 3**: 64 x 48 blocks of 4 x 4 pixels, each one color; x and y
+  are SCREEN 2's (0-255, 0-191). `draw_pixel`, `get_pixel` (not the
+  paper), `draw_line`, `draw_rect`, `fill_rect` and `draw_circle` draw
+  blocks in the ink (`DRAW_SET`), the paper (`DRAW_RESET`) or the ink
+  XORed (`DRAW_XOR`), each block once; `clear_screen` makes them all
+  the paper. No text, no `clear_rect`, `scroll_up` or `msx_get_cell_addr`.
+
+In SCREEN 0 and 1 the text is in the names (`msx_get_cell_addr` gives a
+character's), the font in the patterns: `set_font` shows another at
+once. What a mode does not have is not in a program of that mode alone
+(importing graphics in SCREEN 0 or 1, or text in SCREEN 3, is an
+error). A program with more than one mode (`MSX_SCREEN_n`) has each
+mode's code, and only those modes': `msx_set_screen_mode(m)` sets one,
+`msx_current_screen_mode` is the mode now; there, a function called in a
+mode that does not have it does not draw what it should.
+
+Colors are the Spectrum's way: each line of 8 pixels has an ink (its 1s)
+and a paper (its 0s), from the TMS9918's 16 colors. `msx_set_ink` and
+`msx_set_paper` set them: text and clearing give the lines they touch both
+(white on dark blue at the start, BASIC's `COLOR 15,4`), points, lines
+and shapes only those set (`MSX_KEEP`, the default, keeps them).
+
+**screen**
+
+| Name | What it is |
+|------|------------|
+| `MSX_TRANSPARENT`, `MSX_BLACK` ... `MSX_WHITE` | The 16 colors: `MSX_TRANSPARENT` (the border shows), `MSX_BLACK`, `MSX_MEDIUM_GREEN`, `MSX_LIGHT_GREEN`, `MSX_DARK_BLUE`, `MSX_LIGHT_BLUE`, `MSX_DARK_RED`, `MSX_CYAN`, `MSX_MEDIUM_RED`, `MSX_LIGHT_RED`, `MSX_DARK_YELLOW`, `MSX_LIGHT_YELLOW`, `MSX_DARK_GREEN`, `MSX_MAGENTA`, `MSX_GRAY`, `MSX_WHITE` |
+| `msx_set_ink(c)`, `msx_set_paper(c)`, `MSX_KEEP` | The colors, as on the Spectrum |
+| `msx_set_border(c)` | The border's color |
+| `clear_screen()`, `clear_rect(x, y, w, h)`, `scroll_up()` | As on the Spectrum |
+| `msx_get_cell_addr(x, y)` | A cell's first pattern byte in VRAM (its colors `MSX_VRAM_COLORS` further); SCREEN 0 and 1: its name |
+| `msx_set_screen_mode(m)` | With more than one mode: the screen in SCREEN m (one of the program's), its tables set up again (SCREEN 0 and 1: the BIOS's font), cleared in the colors set; the border and the sprites kept |
+| `msx_current_screen_mode` | With more than one mode: the mode now (read only) |
+| `msx_get_frame_rate()` | The frames a second: 60, or 50 on a European MSX |
+| `msx_write_vram(a, v)`, `msx_read_vram(a)` | A VRAM byte |
+| `msx_fill_vram(a, v, n)`, `msx_copy_to_vram(a, src, n)`, `msx_copy_from_vram(a, dst, n)` | Many |
+| `msx_set_vdp_register(r, v)` | A VDP register |
+| `msx_set_palette(i, colors, n)` | The MSX2's: n colors of the palette from color i, two bytes each (0RRR0BBB, 00000GGG) |
+| `MSX_VRAM_PATTERNS`, `MSX_VRAM_NAMES`, `MSX_VRAM_SPRITES`, `MSX_VRAM_COLORS`, `MSX_VRAM_SPRITE_PATTERNS` | Where the tables are (the patterns and names differ by mode: variables with more than one that differ) |
+| `msx_hold_interrupts()`, `msx_release_interrupts()` | For code of your own that reaches the VDP |
+
+**graphics** — the common functions and the Spectrum's graphics (one bit a pixel,
+the same bytes): `set_draw_mode`, `draw_pixel`, `get_pixel`, `draw_line`,
+`draw_rect`, `fill_rect`, `draw_circle`, `draw_xor`, `draw_or`,
+`draw_mask`, `msx_get_pixel_addr` (a VRAM address); `save_rect` keeps each
+byte's pattern and colors, so its buffer is `w * h * 2` bytes. Each
+point is a read and a write of VRAM, so shapes draw more slowly than on
+the Spectrum (a filled rectangle, set or cleared, writes its whole bytes
+without reading them).
+
+**text** — the common functions (no `zx_print_codes`). The
+characters are the BIOS's (where its address at 0004h says) unless
+`set_font` gives others.
+
+**keys** — the keyboard read directly: `is_key_down`,
+`is_any_key_down`, `wait_key` and the MSX's keys: `KEY_A` ... `KEY_Z`,
+`KEY_0` ... `KEY_9`, `KEY_SPACE`, `KEY_ENTER` (RETURN), `KEY_SHIFT`,
+`MSX_KEY_CONTROL`, `MSX_KEY_GRAPH`, `MSX_KEY_CODE`, `MSX_KEY_CAPS_LOCK`, `MSX_KEY_ESC`,
+`MSX_KEY_TAB`, `MSX_KEY_STOP`, `MSX_KEY_BS`, `MSX_KEY_SELECT`, `MSX_KEY_HOME`, `MSX_KEY_INS`,
+`MSX_KEY_DEL`, the cursor keys (`MSX_KEY_UP`...), `MSX_KEY_F1` ... `MSX_KEY_F5`, the
+rest by the name on the key.
+
+**msx/ay** — **zx/ay**'s functions as `msx_ay_...`: the MSX's AY (its PSG) at 1.79 MHz,
+through ports A0h and A1h; `msx_ay_update()` once a frame, from the
+`interrupt fn` or after `halt()`. Tunes keep their tempo on a 60 Hz MSX
+(they skip one frame in six).
+
+**rom** — the BIOS's routines. A program that imports it keeps the
+BIOS's interrupt (no `interrupt fn`), and its screen mode is set through
+the BIOS (COLOR 15,4,4), so what the BIOS keeps is right; the other
+modules still work. `msx_set_screen_mode` does not tell the BIOS: its
+routines that draw keep the mode it started in.
+
+| Name | What it does |
+|------|--------------|
+| `msx_rom_putc(c)`, `msx_rom_print(s, n)`, `msx_rom_print_num(n)` | Text at the graphics cursor, as PRINT #1 draws it (GRPPRT); 13 or 10 a new line |
+| `msx_rom_set_cursor_pos(x, y)` | The cursor at column x, row y |
+| `msx_rom_set_colors(ink, paper)`, `msx_rom_set_border(c)` | COLOR |
+| `msx_rom_clear_screen()` | CLS |
+| `msx_rom_beep()` | BEEP |
+| `msx_rom_get_key()` | As INKEY$: the next key from the BIOS's buffer, or 0 |
+| `msx_rom_wait_key()` | The next key, waited for |
+| `msx_rom_get_stick(n)` | STICK: 0 none, 1 up ... 8 up left; `n` 0 the cursor keys, 1 and 2 the joysticks |
+| `msx_rom_get_trigger(n)` | STRIG: `n` 0 SPACE, 1 and 2 the joysticks' first button, 3 and 4 their second |
+| `msx_rom_load(addr, len)`, `msx_rom_save(addr, len)` | Bytes from and to tape, as one block; false on an error |
+
+There is no `rom_plot`: the MSX's BIOS draws points only for BASIC's
+PSET; graphics' `draw_pixel` does it. On C-BIOS keys reach the BIOS's
+buffer only after some seconds (C-BIOS leaves its keyboard scan's
+counter unset), and its tape routines work only with fast load.
+
+**sprites** — the VDP's 32 sprites: one color each, 8 x 8 or 16 x 16
+pixels, magnified or not; the lower number in front, at most four on a
+line (the VDP leaves out the fifth's line). SCREEN 1-3 show them (SCREEN 0 has none: a
+program of SCREEN 0 alone cannot import the module); `msx_set_screen_mode`
+keeps them as they were, their size too.
+
+| Name | What it does |
+|------|--------------|
+| `msx_set_sprite_size(size, magnified)` | `MSX_SPRITE_8` (the start's) or `MSX_SPRITE_16`; magnified, each pixel 2 x 2 |
+| `msx_set_sprite_pattern(n, pattern)` | Pattern n: 8 bytes (0-255), or 32 at 16 x 16 (0-63: its quarters top left, bottom left, top right, bottom right) |
+| `msx_put_sprite_plane(s, x, y, n, c)` | Sprite plane s (0-31) at (x, y) with pattern n in color c, as PUT SPRITE; x from -32 (partly left of the screen) to 255 |
+| `msx_move_sprite_plane(s, x, y)`, `msx_set_sprite_plane_color(s, c)` | Its place, its color |
+| `msx_hide_sprite_plane(s)`, `msx_hide_all_sprite_planes()` | Hidden until put or moved again |
+| `msx_is_sprite_collision()` | Whether two sprites' pixels met in the last frame drawn |
+
+The sprites of the common names (`SPRITES` of them, 8 by default) are
+images made of the planes: an `MsxImage` is `w` x `h` pieces of the size
+set (8 x 8 or 16 x 16) in `layers` laid over each other, each layer in
+its color (`colors`), its patterns from `pattern` on (layer by layer,
+each by rows) and their bytes at `data`; `msx_load_image(img)` puts
+them in the VRAM. `msx_set_sprite_image`, `msx_set_sprite_pos` (x from
+-32), `msx_show_sprite`, `msx_hide_sprite` change nothing on the screen
+until `msx_update_sprites()` (once a frame), which gives the planes to
+the shown sprites from plane 0, sprite 0 in front. With more planes on
+a line than the VDP shows, the sprites take turns: the next frame a
+sprite after starts the list, so each is seen; `msx_set_sprites_no_turns()`
+keeps their order. A program using them leaves the planes to them. One
+sprite of 2 x 2 pieces in 2 layers costs about 7 200 T-states a frame
+(SCREEN 5: 9 000).
+
+Not yet on the MSX: the other screen modes.
+
+## The Master System
+
+The Master System's library has **screen**, **tiles**, **sprites**,
+**text**, **pads** and **psg** (and **notes**, **strings**, **math**,
+**bcd** from `common/`). The screen is the VDP's mode 4: 32 x 24 cells
+of 8 x 8 pixels (256 x 192), each showing a tile of 16 colors, and 64
+sprites over them; there are no pixels to draw one at a time, no
+graphics module. The VRAM is reached through the VDP's ports with the
+interrupts held. The colors are two palettes of 16, each color one of
+64: the background's (0-15) and the sprites' (16-31). The start-up gives
+both the TMS9918's colors (the MSX's names), clears the VRAM and shows
+the screen.
+
+**screen**
+
+| Name | What it is |
+|------|------------|
+| `SMS_TRANSPARENT`, `SMS_BLACK` ... `SMS_WHITE` | The 16 colors as the start-up sets both palettes (the MSX's names; `SMS_TRANSPARENT` is black) |
+| `sms_get_rgb(r, g, b)` | A color of the 64 (each 0-3) |
+| `sms_set_palette_color(i, rgb)`, `sms_set_palette(i, colors, n)` | Colors of the palettes from i (`SMS_PALETTE_BACKGROUND` 0, `SMS_PALETTE_SPRITES` 16) |
+| `sms_set_border(c)` | The border's color: the sprites' palette's color c |
+| `sms_set_screen_visible(on)` | The screen shown (the start's) or blank, when the VRAM may be written at any speed |
+| `clear_screen()`, `scroll_up()` | Every cell tile 0; every cell up a row, the last tile 0 |
+| `sms_get_frame_rate()` | The frames a second: 60, or 50 on a European machine (it waits for a line of the frame: a frame at most) |
+| `sms_write_vram(a, v)`, `sms_read_vram(a)`, `sms_fill_vram(a, v, n)`, `sms_copy_to_vram(a, src, n)`, `sms_copy_from_vram(a, dst, n)`, `sms_set_vdp_register(r, v)`, `sms_hold_interrupts()`, `sms_release_interrupts()` | As the MSX's |
+| `SMS_VRAM_TILES`, `SMS_VRAM_SPRITE_TILES`, `SMS_VRAM_NAMES`, `SMS_VRAM_SPRITES`, `COLUMNS`, `ROWS` | Where the tables are; the cells |
+
+**tiles** — a tile is 8 x 8 pixels of 16 colors, 32 bytes (each line 4
+bytes, the bits 0-3 of its pixels' colors), 448 of them (256 and on are
+the sprites' too). A cell's name is its tile (0-511) and flags:
+`sms_put_tile(x, y, 5 | SMS_TILE_FLIP_X)`.
+
+| Name | What it does |
+|------|--------------|
+| `sms_set_tiles(first, data, n)` | n tiles from `first` |
+| `sms_set_mono_tiles(first, data, n, ink, paper)` | n tiles of two colors from 8 bytes each (a font) |
+| `sms_put_tile(x, y, tile)`, `sms_put_tiles(x, y, w, h, tiles)`, `sms_fill_tiles(x, y, w, h, tile)` | A cell; a rectangle from an array of names; a rectangle of one |
+| `SMS_TILE_FLIP_X`, `SMS_TILE_FLIP_Y`, `SMS_TILE_SPRITE_PALETTE`, `SMS_TILE_IN_FRONT` | The flags: mirrored, upside down, the sprites' palette, in front of the sprites (but its color 0) |
+| `sms_get_name_addr(x, y)` | A cell's name in VRAM (y 0-27) |
+| `sms_set_background_scroll(x, y)` | The cells moved x pixels right, y up, wrapping round |
+| `sms_set_left_column_hidden(hide)` | The left 8 pixels in the border's color (where tiles come in when scrolling sideways) |
+| `sms_set_top_rows_fixed(fixed)`, `sms_set_right_columns_fixed(fixed)` | The top two rows not scrolled sideways (a status line); the right 8 columns not scrolled up and down |
+
+**sprites** — 64 sprites of the sprites' palette (its color 0 shows
+what is behind), each a tile (8 x 8) or two (8 x 16), magnified or not;
+the lower number in front, at most eight on a line (the VDP leaves out
+the ninth's line). Sprite tile n is tile 256 + n.
+
+| Name | What it does |
+|------|--------------|
+| `sms_set_sprite_tiles(first, data, n)` | n sprite tiles (0-191) |
+| `sms_set_sprite_size(size, magnified)` | `SMS_SPRITE_8X8` (the start's) or `SMS_SPRITE_8X16` (tile n above n + 1); magnified, each pixel 2 x 2 |
+| `sms_put_sprite_plane(s, x, y, n)` | Sprite plane s (0-63) at (x, y) with sprite tile n |
+| `sms_move_sprite_plane(s, x, y)`, `sms_set_sprite_plane_tile(s, n)` | Its place, its tile |
+| `sms_hide_sprite_plane(s)`, `sms_hide_all_sprite_planes()` | Hidden until put or moved again |
+| `sms_is_sprite_collision()` | Whether two sprites' pixels met in the last frame drawn |
+
+The sprites of the common names are images made of the planes, as the
+MSX's: an `SmsImage` is `w` x `h` pieces of the size set, its sprite
+tiles from `tile` on (by rows; two a piece at 8 x 16) and their bytes at
+`data` (`sms_load_image`); `sms_set_sprite_image`, `sms_set_sprite_pos`
+(its pieces past the right edge not shown), `sms_show_sprite`,
+`sms_hide_sprite`, `sms_update_sprites()`, `sms_set_sprites_no_turns()`.
+At the start the 64 planes are on line 0 (the VRAM cleared), so the
+first turn may start at sprite 1: `sms_hide_all_sprite_planes()` first
+avoids it. One sprite of 2 x 2 pieces costs about 4 300 T-states a
+frame.
+
+**text** — the common `print`, `print_char`, `print_num`,
+`print_digits`, `print_hex`, `print_tall`, `print_big`, `set_cursor_pos`,
+`set_scroll`, `set_font` and `get_char_gfx`. The characters are tiles
+32-127, made the first time one is printed from RIDE51's 8 x 8 font
+(`SMS_FONT`) or `set_font`'s, in `sms_set_ink`'s and `sms_set_paper`'s
+colors (white on color 0 at the start; changing either makes the 96 tiles
+again; the paper is also tile 0's, the cleared cells'). Tall and big
+characters are tiles from 128 (`SMS_BIG_TEXT_TILES`), each made the first
+time it is printed so (2 tiles a tall one, 4 a big one) and kept; when
+the 128 are taken they are taken again from the first.
+
+**pads**
+
+| Name | What it does |
+|------|--------------|
+| `sms_get_pad(n)` | Pad 1 or 2's buttons down: `SMS_PAD_UP`, `SMS_PAD_DOWN`, `SMS_PAD_LEFT`, `SMS_PAD_RIGHT`, `SMS_PAD_BUTTON_1`, `SMS_PAD_BUTTON_2` |
+| `sms_is_pause_pressed()` | Whether the pause button was pressed since the last call |
+| `sms_is_reset_down()` | Whether the reset button is down (the Master System II has none) |
+
+**psg** — the SN76489: three tone channels (`SMS_PSG_0`-`SMS_PSG_2`) and the
+noise (`SMS_PSG_NOISE`), each with a volume 0-15; `sms_psg_set_tone`,
+`sms_psg_set_note`, `sms_psg_set_volume`, `sms_psg_play`, `sms_psg_is_playing`,
+`sms_psg_stop`, `sms_psg_stop_all` and `sms_psg_update` as the AY's;
+`sms_psg_set_noise(kind, rate)` (`SMS_PSG_NOISE_PERIODIC` or `_WHITE`;
+`SMS_PSG_NOISE_HIGH`, `_MEDIUM`, `_LOW` or `_TONE_2`). A tone's period has 10
+bits: notes under A2 sound an octave up. Tunes keep their tempo at 60 Hz.
+
+Not yet on the Master System: paging (programs over 32 KB), the
+224-line mode, the line interrupt.
 
 ## The ROM
 
@@ -350,10 +797,10 @@ the ROM's interrupt (IM 1) and IY at the system variables: it has no
 
 | Name | What it does |
 |------|--------------|
-| `rom_putc(c)`, `rom_print(s, n)`, `rom_set_cursor_pos(x, y)`, `rom_print_num(n)` | Text as PRINT writes it, with its control codes |
-| `rom_clear_screen()` | CLS |
-| `rom_set_border(c)` | BORDER |
-| `rom_beep(period, cycles)` | BEEP's routine |
-| `rom_get_key()` | As INKEY$, but each key once: the last key pressed since the last call, or 0 |
-| `rom_plot(x, y)` | PLOT |
-| `rom_load(addr, len)`, `rom_save(addr, len)` | Bytes from and to tape |
+| `zx_rom_putc(c)`, `zx_rom_print(s, n)`, `zx_rom_set_cursor_pos(x, y)`, `zx_rom_print_num(n)` | Text as PRINT writes it, with its control codes |
+| `zx_rom_clear_screen()` | CLS |
+| `zx_rom_set_border(c)` | BORDER |
+| `zx_rom_beep(period, cycles)` | BEEP's routine |
+| `zx_rom_get_key()` | As INKEY$, but each key once: the last key pressed since the last call, or 0 |
+| `zx_rom_plot(x, y)` | PLOT |
+| `zx_rom_load(addr, len)`, `zx_rom_save(addr, len)` | Bytes from and to tape |

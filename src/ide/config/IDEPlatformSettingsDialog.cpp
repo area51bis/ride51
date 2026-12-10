@@ -115,13 +115,6 @@ bool IDEPlatformSettingsDialog::save()
     return true;
 }
 
-void IDEPlatformSettingsDialog::showPage(IDESettingCategory category)
-{
-    for (int p = 0; p < _count; p++) {
-        _tabs[p]->setCurrent(category);
-    }
-}
-
 bool IDEPlatformSettingsDialog::canEnd(UICommandId result)
 {
     return result != UI_COMMAND_OK || save();

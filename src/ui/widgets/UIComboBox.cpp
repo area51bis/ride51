@@ -71,31 +71,25 @@ void UIComboBox::paint(UIPaintContext &ctx)
 UISize UIComboBox::preferredSize() const
 {
     const UILook *l = look();
-    const UIRect probe(0, 0, 1000, 1);
-    int i, chars = 0, padding;
+    int i, chars = 0;
     if (!l) {
         return size();
     }
     for (i = 0; i < items().count(); i++) {
         chars = CORE_MAX(chars, (int)items().at(i).charCount());
     }
-    chars = CORE_MIN(chars, (int)MAX_PREFERRED_CHARS);   /* its list shows them whole */
-    padding = probe.w - l->textInputTextRect(probe).w;   /* the field's margins */
-    return UISize(padding + chars * l->charWidth() + l->comboArrowWidth(), l->fieldHeight());
+    /* its list shows them whole */
+    return UIDropDown::fieldSize(*l, CORE_MIN(chars, (int)MAX_PREFERRED_CHARS));
 }
 
 UISize UIComboBox::minimumSize() const
 {
     const UILook *l = look();
-    const UIRect probe(0, 0, 1000, 1);
     UISize       want = preferredSize();
     if (!l) {
         return want;
     }
-    int padding = probe.w - l->textInputTextRect(probe).w;
-    return UISize(CORE_MIN(padding + _minimumChars * l->charWidth() + l->comboArrowWidth(),
-                           want.w),
-                  want.h);
+    return UISize(CORE_MIN(UIDropDown::fieldSize(*l, _minimumChars).w, want.w), want.h);
 }
 
 bool UIComboBox::onKey(const UIKeyEvent &e)

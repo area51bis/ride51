@@ -1,6 +1,25 @@
-/// _mode.inc — the program's mode (CPC_MODE) as graphics.z51 and screen.z51 take it: private
-/// names, each including file its own copy (only what is used goes into the program).
+/// _mode.inc — the program's mode (CPC_MODE) as screen.z51, graphics.z51 and text.z51 take it:
+/// private names, each including file its own copy (only what is used goes into the program).
+/// With more modes (CPC_MODES > 1) the mode is the one cpc_set_screen_mode set: what depends on it
+/// is screen.z51's cpc_screen_shift, cpc_screen_masks... (each mode's tables there only for the
+/// modes the program has).
 
+#if CPC_MODES == 1 && CPC_MODE == 0
+type _X = byte               // an x
+#else
+type _X = word
+#endif
+
+/// a byte of every pixel in pen 1, in the mode it starts in
+#if CPC_MODE == 0
+const _PEN1 = 0xC0
+#elif CPC_MODE == 1
+const _PEN1 = 0xF0
+#else
+const _PEN1 = 0xFF
+#endif
+
+#if CPC_MODES == 1
 #if CPC_MODE == 0
 const _SHIFT = 1             // x >> _SHIFT: the byte in the line
 const _PER_BYTE = 2          // pixels in a byte
@@ -17,13 +36,11 @@ const _CELL_BYTES = 8 >> _SHIFT
 
 /// a byte of every pixel in the pen
 #if CPC_MODE == 0
-const _PEN1 = 0xC0
-const _FILL: byte[16] = [0x00, 0xC0, 0x0C, 0xCC, 0x30, 0xF0, 0x3C, 0xFC, 0x03, 0xC3, 0x0F, 0xCF, 0x33, 0xF3, 0x3F, 0xFF]
+const _FILL: byte[16] = [0x00, 0xC0, 0x0C, 0xCC, 0x30, 0xF0, 0x3C, 0xFC, 0x03, 0xC3, 0x0F, 0xCF,
+                         0x33, 0xF3, 0x3F, 0xFF]
 #elif CPC_MODE == 1
-const _PEN1 = 0xF0
 const _FILL: byte[4] = [0x00, 0xF0, 0x0F, 0xFF]
 #else
-const _PEN1 = 0xFF
 const _FILL: byte[2] = [0x00, 0xFF]
 #endif
 
@@ -34,6 +51,53 @@ const _MASK: byte[2] = [0xAA, 0x55]
 const _MASK: byte[4] = [0x88, 0x44, 0x22, 0x11]
 #else
 const _MASK: byte[8] = [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01]
+#endif
+
+/// pen `pen`'s bits in every pixel of a byte
+inline fn _pen_bits(pen: byte): byte {
+    return _FILL[pen & (len(_FILL) - 1)]
+}
+
+/// x's byte in its line
+inline fn _byte_in_line(x: _X): byte {
+    return (byte)(x >> _SHIFT)
+}
+
+/// x's place in its byte (0: the byte's first pixel)
+inline fn _place_in_byte(x: _X): byte {
+    return (byte)x & (_PER_BYTE - 1)
+}
+
+/// a pixel's bits in its byte
+inline fn _pixel_bits(x: _X): byte {
+    return _MASK[_place_in_byte(x)]
+}
+
+/// n cells' bytes in a line
+inline fn _cells_bytes(n: byte): word {
+    return (word)n * _CELL_BYTES
+}
+#else
+inline fn _pen_bits(pen: byte): byte {
+    return cpc_screen_fills[pen & cpc_screen_pens_last]
+}
+
+inline fn _byte_in_line(x: _X): byte {
+    return (byte)(x >> cpc_screen_shift)
+}
+
+inline fn _place_in_byte(x: _X): byte {
+    return (byte)x & cpc_screen_px_last
+}
+
+inline fn _pixel_bits(x: _X): byte {
+    return cpc_screen_masks[_place_in_byte(x)]
+}
+
+inline fn _cells_bytes(n: byte): word {
+    return (word)n << cpc_screen_cell_shift
+}
+
 #endif
 
 
@@ -60,3 +124,31 @@ const _LINE: word[200] = [
     0xE6E0, 0xEEE0, 0xF6E0, 0xFEE0, 0xC730, 0xCF30, 0xD730, 0xDF30, 0xE730, 0xEF30,
     0xF730, 0xFF30, 0xC780, 0xCF80, 0xD780, 0xDF80, 0xE780, 0xEF80, 0xF780, 0xFF80,
 ]
+
+/// by each mode the program has, a line's pixels from one to its byte's end, by its place (also
+/// the pixels a graphic's byte keeps in its own screen byte when shifted by it: a pixel's bits in
+/// a byte are `pixel` apart from its neighbour's: mode 0 pixel 0 in bits 7 5 3 1, pixel 1 in 6 4
+/// 2 0; mode 1 pixel p in bits 7 - p and 3 - p; mode 2 one bit)
+#if defined(CPC_MODE_0)
+const _FROM0: byte[2] = [0xFF, 0x55]
+#endif
+#if defined(CPC_MODE_1)
+const _FROM1: byte[4] = [0xFF, 0x77, 0x33, 0x11]
+#endif
+#if defined(CPC_MODE_2)
+const _FROM2: byte[8] = [0xFF, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01]
+#endif
+
+#if CPC_MODES > 1
+/// by each mode, the instructions that turn a shifted graphic's byte's other pixels to their
+/// places in the next byte: mode 0 RLCA RLCA, mode 1 four RRCA, mode 2 none
+#if defined(CPC_MODE_0)
+const _TURN0: byte[4] = [0x07, 0x07, 0x00, 0x00]
+#endif
+#if defined(CPC_MODE_1)
+const _TURN1: byte[4] = [0x0F, 0x0F, 0x0F, 0x0F]
+#endif
+#if defined(CPC_MODE_2)
+const _TURN2: byte[4] = [0x00, 0x00, 0x00, 0x00]
+#endif
+#endif

@@ -1,0 +1,28 @@
+// A Z51 program for the Master System (14-z51-language.md, D-099): mode 4, the palettes the
+// TMS9918's colors; halt() waits for the next frame. Pad 1's left and right move the sprite.
+
+import "sms/screen"
+import "sms/text"
+import "sms/sprites"
+import "sms/pads"
+
+/// a ball: sprite tile 0, color 15 (white) on 0 (what is behind shows), 4 bytes a line
+const BALL: byte[32] = [
+    0x3C, 0x3C, 0x3C, 0x3C, 0x7E, 0x7E, 0x7E, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x7E, 0x7E, 0x7E, 0x3C, 0x3C, 0x3C, 0x3C
+]
+
+fn main() {
+    sms_set_border(SMS_DARK_BLUE)
+    sms_set_cursor_pos((SMS_COLUMNS - 13) / 2, SMS_ROWS / 2)
+    sms_print("Hello, world!\0")
+    sms_set_sprite_tiles(0, &BALL[0], 1)
+    var x: byte = 124
+    loop {
+        sms_put_sprite_plane(0, x, 120, 0)
+        halt()
+        var pad: byte = sms_get_pad(1)
+        if pad & SMS_PAD_LEFT != 0 { x -= 1 }
+        if pad & SMS_PAD_RIGHT != 0 { x += 1 }
+    }
+}

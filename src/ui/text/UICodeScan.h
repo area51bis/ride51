@@ -11,7 +11,10 @@
  * the block it opens on its line or the next: a whole function, "if (x) { ... }"; brackets left
  * open take the lines up to their closer); its lines without the blanks around them; what the
  * brackets around it hold without the blanks around it, then all of it, then with the
- * brackets; the whole text. It works alike with ';' (C) and without (Z51, assembly).
+ * brackets; a conditional's branch (the lines between its #if, #elif, #else and #endif, without
+ * the blanks around them; from a directive's line, what the whole conditional holds), then the
+ * whole #if ... #endif; the whole text. It works alike with
+ * ';' (C) and without (Z51, assembly).
  *
  * Brackets and statements are looked for up to MAX_LINES lines away.
  * Ownership: refers to the code (UICodeKinds), which must outlive it; keeps the kinds of the
@@ -75,6 +78,11 @@ private:
     /* The innermost brackets around [from, to): `open`, `close`; false: none. */
     bool enclosing(UITextPos from, UITextPos to, UITextPos *open, UITextPos *close);
     void statement(UITextPos from, UITextPos to, const Range &within);
+    /* The directive line `line` is (a Directive), DIRECTIVE_NONE: none. */
+    int  directive(int line);
+    /* `ends`: the range's first line taken when it opens or splits a conditional, its last
+     * when it splits or closes one (a range on a directive's line) */
+    void conditional(UITextPos from, UITextPos to, bool ends);
     /* `r` without the blanks (and, `comments`, the comments) at its ends. */
     Range trimmed(Range r, bool comments);
 };

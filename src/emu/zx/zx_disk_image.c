@@ -78,7 +78,7 @@ static bool read_trdos_sector(const Disk *d, unsigned c, unsigned s, unsigned nu
     for (i = 0; i < n; i++) {
         const DiskFound *f = &found[i];
         if (f->sector == number && f->size_code == TRDOS_SIZE &&
-            !(f->flags & ZX_SECTOR_NO_DATA)) {
+            !(f->flags & DISK_SECTOR_NO_DATA)) {
             disk_read(d, c, s, f->data_at, out, FMT_ZX_TRD_SECTOR_SIZE);
             return true;
         }

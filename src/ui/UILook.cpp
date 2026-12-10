@@ -56,42 +56,6 @@ void UILook::panelTheme(const UITheme &theme, UITheme *out) const
     out->setColor(UI_ROLE_PANEL_FRAME, theme.color(UI_ROLE_GUTTER_FG));
 }
 
-bool UILook::hasToolBar() const
-{
-    return false;
-}
-
-int UILook::toolBarHeight() const
-{
-    return 0;
-}
-
-int UILook::toolBarStart() const
-{
-    return 0;
-}
-
-int UILook::toolItemWidth(const UIToolItemView &item) const
-{
-    CORE_UNUSED(item);
-    return 0;
-}
-
-int UILook::toolBarMoreWidth() const
-{
-    return 0;
-}
-
-void UILook::paintToolBar(UIPaintContext &ctx, const UIRect &bar, const UIToolItemView *items,
-                          int count, int pressed, bool more) const
-{
-    CORE_UNUSED(ctx);
-    CORE_UNUSED(bar);
-    CORE_UNUSED(items);
-    CORE_UNUSED(count);
-    CORE_UNUSED(pressed);
-    CORE_UNUSED(more);
-}
 
 bool uiTextLineSelected(const UITextLineView &view, int c)
 {

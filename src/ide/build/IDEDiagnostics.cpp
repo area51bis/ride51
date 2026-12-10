@@ -1,79 +1,9 @@
 #include "ide/build/IDEDiagnostics.h"
 
 #include "core/path.h"
+#include "ide/tools/IDETools.h"
 
 #include <string.h>
-
-/* ---- Formats ------------------------------------------------------------- */
-
-/* Open Watcom (wcl, wcc, wpp, wlink):
- *   hello.c(13): Error! E1011: Symbol 'x' has not been declared
- *   hello.c(11): Note! N2003: source conversion type is 'int'
- *   Error! E2028: foo_ is an undefined reference              (wlink)
- *   Error: Compiler returned a bad status compiling 'hello.c' (wcl) */
-static const IDEDiagnosticRule WATCOM_RULES[] = {
-    { "^(.+)\\((\\d+)\\): (\\w+)! ([A-Z]\\d+): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE,
-      1, 2, 0, 3, 4, 5 },
-    { "^(\\w+)! ([A-Z]\\d+): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE, 0, 0, 0, 1, 2, 3 },
-    { "^Error: ", IDE_RULE_MARK, IDE_SEVERITY_ERROR, 0, 0, 0, 0, 0, 0 },
-};
-
-/* NASM:
- *   main.asm:12: error: invalid combination of opcode and operands
- *   main.asm:3: warning: label alone on a line without a colon [-w+label-orphan]
- *   nasm: fatal: unable to open input file `bad.asm'                (no file) */
-static const IDEDiagnosticRule NASM_RULES[] = {
-    { "^(.+):(\\d+): (\\w+): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE, 1, 2, 0, 3, 0, 4 },
-    { "^nasm: (\\w+): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE, 0, 0, 0, 1, 0, 2 },
-};
-
-/* GCC and Clang (DJGPP, later), and make's failure:
- *   src/main.c:12:5: error: 'x' undeclared (first use in this function)
- *   src/main.c:3: warning: no newline at end of file
- *   C:\src\main.c:12:5: fatal error: stdio.h: No such file or directory
- *   make: *** [Makefile:4: game.exe] Error 1                     (a mark) */
-static const IDEDiagnosticRule GCC_RULES[] = {
-    { "^(.+?):(\\d+):(\\d+): (\\w+(?: error)?): (.*)$", IDE_RULE_DIAGNOSTIC,
-      IDE_SEVERITY_NONE, 1, 2, 3, 4, 0, 5 },
-    { "^(.+?):(\\d+): (\\w+(?: error)?): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE,
-      1, 2, 0, 3, 0, 4 },
-    { "^g?make(?:\\[\\d+\\])?: \\*\\*\\* ", IDE_RULE_MARK, IDE_SEVERITY_ERROR,
-      0, 0, 0, 0, 0, 0 },
-};
-
-/* SjASMPlus (--fullpath=on --msg=war; some errors are said again in each
- * pass: one diagnostic):
- *   /p/src/main.asm(12): error: Label not found: nowhere
- *   /p/src/main.asm(4): warning: value 0x12C is truncated to 8bit value: 0x2C
- *   /p/src/main.asm(9): warning[out0]: 'out (c),0' is unstable on CMOS based chips
- *   error: opening file: missing.asm                               (no file) */
-static const IDEDiagnosticRule SJASMPLUS_RULES[] = {
-    { "^(.+)\\((\\d+)\\): (\\w+)(?:\\[(\\w+)\\])?: (.*)$", IDE_RULE_DIAGNOSTIC,
-      IDE_SEVERITY_NONE, 1, 2, 0, 3, 4, 5 },
-    { "^(error|warning): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE, 0, 0, 0, 1, 0, 2 },
-};
-
-/* z88dk's tools: sccz80 as GCC ("f.c:3:14: fatal error: ..."), zsdcc with a number
- * ("f.c:3: error 20: ...", the number the code), z80asm without a column; the linker names a
- * C line as -debug wrote it ("f.c::main::1::3:18: error: undefined symbol: _x"). */
-static const IDEDiagnosticRule Z88DK_RULES[] = {
-    { "^(.+?)::[^:]*::\\d+::\\d+:(\\d+): (\\w+(?: error)?): (.*)$", IDE_RULE_DIAGNOSTIC,
-      IDE_SEVERITY_NONE, 1, 2, 0, 3, 0, 4 },
-    { "^(.+?):(\\d+):(\\d+): (\\w+(?: error)?): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE,
-      1, 2, 3, 4, 0, 5 },
-    { "^(.+?):(\\d+): (\\w+) (\\d+): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE, 1, 2, 0, 3,
-      4, 5 },
-    { "^(.+?):(\\d+): (\\w+(?: error)?): (.*)$", IDE_RULE_DIAGNOSTIC, IDE_SEVERITY_NONE, 1, 2, 0,
-      3, 0, 4 },
-};
-
-static const IDEDiagnosticFormat FORMATS[] = {
-    { "watcom", WATCOM_RULES, (int)CORE_ARRAY_COUNT(WATCOM_RULES) },
-    { "nasm", NASM_RULES, (int)CORE_ARRAY_COUNT(NASM_RULES) },
-    { "gcc", GCC_RULES, (int)CORE_ARRAY_COUNT(GCC_RULES) },
-    { "sjasmplus", SJASMPLUS_RULES, (int)CORE_ARRAY_COUNT(SJASMPLUS_RULES) },
-    { "z88dk", Z88DK_RULES, (int)CORE_ARRAY_COUNT(Z88DK_RULES) },
-};
 
 /* Severity words, compared without case. */
 static const struct {
@@ -87,13 +17,8 @@ static const struct {
 
 const IDEDiagnosticFormat *IDEDiagnosticParser::findFormat(const char *id)
 {
-    size_t i;
-    for (i = 0; i < CORE_ARRAY_COUNT(FORMATS); i++) {
-        if (strcmp(FORMATS[i].id, id) == 0) {
-            return &FORMATS[i];
-        }
-    }
-    return NULL;
+    const IDEToolInfo *tool = IDETools::find(id);
+    return tool ? tool->diagnostics : NULL;
 }
 
 static bool equalsFolded(CoreStr a, const char *b)
@@ -169,13 +94,13 @@ bool IDEDiagnosticParser::setFormat(const char *id, const char *workingDir, Core
     }
     dropRules();
     if (!format) {
-        core_error_set(err, CORE_STATUS_NOT_FOUND, "no diagnostic format \"%s\"", id);
+        core_error_set(err, CORE_STATUS_NOT_FOUND, "no tool \"%s\" to read the output of", id);
         return false;
     }
     for (i = 0; i < format->ruleCount; i++) {
         const char *p = format->rules[i].pattern;
         CoreRegex  *re = core_regex_compile(p, strlen(p), 0, err);
-        CORE_VERIFY(re != NULL);   /* built-in rules always compile (tested) */
+        CORE_VERIFY(re != NULL);   /* the catalog's rules compile (checked when read) */
         core_array_append(&_rules, &re);
     }
     _format = format;

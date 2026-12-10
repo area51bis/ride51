@@ -95,6 +95,17 @@ void IDEEditorPage::setLanguage(const IDELanguageService &language, bool chosen)
     annotateNow();
 }
 
+bool IDEEditorPage::updateLanguage()
+{
+    const IDELanguageService &language = _headers ? _headers->languageOf(_path.cStr())
+                                                  : IDELanguages::forFile(_path.cStr());
+    if (_languageChosen || &language == _language) {
+        return false;
+    }
+    setLanguage(language, false);
+    return true;
+}
+
 /* ---- Settings (04 §2) ------------------------------------------------------ */
 
 void IDEEditorPage::setSettingsSource(const IDEEditorSettingsSource *source)
@@ -279,9 +290,8 @@ bool IDEEditorPage::describe(UITextPos at, UITooltipContent *out)
         if (!found) {
             out->clear();
         }
-        begin -= begin > 0 && line.ptr[begin - 1] == '#';   /* a directive: "#if" */
         found = _words->describeWord(this, core_str_make(line.ptr + begin, (size_t)(end - begin)),
-                                     out) ||
+                                     begin > 0 ? line.ptr[begin - 1] : 0, out) ||
                 found;
     }
     return found;
@@ -393,9 +403,7 @@ CoreStatus IDEEditorPage::load(const char *path, CoreTextEncoding encoding, Core
         const IDELanguageService *before = _language;
         _editor->setText(core_strbuf_cstr(&text));
         _path.set(path);
-        if (!_languageChosen) {
-            setLanguage(IDELanguages::forFile(_path.cStr()), false);   /* not `path`: _path's old */
-        }
+        updateLanguage();
         reanalyze(before);
         _format = format;
         _formatChanged = false;
@@ -485,9 +493,7 @@ void IDEEditorPage::moved(const char *path)
 {
     const IDELanguageService *before = _language;
     _path.set(path);
-    if (!_languageChosen) {
-        setLanguage(IDELanguages::forFile(_path.cStr()), false);   /* not `path`: _path's old */
-    }
+    updateLanguage();
     reanalyze(before);
     keepDisk();
 }
@@ -503,9 +509,7 @@ CoreStatus IDEEditorPage::saveAs(const char *path, CoreError *err)
         const IDELanguageService *before = _language;
         bool                      renamed = !_path.equals(path);
         _path.set(path);
-        if (!_languageChosen) {
-            setLanguage(IDELanguages::forFile(_path.cStr()), false);   /* not `path`: _path's old */
-        }
+        updateLanguage();
         if (renamed) {
             reanalyze(before);   /* its includes are found from where it is */
         }

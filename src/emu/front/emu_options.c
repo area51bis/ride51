@@ -73,6 +73,14 @@ static bool opt_screenshot_at(void *o, const char *v)
     return ((EmuOptions *)o)->screenshot_at > 0;
 }
 
+bool emu_parse_address(const char *v, long *address)
+{
+    char *end;
+    *address = strtol(v, &end, 16);
+    return *v != '\0' && (*end == '\0' || ((*end == 'h' || *end == 'H') && end[1] == '\0')) &&
+           *address >= 0 && *address <= 0xFFFF;
+}
+
 static bool opt_screen(void *o, const char *v)
 {
     ((EmuOptions *)o)->screen = v;

@@ -132,7 +132,7 @@ struct ZxMachine {
     Tape           tape;
     bool           tape_traps;       /* standard blocks load at once through the ROM */
     uint64_t       tape_sampled;     /* the frame in which EAR was last read while playing */
-    Z80Watches     watch;            /* zx_machine_set_watches */
+    EmuWatches     watch;            /* zx_machine_set_watches */
     struct {                         /* zx_machine_set_detect_loaders */
         bool       on;
         EmuTime    read;             /* the last read of port FEh */
@@ -256,7 +256,7 @@ void zx_machine_set_detect_loaders(ZxMachine *machine, bool on);
 /* The watches (copied; none: count 0). A run stops after the instruction
  * that meets one (ZX_STOP_WATCH); the pages with watched memory are
  * hooked meanwhile, nothing costs anything without them. */
-void zx_machine_set_watches(ZxMachine *machine, const Z80Watch *watches, unsigned count);
+void zx_machine_set_watches(ZxMachine *machine, const EmuWatch *watches, unsigned count);
 /* After ZX_STOP_WATCH: the watch met (false if none). */
 bool zx_machine_watch_hit(const ZxMachine *machine, unsigned *index);
 
@@ -307,7 +307,7 @@ bool zx_machine_breakpoint(const ZxMachine *machine, uint16_t address);
 CORE_INLINE unsigned zx_machine_drive_count(const ZxMachine *machine)
 {
     unsigned devices = machine->model->devices;
-    return (devices & ZX_DEVICE_BETA) ? ZX_WD_DRIVES
+    return (devices & ZX_DEVICE_BETA) ? DISK_WD_DRIVES
            : (devices & ZX_DEVICE_FDC765) ? DISK_UPD_DRIVES
                                           : 0u;
 }
@@ -329,7 +329,7 @@ CORE_INLINE Disk *zx_machine_disk(ZxMachine *machine, unsigned drive)
 {
     return (machine->model->devices & ZX_DEVICE_FDC765)
                ? &machine->upd.drives[drive % DISK_UPD_DRIVES].disk
-               : &machine->beta.fdc.drives[drive % ZX_WD_DRIVES].disk;
+               : &machine->beta.fdc.drives[drive % DISK_WD_DRIVES].disk;
 }
 
 /* ---- Tape --------------------------------------------------------------------- */

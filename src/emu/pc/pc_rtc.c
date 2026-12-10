@@ -4,6 +4,7 @@
 #include "emu/pc/pc_rtc.h"
 
 #include "core/assert.h"
+#include "core/date.h"
 
 #include <string.h>
 
@@ -17,46 +18,6 @@ enum {
 enum { A_UIP = 0x80 };
 enum { B_SET = 0x80, B_PIE = 0x40, B_AIE = 0x20, B_UIE = 0x10, B_BINARY = 0x04, B_24H = 0x02 };
 enum { C_IRQF = 0x80, C_PF = 0x40, C_AF = 0x20, C_UF = 0x10 };
-
-/* ---- Calendar ----------------------------------------------------------- */
-
-/* Days since 1970-01-01 of a civil date (H. Hinnant's algorithm). */
-static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
-{
-    int64_t era;
-    unsigned yoe, doy, doe;
-    y -= m <= 2;
-    era = (y >= 0 ? y : y - 399) / 400;
-    yoe = (unsigned)(y - era * 400);
-    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (int64_t)doe - 719468;
-}
-
-void pc_date_from_seconds(int64_t s, PcDateTime *out)
-{
-    int64_t days = (s >= 0 ? s : s - 86399) / 86400;
-    int64_t rest = s - days * 86400;
-    int64_t z = days + 719468;
-    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-    unsigned doe = (unsigned)(z - era * 146097);
-    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    unsigned mp = (5 * doy + 2) / 153;
-    out->day = doy - (153 * mp + 2) / 5 + 1;
-    out->month = mp < 10 ? mp + 3 : mp - 9;
-    out->year = (int)(yoe + era * 400 + (out->month <= 2));
-    out->hour = (unsigned)(rest / 3600);
-    out->minute = (unsigned)(rest / 60 % 60);
-    out->second = (unsigned)(rest % 60);
-    out->weekday = (unsigned)(((days % 7) + 11) % 7);   /* 1970-01-01 was a Thursday */
-}
-
-int64_t pc_date_to_seconds(const PcDateTime *d)
-{
-    return days_from_civil(d->year, d->month, d->day) * 86400 +
-           (int64_t)d->hour * 3600 + d->minute * 60 + d->second;
-}
 
 /* ---- Time --------------------------------------------------------------- */
 
@@ -103,8 +64,8 @@ static unsigned decode_hour(const PcRtc *r, uint8_t v)
 /* The value of time register `reg` now. */
 static uint8_t time_register(const PcRtc *r, unsigned reg)
 {
-    PcDateTime d;
-    pc_date_from_seconds(pc_rtc_seconds(r), &d);
+    CoreDate d;
+    core_date_from_seconds(pc_rtc_seconds(r), &d);
     switch (reg) {
     case REG_SECONDS: return encode(r, d.second);
     case REG_MINUTES: return encode(r, d.minute);
@@ -120,9 +81,9 @@ static uint8_t time_register(const PcRtc *r, unsigned reg)
 /* A program writes a time register: the clock moves to the new time. */
 static void set_time_register(PcRtc *r, unsigned reg, uint8_t v)
 {
-    PcDateTime d;
+    CoreDate d;
     int64_t before = pc_rtc_seconds(r);
-    pc_date_from_seconds(before, &d);
+    core_date_from_seconds(before, &d);
     switch (reg) {
     case REG_SECONDS: d.second = decode(r, v) % 60; break;
     case REG_MINUTES: d.minute = decode(r, v) % 60; break;
@@ -136,7 +97,7 @@ static void set_time_register(PcRtc *r, unsigned reg, uint8_t v)
     if (d.month < 1 || d.month > 12 || d.day < 1 || d.day > 31) {
         return;
     }
-    r->offset += pc_date_to_seconds(&d) - before;
+    r->offset += core_date_to_seconds(&d) - before;
 }
 
 /* ---- Interrupts --------------------------------------------------------- */

@@ -1,0 +1,133 @@
+/// ay.z51 — the MSX's AY-3-8910 sound chip (its PSG): three channels (A, B, C) of tone, a noise,
+/// an envelope; tunes (notes.z51's) played on the channels. Its registers are reached through
+/// ports A0h (the register) and A1h (its value); the mixer's bits 6-7 stay as the MSX needs them
+/// (the chip's port A an input, the joysticks', port B an output).
+///
+/// The functions write what the chip is to get; msx_ay_update() gives it to the chip and moves the
+/// tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in its
+/// loop; at 60 frames a second the tunes skip one in six, so they keep the tempo of 50. It holds
+/// the interrupts while it writes (the BIOS's interrupt reads the joysticks through the chip).
+/// Pitches are the MSX's (a 1.7898 MHz clock).
+import "notes"
+
+/// the chip's period of each note of the octave C1-B1 (1789773 / (16 * its Hz)); an octave up is
+/// half
+const _PERIOD: word[12] = [3420, 3229, 3047, 2876, 2715, 2562, 2419, 2283, 2155, 2034, 1920, 1812]
+
+/// whether tunes move on this frame: every one at 50 Hz (the BIOS's byte at 002Bh, bit 7), five
+/// in six at 60
+inline fn _is_tune_frame(): bool {
+    return _is_tune_frame_at(mem[0x002B] & 0x80 != 0)
+}
+
+const _EVERY_FRAME = false
+
+#include "ay.inc"
+
+/// the channels
+const MSX_AY_A = _AY_A
+const MSX_AY_B = _AY_B
+const MSX_AY_C = _AY_C
+
+/// a volume that follows the envelope (msx_ay_set_envelope)
+const MSX_AY_ENVELOPE = _AY_ENVELOPE
+
+/// a channel's tone: its period (0-4095: 1773400 / (16 * Hz); larger, lower)
+inline fn msx_ay_set_tone(ch: byte, period: word) {
+    _ay_set_tone(ch, period)
+}
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn msx_ay_set_note(ch: byte, note: byte) {
+    _ay_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15, or MSX_AY_ENVELOPE
+inline fn msx_ay_set_volume(ch: byte, v: byte) {
+    _ay_set_volume(ch, v)
+}
+
+/// what a channel plays: its tone, the noise, both or neither
+inline fn msx_ay_set_mix(ch: byte, tone: bool, noise: bool) {
+    _ay_set_mix(ch, tone, noise)
+}
+
+/// the noise's period: 0-31 (larger, lower)
+inline fn msx_ay_set_noise(period: byte) {
+    _ay_set_noise(period)
+}
+
+/// the envelope, started again: its period (a step every 256 * period T-states of the chip's
+/// clock: 1773400 / (256 * Hz)) and its shape (0-15: 0 falls once, 8 falls again and again,
+/// 10 falls and rises, 12 rises again and again, 14 rises and falls, 13 rises and stays)
+inline fn msx_ay_set_envelope(period: word, shape: byte) {
+    _ay_set_envelope(period, shape)
+}
+
+/// a tune on a channel, from its first note; its tone on
+inline fn msx_ay_play(ch: byte, tune: *byte) {
+    _ay_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn msx_ay_is_playing(ch: byte): bool {
+    return _ay_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn msx_ay_stop(ch: byte) {
+    _ay_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn msx_ay_stop_all() {
+    _ay_stop_all()
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the registers to the chip (register 13
+/// only after msx_ay_set_envelope). Once a frame
+inline fn msx_ay_update() {
+    _ay_update()
+}
+
+/// registers 0-12 to the chip, and 13 after msx_ay_set_envelope (the mixer's bits 6-7: 10), the
+/// interrupts held (as screen.z51's msx_hold_interrupts, kept on the stack: msx_ay_update may run
+/// in the interrupt fn)
+asm fn _out() {
+    ld a,i
+    jp pe,on
+    ld a,i
+on:
+    push af             ; P/V: whether they were on
+    di
+    ld hl,_regs
+    ld de,13            ; D: the register, E: those left
+reg:
+    call write
+    inc hl
+    inc d
+    dec e
+    jr nz,reg
+    ld a,(_shape)
+    or a
+    jr z,done
+    xor a
+    ld (_shape),a
+    call write
+done:
+    pop af
+    ret po
+    ei
+    ret
+write:
+    ld a,d
+    out (0xA0),a
+    cp 7
+    ld a,(hl)
+    jr nz,value
+    and 0x3F
+    or 0x80
+value:
+    out (0xA1),a
+    ret
+}

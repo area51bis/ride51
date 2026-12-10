@@ -1,10 +1,10 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "balls",
   "settings": {
     "toolchain": "djgpp",
     "cpu": "486",
-    "dos.allegro": "release"
+    "build.libraries": ["allegro"]
   },
   "targets": {
     "dos": {

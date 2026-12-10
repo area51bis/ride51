@@ -53,8 +53,17 @@ class IDEScreenPanel : public UIDockPanel, private UIPictureListener,
 public:
     enum { MAX_CHOICES = 4 };
 
+    /* Told when a setting chosen in the row needs the program shown started again. */
+    class Listener {
+    public:
+        virtual ~Listener() {}
+        virtual void screenSettingChanged() = 0;
+    };
+
     IDEScreenPanel();
     virtual ~IDEScreenPanel();
+
+    void setListener(Listener *listener) { _listener = listener; }
 
     /* What the machine settings are read from and written to (not owned; NULL: none). */
     void setWorkspace(IDEWorkspace *workspace);
@@ -80,6 +89,7 @@ private:
     };
 
     UIPictureView   *_view;
+    Listener        *_listener;
     IDEDebugSession *_session;
     UISize           _fitted;   /* the picture's size it was last fitted to */
     IDEWorkspace    *_workspace;

@@ -11,11 +11,12 @@
  *      macro), its code up to the next instruction's (four bytes at most);
  *   L  a label at the value: "module,name,local,flags" named as the
  *      assembler does ("module.name.local"); EQU's constants (+equ) are
- *      not addresses and are left out.
- * Other kinds (the device, keywords, the version) are skipped.
- *
- * Addresses are the Spectrum's as the CPU sees them (space 0, as z51's):
- * the page a 128K's banked code was assembled for is not told.
+ *      not addresses and are left out;
+ *   Z  the device: its pages' size and count. A device with more memory
+ *      than the CPU sees (ZXSPECTRUM128, AMSTRADCPC6128) has its pages as
+ *      the target's banks ("bank", D-110): a value is its page's bank and
+ *      its offset there; else the CPU's address (space 0, as z51's).
+ * Other kinds (keywords, the version) are skipped.
  * Thread-safety: none (on the UI thread).
  */
 #ifndef IDE_DEBUG_SLD_H

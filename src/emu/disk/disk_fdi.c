@@ -36,13 +36,13 @@ static uint8_t sector_flags(uint8_t fdi, uint8_t n)
 {
     uint8_t flags = 0;
     if (crc_flag(n) != 0 && !(fdi & crc_flag(n))) {
-        flags |= ZX_SECTOR_BAD_DATA;
+        flags |= DISK_SECTOR_BAD_DATA;
     }
     if ((fdi & FLAG_NO_DATA) && n != 6u) {
-        flags |= ZX_SECTOR_NO_DATA;
+        flags |= DISK_SECTOR_NO_DATA;
     }
     if ((fdi & FLAG_DELETED) && n != 7u) {
-        flags |= ZX_SECTOR_DELETED;
+        flags |= DISK_SECTOR_DELETED;
     }
     return flags;
 }
@@ -91,7 +91,7 @@ CoreStatus disk_open_fdi(Disk *d, const uint8_t *data, size_t size, CoreError *e
                 x->size_code = data[at + 3];
                 x->flags = sector_flags(data[at + 4], x->size_code);
                 x->data = data + from;
-                if (!(x->flags & ZX_SECTOR_NO_DATA) &&
+                if (!(x->flags & DISK_SECTOR_NO_DATA) &&
                     (from > size || size - from < disk_sector_length(x->size_code))) {
                     return core_error_set(error, CORE_STATUS_PARSE_ERROR,
                                           "FDI: track %u side %u: sector %u's data is past the "
@@ -120,7 +120,7 @@ CoreStatus disk_save_fdi(const Disk *d, uint8_t **out, size_t *size, CoreError *
             n = disk_scan(d, c, s, found, DISK_MOST_SECTORS);
             sectors += n;
             for (i = 0; i < n; i++) {
-                if (!(found[i].flags & ZX_SECTOR_NO_DATA)) {
+                if (!(found[i].flags & DISK_SECTOR_NO_DATA)) {
                     data_bytes += disk_sector_length(found[i].size_code);
                 }
             }
@@ -150,12 +150,12 @@ CoreStatus disk_save_fdi(const Disk *d, uint8_t **out, size_t *size, CoreError *
                 f[at + 1] = x->side;
                 f[at + 2] = x->sector;
                 f[at + 3] = x->size_code;
-                f[at + 4] = (uint8_t)(((x->flags & ZX_SECTOR_BAD_DATA) ? 0u
+                f[at + 4] = (uint8_t)(((x->flags & DISK_SECTOR_BAD_DATA) ? 0u
                                                                        : crc_flag(x->size_code)) |
-                                      ((x->flags & ZX_SECTOR_NO_DATA) ? FLAG_NO_DATA : 0u) |
-                                      ((x->flags & ZX_SECTOR_DELETED) ? FLAG_DELETED : 0u));
+                                      ((x->flags & DISK_SECTOR_NO_DATA) ? FLAG_NO_DATA : 0u) |
+                                      ((x->flags & DISK_SECTOR_DELETED) ? FLAG_DELETED : 0u));
                 core_put_le16(f + at + 5, (uint16_t)offset);
-                if (!(x->flags & ZX_SECTOR_NO_DATA)) {
+                if (!(x->flags & DISK_SECTOR_NO_DATA)) {
                     disk_read(d, c, s, x->data_at, f + base + track_data + offset, length);
                     offset += length;
                 }

@@ -63,6 +63,7 @@ public:
             }
         }
         setDebugServer(front->server);
+        setInput(front->controllers);
     }
 
     virtual ~Dos51Window() { core_free(_picture); }

@@ -191,7 +191,8 @@ bool UIScrollBar::onMouse(const UIMouseEvent &e)
         invalidate();
         return true;
     case UI_MOUSE_WHEEL:
-        scrollBy(wheelDelta(_orientation == UI_VERTICAL ? e.wheelDy : e.wheelDx) * _step);
+        scrollBy((_orientation == UI_VERTICAL ? wheelDelta(e.wheelDy)
+                                              : wheelDeltaAcross(e.wheelDx)) * _step);
         return true;
     default:
         return false;

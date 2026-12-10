@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-tiles",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "sms": {
+      "platform": "sms",
+      "settings": {}
+    }
+  }
+}

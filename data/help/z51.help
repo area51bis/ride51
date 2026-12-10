@@ -138,11 +138,18 @@ see var
 topic embed
 syntax
     const NAME: byte[n] = embed "file"
+    const NAME: byte[] = embed "file" | "command" | ...
 text
-    A file's bytes as an array's values. The file is looked for beside the source.
+    A file's bytes as an array's values, optionally made by external commands. The file is
+    looked for beside the source.
+
+    With commands, what they make of the file: each reads the last one's output (the first,
+    the file, or names it as {file}); {machine} is the machine, {NAME} a #define's value. A
+    command is looked for in the project's tools/, RIDE51's, then the PATH.
 example
     const FONT: byte[768] = embed "font.bin"
-see const
+    const PIC: byte[] = embed "ship.png" | "myconv --mask {file}"
+see const, #include
 
 topic import
 syntax
@@ -163,7 +170,7 @@ text
     import asm joins a file of assembly, in SjASMPlus's syntax. Its routines are declared as
     [[asm]] fn without a body.
 example
-    import "screen"
+    import "zx/screen"
     import asm "routines.asm"
     asm fn print_at(x: byte in B, y: byte in C, s: *byte in HL)
 see #include, asm
@@ -935,11 +942,18 @@ see #if
 topic #include
 syntax
     #include "file"
+    #include "file" | "command" | ...
 text
-    Puts a file's text in place, every time it is included (16 levels at most).
+    Puts a file's text in place, optionally made by external commands, every time it is
+    included (16 levels at most).
+
+    With commands, their output is read as Z51 source: imgconv makes a folder's images
+    sprites so. They are run as [[embed]]'s.
 
     [[import]] is the way to share code.
-see import
+example
+    #include "res/sprites" | "imgconv {machine} {file}"
+see import, embed
 
 topic #error
 syntax

@@ -1,9 +1,9 @@
 /*
  * ide/config/IDEPlatformSettingsDialog.h - Each platform's own settings
  * (D-072, Tools ▸ Platform settings...): the layer below every project
- * of the platform (05 §3, IDEPlatformGlobals), and what a loose file is
- * built and run with: its toolchain, how it is built, the platform's
- * own, the tools' options, how it runs (the emulator's machine).
+ * of the platform (05 §3, IDEPlatformGlobals): its toolchain, how it is
+ * built, the platform's own, the tools' options, how it runs (the
+ * emulator's machine).
  *
  *   Platform: [MS-DOS                v]
  *   ┌Tools┬Build┬Platform┬Tool options┬Run┐
@@ -43,10 +43,6 @@ public:
         return _pages[_shown][category];
     }
     IDESettingsLayer &edited(int platform) { return _layers[platform]; }
-    /* Shows every platform's page of `category` (Run ▸ Edit configurations: the Run page). */
-    void             showPage(IDESettingCategory category);
-    /* The tab shown (an IDESettingCategory). */
-    int              shownPage() const { return _tabs[_shown]->current(); }
     /* Chooses platform `index` (IDEToolchains' order), as the user would. */
     void             selectPlatform(int index);
     /* Writes the platforms changed; false (told) if one could not be. */

@@ -14,9 +14,10 @@
  *                       file declares it (the Z51 library, by machine); else that of the word
  *                       with the one before it ("int 21h": INT 21h, not port 21h); else that
  *                       of the word in a book for the document's language ("#if" with its
- *                       '#'; when several have it, the one of the book about the tool that
- *                       builds the file (SjASMPlus's `db`, not z80asm's), else of the book
- *                       written first for that language (Z51's `in`, not the Z80's)); else
+ *                       '#', "$2002" with its '$', else the word alone; when several have
+ *                       it, the one of the book about the tool that builds the file
+ *                       (SjASMPlus's `db`, not z80asm's), else of the book written first
+ *                       for that language (Z51's `in`, not the Z80's)); else
  *                       the Index, its filter the word (several topics alike: the Index shows
  *                       them). An operator: the longest of its characters there with a topic
  *                       ("<<=", "->"). Without either: the contents.
@@ -54,11 +55,13 @@ public:
     /* Shows `place` in the panel, which gets the focus. */
     void                  show(const IDEHelpPlace &place);
     /* The topic named `word` in the books for language `language` (NULL: any): the only one,
-     * else the one of the book about `tool` (what builds the file: "sjasmplus"; "" none), else
-     * of the book written for that language first (IDEHelpBook::firstLanguage); false: none,
-     * or several alike (the Index chooses). */
+     * else the one of the book about `platform` (what the file is built for: "msx"; "" none),
+     * else about `tool` (what builds it: "sjasmplus"; "" none), else of the book written for
+     * that language first (IDEHelpBook::firstLanguage); never one of a book about other tools
+     * or platforms (IDEHelpBook::fits); false: none, or several alike (the Index chooses).
+     * *score gets how close its book is (platform 4, tool 2, language 1). */
     bool                  topicFor(CoreStr word, const char *language, const char *tool,
-                                   IDEHelpRef *out);
+                                   const char *platform, IDEHelpRef *out, int *score = NULL);
     /* The Index, its filter `word` ("" none). */
     void                  openIndex(const char *word);
 
@@ -66,7 +69,8 @@ public:
     virtual void commandExecute(UICommandId id);
     /* IDEWordDocumentation: the tooltip of a word the analysis knows nothing of (its topic's
      * syntax, its first paragraph, the book's title). */
-    virtual bool describeWord(IDEEditorPage *page, CoreStr word, UITooltipContent *out);
+    virtual bool describeWord(IDEEditorPage *page, CoreStr word, char before,
+                              UITooltipContent *out);
     /* IDEWordDocumentation: Parameter info of a call the analysis does not know (Z51's built-in
      * functions): the line of its topic's syntax with the call, the parameter emphasized. */
     virtual bool signatureOf(IDEEditorPage *page, CoreStr name, int commas,
@@ -90,7 +94,9 @@ private:
     void runIndex() { openIndex(""); }
     void runTopicSearch();
     void runPreviousTopic();
-    bool wordTopic(IDEEditorPage *page, CoreStr word, IDEHelpRef *out);
+    /* The topic of `word` (`before`: the character before it, 0 none) in `page`: the word's,
+     * or with a prefix before it ("#if"), the closer's. */
+    bool wordTopic(IDEEditorPage *page, CoreStr word, char before, IDEHelpRef *out);
     bool operatorTopic(IDEEditorPage *page, CoreStr line, int column, int begin, int end,
                        IDEHelpRef *out);
     UITextPos searchedAt(IDEEditorPage *page) const;

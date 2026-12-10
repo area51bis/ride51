@@ -1,12 +1,25 @@
-// tune — a tune in three voices on the AY chip, which the Spectrum 128K and the Amstrad CPC both
-// have: the same library (ay), the same notes (notes). The interrupt function moves the tunes
-// on 50 times a second; the program only reads the keyboard. SPACE stops and starts them.
-// The same source for both machines: only the colors are behind #if CPC.
+// tune — a tune in three voices on the sound chip of the Spectrum 128K, the Amstrad CPC, the MSX
+// and the Master System: the same library (sound), the same notes (notes). The interrupt function
+// moves the tunes on at each frame (at the tempo of 50 a second on every machine); the program
+// only reads player 1's button 1 (input: SPACE at the start, the pad's 1 on the Master System),
+// which stops and starts them.
+// The same source for every machine: only the imports, the colors and the button's name are
+// behind #if.
 
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif MSX
+import "msx/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+import "sms/text"
+#endif
 import "screen"
 import "text"
-import "keys"
-import "ay"
+import "input"
+import "sound"
 import "notes"
 
 /// each voice a tune that loops, every bar 32 frames
@@ -28,60 +41,77 @@ const HARMONY: byte[] = [
 var playing: bool
 
 interrupt fn tick() {
-    ay_update()
+    update_sound()
 }
 
 fn start() {
-    ay_play(AY_A, MELODY)
-    ay_play(AY_B, BASS)
-    ay_play(AY_C, HARMONY)
+    play_tune(0, MELODY)
+    play_tune(1, BASS)
+    play_tune(2, HARMONY)
     playing = true
 }
 
 /// the state on the screen's last line
 fn show_state() {
     set_cursor_pos(2, ROWS - 2)
+#if MASTER_SYSTEM
+    if playing {
+        print("Playing. 1 stops \0")
+    } else {
+        print("Stopped. 1 plays \0")
+    }
+#else
     if playing {
         print("Playing. SPACE stops \0")
     } else {
         print("Stopped. SPACE plays \0")
     }
+#endif
 }
 
 fn main() {
 #if CPC
-    set_pen_color(0, BLUE)
-    set_pen_color(1, BRIGHT_WHITE)
-    set_pen(1)
+    cpc_set_pen_color(0, CPC_BLUE)
+    cpc_set_pen_color(1, CPC_BRIGHT_WHITE)
+    cpc_set_pen(1)
+    cpc_set_border(CPC_BLUE)
+#elif MSX
+    msx_set_ink(MSX_WHITE)
+    msx_set_paper(MSX_DARK_BLUE)
+    msx_set_border(MSX_DARK_BLUE)
+#elif MASTER_SYSTEM
+    sms_set_ink(SMS_WHITE)
+    sms_set_paper(SMS_DARK_BLUE)
+    sms_set_border(SMS_DARK_BLUE)
 #else
-    set_attr(Attr { ink: WHITE, paper: BLUE, bright: true })
+    zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: ZX_BLUE, bright: true })
+    zx_set_border(ZX_BLUE)
 #endif
-    set_border(BLUE)
     clear_screen()
     set_cursor_pos(2, 2)
-    print("Z51 on the AY chip\0")
+    print("Z51 on the sound chip\0")
     set_cursor_pos(2, 5)
-    print("A: the melody\0")
+    print("1: the melody\0")
     set_cursor_pos(2, 6)
-    print("B: the bass\0")
+    print("2: the bass\0")
     set_cursor_pos(2, 7)
-    print("C: the harmony\0")
-    ay_set_volume(AY_A, 13)
-    ay_set_volume(AY_B, 12)
-    ay_set_volume(AY_C, 9)
+    print("3: the harmony\0")
+    set_volume(0, 13)
+    set_volume(1, 12)
+    set_volume(2, 9)
     start()
     show_state()
     loop {
         halt()
-        if is_key_down(KEY_SPACE) {
+        if get_input(1) & INPUT_BUTTON_1 != 0 {
             if playing {
-                ay_stop_all()
+                stop_sound()
                 playing = false
             } else {
                 start()
             }
             show_state()
-            while is_key_down(KEY_SPACE) { halt() }    // until it is let go
+            while get_input(1) & INPUT_BUTTON_1 != 0 { halt() }   // until it is let go
         }
     }
 }

@@ -11,6 +11,7 @@
 #include "core/path.h"
 #include "ide/lang/IDEAsmAnalysis.h"
 #include "ide/lang/IDEZ51Analysis.h"
+#include "m6502isa/m6502isa.h"
 
 #define WORDS(table, kind) { table, CORE_ARRAY_COUNT(table), kind }
 
@@ -168,6 +169,56 @@ static const IDELexerSpec Z80_SPEC = {
     NULL, NULL,
 };
 
+/* ---- 6502 assembly (asm6f, ca65) ----------------------------------------- */
+
+/* The instructions are m6502isa's (its names sorted), filled before LANGUAGES is made: the
+ * lexer's constructor checks them, and one file's statics are made in their order. */
+static const char *M6502_INSTRUCTIONS[M6502ISA_OP_COUNT];
+
+static bool fillM6502Instructions()
+{
+    for (int i = 0; i < M6502ISA_OP_COUNT; i++) {
+        M6502_INSTRUCTIONS[i] = m6502isa_op_name((M6502IsaOp)i);
+    }
+    return true;
+}
+
+static const bool M6502_FILLED = fillM6502Instructions();
+
+static const char *const M6502_ALIASES[] = { "ahx", "xaa" };   /* asm6f's SHA and ANE */
+static const char *const M6502_REGISTERS[] = { "a", "x", "y" };
+static const char *const M6502_DIRECTIVES[] = {
+    ".addr", ".align", ".asciiz", ".assert", ".bankbytes", ".bss", ".byt", ".byte", ".charmap",
+    ".code", ".data", ".dbyt", ".define", ".dword", ".else", ".elseif", ".endenum", ".endif",
+    ".endmac", ".endmacro", ".endproc", ".endrep", ".endrepeat", ".endscope", ".endstruct",
+    ".endunion", ".enum", ".error", ".export", ".exportzp", ".faraddr", ".fatal", ".feature",
+    ".global", ".globalzp", ".hibyte", ".hibytes", ".if", ".ifblank", ".ifdef", ".ifnblank",
+    ".ifndef", ".import", ".importzp", ".incbin", ".include", ".lobyte", ".lobytes", ".local",
+    ".mac", ".macpack", ".macro", ".org", ".out", ".p02", ".proc", ".repeat", ".res", ".rodata",
+    ".scope", ".segment", ".setcpu", ".sizeof", ".struct", ".tag", ".undef", ".undefine", ".union",
+    ".warning", ".word", ".zeropage", "align", "base", "bin", "byte", "db", "dc.b", "dc.w", "dcb",
+    "dcw", "dh", "dl", "ds.b", "ds.w", "dsb", "dsw", "dw", "else", "elseif", "ende", "endif",
+    "endinl", "endm", "endr", "enum", "equ", "error", "fillvalue", "hex", "hunstable", "if",
+    "ifdef", "ifndef", "ignorenl", "incbin", "include", "incsrc", "ineschr", "inesmap", "inesmir",
+    "inesprg", "macro", "nes2bram", "nes2chrbram", "nes2chrram", "nes2prgram", "nes2sub", "nes2tv",
+    "nes2vs", "org", "pad", "rept", "unstable", "word",
+};
+
+static const IDEKeywords M6502_WORDS[] = {
+    { M6502_INSTRUCTIONS, M6502ISA_OP_COUNT, UI_TOKEN_KEYWORD },
+    WORDS(M6502_ALIASES, UI_TOKEN_KEYWORD),
+    WORDS(M6502_REGISTERS, UI_TOKEN_REGISTER),
+    WORDS(M6502_DIRECTIVES, UI_TOKEN_DIRECTIVE),
+};
+static const char M6502_OPERATORS[] = "+-*/%=<>&|^~(),[]#!";
+
+static const IDELexerSpec M6502_SPEC = {
+    ASM_COMMENTS, NULL, NULL, "\"'", 0, 0, false, M6502_WORDS, CORE_ARRAY_COUNT(M6502_WORDS),
+    "._@", "$%", M6502_OPERATORS, true, false, false,
+    NULL, NULL, NULL, false, false, false, true,
+    NULL, NULL,
+};
+
 /* ---- DOS batch ------------------------------------------------------------- */
 
 static const char *const BATCH_KEYWORDS[] = {
@@ -254,16 +305,17 @@ enum IDEAnalysisKind {
     IDE_ANALYSIS_NONE,
     IDE_ANALYSIS_C,       /* C and C++: IDECAnalysis */
     IDE_ANALYSIS_Z51,     /* Z51: IDEZ51Analysis, the compiler's own */
-    IDE_ANALYSIS_ASM      /* x86 and Z80 assembly: IDEAsmAnalysis */
+    IDE_ANALYSIS_ASM      /* x86, Z80 and 6502 assembly: IDEAsmAnalysis */
 };
 
 /* A language with a lexer driven by `spec` and, maybe, an analysis. */
 class IDESpecLanguage : public IDELanguageService {
 public:
     IDESpecLanguage(const char *id, const char *name, const char *patterns,
-                    const IDELexerSpec *spec, IDEAnalysisKind analysis = IDE_ANALYSIS_NONE)
+                    const IDELexerSpec *spec, IDEAnalysisKind analysis = IDE_ANALYSIS_NONE,
+                    const IDEAsmScopes &scopes = IDE_ASM_DOT_LOCALS)
         : _id(id), _name(name), _patterns(patterns), _lexer(spec ? *spec : C_SPEC),
-          _hasLexer(spec != NULL), _analysis(analysis)
+          _hasLexer(spec != NULL), _analysis(analysis), _scopes(scopes)
     {
     }
     virtual const char        *id() const { return _id; }
@@ -275,7 +327,7 @@ public:
         switch (_analysis) {
         case IDE_ANALYSIS_C: return new IDECAnalysis(_lexer);
         case IDE_ANALYSIS_Z51: return new IDEZ51Analysis(_lexer);
-        case IDE_ANALYSIS_ASM: return new IDEAsmAnalysis(_lexer);
+        case IDE_ANALYSIS_ASM: return new IDEAsmAnalysis(_lexer, _scopes);
         default: return NULL;
         }
     }
@@ -287,6 +339,7 @@ private:
     IDESpecLexer    _lexer;
     bool            _hasLexer;
     IDEAnalysisKind _analysis;
+    const IDEAsmScopes &_scopes;   /* an assembler's local labels and scopes */
 };
 
 static const IDESpecLanguage LANGUAGES[] = {
@@ -294,10 +347,11 @@ static const IDESpecLanguage LANGUAGES[] = {
     IDESpecLanguage("c", "C", "*.c;*.h", &C_SPEC, IDE_ANALYSIS_C),
     IDESpecLanguage("cpp", "C++", "*.cpp;*.cc;*.cxx;*.hpp;*.hh;*.hxx", &CPP_SPEC,
                     IDE_ANALYSIS_C),
-    IDESpecLanguage("x86asm", "x86 assembly", "*.asm;*.inc;*.nasm;*.s", &X86_SPEC,
-                    IDE_ANALYSIS_ASM),
+    IDESpecLanguage("x86asm", "x86 assembly", "*.nasm", &X86_SPEC, IDE_ANALYSIS_ASM),
     IDESpecLanguage("z80asm", "Z80 assembly", "*.z80;*.a80;*.z80asm", &Z80_SPEC,
                     IDE_ANALYSIS_ASM),
+    IDESpecLanguage("6502asm", "6502 assembly", "*.a65", &M6502_SPEC, IDE_ANALYSIS_ASM,
+                    IDE_ASM_6502),
     IDESpecLanguage("z51", "Z51", "*.z51", &Z51_SPEC, IDE_ANALYSIS_Z51),
     IDESpecLanguage("batch", "DOS batch", "*.bat;*.cmd", &BATCH_SPEC),
     IDESpecLanguage("ini", "INI", "*.ini;*.cfg;config.sys", &INI_SPEC),
@@ -330,21 +384,45 @@ const IDELanguageService *IDELanguages::byId(const char *id)
     return NULL;
 }
 
-/* Each ';'-separated pattern against the file name, ignoring case. */
-const IDELanguageService &IDELanguages::forFile(const char *path)
+/* The files of any CPU's assembler: the language of the platform's CPU (see the header). */
+static const char ASSEMBLY_PATTERNS[] = "*.asm;*.inc;*.s";
+static const char DEFAULT_ASSEMBLY[] = "x86asm";
+
+void IDELanguages::allPatterns(CoreStrBuf *out)
+{
+    core_strbuf_append_cstr(out, ASSEMBLY_PATTERNS);
+    for (int i = 0; i < count(); i++) {
+        core_strbuf_append_char(out, ';');
+        core_strbuf_append_cstr(out, LANGUAGES[i].patterns());
+    }
+}
+
+/* Whether one of the ';'-separated `patterns` takes `name`, ignoring case. */
+static bool matches(const char *patterns, CoreStr name)
+{
+    const char *p = patterns;
+    while (*p) {
+        const char *end = strchr(p, ';');
+        size_t      n = end ? (size_t)(end - p) : strlen(p);
+        if (core_path_match(core_str_make(p, n), name, true)) {
+            return true;
+        }
+        p += n + (end != NULL);
+    }
+    return false;
+}
+
+const IDELanguageService &IDELanguages::forFile(const char *path, const char *assembly)
 {
     CoreStr name = core_path_filename(core_str_from_cstr(path));
-    int     i;
 
-    for (i = 1; i < count(); i++) {
-        const char *p = LANGUAGES[i].patterns();
-        while (*p) {
-            const char *end = strchr(p, ';');
-            size_t      n = end ? (size_t)(end - p) : strlen(p);
-            if (core_path_match(core_str_make(p, n), name, true)) {
-                return LANGUAGES[i];
-            }
-            p += n + (end != NULL);
+    if (matches(ASSEMBLY_PATTERNS, name)) {
+        const IDELanguageService *cpu = byId(assembly);
+        return cpu ? *cpu : *byId(DEFAULT_ASSEMBLY);
+    }
+    for (int i = 1; i < count(); i++) {
+        if (matches(LANGUAGES[i].patterns(), name)) {
+            return LANGUAGES[i];
         }
     }
     return plainText();

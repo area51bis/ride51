@@ -111,6 +111,10 @@ void cpc_ga_fill(uint8_t *pixels, uint8_t color);
 /* A hardware color as 0x00RRGGBB (each gun 0, 50% or 100%), and as the
  * green monitor shows it (its luminance). */
 uint32_t cpc_color_rgb(unsigned color);
+
+/* The firmware's 27 colors (BASIC's INK numbers, 0 black to 26 bright white) as hardware
+ * colors. */
+extern const uint8_t cpc_firmware_colors[27];
 uint32_t cpc_color_green(unsigned color);
 
 CORE_EXTERN_C_END

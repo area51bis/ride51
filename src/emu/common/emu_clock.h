@@ -17,7 +17,7 @@ CORE_EXTERN_C_BEGIN
 
 typedef uint64_t EmuTime;
 
-#define EMU_TIME_NEVER UINT64_MAX
+#define EMU_TIME_NEVER CORE_UINT64_MAX   /* C++98 too: no LL suffix */
 
 /* a * b / c with a 128-bit product, rounded down or up. c must not be 0;
  * a result above 64 bits saturates to UINT64_MAX. */

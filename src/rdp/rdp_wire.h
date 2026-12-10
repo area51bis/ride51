@@ -12,7 +12,8 @@
  *                   u16 n {str name, u8 bits, u8 kind},
  *                   u16 n {str name, u8 reg, u8 bit, u8 width},
  *                   u8 n {str name, u8 segment bits, u8 offset bits, u8 flags,
- *                         u32 segments}, ... (fields, views; pointers with their views)
+ *                         u32 segments, u8 window bits}, ... (fields, views; pointers
+ *                         with their views)
  *   REGISTERS    -> u16 n {as many bytes as the register is wide}
  *   SET_REGISTER u16 index, the register's bytes -> (nothing)
  *   READ         u16 n {address, u32 size} -> n {u8 ok, size bytes}

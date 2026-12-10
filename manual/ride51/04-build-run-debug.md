@@ -5,9 +5,9 @@ Part of the [RIDE51 manual](README.md).
 ## Building
 
 The Build menu: **Build** (Ctrl+F9) builds the project in its active
-configuration, or the current file when no project is open; **Rebuild**
-builds everything again; **Clean** removes what was built; **Cancel
-build** stops it. Documents with changes are saved first.
+configuration; **Rebuild** builds everything again; **Clean** removes
+what was built; **Cancel build** stops it. Documents with changes are
+saved first. Building, running and debugging need a project open.
 
 What the tools print goes to the **Output** panel, colored; errors and
 warnings, by file, to the **Problems** panel. Either one takes you to the
@@ -20,9 +20,11 @@ What each toolchain builds:
 | NASM | A `.COM` from one file, or objects linked by Open Watcom |
 | Open Watcom | C and C++ for real mode (memory models tiny to huge) or 32-bit protected mode with DOS/4GW; its assembler and NASM's objects with them |
 | DJGPP | C and C++ for 32-bit protected mode, with Allegro, JGMOD or MikMod if chosen |
-| Z51 | A Spectrum program from Z51 sources (see the Z51 manual) |
-| SjASMPlus | A Spectrum or CPC program from one assembler file and what it includes |
-| z88dk | C (sccz80 or zsdcc) and z80asm assembler for the Spectrum or the CPC |
+| Z51 | A Spectrum, CPC, MSX or Master System program from Z51 sources (see the Z51 manual) |
+| SjASMPlus | A Spectrum, CPC, MSX or Master System program from one assembler file and what it includes |
+| z88dk | C (sccz80 or zsdcc) and z80asm assembler for the Spectrum, the CPC, the MSX or the Master System |
+| cc65 | C (cc65) and ca65 assembler for the NES |
+| asm6f | A NES program from one assembler file and what it includes |
 
 Spectrum programs are built as a snapshot (`.sna`), a tape (`.tap`), a
 TR-DOS disk (`.trd`, for the Pentagon) or a +3DOS disk (`.dsk`, for the
@@ -37,8 +39,22 @@ snapshot (`.sna`, the program in memory: the firmware is not set up in
 it) with SjASMPlus, or as a disk (`.dsk`) with z88dk: RIDE51 puts the
 program z88dk links on an AMSDOS disk, loaded and started at the start
 address (1200h by default). Z51 makes any of the three. z88dk's new
-library has no CPC version: CPC programs use the classic one. Each build
-copies the program and the resources into `dist/`.
+library has no CPC version: CPC programs use the classic one.
+
+MSX programs are built as a cartridge (`.rom`, which the BIOS starts as
+the machine starts) with SjASMPlus or z88dk, or as a tape's binary
+program (`.cas`) with z88dk (the classic library); Z51 makes both (its
+cartridge copies the program to the RAM).
+
+Master System programs are built as a cartridge (`.sms`) with SjASMPlus,
+z88dk (either library) or Z51; with Z51, **Code location** says where its
+code runs: in the cartridge's ROM (the default) or copied to the RAM
+(about 8 KB at most).
+
+NES programs are built as a cartridge (`.nes`, NROM with cc65: 32 KB of
+program, 8 KB of tiles) with cc65 or asm6f; an asm6f source writes its
+own iNES header. Each build copies the program and the resources into
+`dist/`.
 
 The output format is a setting of the build configuration too (Project
 settings ▸ Build, a configuration, its Platform page): a project with a
@@ -50,7 +66,10 @@ runs the active configuration's.
 
 **Run ▸ Run** (Shift+F10) builds and runs the program in its emulator:
 dos51 for MS-DOS, zx51 for the Spectrum, cpc51 for the CPC (a tape's or
-a disk's program starts at once). Its screen shows in the
+a disk's program starts at once), msx51 for the MSX (a cartridge in its
+slot, a tape's program started at once), sms51 for the Master System
+(the cartridge in its slot, without a BIOS), nes51 for the NES (the
+cartridge in its slot). Its screen shows in the
 **Screen** panel (or in the emulator's own window, by the run
 configuration); with the panel focused, keys and the mouse go to the
 program. Ctrl+Alt+G captures them so even the desktop's keys go to it;
@@ -58,10 +77,10 @@ Right Ctrl releases them.
 
 Above the picture: the settings of the machine that matter
 most (MS-DOS: CPU and clock; the Spectrum: model and ROMs; the CPC:
-model and CRTC type), and the run
+model and CRTC type; the MSX, the Master System and the NES: model), and the run
 settings. The **Run** panel tells what happened: started, stopped, ended
-with its exit code. **Stop** ends the program; **Rerun** starts it again
-from a reset machine.
+with its exit code. **Stop** ends the program; **Run** (or **Debug**) while it
+runs starts it again from a reset machine.
 
 **Arguments...** sets the program's command line, and **Run ▸ Edit
 configurations...** the run configurations (as Project settings ▸ Run).
@@ -75,8 +94,9 @@ cursor** go on. A step can also start debugging, stopped at the
 program's start.
 
 Debugging works at source level (lines, variables, types) for Z51, Open
-Watcom, DJGPP, z88dk, NASM and SjASMPlus, and always at instruction
-level.
+Watcom, DJGPP, z88dk, NASM and SjASMPlus, at source lines and names for
+cc65 and asm6f, and always at instruction level. A NES program stops
+first at its reset vector.
 
 ### Breakpoints
 

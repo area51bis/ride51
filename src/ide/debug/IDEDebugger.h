@@ -44,12 +44,10 @@
  * panel what happened; a stop on a line of a program with variables
  * shows Variables.
  *
- * What runs is what Build built (IDEBuilder: the open project, or the
- * current document), from the project's dist directory when it has one
- * (D-053). Its command line (Run ▸ Arguments) is, in a project, the
- * active run configuration's `run.arguments`, which the dialog sets there
- * and saves in ride51.json; for a loose file it is kept per source while
- * the IDE runs.
+ * What runs is what Build built (IDEBuilder: the open project; without
+ * one nothing runs, D-104), from the project's dist directory (D-053).
+ * Its command line (Run ▸ Arguments) is the active run configuration's
+ * `run.arguments`, which the dialog sets there and saves in ride51.json.
  *
  * Breakpoints (IDEBreakpoints) and watches are kept with the user's state
  * (IDEWorkspaceState): a project's in its .ride51/workspace.json, the loose
@@ -103,6 +101,7 @@ class IDEDebugger : public UICommandHandler,
                     private IDEDebugListener,
                     private IDECpuPanel::Listener,
                     private IDECallStackPanel::Listener,
+                    private IDEScreenPanel::Listener,
                     private IDEBuildFollower,
                     private IDEValueSource,
                     private IDEValueCommands::Host,
@@ -131,7 +130,7 @@ public:
     int                  chosenFrame() const { return _frame; }
     IDERunPanel         *runPanel() const { return _run; }
     IDEScreenPanel      *screen() const { return _screen; }
-    /* How many programs it has started (Run, Debug, Rerun). */
+    /* How many programs it has started (Run, Debug, a restart). */
     unsigned             startCount() const { return _starts; }
     /* The application whose input the Screen panel captures (run.captureInput; NULL: none). */
     void                 setApplication(UIApplication *app) { _application = app; }
@@ -139,12 +138,8 @@ public:
     const IDEBreakpoints &breakpoints() const { return _breakpoints; }
     /* The line where the program stopped (from 1) and its file, or 0. */
     int                  stopLine(UIString *file) const;
-    /* The command line given to the loose program built from `source`
-     * (Run ▸ Arguments); empty when none. */
-    const char          *arguments(const char *source) const;
-    void                 setArguments(const char *source, const char *text);
-    /* The command line of what Run starts now: the project's active run
-     * configuration's, or the current document's. */
+    /* The command line of what Run starts now: the project's active run configuration's
+     * (Run ▸ Arguments). */
     void                 programArguments(UIString *out) const;
 
     /* IDEWorkspaceState: the breakpoints and watches (a project's, or the loose sources'). */
@@ -197,12 +192,11 @@ private:
     CoreArray            _sent;          /* uint32_t: the ids last sent, in their order */
     IDEExtender          _extender;      /* a DOS extender's program being found */
     CoreArray            _extenderCode;  /* uint8_t: the condition of its MODE breakpoint */
-    UIStringList         _argumentSources, _argumentTexts;   /* Run ▸ Arguments, by source */
     UIString             _startArguments;   /* those of the program being started */
     After                _after;         /* what the build is for */
     unsigned             _starts;  /* programs started (startCount) */
-    After                _rerun;   /* Rerun: how to start again once it has ended */
-    StartGoal            _startGoal;     /* of the session started (kept for Rerun) */
+    After                _rerun;   /* how to start again once it has ended (restart) */
+    StartGoal            _startGoal;     /* of the session started (kept for a restart) */
     bool                 _starting;      /* its first stop is pending */
     bool                 _temporary;     /* the emulator has the temporary breakpoint */
     const char          *_temporaryWhy;  /* what its stop is: "after the step", "at main" */
@@ -211,6 +205,7 @@ private:
     UIString             _cursorPath;    /* ... or a line */
     int                  _cursorLine;
     bool                 _lineStep;      /* a step by lines is going */
+    bool                 _stepOut;       /* it is a step out (out of trampolines too) */
     int                  _stepFile, _stepLine, _stepRounds;
     bool                 _stepOver;
     IDEFrames            _frames;        /* the call stack of the stop */
@@ -276,10 +271,10 @@ private:
     /* Command actions and conditions. */
     void runRun();
     void runDebug();
+    void runResumeOrStart();
     void runResume();
     void runPause() { _session.pause(); }
     void runStop() { _session.stop(); }
-    void runRerun();
     static void startAgain(void *user);
     static void sayTraced(void *user);
     void        flushTraced();
@@ -333,14 +328,23 @@ private:
     bool always() const { return true; }
     void step(RdpGoalKind kind);
     bool canStart() const;
-    bool canRun() const { return canStart() || stopped(); }
+    /* Run and Debug: also while the program runs (they start it again) */
+    bool canRun() const { return canStart() || _session.active(); }
+    /* Resume program: on from a stop, or a start */
+    bool canResume() const { return canStart() || stopped(); }
+    /* Run or Debug: on from a stop; while the program runs, it ends and starts again (run or
+     * debugged as `debug` says); else it starts */
+    void runOrRestart(bool debug);
+    /* the program ends and starts again, its machine reset (`again`: run or debugged) */
+    void restart(After again);
+    virtual void screenSettingChanged();
     bool canStep() const { return canStart() || stopped(); }
     bool stopped() const { return _session.state() == IDE_DEBUG_STOPPED; }
     bool running() const { return _session.debugging() && _session.state() == IDE_DEBUG_RUNNING; }
     bool active() const { return _session.active(); }
     bool canToggle() const;
     bool hasSource() const;
-    bool hasProgram() const { return _builder->workspace()->project() != NULL || hasSource(); }
+    bool hasProject() const { return _builder->workspace()->project() != NULL; }
     bool inDisassembly() const;
 
     IDEDebugger(const IDEDebugger &);

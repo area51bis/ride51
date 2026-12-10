@@ -2,11 +2,14 @@
  * ide/tools/IDETools.h - The external tools the IDE runs (toolchains,
  * D-013, D-042): what each one is, and where it is on this machine.
  *
- * A tool (IDEToolInfo, one built-in table) is a set of host programs
- * installed together under a root directory: Open Watcom's root holds
- * "binl64/wcl", "h/", "lib286/". Its descriptor says which directory holds
- * the programs on each host, which program proves an installation, and
- * the environment its programs need ("WATCOM=${root}").
+ * A tool (IDEToolInfo) is a set of host programs installed together under a
+ * root directory: Open Watcom's root holds "binl64/wcl", "h/", "lib286/".
+ * Its description says which directory holds the programs on each host,
+ * which program proves an installation, the environment its programs need
+ * ("WATCOM=${root}"), how the IDE reads what they say (its diagnostics'
+ * rules) and, for an assembler that writes no dependency file, its
+ * directives that read files. The descriptions are the catalog's files
+ * (IDECatalog, D-097): RIDE51's and the user's; the IDE's code names none.
  *
  * A tool that comes with RIDE51 (`bundled`: z51c) is only ever beside the
  * IDE's own program. Any other, (D-042), in this order:
@@ -23,24 +26,25 @@
  * ${env:NAME} (this process's variable; empty when unset) and ${pathsep}
  * (the host's separator of PATH lists).
  *
- * The descriptor is also the IDE's catalog (D-054): the version offered,
+ * The description is also the IDE's catalog (D-054): the version offered,
  * what the tool is, its licence, and per host the archive to download
  * (IDEToolDownload), which IDEToolInstall installs into tools/<id> with a
- * manifest (IDE_TOOL_MANIFEST) of what it put there.
+ * manifest (IDE_TOOL_MANIFEST) of what it put there. A library of the
+ * catalog (IDELibrary) is a tool too: what is installed.
  *
  * Limits: the configured paths are kept in tools.json (written whole by
- * setConfiguredPath; keys it does not know are not kept). Built-in tools
- * only: Open Watcom, NASM, DJGPP, the libraries Allegro, JGMOD and MikMod
- * (for DJGPP and Open Watcom, D-067), SjASMPlus, z88dk, and RIDE51's own
- * z51c; each builds for one platform or more.
- * Ownership: owns its configured paths. Thread-safety: UI thread only;
- * locate() reads files and the environment.
+ * setConfiguredPath; keys it does not know are not kept); the catalog is
+ * read once, when the IDE starts.
+ * Ownership: owns its configured paths; the descriptions are the
+ * catalog's. Thread-safety: UI thread only; locate() reads files and the
+ * environment.
  */
 #ifndef IDE_TOOLS_TOOLS_H
 #define IDE_TOOLS_TOOLS_H
 
 #include "core/status.h"
 #include "core/str.h"
+#include "ide/build/IDEDiagnostics.h"
 #include "ui/UIString.h"
 #include "ui/UIStringList.h"
 
@@ -74,12 +78,37 @@ struct IDEToolDownload {
     const char *const   *keep;
 };
 
-/* The directory of a tool's programs on one host ("linux-x64", CORE_HOST_ID),
- * and the archive the IDE installs it from there (NULL: none offered). */
+/* The directory of a tool's programs on one host ("linux-x64", CORE_HOST_ID;
+ * "*": every host, a library's DOS code), and the archive the IDE installs it
+ * from there (NULL: none offered). */
 struct IDEToolHost {
     const char            *host;
-    const char            *bin;   /* relative to the tool's root; "": the root */
+    const char            *bin;       /* relative to the tool's root; "": the root */
+    const char            *program;   /* its name here when not the tool's, or NULL */
     const IDEToolDownload *download;
+};
+
+/* A directive of an assembler that reads a file: its word ("include") and whether that
+ * file's own lines are read too (a source; a binary's are not). */
+struct IDEIncludeDirective {
+    const char *word;
+    bool        nested;
+};
+
+/* What starts an assembler's line before its directive: nothing (MASM), any word in the
+ * first column (SjASMPlus), or a word marked as a label: "name:" or ".name" (z80asm, whose
+ * directives may start in the first column). */
+enum IDEIncludeLabels {
+    IDE_LABELS_NONE,
+    IDE_LABELS_FIRST_COLUMN,
+    IDE_LABELS_MARKED
+};
+
+/* An assembler's lines that read files (IDEBuildRecord::scanIncludes). */
+struct IDEIncludeDirectives {
+    const IDEIncludeDirective *words;
+    int                   count;
+    IDEIncludeLabels      labels;
 };
 
 struct IDEToolInfo {
@@ -101,12 +130,18 @@ struct IDEToolInfo {
     /* Comes with RIDE51 (z51c): its program is beside the IDE's, never
      * configured, downloaded or found elsewhere. */
     bool        bundled;
-    /* A library of DOS code (Allegro): `program` is a file of it in `bin`
-     * ("liballeg.a", no host's suffix), the same archive on every host, never
-     * looked for in PATH; a toolchain's options name its root (IDEToolchains:
-     * ${root:allegro}: which toolchains link it, and what it needs, are
-     * theirs to say); its headers are in include/, for the editor too. */
+    /* A library of the catalog (IDELibrary: Allegro): `program` is a file of it
+     * in `bin` ("liballeg.a", no host's suffix), the same archive on every host,
+     * never looked for in PATH; its library's description says which toolchains
+     * link it and what it needs. */
     bool        library;
+    /* How the IDE reads what its programs say (its rules; the tool's id is the
+     * format's, IDEDiagnosticParser::setFormat). */
+    const IDEDiagnosticFormat *diagnostics;
+    /* Its directives that read files, for its steps whose dependencies the IDE
+     * reads (IDE_DEPENDENCIES_SCAN); NULL: none. */
+    const IDEIncludeDirectives    *includes;
+    int                        order;   /* the catalog's order of its lists */
 };
 
 /* A tool found: its root and its programs' directory. */
@@ -124,6 +159,7 @@ public:
     IDETools(const char *configFile, const char *installDir);
     virtual ~IDETools();
 
+    /* The catalog's tools (IDECatalog::instance()), in its order. */
     static int                count();
     static const IDEToolInfo &at(int index);
     static const IDEToolInfo *find(const char *id);
@@ -131,9 +167,12 @@ public:
     static bool               buildsFor(const IDEToolInfo &tool, const char *platform);
     /* "configured", "installed by RIDE51", "installed on the system". */
     static const char        *sourceName(IDEToolSource source);
-    /* `tool`'s entry for this host (CORE_HOST_ID), or NULL. */
+    /* `tool`'s entry for this host (CORE_HOST_ID, else "*"), or NULL. */
     static const IDEToolHost *host(const IDEToolInfo &tool);
-    /* What follows `tool.program`'s name on this host: ".exe" on Windows, "" for a library. */
+    /* The program that proves `tool` is installed, as it is named on this host (the host's
+     * own name, else tool.program), without its suffix. */
+    static const char        *program(const IDEToolInfo &tool);
+    /* What follows the program's name on this host: ".exe" on Windows, "" for a library. */
     static const char        *suffix(const IDEToolInfo &tool);
 
     /* <program dir>/tools: where the IDE installs tools. */

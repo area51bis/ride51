@@ -28,18 +28,7 @@ void IDERecentFiles::setWorkspace(IDEWorkspace *workspace)
 
 void IDERecentFiles::add(const char *path)
 {
-    int at = _files.find(path);
-    if (at == 0) {
-        return;   /* already the most recent */
-    }
-    if (at > 0) {
-        _files.removeAt(at);
-    }
-    _files.insert(0, path);
-    while (_files.count() > MAX_FILES) {
-        _files.removeAt(_files.count() - 1);
-    }
-    if (_workspace != NULL) {
+    if (_files.putFirst(path, MAX_FILES) && _workspace != NULL) {
         _workspace->saveState();
     }
 }

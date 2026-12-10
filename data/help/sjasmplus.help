@@ -70,7 +70,9 @@ syntax
     device amstradcpc6128
 text
     Gives the assembler a machine's memory, with its pages, so that the program can be saved
-    as a snapshot or a tape of that machine ([[savesna]], [[savetap]]).
+    as a snapshot or a tape of that machine ([[savesna]], [[savetap]]). An MSX cartridge takes
+    `device noslot64k` (64 KB in one page) and saves its 16 KB with [[savebin]]; a Master
+    System cartridge too, its ROM saved from 0000h.
 
     The project's build in RIDE51 says which machine.
 see slot, page, savesna

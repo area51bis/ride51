@@ -44,7 +44,10 @@ static BlockHeader   *g_blocks;
 static CoreAllocStats g_stats = { true, 0, 0, 0, 0 };
 
 static void *user_ptr(BlockHeader *h) { return (unsigned char *)h + HEADER_SIZE; }
-static BlockHeader *header_of(void *p) { return (BlockHeader *)((unsigned char *)p - HEADER_SIZE); }
+static BlockHeader *header_of(void *p)
+{
+    return (BlockHeader *)(void *)((unsigned char *)p - HEADER_SIZE);
+}
 
 static bool guard_intact(const BlockHeader *h)
 {

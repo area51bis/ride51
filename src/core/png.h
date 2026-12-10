@@ -7,10 +7,12 @@
  * chooses), the rows compressed by core/deflate. The emulators'
  * screenshots.
  *
- * Read: 8 bits per sample, grey, grey and alpha, RGB, RGBA or a palette
- * (with tRNS's alpha), not interlaced: what an image program saves for an
- * icon (the applications' icons, D-078). Every read is checked; a broken
- * file is an error, never a read past its end.
+ * Read: grey (1, 2, 4 or 8 bits a pixel), grey and alpha, RGB, RGBA (8
+ * bits a sample) or a palette (1, 2, 4 or 8 bits a pixel, with tRNS's
+ * alpha), not interlaced: what an image program saves for an icon (the
+ * applications' icons, D-078) or an indexed picture (imgconv, D-102).
+ * Every read is checked; a broken file is an error, never a read past its
+ * end.
  *
  * Ownership: nothing is kept; the file is appended to the caller's buffer;
  * the pictures read are the caller's (core_free).
@@ -39,6 +41,18 @@ typedef struct CorePicture {
 
 /* A PNG file's picture. */
 CoreStatus core_png_decode(const uint8_t *data, size_t size, CorePicture *out, CoreError *err);
+
+/* A picture of a palette's: its colors (0xAARRGGBB) and each pixel's index, a row after
+ * another (count 0 and indices NULL: the picture has no palette). */
+typedef struct CorePngPalette {
+    uint32_t colors[256];
+    int      count;
+    uint8_t *indices;   /* core_alloc'd */
+} CorePngPalette;
+
+/* The same, and its palette into *palette. */
+CoreStatus core_png_decode_palette(const uint8_t *data, size_t size, CorePicture *out,
+                                   CorePngPalette *palette, CoreError *err);
 
 /* An icon file's pictures (each a PNG; an icon of BMP pictures is not read), as many as it
  * has, into *out (core_alloc'd, *count of them): free them with core_pictures_free. */

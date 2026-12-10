@@ -19,7 +19,7 @@
  * with its motor on and a disk in; a drive not attached never is, and
  * never reaches track 0.
  *
- * Lazy, as zx_wd1793: its state is a function of time, brought up to the
+ * Lazy, as disk_wd1793: its state is a function of time, brought up to the
  * time of each access; the disk turns at 300 rpm (a byte every 32 µs),
  * so data comes at the real rate (a byte not read before the next one
  * arrives, or not written before its place passes, is OVERRUN), sectors

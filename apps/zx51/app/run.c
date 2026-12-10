@@ -17,7 +17,6 @@
 #include <string.h>
 
 /* Frames allowed to reach --entry when debugging (a minute). */
-#define ENTRY_FRAMES 3000u
 
 /* ---- ROMs ---------------------------------------------------------------------- */
 
@@ -124,7 +123,6 @@ static void serial_attach(Front *f, ZxMachine *m)
 /* ---- The machine -------------------------------------------------------------- */
 
 static bool flush_disk(Front *f, unsigned drive, CoreError *err);
-static void set_disk_path(Front *f, unsigned drive, const char *path);
 
 /* The disk systems: a model's drives are the Beta 128's or the +3's. */
 #define DISK_SYSTEMS (ZX_DEVICE_BETA | ZX_DEVICE_FDC765)
@@ -150,6 +148,33 @@ static bool carry_disks(Front *f, ZxMachine *m, CoreError *err)
     return true;
 }
 
+static void controller_set(void *user, int controller, uint32_t held);
+
+void front_init(Front *f, const Options *o)
+{
+    memset(f, 0, sizeof *f);
+    f->o = o;
+    f->disks.format_of = zx_disk_format_of;
+    f->disks.formats = "(.trd, .scl, .fdi, .udi, .td0, .dsk)";
+    f->controllers = emu_input_create("zx51", ZX_CONTROLLERS, ZX_CONTROLLER_COUNT,
+                                      controller_set, f);
+    emu_input_enable(f->controllers, ZX_KEMPSTON, false);
+}
+
+void front_fini(Front *f)
+{
+    zx_machine_destroy(f->m);
+    f->m = NULL;
+    emu_input_destroy(f->controllers);
+    f->controllers = NULL;
+    front_close_serial(f);
+    core_free(f->tape);
+    f->tape = NULL;
+    core_free(f->input);
+    f->input = NULL;
+    front_close_disks(f);
+}
+
 bool front_make_machine(Front *f, const ZxModel *model, CoreError *err)
 {
     ZxMachine *m = zx_machine_create(model);
@@ -169,6 +194,7 @@ bool front_make_machine(Front *f, const ZxModel *model, CoreError *err)
     f->picture_frames = 0;   /* its picture, and no key held */
     f->picture_dirty = true;
     memset(f->held, 0, sizeof(f->held));
+    memset(f->joystick, 0, sizeof(f->joystick));
     zx_machine_set_tape_traps(m, f->tape_traps);
     zx_machine_set_detect_loaders(m, !f->no_detect_loaders);
     zx_machine_set_late_timings(m, f->late);
@@ -176,6 +202,7 @@ bool front_make_machine(Front *f, const ZxModel *model, CoreError *err)
     m->ula.issue2 = f->issue2;
     zx_machine_set_ay_stereo(m, f->stereo);
     zx_machine_power_on(m);
+    front_set_kempston(f, f->kempston);   /* the joysticks as they are held */
     serial_attach(f, m);
     if (f->tape != NULL && zx_machine_insert_tape(m, f->tape, f->tape_size, err) !=
                                CORE_STATUS_OK) {
@@ -232,9 +259,14 @@ void front_set_detect_loaders(Front *f, bool on)
 
 void front_set_kempston(Front *f, bool on)
 {
+    int c;
     f->kempston = on;
     f->m->kempston = on;
     f->m->kempston_bits = 0;
+    emu_input_enable(f->controllers, ZX_KEMPSTON, on);
+    for (c = 0; c < ZX_CONTROLLER_COUNT; c++) {
+        controller_set(f, c, emu_input_held(f->controllers, c));
+    }
 }
 
 void front_set_stereo(Front *f, AyStereo stereo)
@@ -310,7 +342,7 @@ static CoreStatus open_snapshot(Front *f, ZxSnapshotFormat format, const uint8_t
     }
     status = zx_snapshot_load(f->m, format, data, size, err);
     f->late = f->m->ula.late;                    /* an SZX says its timings */
-    f->kempston = f->m->kempston;                /* a Z80 file says it has one */
+    front_set_kempston(f, f->m->kempston);       /* a Z80 file says it has one */
     return status;
 }
 
@@ -363,45 +395,17 @@ static void boot_disk(Front *f, const char *type)
     core_strbuf_fini(&text);
 }
 
-static void set_disk_path(Front *f, unsigned drive, const char *path)
+/* Drive `drive`'s disk, or NULL on a model without it. */
+static Disk *drive_disk(Front *f, unsigned drive)
 {
-    core_free(f->disk_path[drive]);
-    f->disk_path[drive] = path != NULL ? core_str_dup(path) : NULL;
-}
-
-/* Drive `drive`'s disk as an image at `path`, of the format its extension
- * gives. */
-static bool write_disk(Front *f, unsigned drive, const char *path, CoreError *err)
-{
-    const DiskFormat *format = zx_disk_format_of(path);
-    bool ok;
-    if (format == NULL) {
-        core_error_set(err, CORE_STATUS_INVALID_ARGUMENT,
-                       "not a disk image (.trd, .scl, .fdi, .udi, .td0, .dsk)");
-        ok = false;
-    } else {
-        ok = emu_disk_save(zx_machine_disk(f->m, drive), format, path, err);
-    }
-    if (!ok) {
-        CoreError why = *err;
-        core_error_set(err, why.code, "drive %c's disk, %s: %s", 'A' + drive, path,
-                       why.message);
-    }
-    return ok;
+    return has_disks(f) && drive < zx_machine_drive_count(f->m) ? zx_machine_disk(f->m, drive)
+                                                                : NULL;
 }
 
 /* Drive `drive`'s disk written back to its file if it changed. */
 static bool flush_disk(Front *f, unsigned drive, CoreError *err)
 {
-    const Disk *disk;
-    if (!has_disks(f)) {
-        return true;
-    }
-    disk = zx_machine_disk(f->m, drive);
-    if (!disk_present(disk) || !disk->modified || f->disk_path[drive] == NULL) {
-        return true;
-    }
-    return write_disk(f, drive, f->disk_path[drive], err);
+    return emu_disk_flush(&f->disks, drive, drive_disk(f, drive), err);
 }
 
 bool front_flush_disks(Front *f, CoreError *err)
@@ -420,10 +424,7 @@ bool front_flush_disks(Front *f, CoreError *err)
 
 void front_close_disks(Front *f)
 {
-    unsigned i;
-    for (i = 0; i < ZX_MAX_DRIVES; i++) {
-        set_disk_path(f, i, NULL);
-    }
+    emu_disk_files_close(&f->disks);
 }
 
 /* A disk image's bytes (of `format`) into drive `drive`, written back to
@@ -448,7 +449,7 @@ static bool insert_disk(Front *f, unsigned drive, const DiskFormat *format, cons
         return false;
     }
     zx_machine_insert_disk(f->m, drive, &disk);
-    set_disk_path(f, drive, path);
+    emu_disk_set_file(&f->disks, drive, path);
     return true;
 }
 
@@ -461,21 +462,13 @@ bool front_eject_disk(Front *f, unsigned drive, CoreError *err)
         return false;
     }
     zx_machine_eject_disk(f->m, drive);
-    set_disk_path(f, drive, NULL);
+    emu_disk_set_file(&f->disks, drive, NULL);
     return true;
 }
 
 bool front_save_disk(Front *f, unsigned drive, const char *path, CoreError *err)
 {
-    if (!has_disks(f) || !disk_present(zx_machine_disk(f->m, drive))) {
-        core_error_set(err, CORE_STATUS_INVALID_ARGUMENT, "drive %c has no disk", 'A' + drive);
-        return false;
-    }
-    if (!write_disk(f, drive, path, err)) {
-        return false;
-    }
-    set_disk_path(f, drive, path);
-    return true;
+    return emu_disk_save_as(&f->disks, drive, drive_disk(f, drive), path, err);
 }
 
 /* ---- Opening files --------------------------------------------------------- */
@@ -640,39 +633,13 @@ int run_headless(Front *f)
 
 /* ---- Debugging ------------------------------------------------------------- */
 
-/* Runs to --entry (a breakpoint there), where the debugger finds it. */
-static bool run_to_entry(Front *f)
-{
-    ZxMachine *m = f->m;
-    uint16_t entry = (uint16_t)f->o->entry;
-    bool was = zx_machine_breakpoint(m, entry);
-    unsigned frames = 0;
-    ZxStop stop = ZX_STOP_TIME;
-    zx_machine_set_breakpoint(m, entry, true);
-    while (stop != ZX_STOP_BREAK && frames++ < ENTRY_FRAMES) {
-        stop = zx_machine_run_frame(m);
-    }
-    zx_machine_set_breakpoint(m, entry, was);
-    if (stop != ZX_STOP_BREAK) {
-        fprintf(stderr, "zx51: the program did not reach %04Xh\n", (unsigned)entry);
-    }
-    return stop == ZX_STOP_BREAK;
-}
-
 bool debug_start(Front *f)
 {
-    RdpAddress base;
     f->debug = zx_debug_create(f->m);
-    f->server = emu_debug_listen(zx_debug_target(f->debug), f->o->common.debug_port, "zx51",
-                                 f->o->common.debug_token);
-    if (f->server == NULL || (f->o->entry >= 0 && !run_to_entry(f))) {
-        return false;
-    }
-    base.space = ZX_SPACE_MEMORY;   /* programs are at their own addresses */
-    base.segment = 0;
-    base.offset = 0;
-    rdp_server_module(f->server, f->name[0] != '\0' ? f->name : "BASIC", &base);
-    return true;
+    f->server = emu_debug_start(zx_debug_target(f->debug), &f->o->common, "zx51", f->o->entry,
+                                NULL, NULL,
+                                f->name[0] != '\0' ? f->name : "BASIC", ZX_SPACE_MEMORY);
+    return f->server != NULL;
 }
 
 void debug_end(Front *f)
@@ -717,39 +684,80 @@ static void press(Front *f, ZxKey key, bool down)
     zx_machine_set_key(f->m, key, f->held[key] > 0);
 }
 
-/* With a Kempston joystick: the arrows move it, Left Alt fires. */
-static const struct JoystickKey {
-    PlatScancode scancode;
-    uint8_t      bit;
-} JOYSTICK_KEYS[] = {
-    { PLAT_SCANCODE_RIGHT, ZX_KEMPSTON_RIGHT }, { PLAT_SCANCODE_LEFT, ZX_KEMPSTON_LEFT },
-    { PLAT_SCANCODE_DOWN, ZX_KEMPSTON_DOWN },   { PLAT_SCANCODE_UP, ZX_KEMPSTON_UP },
-    { PLAT_SCANCODE_LALT, ZX_KEMPSTON_FIRE },
+/* A joystick's buttons, as each controller has them: up, down, left, right, fire. */
+#define ZX_JOYSTICK(gamepad, up, down, left, right, fire)                                       \
+    {                                                                                          \
+        { "up", "Up", { up, EMU_PAD(gamepad, DPAD_UP), EMU_PAD(gamepad, LEFT_UP) } },          \
+        { "down", "Down", { down, EMU_PAD(gamepad, DPAD_DOWN), EMU_PAD(gamepad, LEFT_DOWN) } }, \
+        { "left", "Left", { left, EMU_PAD(gamepad, DPAD_LEFT), EMU_PAD(gamepad, LEFT_LEFT) } }, \
+        { "right", "Right",                                                                    \
+          { right, EMU_PAD(gamepad, DPAD_RIGHT), EMU_PAD(gamepad, LEFT_RIGHT) } },             \
+        { "fire", "Fire", { fire, EMU_PAD(gamepad, SOUTH), EMU_NONE } },                       \
+    }
+#define ZX_UNMAPPED                                                                            \
+    {                                                                                          \
+        { "up", "Up", { EMU_NONE, EMU_NONE, EMU_NONE } },                                      \
+        { "down", "Down", { EMU_NONE, EMU_NONE, EMU_NONE } },                                  \
+        { "left", "Left", { EMU_NONE, EMU_NONE, EMU_NONE } },                                  \
+        { "right", "Right", { EMU_NONE, EMU_NONE, EMU_NONE } },                                \
+        { "fire", "Fire", { EMU_NONE, EMU_NONE, EMU_NONE } },                                  \
+    }
+
+static const EmuInputButton KEMPSTON[] = ZX_JOYSTICK(0, EMU_KEY(UP), EMU_KEY(DOWN),
+                                                     EMU_KEY(LEFT), EMU_KEY(RIGHT),
+                                                     EMU_KEY(LALT));
+static const EmuInputButton SINCLAIR_1[] = ZX_JOYSTICK(1, EMU_NONE, EMU_NONE, EMU_NONE,
+                                                       EMU_NONE, EMU_NONE);
+static const EmuInputButton SINCLAIR_2[] = ZX_UNMAPPED;
+static const EmuInputButton CURSOR[] = ZX_UNMAPPED;
+
+const EmuController ZX_CONTROLLERS[ZX_CONTROLLER_COUNT] = {
+    { "kempston", "Kempston", KEMPSTON, (int)CORE_ARRAY_COUNT(KEMPSTON) },
+    { "sinclair1", "Sinclair 1", SINCLAIR_1, (int)CORE_ARRAY_COUNT(SINCLAIR_1) },
+    { "sinclair2", "Sinclair 2", SINCLAIR_2, (int)CORE_ARRAY_COUNT(SINCLAIR_2) },
+    { "cursor", "Cursor", CURSOR, (int)CORE_ARRAY_COUNT(CURSOR) },
 };
 
-static bool joystick_key(Front *f, unsigned scancode, bool down)
+/* Each joystick's buttons (up, down, left, right, fire) as the Kempston's bits or the
+ * Spectrum's keys. */
+static const uint8_t KEMPSTON_BITS[] = { ZX_KEMPSTON_UP, ZX_KEMPSTON_DOWN, ZX_KEMPSTON_LEFT,
+                                         ZX_KEMPSTON_RIGHT, ZX_KEMPSTON_FIRE };
+static const ZxKey JOYSTICK_KEYS[ZX_CONTROLLER_COUNT][5] = {
+    { ZX_KEY_COUNT, ZX_KEY_COUNT, ZX_KEY_COUNT, ZX_KEY_COUNT, ZX_KEY_COUNT },   /* Kempston */
+    { ZX_KEY_9, ZX_KEY_8, ZX_KEY_6, ZX_KEY_7, ZX_KEY_0 },
+    { ZX_KEY_4, ZX_KEY_3, ZX_KEY_1, ZX_KEY_2, ZX_KEY_5 },
+    { ZX_KEY_7, ZX_KEY_6, ZX_KEY_5, ZX_KEY_8, ZX_KEY_0 },
+};
+
+/* What a joystick holds (EmuInputSetFn): the Kempston's port, or the keys of those that
+ * are keys, pressed and released as its buttons change. */
+static void controller_set(void *user, int controller, uint32_t held)
 {
-    size_t i;
-    if (!f->m->kempston) {
-        return false;
+    Front *f = (Front *)user;
+    uint32_t was = f->joystick[controller];
+    unsigned i;
+    if (f->m == NULL) {
+        return;   /* applied when the machine is made */
     }
-    for (i = 0; i < CORE_ARRAY_COUNT(JOYSTICK_KEYS); i++) {
-        if ((unsigned)JOYSTICK_KEYS[i].scancode == scancode) {
+    f->joystick[controller] = held;
+    for (i = 0; i < CORE_ARRAY_COUNT(KEMPSTON_BITS); i++) {
+        bool down = (held >> i) & 1u;
+        if (controller == ZX_KEMPSTON) {
             if (down) {
-                f->m->kempston_bits |= JOYSTICK_KEYS[i].bit;
+                f->m->kempston_bits |= KEMPSTON_BITS[i];
             } else {
-                f->m->kempston_bits &= (uint8_t)~JOYSTICK_KEYS[i].bit;
+                f->m->kempston_bits &= (uint8_t)~KEMPSTON_BITS[i];
             }
-            return true;
+        } else if (down != (((was >> i) & 1u) != 0)) {
+            press(f, JOYSTICK_KEYS[controller][i], down);
         }
     }
-    return false;
 }
 
 void front_key(Front *f, unsigned scancode, bool down)
 {
     size_t i;
-    if (joystick_key(f, scancode, down)) {
+    if (emu_input_key(f->controllers, scancode, down)) {
         return;
     }
     for (i = 0; i < CORE_ARRAY_COUNT(HOST_KEYS); i++) {
@@ -825,6 +833,7 @@ bool run_integrated(Front *f)
     machine.now = machine_now;
     machine.draw = machine_draw;
     machine.picture_at = NULL;   /* its pictures end on its frames */
+    machine.input = f->controllers;
     rdp_server_set_input(f->server, front_input, f);
     emu_pace_init(&pace, f->m->model->cpu_hz, f->m->model->frame_tstates, zx_machine_now(f->m));
     emu_screen_run(screen, f->server, &pace, &machine, f->o->common.unlimited);

@@ -2,7 +2,7 @@
  * emu/cpc/cpc_machine.h - An Amstrad CPC 464 or 6128 (15, D-083).
  *
  * The Z80, ROMs and RAM, the Gate Array (cpc_ga), the CRTC (cpc_crtc), the
- * monitor (cpc_monitor), the PPI (cpc_ppi) with the keyboard and the AY
+ * monitor (cpc_monitor), the PPI (ppi8255) with the keyboard and the AY
  * behind it, wired as the model describes.
  *
  * Memory: the lower ROM (the OS) at 0000h and an upper ROM at C000h (port
@@ -53,7 +53,7 @@
 #include "emu/cpc/cpc_keys.h"
 #include "emu/cpc/cpc_model.h"
 #include "emu/cpc/cpc_monitor.h"
-#include "emu/cpc/cpc_ppi.h"
+#include "emu/ppi/ppi8255.h"
 #include "emu/cpc/cpc_program.h"
 #include "emu/disk/disk_image.h"
 #include "emu/disk/disk_upd765.h"
@@ -95,7 +95,7 @@ typedef struct CpcMachine {
     const CpcModel *model;
     CpcCrtc         crtc;
     CpcGa           ga;
-    CpcPpi          ppi;
+    Ppi8255          ppi;
     CpcMonitor      monitor;
     Ay              ay;
     EmuSched        sched;
@@ -129,7 +129,7 @@ typedef struct CpcMachine {
     uint8_t         pixel_carry[2];  /* the last pixels of the character before (the Gate
                                       * Array shows them up to 2 pixels late, by mode and type) */
     uint8_t         breaks[65536 / 8];   /* breakpoints, a bit per address */
-    Z80Watches      watch;           /* cpc_machine_set_watches */
+    EmuWatches      watch;           /* cpc_machine_set_watches */
     struct {                         /* cpc_machine_set_ssm */
         CpcSsmFn    fn;
         void       *user;
@@ -295,7 +295,7 @@ bool cpc_machine_breakpoint(const CpcMachine *machine, uint16_t address);
  * offset). A run stops after the instruction that meets one
  * (CPC_STOP_WATCH). The interrupt is watched at 38h (IM 1) or 1FFh (IM 2:
  * the bus's FFh), RST n at n. */
-void cpc_machine_set_watches(CpcMachine *machine, const Z80Watch *watches, unsigned count);
+void cpc_machine_set_watches(CpcMachine *machine, const EmuWatch *watches, unsigned count);
 /* After CPC_STOP_WATCH: the watch met (false if none). */
 bool cpc_machine_watch_hit(const CpcMachine *machine, unsigned *index);
 

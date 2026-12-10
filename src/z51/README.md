@@ -14,6 +14,8 @@ The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
 | `z51_util.c` | Allocation (an arena), text, messages, the named diagnostics and `#allow` (D-11), registers in signatures |
 | `z51_source.c` | Source files read through the caller's reader, units, where import finds a file |
 | `z51_preprocess.c` | #define, #if, #include, import |
+| `z51_command.c` | Files through external commands (D-102): the commands' words, their outputs as files |
+| `z51_runner.c` | The runner of those commands for z51c and the IDE: tools/ and the PATH, the cache |
 | `z51_type.c` | The types' table |
 | `z51_lex.c` | The lexer |
 | `z51_parse_expr.c`, `_stmt.c`, `_decl.c` | The parser: types and expressions, statements, declarations and units |
@@ -31,7 +33,7 @@ The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
 | `z51_json.c` | The debug information and the names as JSON (z51c --debug, --symbols) |
 | `z51_options.c` | The compiler's options as a command line writes them (-O, -D, -I, --org, --machine): z51's and the IDE's analysis's |
 | `z51_optimize.c` | B-10's modes: copies, a when's table, repeat unrolled, functions called once inlined, by the instructions' costs; functions whose body makes no code (no_code, every mode: their calls none, their code only for their address) |
-| `lib/` | The library (`zx/` the Spectrum's, `common/` any machine's) |
+| `lib/` | The library (`zx/` the Spectrum's, `cpc/` the CPC's, `msx/` the MSX's, `common/` any machine's) |
 
 The assembler:
 

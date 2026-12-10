@@ -1,0 +1,104 @@
+// SjASMPlus (D-064, D-097; the format: docs/05 §8): the whole program from its main file and
+// what it INCLUDEs. The source saves the program itself (SAVESNA, SAVETAP): the IDE says where
+// and what in defines it reads, RIDE51_OUTPUT (the file, in quotes) and those below; the new
+// project's main.asm does so. Its names and lines are in its SLD file (--sld). It has no
+// warnings as errors.
+{
+    "format": 1,
+    "order": 20,
+    "id": "sjasmplus",
+    "name": "SjASMPlus",
+    "options": {
+        "common": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "--sld=${symbols}"],
+            ["build.debugInfo", "full", "--sld=${symbols}"],
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I ${item}"],
+            ["build.warnings", "none", "-Wno-all"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-Wall"],
+            ["build.warningsAsErrors", "false", ""],
+            ["tool.sjasmplus.flags", null, "${item}"]
+        ]
+    },
+    "symbols": "${build}/${name}.sld",
+    "symbolFormat": "sjasmplus-sld",
+    "profiles": [
+        {
+            // RIDE51_SNA, RIDE51_TAP, RIDE51_TRD or RIDE51_DSK (zx.output; a disk, RIDE51_DISK
+            // with either: the source saves its code alone as a tape of CODE, the IDE makes the
+            // disk), RIDE51_ZX48 or RIDE51_ZX128 (zx.machine, for its DEVICE) and RIDE51_ORG
+            // (zx.org, when given).
+            "platform": "zxspectrum",
+            "output": "${build}/${name}.${zx.output}",
+            "newProject": { "main": "src/main.asm", "template": "zx-sjasmplus.asm" },
+            "steps": [
+                { "kind": "program", "sources": "*.asm;*.a80", "tool": "sjasmplus",
+                  "command": "${bin}/sjasmplus${exe} --nologo --fullpath=on --msg=war --cleanonerror -DRIDE51_OUTPUT=\"${output}\"",
+                  "options": [
+                      "common",
+                      ["zx.machine", "48k", "-DRIDE51_ZX48"], ["zx.machine", "128k", "-DRIDE51_ZX128"],
+                      ["zx.machine", "plus2a", "-DRIDE51_ZX128"], ["zx.machine", "plus3", "-DRIDE51_ZX128"],
+                      ["zx.machine", "pentagon", "-DRIDE51_ZX128"], ["zx.machine", "inves", "-DRIDE51_ZX48"],
+                      ["zx.output", "sna", "-DRIDE51_SNA"], ["zx.output", "tap", "-DRIDE51_TAP"],
+                      ["zx.output", "trd", "-DRIDE51_TRD -DRIDE51_DISK"],
+                      ["zx.output", "dsk", "-DRIDE51_DSK -DRIDE51_DISK"],
+                      ["zx.org", null, "-DRIDE51_ORG=${item}"]
+                  ],
+                  "inputs": "${source}", "dependencies": "scan", "verb": "Assembling" }
+            ]
+        },
+        {
+            // The CPC's: RIDE51_CPC464 or RIDE51_CPC6128 (cpc.machine, for its DEVICE),
+            // RIDE51_CDT or RIDE51_SNA (cpc.output: SAVECDT, SAVECPCSNA), RIDE51_ORG (cpc.org).
+            "platform": "amstradcpc",
+            "output": "${build}/${name}.${cpc.output}",
+            "newProject": { "main": "src/main.asm", "template": "cpc-sjasmplus.asm" },
+            "requirements": [
+                { "if": "cpc.output=dsk", "needs": "cpc.output=cdt",
+                  "why": "SjASMPlus makes CPC tapes and snapshots: choose the tape or the snapshot" }
+            ],
+            "steps": [
+                { "kind": "program", "sources": "*.asm;*.a80", "tool": "sjasmplus",
+                  "command": "${bin}/sjasmplus${exe} --nologo --fullpath=on --msg=war --cleanonerror -DRIDE51_OUTPUT=\"${output}\"",
+                  "options": [
+                      "common",
+                      ["cpc.machine", "464", "-DRIDE51_CPC464"], ["cpc.machine", "6128", "-DRIDE51_CPC6128"],
+                      ["cpc.output", "cdt", "-DRIDE51_CDT"], ["cpc.output", "sna", "-DRIDE51_SNA"],
+                      ["cpc.org", null, "-DRIDE51_ORG=${item}"]
+                  ],
+                  "inputs": "${source}", "dependencies": "scan", "verb": "Assembling" }
+            ]
+        },
+        {
+            // The MSX's: a cartridge, the source's SAVEBIN RIDE51_OUTPUT of 4000h-7FFFh with its
+            // "AB" header (DEVICE NOSLOT64K: its SLD needs a device; SjASMPlus makes no MSX
+            // tape).
+            "platform": "msx",
+            "output": "${build}/${name}.${msx.output}",
+            "newProject": { "main": "src/main.asm", "template": "msx-sjasmplus.asm" },
+            "requirements": [
+                { "if": "msx.output=cas", "needs": "msx.output=rom",
+                  "why": "SjASMPlus makes MSX cartridges: choose the cartridge" }
+            ],
+            "steps": [
+                { "kind": "program", "sources": "*.asm;*.a80", "tool": "sjasmplus",
+                  "command": "${bin}/sjasmplus${exe} --nologo --fullpath=on --msg=war --cleanonerror -DRIDE51_OUTPUT=\"${output}\"",
+                  "options": ["common"],
+                  "inputs": "${source}", "dependencies": "scan", "verb": "Assembling" }
+            ]
+        },
+        {
+            // The Master System's: a cartridge, the source's SAVEBIN RIDE51_OUTPUT of its ROM
+            // from 0000h (DEVICE NOSLOT64K: its SLD needs a device).
+            "platform": "sms",
+            "output": "${build}/${name}.sms",
+            "newProject": { "main": "src/main.asm", "template": "sms-sjasmplus.asm" },
+            "steps": [
+                { "kind": "program", "sources": "*.asm;*.a80", "tool": "sjasmplus",
+                  "command": "${bin}/sjasmplus${exe} --nologo --fullpath=on --msg=war --cleanonerror -DRIDE51_OUTPUT=\"${output}\"",
+                  "options": ["common"],
+                  "inputs": "${source}", "dependencies": "scan", "verb": "Assembling" }
+            ]
+        }
+    ]
+}

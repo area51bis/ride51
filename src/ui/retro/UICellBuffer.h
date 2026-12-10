@@ -20,13 +20,20 @@
 #include "ui/UIFont.h"
 #include "ui/UIGeometry.h"
 #include "ui/UIImage.h"
+#include "ui/UIMask.h"
 
+/* A character, or an icon (`icon` not NULL: the look's, at most a cell's size, drawn centred in
+ * its colors in place of `ch`, D-107). */
 struct UICell {
-    uint32_t ch;
-    UIColor  fg;
-    UIColor  bg;
+    uint32_t      ch;
+    UIColor       fg;
+    UIColor       bg;
+    const UIMask *icon;
 
-    bool operator==(const UICell &o) const { return ch == o.ch && fg == o.fg && bg == o.bg; }
+    bool operator==(const UICell &o) const
+    {
+        return ch == o.ch && fg == o.fg && bg == o.bg && icon == o.icon;
+    }
     bool operator!=(const UICell &o) const { return !(*this == o); }
 };
 
@@ -75,6 +82,7 @@ private:
         UIImage image;
     };
 
+    static void iconRows(const UIMask &icon, int cellW, int cellH, uint8_t *rows);
     void presentImages(const PlatFramebuffer &fb, int cw, int ch, int originX, int originY,
                        CoreArray *dirty);
 

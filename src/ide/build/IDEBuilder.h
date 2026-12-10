@@ -3,13 +3,11 @@
  * the Build commands, the Output and Problems panels, and going from a
  * diagnostic to its place in the code.
  *
- * Build (build.build, F9) builds what the workspace says (D-055): the open
- * project in its active build configuration, or, without one, the current
- * document as a loose file (D-043: a project of that file, through the
- * same engine) of the global platform, over its globals. It saves every
- * document with changes that has a file first, since the build may read
- * them; a loose file's document is saved even when new (asking where;
- * cancelling cancels the build). The Output panel shows what the
+ * Build (build.build, F9) builds the open project in its active build
+ * configuration and target (D-055); without a project nothing builds
+ * (D-104: a file alone is only edited, as in CLion and Visual Studio). It
+ * saves every document with changes that has a file first, since the
+ * build may read them. The Output panel shows what the
  * build prints as it comes, without taking the focus from the editor; at
  * the end the Problems panel shows the diagnostics, if there are any.
  *
@@ -18,10 +16,10 @@
  * configuration, stopping at the first that fails; their output and
  * diagnostics together (D-093).
  * Rebuild (build.rebuild) cleans first, then builds; Clean (build.clean)
- * removes what a build of the same thing writes: the objects' directory
- * (a project's build/<configuration>, a loose file's .obj) and every
- * output of its plan (the program, symbols, lines), saying how many in
- * the Output panel (Visual Studio's Clean and Rebuild).
+ * removes what a build of the same thing writes: the project's
+ * build/<target>/<configuration> and every output of its plan (the
+ * program, symbols, lines), saying how many in the Output panel (Visual
+ * Studio's Clean and Rebuild).
  * Cancel build (build.cancel, Ctrl+F2) kills the tool. Next and Previous
  * problem (build.nextProblem, Alt+F8; build.previousProblem, Alt+F7, as
  * in Borland C++) go through the diagnostics of the last build, wrapping
@@ -33,15 +31,16 @@
  * Platforms and tools dialog opens on it (D-054), and the build goes on
  * either way (failing as before when the tool is still missing).
  *
- * Limits: the global platform is MS-DOS (the selector comes with the
- * platform settings, 05 §1); the editor does not mark the lines of
+ * Limits: the editor does not mark the lines of
  * diagnostics yet, and they do not move with later edits; a compiler's
  * column is taken as a character column.
  * It also tells the documents' analysis where the headers are: the
  * include directories of the context's settings, then those of the
  * toolchain that would build the file (D-046), and the arguments the
- * build gives it; when the active configuration or target or the
- * settings change, the open documents are analysed again.
+ * build gives it (a file without a project as if it were built alone,
+ * for the platform its type belongs to: IDEWorkspace); when the active
+ * configuration or target or the settings change, the open documents are
+ * analysed again.
  *
  * Ownership: owns its build; the dock area owns the panels. Thread-safety:
  * UI thread only.
@@ -84,9 +83,8 @@ public:
     /* The diagnostic last gone to, or -1. */
     int               currentDiagnostic() const { return _current; }
 
-    /* Builds the project or the current document (see above); `then`
-     * hears when the build ends. False when no build started (nothing to
-     * build, the save was cancelled): `then` hears nothing. */
+    /* Builds the open project (see above); `then` hears when the build ends. False when no
+     * build started (no project, a build running): `then` hears nothing. */
     bool buildActive(IDEBuildFollower *then = NULL, bool cleanFirst = false);
     /* Goes to diagnostic `index` of the last build. */
     virtual void showDiagnostic(int index);
@@ -102,7 +100,11 @@ public:
     virtual void includeDirs(const char *file, UIStringList *out);
     virtual void compileArguments(const char *file, UIStringList *out);
     virtual void compileTool(const char *file, UIString *out);
+    virtual void compilePlatform(const char *file, UIString *out);
+    virtual void assemblyLanguage(const char *file, UIString *out);
     virtual void sources(const char *file, UIStringList *out);
+    virtual void buildDir(const char *file, UIString *out);
+    virtual void commandTools(const char *file, UIString *out);
 
 protected:
     /* `tool`, which a build needs, is nowhere: asks whether to install it
@@ -127,20 +129,21 @@ private:
     int               _batch;   /* the target Build all targets builds, or -1 */
 
     static const Command *find(UICommandId id);
-    bool saveForBuild();
-    /* What Build builds: the open project, or the loose file `loose`. */
-    void request(const char *loose, IDEBuildRequest *out) const;
+    void saveForBuild();
+    /* What the analysis of `file` takes as its build: the open project's active target, or
+     * `file` alone (IDEWorkspace::platformOf). */
+    void request(const char *file, IDEBuildRequest *out) const;
     /* The open project's target `target` in the active build configuration. */
     void targetRequest(int target, IDEBuildRequest *out) const;
     void say(const char *text, IDESeverity severity);
     void startOutput();
-    void activeRequest(IDEBuildRequest *out) const;
     void clean(const IDEBuildRequest &request);
 
     virtual void buildLine(IDEBuild &build, int index, CoreStr text, IDESeverity severity,
                            int diagnostic);
     virtual void buildFinished(IDEBuild &build);
-    /* IDEDocumentsListener: the loose file the context is of. */
+    /* IDEDocumentsListener: without a project, the context's platform is the current
+     * document's. */
     virtual void documentShown(IDEEditorPage *page);
     /* IDEWorkspaceListener: another configuration or target, or settings changed: the
      * documents analysed again with the build's arguments (#if ZX, #if CPC). */
@@ -155,10 +158,7 @@ private:
     void runCancel() { _build.cancel(); }
     void runNext();
     void runPrevious();
-    bool canBuild() const
-    {
-        return (_workspace->project() || _documents->current()) && !_build.running();
-    }
+    bool canBuild() const { return _workspace->project() && !_build.running(); }
     bool isRunning() const { return _build.running(); }
     bool hasDiagnostics() const { return _build.diagnostics().count() > 0; }
 

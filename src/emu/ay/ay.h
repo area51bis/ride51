@@ -1,5 +1,6 @@
 /*
- * emu/ay/ay.h - The AY-3-8912 sound chip of the 128K (06 §1, D-060).
+ * emu/ay/ay.h - The AY-3-8912 sound chip of the 128K (06 §1, D-060), and
+ * Yamaha's YM2149 (the Sunsoft 5B's, D-111).
  *
  * Our own implementation of the chip as it works:
  * - three tone generators (12-bit periods: a square wave of clock / (16 x
@@ -19,6 +20,12 @@
  * renders up to now before each register write and at each flush; while
  * the sound is off it makes nothing and costs nothing (the generators
  * wait, as nobody hears them).
+ *
+ * The YM2149 (ay_set_chip) is the same chip but for its envelope and
+ * volumes: the envelope has 32 steps, each half as long (a ramp takes as
+ * long), its levels 1.5 dB apart (the two lowest silent); a volume v is
+ * the envelope's level 2v + 1. Its clock is given as an AY's would be
+ * (the YM2149 with SEL low, as the 5B has it, divides its clock by 2).
  *
  * Output: mono (the three channels on both sides), or stereo ABC (A left,
  * B centre, C right) or ACB. Chips that share the output (Turbo Sound's
@@ -41,12 +48,19 @@ typedef enum AyStereo {
     AY_STEREO_COUNT
 } AyStereo;
 
+typedef enum AyChip {
+    AY_CHIP_AY,          /* the AY-3-8910/8912 */
+    AY_CHIP_YM2149,
+    AY_CHIP_COUNT
+} AyChip;
+
 typedef struct Ay {
     EmuSound   *sound;
     EmuClock    steps;           /* the generators' steps (clock / 8) on the master clock */
     uint8_t     regs[16];
     uint8_t     selected;        /* the register port FFFDh chose */
     AyStereo    stereo;
+    AyChip      chip;
     uint8_t     share;           /* chips sharing the output: the level divided by it */
     /* generators */
     uint16_t    tone_count[3];
@@ -55,7 +69,7 @@ typedef struct Ay {
     uint32_t    noise_lfsr;
     uint8_t     noise_out;
     uint32_t    env_count;
-    uint8_t     env_step;        /* 0-15 of the current ramp */
+    uint8_t     env_step;        /* 0-15 (0-31 on the YM2149) of the current ramp */
     bool        env_holding;
     bool        env_attack;      /* the ramp goes up */
     uint8_t     prescale;        /* noise and envelope step every second step */
@@ -92,6 +106,9 @@ uint8_t ay_reg(const Ay *ay, unsigned index);
 void    ay_set_reg(Ay *ay, EmuTime when, unsigned index, uint8_t value);
 
 void ay_set_stereo(Ay *ay, EmuTime when, AyStereo stereo);
+
+/* Which chip it is (an AY after ay_init); its envelope restarts. */
+void ay_set_chip(Ay *ay, EmuTime when, AyChip chip);
 
 /* The stereo modes' names ("mono", "abc", "acb"), and the mode of a name. */
 const char *ay_stereo_name(AyStereo stereo);

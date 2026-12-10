@@ -174,7 +174,10 @@ void IDEBuild::next()
         if (s.step->kind == IDE_STEP_LINK && _failed) {
             break;   /* no link of what did not compile */
         }
-        if (_record.upToDate(s.output.cStr(), s.arguments)) {
+        /* a link after a step that ran reads new files, whatever their times say (a file
+         * system's may count whole seconds: the same as the old output's) */
+        if (!(s.step->kind == IDE_STEP_LINK && _built > 0) &&
+            _record.upToDate(s.output.cStr(), s.arguments)) {
             _upToDate++;
             continue;
         }
@@ -214,7 +217,7 @@ bool IDEBuild::runStep(const IDEPlannedStep &s)
     core_strbuf_fini(&line);
     if (!makeParent(s.output.cStr(), &err) ||
         (!s.depfile.empty() && !makeParent(s.depfile.cStr(), &err)) ||
-        !_parser.setFormat(s.step->diagnostics, s.workingDir.cStr(), &err)) {
+        !_parser.setFormat(s.step->tool, s.workingDir.cStr(), &err)) {
         tell(err.message, IDE_SEVERITY_ERROR);
         if (_failure.empty()) {
             _failure.set(err.message);
@@ -235,11 +238,13 @@ void IDEBuild::stepDone(const IDEPlannedStep &s)
     case IDE_DEPENDENCIES_MAKE:
         IDEBuildRecord::readMakeDependencies(s.depfile.cStr(), s.workingDir.cStr(), &inputs);
         break;
-    case IDE_DEPENDENCIES_NONE:
+    case IDE_DEPENDENCIES_SCAN:
+        if (s.tool != NULL && s.tool->includes != NULL) {
+            IDEBuildRecord::scanIncludes(*s.tool->includes, s.source.cStr(), _includeDirs,
+                                         &inputs);
+        }
         break;
-    default:
-        IDEBuildRecord::scanIncludes(s.step->dependencies, s.source.cStr(), _includeDirs,
-                                     &inputs);
+    case IDE_DEPENDENCIES_NONE:
         break;
     }
     _record.record(s.output.cStr(), s.arguments, inputs);

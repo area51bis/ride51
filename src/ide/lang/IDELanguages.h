@@ -9,13 +9,17 @@
  * them.
  *
  * Languages now: plain text, C, C++, x86 assembly (NASM and MASM syntax),
- * Z80 assembly (SjASMPlus, z88dk), Z51 (its analysis by its own compiler,
+ * Z80 assembly (SjASMPlus, z88dk), 6502 assembly (asm6f, ca65; its
+ * instructions m6502isa's), Z51 (its analysis by its own compiler,
  * IDEZ51Analysis), DOS batch, INI (also CONFIG.SYS) and JSON. BASIC comes
  * with its phase.
  *
  * Choosing by file name: the patterns of each language ("*.c;*.h"),
- * ignoring case; ".asm" and ".inc" are x86 until a project's toolchain can
- * say otherwise (the user may choose another language for a document).
+ * ignoring case. The files any assembler takes (*.asm, *.inc, *.s) are in
+ * the assembly of the CPU of the platform that builds them (D-041; the
+ * caller gives it: IDEHeaders::languageOf), x86 without one; a CPU's own
+ * extension (*.z80, *.a65, *.nasm) is that CPU's anywhere. The user may
+ * choose another language for a document.
  *
  * Ownership: the languages are static. Thread-safety: read-only.
  */
@@ -44,9 +48,13 @@ public:
     static const IDELanguageService &at(int index);
     /* By id; NULL if none. */
     static const IDELanguageService *byId(const char *id);
-    /* The language for a file's name; plain text when none matches. */
-    static const IDELanguageService &forFile(const char *path);
+    /* The language for a file's name, `assembly` the language id of its platform's assembly
+     * ("z80asm"; NULL or unknown: x86); plain text when none matches. */
+    static const IDELanguageService &forFile(const char *path, const char *assembly = NULL);
     static const IDELanguageService &plainText() { return at(0); }
+    /* Every language's patterns, ';' between ("*.txt;*.c;*.h;..."): the Open dialog's
+     * sources, appended to `out`. */
+    static void allPatterns(CoreStrBuf *out);
 };
 
 #endif /* IDE_LANG_LANGUAGES_H */

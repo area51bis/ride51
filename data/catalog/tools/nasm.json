@@ -1,0 +1,60 @@
+// NASM: a tool of RIDE51's catalog (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 20,
+    "id": "nasm",
+    "name": "NASM",
+    "platforms": ["msdos"],
+    "version": "3.02",
+    "description": "x86 assembler: DOS programs on their own, or OMF objects for Open Watcom's linker",
+    "license": "BSD 2-Clause",
+    "licenseUrl": "https://github.com/netwide-assembler/nasm/blob/master/LICENSE",
+    "homeUrl": "https://www.nasm.us",
+    "program": "nasm",
+    // Our Linux and macOS builds (scripts/ride51-tools); its authors' Windows build has the programs at
+    // its root.
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/nasm-3.02-linux-x64.tar.xz",
+            "sha256": "0496089746e0f15525f2af1cecde3d8fe78cf8a7b44ddad6e5f7a74b8937af64",
+            "size": 380500,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-win64.zip",
+            "sha256": "161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7",
+            "size": 641314,
+            "archive": "zip",
+            "root": "nasm-3.02"
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/nasm-3.02-macos-x64.tar.xz",
+            "sha256": "258945488995bdf657d6f592b243ac17a0b86aa2a68c54ec6abf078c28064dd1",
+            "size": 347496,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/nasm-3.02-macos-arm64.tar.xz",
+            "sha256": "fc3d70f4b7b9d60ee0408fdbe3bcc17efdf5643694d57f9a6fee0b4df230c1cc",
+            "size": 319672,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    //   main.asm:12: error: invalid combination of opcode and operands
+    //   main.asm:3: warning: label alone on a line without a colon [-w+label-orphan]
+    //   nasm: fatal: unable to open input file `bad.asm'                (no file)
+    "diagnostics": [
+        { "pattern": "^(.+):(\\d+): (\\w+): (.*)$", "file": 1, "line": 2, "severity": 3, "message": 4 },
+        { "pattern": "^nasm: (\\w+): (.*)$", "severity": 1, "message": 2 }
+    ],
+    "settings": [
+        { "key": "tool.nasm.flags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "NASM", "description": "Options given to NASM besides the settings' own" }
+    ]
+}

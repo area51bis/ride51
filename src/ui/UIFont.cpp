@@ -39,7 +39,12 @@ const uint8_t *UIFont::glyph(uint32_t cp) const
 void UIFont::draw(const PlatFramebuffer &fb, int x, int y, int scale, uint32_t cp, UIColor fg,
                   UIColor bg) const
 {
-    const uint8_t *rows = glyph(cp);
+    drawRows(fb, x, y, scale, glyph(cp), fg, bg);
+}
+
+void UIFont::drawRows(const PlatFramebuffer &fb, int x, int y, int scale, const uint8_t *rows,
+                      UIColor fg, UIColor bg)
+{
     const int width = 8 * scale;
     uint32_t run[8 * MAX_SCALE];
     int x0, x1, row;

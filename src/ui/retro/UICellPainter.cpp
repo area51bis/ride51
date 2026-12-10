@@ -16,6 +16,7 @@ void UICellPainter::fillChar(const UIRect &r, uint32_t ch, UIColor fg, UIColor b
             row[x].ch = ch;
             row[x].fg = fg;
             row[x].bg = bg;
+            row[x].icon = NULL;
         }
     }
 }
@@ -39,6 +40,7 @@ void UICellPainter::put(int x, int y, uint32_t ch, UIColor fg, UIColor bg)
         c->ch = ch;
         c->fg = fg;
         c->bg = bg;
+        c->icon = NULL;
     }
 }
 
@@ -48,6 +50,23 @@ void UICellPainter::putOver(int x, int y, uint32_t ch, UIColor fg)
     if (c) {
         c->ch = ch;
         c->fg = fg;
+        c->icon = NULL;
+    }
+}
+
+void UICellPainter::putIcon(int x, int y, const UIMask &icon, UIColor fg, UIColor bg)
+{
+    put(x, y, ' ', fg, bg);
+    putIconOver(x, y, icon, fg);
+}
+
+void UICellPainter::putIconOver(int x, int y, const UIMask &icon, UIColor fg)
+{
+    UICell *c = cell(x, y);
+    if (c) {
+        c->ch = ' ';
+        c->fg = fg;
+        c->icon = &icon;
     }
 }
 
@@ -98,6 +117,7 @@ void UICellPainter::drawImage(const UIRect &area, const UIImage &image)
             c.ch = UICellBuffer::IMAGE_CHAR;
             c.fg = 0;
             c.bg = 0;
+            c.icon = NULL;
         }
     }
     _target->addImage(toAbsolute(area), clipped, image);

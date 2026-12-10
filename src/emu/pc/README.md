@@ -19,6 +19,7 @@ and the chipset, wired together and run against the scheduler of
 | `pc_sb.h/.c` | The Sound Blaster family's DSP (2.01, 3.00, 3.02, 4.05: 8 and 16-bit, mono and stereo, ADPCM, input, high speed) and its stereo DAC |
 | `pc_sb_mixer.c` | The SB Pro's CT1345 and the SB16's CT1745 mixers: volumes, the SB16's IRQ and DMA selects |
 | `pc_kbc_mouse.c` | The PS/2 mouse on the 8042's auxiliary port |
+| `pc_gameport.h/.c` | The game port (201h): two joysticks' one-shots timed from the CPU's clock, their buttons |
 | `pc_rtc.h/.c` | The MC146818 clock and CMOS memory, and the calendar conversions |
 | `pc_video.h/.c` | The machine's adapter, whichever it is: picture, text and screen memory for front ends and drivers; adapter names |
 | `pc_vga.h/.c` | VGA registers, the four planes and the CPU's access to them (latches, read and write modes), timing; the EGA as a model of it (no DAC, write-only registers, its clocks and colors) |

@@ -4,21 +4,21 @@
 ///
 /// x 0-255 and y 0-191 from the top left; what falls outside the screen is not drawn (a y past
 /// 191, a circle's points past an edge, a rectangle or a graphic past the right edge or the
-/// bottom). Points, lines and shapes are drawn in the draw mode: set (DRAW_SET, the default),
-/// cleared (DRAW_RESET) or turned over (DRAW_XOR: drawn twice, a shape is gone). No pixel of a
-/// shape is drawn twice, so a shape drawn with DRAW_XOR is whole. The cells they are drawn in get
-/// screen.z51's set_ink and set_paper (KEEP, the default: their attributes untouched).
+/// bottom). Points, lines and shapes are drawn in the draw mode: set (ZX_DRAW_SET, the default),
+/// cleared (ZX_DRAW_RESET) or turned over (ZX_DRAW_XOR: drawn twice, a shape is gone). No pixel of
+/// a shape is drawn twice, so a shape drawn with ZX_DRAW_XOR is whole. The cells they are drawn in
+/// get screen.z51's zx_set_ink and zx_set_paper (ZX_KEEP, the default: their attributes untouched).
 ///
 /// A graphic is `w` bytes (8 pixels each) by `h` lines, its lines from the top, each of `w` bytes,
 /// the left one first; a masked one has two bytes for each one, its mask and then its graphic (the
 /// mask's 1s are what it covers, its 0s where the screen shows through). It takes `w` + 1 bytes of
 /// each line it is drawn on (the shift); attributes are not touched. The graphics use IX; points,
 /// lines and shapes do not. IY is not used.
-import "screen"
+import "zx/screen"
 
-const DRAW_SET = 0
-const DRAW_RESET = 1
-const DRAW_XOR = 2
+const ZX_DRAW_SET = 0
+const ZX_DRAW_RESET = 1
+const ZX_DRAW_XOR = 2
 
 /// each mode's two instructions on A, the pixel's bit (or a byte's bits), and (HL), the screen's
 /// byte: OR (HL) / NOP; CPL / AND (HL); XOR (HL) / NOP
@@ -27,21 +27,21 @@ const _OPS: word[3] = [0x00B6, 0xA62F, 0x00AE]
 /// the draw mode's instructions, written into each function's code when it is called
 var _op: word = 0x00B6
 
-var _mode: byte = DRAW_SET
+var _mode: byte = ZX_DRAW_SET
 
-/// how the next points, lines and shapes are drawn: DRAW_SET, DRAW_RESET or DRAW_XOR
-fn set_draw_mode(m: byte) {
+/// how the next points, lines and shapes are drawn: ZX_DRAW_SET, ZX_DRAW_RESET or ZX_DRAW_XOR
+fn zx_set_draw_mode(m: byte) {
     _mode = m
     _op = _OPS[m]
 }
 
 /// the draw mode now
-fn get_draw_mode(): byte {
+fn zx_get_draw_mode(): byte {
     return _mode
 }
 
 /// a point
-asm fn draw_pixel(x: byte in C, y: byte in B) {
+asm fn zx_draw_pixel(x: byte in C, y: byte in B) {
     ld a,b
     cp 192
     ret nc
@@ -52,7 +52,7 @@ op:
     or (hl)
     nop
     ld (hl),a
-    ld a,(keep_bits)    ; set_ink, set_paper: the cell's colors (all KEEP: none)
+    ld a,(zx_keep_bits)    ; zx_set_ink, zx_set_paper: the cell's colors (all ZX_KEEP: none)
     inc a
     ret z
     ld a,h              ; the cell's attribute: 5800h + the third * 256 + L
@@ -62,23 +62,23 @@ op:
     and 3
     or 0x58
     ld h,a
-    ld a,(keep_bits)
+    ld a,(zx_keep_bits)
     or a
     jr z,whole
     and (hl)            ; some kept: those mixed with the colors set
     ld (hl),a
-    ld a,(ink_paper)
+    ld a,(zx_ink_paper)
     or (hl)
     ld (hl),a
     ret
 whole:
-    ld a,(ink_paper)    ; none kept: the colors set
+    ld a,(zx_ink_paper)    ; none kept: the colors set
     ld (hl),a
     ret
 }
 
-/// the attribute of the cell of the pixel byte p in the colors set, all of them (none KEEP; keeps
-/// BC, DE, HL)
+/// the attribute of the cell of the pixel byte p in the colors set, all of them (none ZX_KEEP;
+/// keeps BC, DE, HL)
 asm fn _set_cell_attr(p: *byte in HL) {
     push hl
     ld a,h              ; 5800h + the third * 256 + the cell's column and row in it (L)
@@ -88,14 +88,14 @@ asm fn _set_cell_attr(p: *byte in HL) {
     and 3
     or 0x58
     ld h,a
-    ld a,(ink_paper)
+    ld a,(zx_ink_paper)
     ld (hl),a
     pop hl
     ret
 }
 
 /// whether the point is set (false past the bottom)
-asm fn get_pixel(x: byte in C, y: byte in B): bool in carry {
+asm fn zx_get_pixel(x: byte in C, y: byte in B): bool in carry {
     ld a,b
     cp 192
     ret nc              ; (no carry: false)
@@ -107,13 +107,14 @@ asm fn get_pixel(x: byte in C, y: byte in B): bool in carry {
 
 /// a line from (x1, y1) to (x2, y2), both ends drawn (Bresenham's: from the top end down, the
 /// error starting at half the longer side). Past the bottom it stops
-asm fn draw_line(x1: byte in C, y1: byte in B, x2: byte in E, y2: byte in D) {
-    ld a,(keep_bits)    ; set_ink, set_paper: the line, then again with each pixel's write a call
-    inc a               ; to set_cell_color, or to _set_cell_attr with none KEEP
+asm fn zx_draw_line(x1: byte in C, y1: byte in B, x2: byte in E, y2: byte in D) {
+    ld a,(zx_keep_bits)    ; zx_set_ink, zx_set_paper: the line, then again with each
+                           ; pixel's write a call
+    inc a               ; to zx_set_cell_color, or to _set_cell_attr with none ZX_KEEP
     jr z,line
     dec a
     jr z,whole
-    ld hl,set_cell_color
+    ld hl,zx_set_cell_color
     jr colored
 whole:
     ld hl,_set_cell_attr
@@ -210,7 +211,7 @@ xdx:
     ld e,a
     dec d
     ret z               ; past the bottom
-    inc h               ; the line under (get_next_line)
+    inc h               ; the line under (zx_get_next_line)
     ld a,h
     and 7
     jr nz,xrot
@@ -264,7 +265,7 @@ yinc:
 ysame:
     ld e,a
 ydown:
-    inc h               ; the line under (get_next_line)
+    inc h               ; the line under (zx_get_next_line)
     ld a,h
     and 7
     jr nz,ynext
@@ -281,51 +282,51 @@ ynext:
 }
 
 /// the screen: x a byte, 0-255; y 0-191
-type ScreenX = byte
-const SCREEN_W: word = 256
-const SCREEN_H: byte = 192
+type ZxScreenX = byte
+const ZX_SCREEN_W: word = 256
+const ZX_SCREEN_H: byte = 192
 
 /// a rectangle's outline: w x h pixels from (x, y); what is past the screen is not drawn
-fn draw_rect(x: byte, y: byte, w: byte, h: byte) {
+fn zx_draw_rect(x: byte, y: byte, w: byte, h: byte) {
     if w == 0 || h == 0 { return }
     var whole: bool = x == 0 || w <= 0 - x          // its right side on the screen
     if !whole { w = 0 - x }
-    if y < SCREEN_H { _spans(x, y, w, 1) }
+    if y < ZX_SCREEN_H { _spans(x, y, w, 1) }
     if h == 1 { return }
     var bottom: word = (word)y + (word)h - 1
-    if bottom < SCREEN_H { _spans(x, (byte)bottom, w, 1) }
-    if h == 2 || y >= SCREEN_H - 1 { return }
-    var last: byte = (byte)min(bottom - 1, SCREEN_H - 1)
-    draw_line(x, y + 1, x, last)        // the sides: a pixel's bit down the lines
-    if whole && w > 1 { draw_line(x + w - 1, y + 1, x + w - 1, last) }
+    if bottom < ZX_SCREEN_H { _spans(x, (byte)bottom, w, 1) }
+    if h == 2 || y >= ZX_SCREEN_H - 1 { return }
+    var last: byte = (byte)min(bottom - 1, ZX_SCREEN_H - 1)
+    zx_draw_line(x, y + 1, x, last)        // the sides: a pixel's bit down the lines
+    if whole && w > 1 { zx_draw_line(x + w - 1, y + 1, x + w - 1, last) }
 }
 
 /// a filled rectangle: w x h pixels from (x, y); what is past the screen is not drawn
-fn fill_rect(x: byte, y: byte, w: byte, h: byte) {
-    if w == 0 || h == 0 || y >= SCREEN_H { return }
+fn zx_fill_rect(x: byte, y: byte, w: byte, h: byte) {
+    if w == 0 || h == 0 || y >= ZX_SCREEN_H { return }
     if x != 0 && w > 0 - x { w = 0 - x }
-    if h > SCREEN_H - y { h = SCREEN_H - y }
+    if h > ZX_SCREEN_H - y { h = ZX_SCREEN_H - y }
     _spans(x, y, w, h)
 }
 
-var _ccx: byte                  // draw_circle's centre
+var _ccx: byte                  // zx_draw_circle's centre
 var _ccy: byte
 var _cpx: byte                  // its point (x, y) from the centre in the first octant
 var _cpy: byte
 var _cerr: word
 
 /// a circle's outline: its centre (cx, cy), its radius r (0: a point), each point once (a whole
-/// circle with DRAW_XOR). Midpoint: the eighth from the top of the right side worked out, the
+/// circle with ZX_DRAW_XOR). Midpoint: the eighth from the top of the right side worked out, the
 /// other seven by symmetry; what is past the screen is not drawn
-asm fn draw_circle(cx: byte in C, cy: byte in B, r: byte in E) {
+asm fn zx_draw_circle(cx: byte in C, cy: byte in B, r: byte in E) {
     ld a,c
     ld (_ccx),a
     ld a,b
     ld (_ccy),a
-    ld hl,(_op)         ; the draw mode, then the cells' colors: none (all KEEP), whole or mixed
+    ld hl,(_op)         ; the draw mode, then the cells' colors: none (all ZX_KEEP), whole or mixed
     ld (op),hl
-    ld a,(keep_bits)
-    ld hl,set_cell_color
+    ld a,(zx_keep_bits)
+    ld hl,zx_set_cell_color
     inc a
     ld c,0xC9           ; RET
     jr z,colors
@@ -438,11 +439,11 @@ op:
     nop
     ld (hl),a
 color:
-    jp set_cell_color   ; (RET: no color; JP _set_cell_attr: the colors whole)
+    jp zx_set_cell_color   ; (RET: no color; JP _set_cell_attr: the colors whole)
 }
 
 /// the cells of the pixels w x h (1 or more each, within the screen) from (x, y) in the colors
-/// set: those KEEP mixed in, or (none KEEP) the colors set whole
+/// set: those ZX_KEEP mixed in, or (none ZX_KEEP) the colors set whole
 asm fn _color_cells(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
     ld a,c              ; E: the columns, from x / 8 to (x + w - 1) / 8
     add a,e
@@ -480,10 +481,10 @@ asm fn _color_cells(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
     sub b
     inc a
     ld d,a
-    call get_attr_addr  ; (keeps DE)
-    ld a,(ink_paper)
+    call zx_get_attr_addr  ; (keeps DE)
+    ld a,(zx_ink_paper)
     ld c,a
-    ld a,(keep_bits)
+    ld a,(zx_keep_bits)
     or a
     jr z,whole
     ld b,a
@@ -530,9 +531,9 @@ wnext:
 
 /// h lines (1 or more, y + h at most 192) of w pixels (1 or more, x + w - 1 at most 255) from
 /// (x, y), in the draw mode: the bytes between whole, the two ends with their masks; their cells
-/// in set_ink's and set_paper's colors
+/// in zx_set_ink's and zx_set_paper's colors
 asm fn _spans(x: byte in C, y: byte in B, w: byte in E, h: byte in D) {
-    ld a,(keep_bits)
+    ld a,(zx_keep_bits)
     inc a
     jr z,spans
     push bc
@@ -599,7 +600,7 @@ rs:
     ld (end+1),a
     ld e,d              ; E: the lines left
 line:
-    call get_pixel_addr     ; (keeps BC, DE)
+    call zx_get_pixel_addr     ; (keeps BC, DE)
 count:
     ld d,0
 first:
@@ -647,7 +648,7 @@ down:
 
 /// the byte of pixel (x, y) in HL and its bit in A (keeps BC, DE)
 asm fn _pixel(x: byte in C, y: byte in B): *byte in HL {
-    call get_pixel_addr
+    call zx_get_pixel_addr
     ld a,c              ; 80h >> (x & 7): a jump over the RRCAs not done
     and 7
     xor 7
@@ -674,28 +675,28 @@ var _h: byte
 var _skip: byte       // the bytes of each line past the right edge
 
 /// with XOR: drawn again at the same place, it is gone and the screen as it was
-inline fn draw_xor(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
+inline fn zx_draw_xor(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
     _blit(_XOR_HL, x, y, gfx, w, h)
 }
 
 /// its 1s over the screen (OR): what was there stays
-inline fn draw_or(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
+inline fn zx_draw_or(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
     _blit(_OR_HL, x, y, gfx, w, h)
 }
 
 /// a masked graphic: under its mask's 1s the screen becomes its graphic
-inline fn draw_mask(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
+inline fn zx_draw_mask(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
     _blit_mask(x, y, gfx, w, h)
 }
 
 /// `w` bytes by `h` lines of the screen from pixel (x, y) (the byte that holds it) into `buf`, to
-/// be put back with restore_rect: w * h bytes (fewer where the screen ends)
-fn save_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
+/// be put back with zx_restore_rect: w * h bytes (fewer where the screen ends)
+fn zx_save_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
     if _fit(x, y, w, h) { _save_rect(x, y, buf) }
 }
 
-/// puts back what save_rect kept, at the same place
-fn restore_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
+/// puts back what zx_save_rect kept, at the same place
+fn zx_restore_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
     if _fit(x, y, w, h) { _restore_rect(x, y, buf) }
 }
 
@@ -717,7 +718,7 @@ fn _lines(y: byte, h: byte): byte {
 
 /// _w bytes by _h lines (not 0) of the screen from pixel (x, y) into buf
 asm fn _save_rect(x: byte in C, y: byte in B, buf: *byte in DE) {
-    call get_pixel_addr
+    call zx_get_pixel_addr
     ld a,(_h)
     ld ixh,a
 line:
@@ -727,7 +728,7 @@ line:
     ld b,0
     ldir
     pop hl
-    inc h               ; the next line (get_next_line)
+    inc h               ; the next line (zx_get_next_line)
     ld a,h
     and 7
     jr nz,down
@@ -746,7 +747,7 @@ down:
 
 /// buf back to the screen: _w bytes by _h lines (not 0) from pixel (x, y)
 asm fn _restore_rect(x: byte in C, y: byte in B, buf: *byte in DE) {
-    call get_pixel_addr
+    call zx_get_pixel_addr
     ex de,hl            ; HL the buffer, DE the screen
     ld a,(_h)
     ld ixh,a
@@ -808,7 +809,7 @@ mtest:
     ld (mk1+1),a
     cpl
     ld (mk2+1),a
-    call get_pixel_addr     ; (keeps DE)
+    call zx_get_pixel_addr     ; (keeps DE)
 line:
     push hl
     ld a,(_w)
@@ -853,7 +854,7 @@ edge:
     or a
     call nz,_skip_data
     pop hl
-    inc h               ; the next line (get_next_line)
+    inc h               ; the next line (zx_get_next_line)
     ld a,h
     and 7
     jr nz,down
@@ -907,7 +908,7 @@ mtest:
     cpl
     ld (mk2+1),a
     ld (mk4+1),a
-    call get_pixel_addr     ; (keeps DE)
+    call zx_get_pixel_addr     ; (keeps DE)
 line:
     push hl
     ld a,(_w)
@@ -976,7 +977,7 @@ edge:
     or a
     call nz,_skip_data
     pop hl
-    inc h               ; the next line (get_next_line)
+    inc h               ; the next line (zx_get_next_line)
     ld a,h
     and 7
     jr nz,down
@@ -1029,7 +1030,7 @@ asm fn _skip_data(gfx: *byte in DE): *byte in DE {
 
 /// the address of the byte that holds pixel (x, y): x 0-255, y 0-191 from the top; the pixel is
 /// its bit 7 - (x & 7)
-asm fn get_pixel_addr(x: byte in C, y: byte in B): *byte in HL {
+asm fn zx_get_pixel_addr(x: byte in C, y: byte in B): *byte in HL {
     ld a,b
     and 7
     or 0x40
@@ -1056,8 +1057,9 @@ asm fn get_pixel_addr(x: byte in C, y: byte in B): *byte in HL {
     ret
 }
 
-/// the address of the byte under p, one line of pixels down (the line under 191 is not on the screen)
-asm fn get_next_line(p: *byte in HL): *byte in HL {
+/// the address of the byte under p, one line of pixels down (the line under 191 is not on the
+/// screen)
+asm fn zx_get_next_line(p: *byte in HL): *byte in HL {
     inc h
     ld a,h
     and 7

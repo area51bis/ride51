@@ -1,0 +1,589 @@
+/// screen.z51 — the MSX's screen: its colors, its VRAM through the VDP's ports, clearing and
+/// scrolling it, the border; the SCREEN modes, as MSX-BASIC's. Text is text.z51's, points and
+/// shapes graphics.z51's, sprites sprites.z51's.
+///
+/// The program starts in SCREEN 2 (MSX_SCREEN: 0-3; on the MSX2 in SCREEN 5, also 5); with
+/// others (MSX_SCREEN_n, or MSX_SCREEN=any: every one) msx_set_screen_mode changes it. The VRAM
+/// as the start-up sets each, as MSX-BASIC's SCREEN, the colors COLOR 15,4,4's:
+/// - SCREEN 0, text of 40 x 24 characters of 6 x 8 pixels in two colors: the names (the
+///   characters' codes) at 0000h, the font at 0800h; no sprites.
+/// - SCREEN 1, text of 32 x 24 characters of 8 x 8: the font at 0000h, the names at 1800h, the
+///   colors of each group of 8 characters at 2000h.
+/// - SCREEN 2, graphics II, 256 x 192 pixels: the patterns at 0000h (each third of the screen 2
+///   KB: a cell's 8 lines of 8 pixels, a byte each, the cells in rows of 32), the colors at 2000h
+///   (the same places: each line of 8 pixels its 1s' color in bits 7-4, its 0s' in bits 3-0), the
+///   names at 1800h (0-255 in each third).
+/// - SCREEN 3, multicolor, 64 x 48 blocks of 4 x 4 pixels, each a color: the patterns at 0000h
+///   (a byte two blocks across, the left in bits 7-4), the names at 0800h.
+/// - SCREEN 5 (the MSX2's), graphics 4, 256 x 212 pixels, each its own color: a line 128 bytes
+///   from 0000h, a byte two pixels (the left in bits 7-4); the V9938's command engine fills,
+///   copies and draws lines in it (screen.z51 and graphics.z51 wait for it before they touch
+///   the VRAM themselves).
+/// The sprites' attributes are at 1B00h and their patterns at 3800h; in SCREEN 5 at 7600h and
+/// 7800h, their colors (a line's each) at 7400h. The VDP is reached through ports 98h and 99h,
+/// with the interrupts held (the interrupt reads the VDP's status, which would lose half an
+/// address); on the MSX2 a word's address takes VDP register 14 too (the first 64 KB of its
+/// 128).
+///
+/// One set of colors (msx_set_ink, msx_set_paper). SCREEN 0: the whole screen's at once (its
+/// background is the border too). SCREEN 1: every character's at once. SCREEN 2: the cells text is
+/// printed in and those msx_clear_screen, msx_clear_rect and msx_scroll_up clear get them whole
+/// (white on dark blue at the start); points, lines and shapes give their lines of 8 pixels only
+/// those set, the rest kept (MSX_KEEP, the default: the colors untouched). SCREEN 3: points, lines
+/// and shapes are drawn in the ink, the background is the paper. SCREEN 5: the same, each pixel
+/// its own color (MSX_KEEP changes nothing).
+#include "_modes.inc"
+
+/// the colors (the TMS9918's)
+const MSX_TRANSPARENT = 0
+const MSX_BLACK = 1
+const MSX_MEDIUM_GREEN = 2
+const MSX_LIGHT_GREEN = 3
+const MSX_DARK_BLUE = 4
+const MSX_LIGHT_BLUE = 5
+const MSX_DARK_RED = 6
+const MSX_CYAN = 7
+const MSX_MEDIUM_RED = 8
+const MSX_LIGHT_RED = 9
+const MSX_DARK_YELLOW = 10
+const MSX_LIGHT_YELLOW = 11
+const MSX_DARK_GREEN = 12
+const MSX_MAGENTA = 13
+const MSX_GRAY = 14
+const MSX_WHITE = 15
+
+/// msx_set_ink, msx_set_paper: the lines points, lines and shapes are drawn in keep theirs (the
+/// default); text and clearing keep the last color set
+const MSX_KEEP = 16
+
+/// where the start-up puts the VDP's tables: the sprites' (SCREEN 5's elsewhere), the colors'
+/// (SCREEN 1 and 2), the patterns' (the font's in SCREEN 0 and 1: 0800h in SCREEN 0, else 0000h)
+/// and the names' (0000h in SCREEN 0, 0800h in SCREEN 3, else 1800h)
+#if !defined(MSX_SCREEN_5)
+const MSX_VRAM_SPRITES: word = 0x1B00
+const MSX_VRAM_SPRITE_PATTERNS: word = 0x3800
+#elif !defined(_TMS_SPRITES)
+const MSX_VRAM_SPRITES: word = 0x7600
+const MSX_VRAM_SPRITE_PATTERNS: word = 0x7800
+#elif MSX_SCREEN == 5
+var MSX_VRAM_SPRITES: word = 0x7600
+var MSX_VRAM_SPRITE_PATTERNS: word = 0x7800
+#else
+var MSX_VRAM_SPRITES: word = 0x1B00
+var MSX_VRAM_SPRITE_PATTERNS: word = 0x3800
+#endif
+#if defined(MSX_SCREEN_5)
+/// SCREEN 5: the sprites' colors, 16 bytes each (a line's color a byte)
+const MSX_VRAM_SPRITE_COLORS: word = 0x7400
+#endif
+const MSX_VRAM_COLORS: word = 0x2000
+#if !defined(MSX_SCREEN_0)
+const MSX_VRAM_PATTERNS: word = 0x0000
+#elif !defined(_MULTI)
+const MSX_VRAM_PATTERNS: word = 0x0800
+#elif MSX_SCREEN == 0
+var MSX_VRAM_PATTERNS: word = 0x0800
+#else
+var MSX_VRAM_PATTERNS: word = 0x0000
+#endif
+#if !defined(MSX_SCREEN_0) && !defined(MSX_SCREEN_3)
+const MSX_VRAM_NAMES: word = 0x1800
+#elif !defined(_MULTI) && MSX_SCREEN == 0
+const MSX_VRAM_NAMES: word = 0x0000
+#elif !defined(_MULTI)
+const MSX_VRAM_NAMES: word = 0x0800
+#elif MSX_SCREEN == 0
+var MSX_VRAM_NAMES: word = 0x0000
+#elif MSX_SCREEN == 3
+var MSX_VRAM_NAMES: word = 0x0800
+#else
+var MSX_VRAM_NAMES: word = 0x1800
+#endif
+
+#if defined(_MULTI)
+/// with more than one mode: the mode now (read only; msx_set_screen_mode sets it)
+var msx_current_screen_mode: byte = MSX_SCREEN
+#endif
+/// the pixels' lines: 192 (SCREEN 5: 212; with it and another, the variable below, the mode now's)
+#if !defined(MSX_SCREEN_5)
+const MSX_SCREEN_H: byte = 192
+#elif !defined(_MULTI)
+const MSX_SCREEN_H: byte = 212
+#endif
+#if defined(_MULTI) && defined(MSX_SCREEN_5)
+/// with SCREEN 5 and another: the text's rows (text.z51's) and the pixels' lines
+/// (graphics.z51's), 26 and 212 in SCREEN 5, else 24 and 192
+#if MSX_SCREEN == 5
+var MSX_ROWS: byte = 26
+var MSX_SCREEN_H: byte = 212
+#else
+var MSX_ROWS: byte = 24
+var MSX_SCREEN_H: byte = 192
+#endif
+/// the first sprite that still ends the list (sprites.z51's): 0 after msx_set_screen_mode
+var msx_sprites_ended: byte
+#endif
+#if defined(_MULTI) && defined(MSX_SCREEN_0)
+/// the text's columns (text.z51's): 40 in SCREEN 0, else 32
+#if MSX_SCREEN == 0
+var MSX_COLUMNS: byte = 40
+#else
+var MSX_COLUMNS: byte = 32
+#endif
+#endif
+
+/// the color text and clearing give a line of 8 pixels: ink in bits 7-4, paper in bits 3-0
+var msx_cell_color: byte = 0xF4
+
+/// the colors graphics.z51 gives the lines it draws in, in their places in a color byte, and the
+/// bits it keeps (all of them: the colors untouched)
+var msx_ink_paper: byte
+var msx_keep_bits: byte = 0xFF
+
+#if defined(MSX_SCREEN_3)
+/// SCREEN 3's ink and paper in both halves of a byte (graphics.z51's)
+var msx_ink_blocks: byte = 0xFF
+var msx_paper_blocks: byte = 0x44
+#endif
+#if defined(_MULTI)
+/// the border (msx_set_screen_mode sets it again), the sprites' size bits in VDP register 1
+/// (sprites.z51's: msx_set_screen_mode keeps them)
+var _border: byte = 4
+var msx_sprite_bits: byte
+#endif
+
+/// the ink (MSX_KEEP: the lines drawn in SCREEN 2 keep theirs)
+fn msx_set_ink(c: byte) {
+    if c == MSX_KEEP {
+#if defined(MSX_SCREEN_2)
+        msx_keep_bits |= 0xF0
+        msx_ink_paper &= 0x0F
+#endif
+        return
+    }
+    msx_cell_color = (msx_cell_color & 0x0F) | c << 4
+#if defined(MSX_SCREEN_2)
+    msx_keep_bits &= 0x0F
+    msx_ink_paper = (msx_ink_paper & 0x0F) | c << 4
+#endif
+#if defined(MSX_SCREEN_3)
+    msx_ink_blocks = c << 4 | c
+#endif
+    _text_colors()
+}
+
+/// the paper (MSX_KEEP: the lines drawn in SCREEN 2 keep theirs)
+fn msx_set_paper(c: byte) {
+    if c == MSX_KEEP {
+#if defined(MSX_SCREEN_2)
+        msx_keep_bits |= 0x0F
+        msx_ink_paper &= 0xF0
+#endif
+        return
+    }
+    msx_cell_color = (msx_cell_color & 0xF0) | (c & 15)
+#if defined(MSX_SCREEN_2)
+    msx_keep_bits &= 0xF0
+    msx_ink_paper = (msx_ink_paper & 0xF0) | (c & 15)
+#endif
+#if defined(MSX_SCREEN_3)
+    msx_paper_blocks = c << 4 | c
+#endif
+    _text_colors()
+}
+
+/// SCREEN 0 and 1: the colors set at once (SCREEN 0: VDP register 7; SCREEN 1: every group's)
+inline fn _text_colors() {
+#if defined(_MULTI) && defined(_TEXT_MODES)
+    when msx_current_screen_mode {
+        0: msx_set_vdp_register(7, msx_cell_color)
+        1: msx_fill_vram(MSX_VRAM_COLORS, msx_cell_color, 32)
+    }
+#elif MSX_SCREEN == 0 && !defined(_MULTI)
+    msx_set_vdp_register(7, msx_cell_color)
+#elif MSX_SCREEN == 1 && !defined(_MULTI)
+    msx_fill_vram(MSX_VRAM_COLORS, msx_cell_color, 32)
+#endif
+}
+
+/// the border's color (the VDP's register 7; its text color, which SCREEN 1-3 do not use,
+/// white). SCREEN 0 has none: its background, the paper, is the border
+fn msx_set_border(c: byte) {
+#if defined(_MULTI)
+    _border = c & 15
+#endif
+#if defined(_MULTI) && defined(MSX_SCREEN_0)
+    if msx_current_screen_mode == 0 { return }
+#endif
+#if defined(_MULTI) || MSX_SCREEN != 0
+    msx_set_vdp_register(7, 0xF0 | (c & 15))
+#endif
+}
+
+/// the frames a second (the interrupts, halt()): 60, or 50 on a European MSX (the BIOS says
+/// which: bit 7 of its byte at 002Bh)
+fn msx_get_frame_rate(): byte {
+    if mem[0x002B] & 0x80 != 0 { return 50 }
+    return 60
+}
+
+/// the VDP's ports (its data, its control and status)
+const MSX_VDP_DATA = 0x98
+const MSX_VDP_CONTROL = 0x99
+
+#include "vdp.inc"
+
+/// (vdp.inc's: the VDP's ports)
+const _VDP_DATA = MSX_VDP_DATA
+const _VDP_CONTROL = MSX_VDP_CONTROL
+
+/// the interrupts held (A and F changed); msx_release_interrupts gives them back as they were (one
+/// at a time: not nested). P/V read twice: an NMOS Z80 (the MSX's, the Master System's) gives
+/// P/V 0 when it takes an interrupt during LD A,I
+inline fn msx_hold_interrupts() {
+    _hold_interrupts()
+}
+
+inline fn msx_release_interrupts() {
+    _release_interrupts()
+}
+
+/// a VDP register
+inline fn msx_set_vdp_register(r: byte, v: byte) {
+    _set_vdp_register(r, v)
+}
+
+#if MSX2
+/// n colors of the V9938's palette from color i (0-15), from `colors`: two bytes each, red and
+/// blue (0RRR0BBB) then green (00000GGG); what was drawn in them changes at once
+asm fn msx_set_palette(i: byte in E, colors: *byte in HL, n: byte in B) {
+    inc b
+    dec b
+    ret z
+    call _hold_interrupts
+    ld a,e
+    out (MSX_VDP_CONTROL),a
+    ld a,0x90           ; register 16: the palette's color
+    out (MSX_VDP_CONTROL),a
+    sla b
+    ld c,0x9A           ; the palette's port
+    otir
+    jp _release_interrupts
+}
+#endif
+
+/// the VDP's address for writing, then a byte at a time on its data port (with the interrupts
+/// held)
+inline fn msx_set_vram_write(a: word) {
+    _set_vram_write(a)
+}
+
+/// the VDP's address for reading (the interrupts held): the VDP reads the byte ahead, so it waits
+inline fn msx_set_vram_read(a: word) {
+    _set_vram_read(a)
+}
+
+/// a VRAM byte
+inline fn msx_write_vram(a: word, v: byte) {
+    _write_vram(a, v)
+}
+
+/// a VRAM byte's value
+inline fn msx_read_vram(a: word): byte {
+    return _read_vram(a)
+}
+
+/// n VRAM bytes from `a` all v (each write 41 T-states after the last: the VDP's slots in the
+/// display, the TMS9918's and the Master System's)
+inline fn msx_fill_vram(a: word, v: byte, n: word) {
+    _fill_vram(a, v, n)
+}
+
+/// n bytes from `src` to the VRAM at `a`
+inline fn msx_copy_to_vram(a: word, src: *byte, n: word) {
+    _copy_to_vram(a, src, n)
+}
+
+/// n bytes of the VRAM at `a` to `dst`
+inline fn msx_copy_from_vram(a: word, dst: *byte, n: word) {
+    _copy_from_vram(a, dst, n)
+}
+
+#if defined(MSX_SCREEN_5)
+#include "_engine.inc"
+#endif
+
+#if defined(_MULTI) || MSX_SCREEN < 3
+/// a cell's VRAM address (x 0-39 in SCREEN 0, else 0-31; y 0-23). SCREEN 0 and 1: its name
+/// (the character's code). SCREEN 2: its first line of pixels, its 8 lines following it, its
+/// colors MSX_VRAM_COLORS further. Not in SCREEN 3 and 5
+fn msx_get_cell_addr(x: byte, y: byte): word {
+#if defined(_MULTI) && defined(_TEXT_MODES)
+    when msx_current_screen_mode {
+        0: return (word)y * 40 + (word)x
+        1: return word(0x18 + (y >> 3), y << 5 | x)
+    }
+#elif MSX_SCREEN == 0 && !defined(_MULTI)
+    return (word)y * 40 + (word)x
+#elif MSX_SCREEN == 1 && !defined(_MULTI)
+    return word(0x18 + (y >> 3), y << 5 | x)
+#endif
+#if defined(MSX_SCREEN_2)
+    return word(y, x << 3)
+#elif defined(_MULTI)
+    return 0
+#endif
+}
+#endif
+
+/// every pixel off (SCREEN 0 and 1: every character a space; SCREEN 3: every block the paper),
+/// every cell in the colors set (the text's cursor stays: text.z51)
+fn msx_clear_screen() {
+#if defined(_MULTI)
+    when msx_current_screen_mode {
+#if defined(MSX_SCREEN_0)
+        0: _clear_screen0()
+#endif
+#if defined(MSX_SCREEN_1)
+        1: _clear_screen1()
+#endif
+#if defined(MSX_SCREEN_2)
+        2: _clear_screen2()
+#endif
+#if defined(MSX_SCREEN_3)
+        3: _clear_screen3()
+#endif
+#if defined(MSX_SCREEN_5)
+        5: _clear_rect5(0, 0, 32, 27)
+#endif
+    }
+#elif MSX_SCREEN == 0
+    _clear_screen0()
+#elif MSX_SCREEN == 1
+    _clear_screen1()
+#elif MSX_SCREEN == 2
+    _clear_screen2()
+#elif MSX_SCREEN == 3
+    _clear_screen3()
+#else
+    _clear_rect5(0, 0, 32, 27)
+#endif
+}
+
+/// SCREEN m's msx_clear_screen (only the program's modes have a body)
+inline fn _clear_screen0() {
+#if defined(MSX_SCREEN_0)
+    msx_fill_vram(0x0000, ' ', 960)
+#endif
+}
+
+inline fn _clear_screen1() {
+#if defined(MSX_SCREEN_1)
+    msx_fill_vram(0x1800, ' ', 768)
+    msx_fill_vram(MSX_VRAM_COLORS, msx_cell_color, 32)
+#endif
+}
+
+inline fn _clear_screen2() {
+#if defined(MSX_SCREEN_2)
+    msx_fill_vram(0x0000, 0, 6144)
+    msx_fill_vram(MSX_VRAM_COLORS, msx_cell_color, 6144)
+#endif
+}
+
+inline fn _clear_screen3() {
+#if defined(MSX_SCREEN_3)
+    msx_fill_vram(0x0000, msx_paper_blocks, 1536)
+#endif
+}
+
+#if defined(_MULTI) || MSX_SCREEN != 3
+/// a rectangle of cells cleared: every pixel off (SCREEN 0 and 1: spaces), the cells in the
+/// colors set (SCREEN 5: the paper; its 27th row the lines 208-211). Not in SCREEN 3
+fn msx_clear_rect(x: byte, y: byte, w: byte, h: byte) {
+    if w == 0 || h == 0 { return }
+#if defined(MSX_SCREEN_5) && defined(_MULTI)
+    if msx_current_screen_mode == 5 {
+        _clear_rect5(x, y, w, h)
+        return
+    }
+#endif
+#if defined(MSX_SCREEN_5) && !defined(_MULTI)
+    _clear_rect5(x, y, w, h)
+#else
+    for row in y..y + h - 1 {
+        var a: word = msx_get_cell_addr(x, row)
+#if defined(_MULTI) && defined(_TEXT_MODES) && defined(MSX_SCREEN_2)
+        if msx_current_screen_mode != 2 {
+            msx_fill_vram(a, ' ', (word)w)
+            continue
+        }
+#endif
+#if defined(MSX_SCREEN_2)
+        msx_fill_vram(a, 0, (word)w * 8)
+        msx_fill_vram(a + MSX_VRAM_COLORS, msx_cell_color, (word)w * 8)
+#else
+        msx_fill_vram(a, ' ', (word)w)
+#endif
+    }
+#endif
+}
+
+/// a row of cells' patterns and colors (SCREEN 2), or names, msx_scroll_up's
+var _row: byte[256]
+
+/// the whole screen up a row of cells (pixels and colors; SCREEN 0 and 1: the characters; SCREEN
+/// 5: its 26 rows, by the command engine); the last row cleared. Not in SCREEN 3
+fn msx_scroll_up() {
+#if defined(_MULTI)
+    when msx_current_screen_mode {
+#if defined(MSX_SCREEN_0)
+        0: _scroll_names(0x0000, 40)
+#endif
+#if defined(MSX_SCREEN_1)
+        1: _scroll_names(0x1800, 32)
+#endif
+#if defined(MSX_SCREEN_2)
+        2: _scroll_cells()
+#endif
+#if defined(MSX_SCREEN_5)
+        5: _scroll5()
+#endif
+    }
+#elif MSX_SCREEN == 0
+    _scroll_names(0x0000, 40)
+#elif MSX_SCREEN == 1
+    _scroll_names(0x1800, 32)
+#elif MSX_SCREEN == 2
+    _scroll_cells()
+#else
+    _scroll5()
+#endif
+}
+
+/// SCREEN 0 and 1: the names from `names`, rows of `cols`, up a row; the last row spaces
+fn _scroll_names(names: word, cols: byte) {
+    var a: word = names + (word)cols
+    for row in 1..23 {
+        msx_copy_from_vram(a, &_row[0], (word)cols)
+        msx_copy_to_vram(a - (word)cols, &_row[0], (word)cols)
+        a += (word)cols
+    }
+    msx_fill_vram(a - (word)cols, ' ', (word)cols)
+}
+
+#if defined(MSX_SCREEN_5)
+/// SCREEN 5: cells (x, y) to (x + w - 1, y + h - 1) the paper (HMMV), past the screen's edges
+/// not (row 26: lines 208-211)
+fn _clear_rect5(x: byte, y: byte, w: byte, h: byte) {
+    if x >= 32 || y >= 27 { return }
+    if w > 32 - x { w = 32 - x }
+    var lines: word = (word)min(h, 27 - y) * 8
+    if (word)y + (word)h >= 27 { lines -= 4 }
+    _hmmv((word)(x << 3), (word)y * 8, (word)w * 8, lines, (msx_cell_color & 15) * 17)
+}
+
+/// SCREEN 5: rows 1-25 up a row (YMMM), row 25 the paper
+fn _scroll5() {
+    _ymmm(8, 0, 200)
+    _clear_rect5(0, 25, 32, 1)
+}
+#endif
+
+#if defined(MSX_SCREEN_2)
+/// SCREEN 2
+inline fn _scroll_cells() {
+    for row in 1..23 {
+        var a: word = msx_get_cell_addr(0, row)
+        msx_copy_from_vram(a, &_row[0], 256)
+        msx_copy_to_vram(a - 256, &_row[0], 256)
+        msx_copy_from_vram(a + MSX_VRAM_COLORS, &_row[0], 256)
+        msx_copy_to_vram(a + MSX_VRAM_COLORS - 256, &_row[0], 256)
+    }
+    msx_clear_rect(0, 23, 32, 1)
+}
+#endif
+#endif
+
+#if defined(_MULTI)
+/// the screen in SCREEN m (one of the program's: MSX_SCREEN, MSX_SCREEN_n), as MSX-BASIC's
+/// SCREEN: its tables set up again (SCREEN 0 and 1: the BIOS's font), cleared in the colors set,
+/// the border kept; the sprites as they were (SCREEN 0 shows none; with SCREEN 5 among the
+/// program's, every mode's sprites hidden: its tables are where the others' patterns are)
+fn msx_set_screen_mode(m: byte) {
+    msx_current_screen_mode = m
+#if defined(MSX_SCREEN_0)
+    MSX_COLUMNS = 32
+    MSX_VRAM_PATTERNS = 0x0000
+    if m == 0 {
+        MSX_COLUMNS = 40
+        MSX_VRAM_PATTERNS = 0x0800
+    }
+#endif
+#if defined(MSX_SCREEN_0) || defined(MSX_SCREEN_3)
+    MSX_VRAM_NAMES = 0x1800
+    if m == 0 { MSX_VRAM_NAMES = 0x0000 }
+    if m == 3 { MSX_VRAM_NAMES = 0x0800 }
+#endif
+#if defined(MSX_SCREEN_5)
+    msx_sprites_ended = 0
+    MSX_ROWS = 24
+    MSX_SCREEN_H = 192
+#if defined(_TMS_SPRITES)
+    MSX_VRAM_SPRITES = 0x1B00
+    MSX_VRAM_SPRITE_PATTERNS = 0x3800
+#endif
+    if m == 5 {
+        MSX_ROWS = 26
+        MSX_SCREEN_H = 212
+#if defined(_TMS_SPRITES)
+        MSX_VRAM_SPRITES = 0x7600
+        MSX_VRAM_SPRITE_PATTERNS = 0x7800
+#endif
+    }
+#endif
+    _set_up(m)
+    msx_clear_screen()
+    if m == 0 {
+        msx_set_vdp_register(7, msx_cell_color)
+    } else {
+        msx_set_vdp_register(7, 0xF0 | _border)
+        msx_set_vdp_register(1, _R1[m] | msx_sprite_bits)
+    }
+}
+
+/// VDP register 1 shown in SCREEN m, without the sprites' bits (SCREEN 4: none)
+const _R1: byte[6] = [0xF0, 0xE0, 0xE0, 0xE8, 0xE0, 0x60]
+
+/// SCREEN m's tables set up: the start-up's routine for it (the compiler's, one for each of the
+/// program's modes)
+asm fn _set_up(m: byte in A) {
+    ld b,a
+    call msx_hold_interrupts
+    ld a,b
+    call mode
+    jp msx_release_interrupts
+mode:
+#if defined(MSX_SCREEN_0)
+    or a
+    jp z,@vdp.screen0
+#endif
+#if defined(MSX_SCREEN_1)
+    cp 1
+    jp z,@vdp.screen1
+#endif
+#if defined(MSX_SCREEN_2)
+    cp 2
+    jp z,@vdp.screen2
+#endif
+#if defined(MSX_SCREEN_3)
+    cp 3
+    jp z,@vdp.screen3
+#endif
+#if defined(MSX_SCREEN_5)
+    cp 5
+    jp z,@vdp.screen5
+#endif
+    ret
+}
+#endif

@@ -10,6 +10,9 @@ event scheduler (07 §3, D-048 step 2) and sound (02 §7, D-049 step 3).
 | `emu_clock.h/.c` | `EmuTime` (ticks of the machine's master clock), clock domains as exact fractions of it, a 128-bit multiply-divide |
 | `emu_sched.h/.c` | The event scheduler: devices register events once and schedule them at absolute times; the machine runs to the earliest |
 | `emu_typing.h/.c` | Text typed into a machine as a person would: each character's keys held, then released, as events of its scheduler |
+| `emu_beeper.h/.c` | A one-bit speaker: the mean level of each output frame from the changes the machine tells, as parts summed (a port, a tape) |
+| `emu_watch.h/.c` | What a debugger watches (D-050), whatever the CPU: memory by the CPU's address or the RAM's byte wherever it is paged, ports, interrupts by their vectors; the CPU's pages and its stop given by the machine |
+| `emu_rom.h/.c` | A ROM (a BIOS, the user's) checked by its SHA-1 against a list of the good dumps' |
 | `emu_sound.h/.c` | A machine's sound in emulated time: sources add frames where they belong, the machine flushes them to a ring the host's audio thread reads |
 
 Design notes:

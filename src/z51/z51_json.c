@@ -149,6 +149,10 @@ char *z51_debug_json(const Z51 *r)
         integer(&w, "low", f->lo);
         integer(&w, "high", f->hi);
         integer(&w, "bank", f->bank);
+        if (f->far >= 0) {
+            integer(&w, "far_low", f->far);
+            integer(&w, "far_high", f->far_end);
+        }
         if (f->interrupt) {
             key(&w, "interrupt"), core_json_write_bool(&w, true);
         }

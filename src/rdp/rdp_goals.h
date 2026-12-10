@@ -30,7 +30,11 @@
  *
  * Code addresses are the target's own numbers (a PC's physical address, a
  * Z80's 16-bit address): one per instruction, the same however the
- * debugger wrote it.
+ * debugger wrote it. A breakpoint in a space of banked code (one with
+ * windows: RdpSpace.window_bits) is the CPU's at every address of its
+ * window's low bits, and stops only where the target translates the CPU's
+ * position to it (its bank shown there); a step's range there is where its
+ * bank is shown when the goal starts (at each window showing it: mirrors).
  *
  * Ownership: an RdpGoals lives inside its target. Thread-safety: none.
  */
@@ -81,9 +85,12 @@ typedef struct RdpGoalOps {
 #define RDP_GOALS_MAX_TRACES 0x10000u   /* bytes of traces kept per slice; more are dropped */
 
 /* A breakpoint as the goals keep it. */
+#define RDP_GOALS_MAX_WINDOWS 16u   /* a banked breakpoint's places in the CPU's space */
+
 typedef struct RdpGoalBreak {
     RdpBreak b;            /* its condition copied */
-    uint64_t code;         /* EXEC: its code address */
+    uint64_t code;         /* EXEC: its code address (banked: none) */
+    uint8_t  window_bits;  /* EXEC in banked code: its space's windows (0: not banked) */
     int      watch;        /* others: its index among the target's watches */
     uint32_t hits;
 } RdpGoalBreak;

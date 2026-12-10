@@ -1,19 +1,27 @@
 // lines — a line whose two ends bounce off the screen's edges, with a trail of the last few.
 // The lines are drawn with XOR: drawing the oldest again rubs it out.
-// The same source for the ZX Spectrum and the Amstrad CPC: the libraries give both the same
-// names (clear_screen, print, draw_line, SCREEN_W, COLUMNS, ScreenX...); only the colors differ,
-// behind #if CPC: the CPC's pens, the Spectrum's attributes.
+// The same source for the ZX Spectrum, the Amstrad CPC and the MSX: the libraries give them the
+// same names (clear_screen, print, draw_line, SCREEN_W, COLUMNS, ScreenX...); only the imports and
+// the colors differ, behind #if: the CPC's pens, the Spectrum's attributes, the MSX's ink and
+// paper.
 
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif MSX
+import "msx/screen"
+#endif
 import "screen"
-import "graphics"
 import "text"
+import "graphics"
 import "math"
 
 const TRAIL = 12                        // lines on the screen at once
 const TOP = 16                          // under the title
 
 struct End {
-    x: ScreenX                               // a byte on the Spectrum, a word in the CPC's mode 1
+    x: ScreenX                          // a byte on the Spectrum and MSX, a word in CPC mode 1
     y: byte
     speed_x: byte
     speed_y: byte
@@ -57,23 +65,31 @@ fn move(e: *End) {
 /// the screen cleared, its title, the lines' color: only the colors are each machine's
 fn start_screen() {
 #if CPC
-    set_pen_color(0, BLUE)
-    set_pen_color(1, BRIGHT_YELLOW)
-    set_pen_color(2, BRIGHT_CYAN)
-    set_pen(2)                          // the title's
+    cpc_set_pen_color(0, CPC_BLUE)
+    cpc_set_pen_color(1, CPC_BRIGHT_YELLOW)
+    cpc_set_pen_color(2, CPC_BRIGHT_CYAN)
+    cpc_set_pen(2)                          // the title's
+    cpc_set_border(CPC_BLUE)
+#elif MSX
+    msx_set_ink(MSX_CYAN)
+    msx_set_paper(MSX_DARK_BLUE)
+    msx_set_border(MSX_DARK_BLUE)
 #else
-    set_attr(Attr { ink: CYAN, paper: BLUE, bright: true })
+    zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLUE, bright: true })
+    zx_set_border(ZX_BLUE)
 #endif
-    set_border(BLUE)
     clear_screen()
     set_cursor_pos((COLUMNS - 22) / 2, 0)
     print("Z51 on the \0")
 #if CPC
     print("Amstrad CPC\0")
-    set_pen(1)                          // the lines'
+    cpc_set_pen(1)                          // the lines'
+#elif MSX
+    print("MSX\0")
+    msx_set_ink(MSX_LIGHT_YELLOW)               // the lines'
 #else
     print("ZX Spectrum\0")
-    set_ink(YELLOW)                     // the lines'
+    zx_set_ink(ZX_YELLOW)                     // the lines'
 #endif
 }
 

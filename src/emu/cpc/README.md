@@ -11,7 +11,6 @@ A CPC 464 or 6128 (15), on the shared chips of `emuchips` (the Z80, the AY).
 | `cpc_crtc.h/.c` | The 6845: counters, sync and display, the five types' differences as data |
 | `cpc_ga.h/.c` | The Gate Array: pens and inks, the mode taken at HSYNC, ROM enabling, the interrupt counter, a byte's pixels in each mode, the 27 colors (and the green monitor's) |
 | `cpc_monitor.h/.c` | The monitor: lines from HSYNC, fields from VSYNC, free-running without them; the picture being drawn and the last complete |
-| `cpc_ppi.h/.c` | The 8255 in mode 0: directions, latches, port C's bit set/reset |
 | `cpc_keys.h/.c` | The 80 keys and the joystick: matrix positions, names, the keys of each character |
 | `cpc_program.h/.c` | The binary program RUN" would load, read from its tape's records (CRCs checked), for a front end that starts it at once (`cpc_machine_start_tape_program`) |
 | `cpc_snapshot.h/.c` | SNA snapshots, versions 1-3 (Caprice32's header): the model a file is of, load, save as version 3 |

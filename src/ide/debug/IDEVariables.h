@@ -181,7 +181,8 @@ struct IDERelocation {
 };
 
 /* `a` moved by the first of `rows` that holds it; *delta gets how far its offset moved. False
- * (nothing moved) when none holds it. */
+ * (nothing moved) when none holds it, or `a` is not the image's (space 0) but already the
+ * target's own (a bank's, D-110). */
 bool ideRelocate(RdpAddress *a, const IDERelocation *rows, unsigned count, int64_t *delta);
 
 class IDEVariables {

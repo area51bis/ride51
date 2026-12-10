@@ -1,0 +1,82 @@
+// DJGPP (D-061, D-097; the format: docs/05 §8): GCC's 32-bit code for a 386 or a 486 (no row for
+// older ones: DJGPP cannot build for them); DWARF in the program (-g), which the debugger reads.
+{
+    "format": 1,
+    "order": 30,
+    "id": "djgpp",
+    "name": "DJGPP (GCC)",
+    "options": {
+        "common": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-g1"],
+            ["build.debugInfo", "full", "-g"],
+            ["cpu", "386", "-march=i386"], ["cpu", "486", "-march=i486"]
+        ],
+        "compiler": [
+            "common",
+            "$libraries.compile",
+            ["build.optimize", "none", "-O0"], ["build.optimize", "size", "-Os"],
+            ["build.optimize", "speed", "-O2"],
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"],
+            ["build.warnings", "none", "-w"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-Wall -Wextra"],
+            ["build.warningsAsErrors", "true", "-Werror"], ["build.warningsAsErrors", "false", ""],
+            ["tool.djgpp.cflags", null, "${item}"]
+        ]
+    },
+    "profiles": [
+        {
+            "platform": "msdos",
+            "object": "${objectDir}/${stem}.o",
+            "output": "${build}/${name}.exe",
+            "includes": ["${root}/i586-pc-msdosdjgpp/sys-include",
+                         "${root}/lib/gcc/i586-pc-msdosdjgpp/12.2.0/include"],
+            "symbols": "${output}",
+            "symbolFormat": "coff-symbols",
+            "lines": "${output}",
+            "lineFormat": "djgpp-dwarf",
+            "newProject": { "main": "src/main.c", "template": "hello.c", "settings": { "cpu": "386" } },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "djgpp",
+                  "command": "${bin}/i586-pc-msdosdjgpp-gcc${exe} -c -MMD -MF ${depfile} -o ${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "compile", "sources": "*.cpp;*.cxx;*.cc", "tool": "djgpp",
+                  "command": "${bin}/i586-pc-msdosdjgpp-g++${exe} -c -MMD -MF ${depfile} -o ${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "compile", "sources": "*.s;*.S", "tool": "djgpp",
+                  "command": "${bin}/i586-pc-msdosdjgpp-gcc${exe} -c -MMD -MF ${depfile} -o ${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                // NASM's objects for DJGPP: COFF, as its linker takes them (no lines in them).
+                { "kind": "compile", "sources": "*.asm", "tool": "nasm",
+                  "command": "${bin}/nasm${exe} -f coff -MD ${depfile} -I${sourceDir}/ -o ${object}",
+                  "options": [
+                      ["build.defines", null, "-D${item}"],
+                      ["build.includeDirs", null, "-I${item}/"],
+                      ["build.warnings", "none", "-w-all"], ["build.warnings", "default", ""],
+                      ["build.warnings", "all", "-w+all"],
+                      ["build.warningsAsErrors", "true", "-Werror"],
+                      ["build.warningsAsErrors", "false", ""],
+                      ["tool.nasm.flags", null, "${item}"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Assembling" },
+                // g++ links (the C++ library only when an object needs it); after the objects
+                // what they need from libraries (GNU ld takes from an archive only what the
+                // objects before it need): the project's own, then the catalog's, each before
+                // those it uses.
+                { "kind": "link", "tool": "djgpp",
+                  "command": "${bin}/i586-pc-msdosdjgpp-g++${exe} -o ${output}",
+                  "options": [
+                      "common",
+                      ["build.libraryDirs", null, "-L${item}"],
+                      ["tool.djgpp.ldflags", null, "${item}"]
+                  ],
+                  "inputs": "${object}",
+                  "after": [["build.libraries", null, "-l${item}"], "$libraries.link"],
+                  "verb": "Linking" }
+            ]
+        }
+    ]
+}

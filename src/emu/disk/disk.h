@@ -20,7 +20,7 @@
  *
  * A drive (DiskDrive) holds a disk and its head's cylinder; the disk turns
  * at 300 rpm, its time counted in bytes (DiskClock), for the
- * controllers (zx_wd1793, disk_upd765).
+ * controllers (disk_wd1793, disk_upd765).
  *
  * Ownership: a disk owns its tracks (disk_free). Thread-safety: none.
  */
@@ -53,10 +53,10 @@ typedef struct Disk {
 } Disk;
 
 /* A sector's conditions, as images keep them (DiskSector.flags). */
-#define ZX_SECTOR_DELETED  0x01u   /* its data mark is F8, not FB */
-#define ZX_SECTOR_NO_DATA  0x02u   /* an ID with no data field after it */
-#define ZX_SECTOR_BAD_ID   0x04u   /* the ID's CRC is wrong */
-#define ZX_SECTOR_BAD_DATA 0x08u   /* the data's CRC is wrong */
+#define DISK_SECTOR_DELETED  0x01u   /* its data mark is F8, not FB */
+#define DISK_SECTOR_NO_DATA  0x02u   /* an ID with no data field after it */
+#define DISK_SECTOR_BAD_ID   0x04u   /* the ID's CRC is wrong */
+#define DISK_SECTOR_BAD_DATA 0x08u   /* the data's CRC is wrong */
 
 /* A sector's data length by its size code: 128 << code (codes above 7
  * taken as 7). The WD1793 reads 128 << (code & 3) of them. */
@@ -71,7 +71,7 @@ CORE_INLINE size_t disk_sector_length(uint8_t size_code)
  * byte per data byte, not 0: weak). */
 typedef struct DiskSector {
     uint8_t        track, side, sector, size_code;
-    uint8_t        flags;        /* ZX_SECTOR_* */
+    uint8_t        flags;        /* DISK_SECTOR_* */
     uint16_t       length;
     const uint8_t *data;
     const uint8_t *weak;
@@ -81,7 +81,7 @@ typedef struct DiskSector {
  * where its ID's and data's first bytes are in the track. */
 typedef struct DiskFound {
     uint8_t  track, side, sector, size_code;
-    uint8_t  flags;              /* ZX_SECTOR_* */
+    uint8_t  flags;              /* DISK_SECTOR_* */
     unsigned id_at, data_at;     /* data_at: none with NO_DATA */
 } DiskFound;
 

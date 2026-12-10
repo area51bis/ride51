@@ -1,0 +1,72 @@
+// SjASMPlus: a tool of RIDE51's catalog (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 70,
+    "id": "sjasmplus",
+    "name": "SjASMPlus",
+    "platforms": ["zxspectrum", "amstradcpc", "msx", "sms"],
+    "version": "1.24.0",
+    "description": "Z80 assembler that builds a whole Spectrum, CPC, MSX or Master System program (TAP, SNA, CDT, ROM, SMS) from one file",
+    "license": "BSD 3-Clause",
+    "licenseUrl": "https://github.com/z00m128/sjasmplus/blob/master/LICENSE.md",
+    "homeUrl": "https://github.com/z00m128/sjasmplus",
+    "program": "sjasmplus",
+    // Our Linux and macOS builds; its authors' Windows build has the program at its root, with its
+    // documentation and examples.
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/sjasmplus-1.24.0-linux-x64.tar.xz",
+            "sha256": "6bb480fb18756bd9a7f59cb50cb4baddab39a3ceda37d76cd161849a27ab4cef",
+            "size": 643452,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/z00m128/sjasmplus/releases/download/v1.24.0/sjasmplus-1.24.0.win.zip",
+            "sha256": "7e1f8840842039bdb97e51a59abda2e5c25a9da160097e8f79a62583ab72d0e0",
+            "size": 737953,
+            "archive": "zip",
+            "root": "sjasmplus-1.24.0.win"
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/sjasmplus-1.24.0-macos-x64.tar.xz",
+            "sha256": "43ee65bdc83d96705fe184301f9d40acc00b9a57845130ef4d0fef9a4cc64555",
+            "size": 472984,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/sjasmplus-1.24.0-macos-arm64.tar.xz",
+            "sha256": "2b45c8aa5563963d0526857bec0b5ee23245753f050bb7bdc0b301ddac8214b3",
+            "size": 222096,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    // --fullpath=on --msg=war; some errors are said again in each pass (one diagnostic):
+    //   /p/src/main.asm(12): error: Label not found: nowhere
+    //   /p/src/main.asm(4): warning: value 0x12C is truncated to 8bit value: 0x2C
+    //   /p/src/main.asm(9): warning[out0]: 'out (c),0' is unstable on CMOS based chips
+    //   error: opening file: missing.asm                               (no file)
+    "diagnostics": [
+        { "pattern": "^(.+)\\((\\d+)\\): (\\w+)(?:\\[(\\w+)\\])?: (.*)$",
+          "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5 },
+        { "pattern": "^(error|warning): (.*)$", "severity": 1, "message": 2 }
+    ],
+    // INCLUDE, and the binaries INCBIN (INSERT, BINARY), INCHOB, INCTRD; any word in the
+    // first column is a label.
+    "includeDirectives": {
+        "words": [
+            { "word": "include", "nested": true }, { "word": "incbin" }, { "word": "insert" },
+            { "word": "binary" }, { "word": "inchob" }, { "word": "inctrd" }
+        ],
+        "labels": "first-column"
+    },
+    "settings": [
+        { "key": "tool.sjasmplus.flags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "SjASMPlus", "description": "Options given to SjASMPlus besides the settings' own" }
+    ]
+}

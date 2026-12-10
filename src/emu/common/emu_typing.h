@@ -2,7 +2,7 @@
  * emu/common/emu_typing.h - Text typed into a machine as a person would
  * (--input, a front end's boot command, tests).
  *
- * Each character's keys (up to two: a key and its shift) are held for
+ * Each character's keys (up to EMU_TYPING_KEYS: a key and its shifts) are held for
  * `hold` of master time, then released for `release` (`repeat` before a
  * character that presses one of them again): the least a ROM's keyboard
  * scan takes as one keystroke, and `enter` after a line's end (the ROM
@@ -25,9 +25,10 @@
 CORE_EXTERN_C_BEGIN
 
 #define EMU_TYPING_NO_KEY (-1)
+#define EMU_TYPING_KEYS   3
 
-/* The keys for `c` (the second EMU_TYPING_NO_KEY for one); false if none. */
-typedef bool (*EmuKeysOfFn)(char c, int keys[2]);
+/* The keys `machine` gives `c` with (those not needed EMU_TYPING_NO_KEY); false if none. */
+typedef bool (*EmuKeysOfFn)(void *machine, char c, int keys[EMU_TYPING_KEYS]);
 /* A key pressed or released. */
 typedef void (*EmuPressFn)(void *machine, int key, bool down);
 /* Typing has ended. */
@@ -50,7 +51,7 @@ typedef struct EmuTyping {
     void       *machine;
     char       *text;              /* NULL: nothing to type */
     size_t      next;
-    int         keys[2];           /* held now */
+    int         keys[EMU_TYPING_KEYS];   /* held now */
     EmuTypedFn  done;
     void       *user;
 } EmuTyping;

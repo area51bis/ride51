@@ -463,7 +463,7 @@ bool IDECpuPanel::pointerAddress(const RdpDescription *d, unsigned index, RdpAdd
     }
     out->space = p.space;
     out->segment = p.segment != RDP_NO_REGISTER ? (uint32_t)rdp_value_u64(&_now[p.segment]) : 0;
-    out->offset = rdp_value_u64(&_now[p.offset]) & ideWidthMask(bits);
+    out->offset = (p.base + rdp_value_u64(&_now[p.offset])) & ideWidthMask(bits);
     return true;
 }
 

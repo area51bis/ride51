@@ -2,10 +2,22 @@
 
 #include "app/config_store.h"
 #include "core/path.h"
+#include "ide/config/IDESettingsMigration.h"
 
 #include <string.h>
 
-static const int FORMAT = 1;
+/* 2: the catalog's libraries in build.libraries (D-097). */
+static const int FORMAT = 2;
+
+/* Format 1 to 2 (13 §4). */
+static CoreJsonValue *migrate(CoreArena *arena, const CoreJsonValue *root, int64_t from,
+                              void *user, CoreError *err)
+{
+    CORE_UNUSED(from);
+    CORE_UNUSED(user);
+    CORE_UNUSED(err);
+    return IDESettingsMigration::librariesToList(arena, root);
+}
 
 struct IDEPlatformGlobals::Entry {
     UIString         platform;
@@ -65,6 +77,7 @@ IDEPlatformGlobals::Entry *IDEPlatformGlobals::entry(const char *platform)
     memset(&spec, 0, sizeof spec);
     spec.path = file.cStr();
     spec.current_format = FORMAT;
+    spec.migrate = migrate;
     core_arena_init(&arena, 0);
     core_error_clear(&why);
     _problem.set("");

@@ -10,7 +10,9 @@
  * (Update when an older version is installed), Uninstall, Locate... (a
  * folder chooser: D-042's configured path) and Forget my path; while
  * installing, the phase and progress, and the Install button is Cancel.
- * It fits the classic 80 x 25 screen.
+ * Below, the catalog (D-097): whether every file of it was read, else how
+ * many were left out and the first one's problem; Catalog problems... shows
+ * them all (file, line and why). It fits the classic 80 x 25 screen.
  *
  * Install shows the licence and asks first. A library installed that needs
  * another not found (JGMOD, Allegro) offers that one next, with its licence.
@@ -57,9 +59,11 @@ public:
     const UIString &whereText() const { return _where->text(); }
     const UIString &worksText() const { return _works->text(); }
     const UIString &progressText() const { return _progressText->text(); }
+    const UIString &catalogText() const { return _catalog->text(); }
     UIButton *installButton() const { return _installButton; }
     UIButton *uninstallButton() const { return _uninstall; }
     UIButton *forgetButton() const { return _forget; }
+    UIButton *catalogButton() const { return _catalogProblems; }
 
 protected:
     /* A question in a message box over the dialog (UIMessageButtons). */
@@ -85,10 +89,12 @@ private:
     UIStaticText      *_works;
     UIStaticText      *_state;
     UIStaticText      *_where;
+    UIStaticText      *_catalog;
     UIButton          *_installButton;
     UIButton          *_uninstall;
     UIButton          *_mine;
     UIButton          *_forget;
+    UIButton          *_catalogProblems;
     UIProgressBar     *_progress;
     UIStaticText      *_progressText;
     const IDEToolInfo *_shown[MAX_TOOLS];       /* the compilers and tools */
@@ -107,6 +113,8 @@ private:
     void uninstall();
     void useMine();
     void forget();
+    void showCatalog();
+    void catalogProblems();
 
     virtual void onTimer(UITimer &timer);
     virtual void installFinished(IDEToolInstall &install, const CoreError &error);

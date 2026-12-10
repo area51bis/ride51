@@ -210,11 +210,12 @@ static CoreStatus complete(const IDEToolInfo &tool, const char *root, CoreError 
     core_strbuf_init(&program);
     core_strbuf_append_cstr(&program, root);
     core_path_append(&program, core_str_from_cstr(host ? host->bin : ""));
-    core_path_append(&program, core_str_from_cstr(tool.program));
+    core_path_append(&program, core_str_from_cstr(IDETools::program(tool)));
     core_strbuf_append_cstr(&program, IDETools::suffix(tool));
     if (plat_file_info(core_strbuf_cstr(&program), &info, NULL) != CORE_STATUS_OK || info.is_dir) {
         status = core_error_set(err, CORE_STATUS_NOT_FOUND, "the archive has no %s%s in %s",
-                                tool.program, IDETools::suffix(tool), host ? host->bin : "?");
+                                IDETools::program(tool), IDETools::suffix(tool),
+                                host ? host->bin : "?");
     }
     core_strbuf_fini(&program);
     return status;

@@ -34,6 +34,9 @@
 #elif defined(__linux__)
 #  define CORE_OS_LINUX 1
 #  define CORE_OS_POSIX 1
+#elif defined(__APPLE__)
+#  define CORE_OS_MACOS 1
+#  define CORE_OS_POSIX 1
 #else
 #  error "Unsupported operating system"
 #endif
@@ -55,6 +58,9 @@
 #if defined(CORE_OS_WINDOWS)
 #  define CORE_HOST_OS_NAME    "windows"
 #  define CORE_HOST_EXE_SUFFIX ".exe"
+#elif defined(CORE_OS_MACOS)
+#  define CORE_HOST_OS_NAME    "macos"
+#  define CORE_HOST_EXE_SUFFIX ""
 #else
 #  define CORE_HOST_OS_NAME    "linux"
 #  define CORE_HOST_EXE_SUFFIX ""
@@ -111,6 +117,10 @@
 #define CORE_MIN(a, b)          ((a) < (b) ? (a) : (b))
 #define CORE_MAX(a, b)          ((a) > (b) ? (a) : (b))
 #define CORE_CLAMP(x, lo, hi)   ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))
+/* INT64_MAX and UINT64_MAX without their LL suffix, which C++98 has not (macOS's
+ * <stdint.h> uses it). */
+#define CORE_INT64_MAX          ((int64_t)(~(uint64_t)0 >> 1))
+#define CORE_UINT64_MAX         (~(uint64_t)0)
 
 #define CORE_CONCAT_INNER(a, b) a##b
 #define CORE_CONCAT(a, b)       CORE_CONCAT_INNER(a, b)

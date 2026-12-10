@@ -6,7 +6,8 @@
  * format (IDEToolchain::symbolFormat):
  *   "watcom-map"    Open Watcom's linker map (-fm): names;
  *   "z51-debug"     z51c --debug's JSON: functions and globals as names,
- *                   the line table (the Spectrum's addresses as they are),
+ *                   the line table (the CPU's addresses as they are; a
+ *                   bank { }'s in the target's banks, D-110),
  *                   the types and variables (IDEVariables);
  *   "nasm-map"      NASM's map of a whole program (-f bin, [map all]): names,
  *                   its sections' starts and its source (IDENasm.h);
@@ -29,7 +30,11 @@
  *   "z88dk-map"     z88dk's map (zcc -m -debug, IDEZ88dk.h): names, the C
  *                   lines, the places of z80asm's labelled lines;
  *   "z80asm-listing" a listing of z80asm (-l, IDEZ88dk.h), read after the
- *                   map: every assembler line.
+ *                   map: every assembler line;
+ *   "cc65-debug"    ld65's debug file (--dbgfile, IDECc65.h): names, the C
+ *                   lines and the assembler lines;
+ *   "asm6f-listing" asm6f's listing (-l, IDEAsm6f.h), with its step's
+ *                   source: lines and labels.
  * A program's symbols may come from several of them: load() adds.
  * Addresses count from the start of the program's image; once the
  * emulator says where the program was loaded (a MODULE event),
@@ -41,8 +46,17 @@
  * a relative name is taken from the directory setRelativeTo() gives (where
  * the tool ran), when one is given.
  *
+ * Trampolines: code a call goes through to reach a function (z51's far
+ * entries, which page the function's bank in and back): a step into goes on
+ * through them to the function, a step out on out of them (GDB's stepping
+ * through trampolines).
+ *
  * Addresses are the debug protocol's (space, segment, offset); a symbol is
- * found by an address in the same space and segment.
+ * found by an address in the same space and segment. Banked code (D-110):
+ * a reader that knows the bank or page its code was made for puts it in the
+ * target's space of banked code (bankSpace: "bank", a cartridge's "rom");
+ * the CPU's addresses are then looked up there too, through the bank shown
+ * at them (IDEBankMap), when the symbols have something in that page.
  *
  * Limits: one program (module).
  * Ownership: owns its symbols. Thread-safety: UI thread only.
@@ -61,11 +75,36 @@ struct IDESymbol {
     RdpAddress at;
 };
 
+struct IDETrampoline {
+    RdpAddress at;
+    uint64_t   end;    /* its code is [at.offset, end) */
+    RdpAddress to;     /* the function it leads to */
+};
+
 struct IDESourceLine {
     int        file;   /* IDESymbols::file */
     int        line;   /* from 1 */
     RdpAddress at;
     uint64_t   end;    /* the code is [at.offset, end) */
+};
+
+/* A target's space of banked code as a reader's pages go in it (IDESymbols::bankSpace). */
+struct IDEBankSpace {
+    int      space;        /* -1: the target has none (the CPU's addresses kept) */
+    unsigned pageBits;     /* the reader's pages: 2^pageBits bytes */
+    unsigned offsetBits;   /* the space's segments' offsets (0: it has no segments) */
+
+    /* Byte `address` (the CPU's: its low pageBits bits) of page `page`: in the space (the
+     * pages one after the other), or `address` as it is without the space. */
+    RdpAddress place(uint32_t page, uint64_t address) const;
+};
+
+/* Where the CPU's address `cpu` is in space `space` (the bank shown there): false when no
+ * byte of that space is there (the session asks the target: TRANSLATE). */
+class IDEBankMap {
+public:
+    virtual ~IDEBankMap();
+    virtual bool bankOf(const RdpAddress &cpu, unsigned space, RdpAddress *out) const = 0;
 };
 
 class IDESymbols {
@@ -74,6 +113,8 @@ public:
     ~IDESymbols();
 
     void clear();
+    /* Whether a reader reads `format` (the catalog's profiles name them: "watcom-map"). */
+    static bool knows(const char *format);
     /* Adds what `path` holds, read with the reader of `format`; false
      * (with why) if it cannot. Addresses are relative to the image until
      * relocate(). */
@@ -82,6 +123,22 @@ public:
     bool loadBytes(const void *data, size_t length, const char *format, UIString *why);
     /* Where the files named relatively in what is loaded next are ("": as they are). */
     void setRelativeTo(const char *dir) { _relativeTo.set(dir != NULL ? dir : ""); }
+    /* The target the symbols are of, and how its banks are shown (both kept; NULL: none):
+     * set before load(). */
+    void setTarget(const RdpDescription *description, const IDEBankMap *map);
+    const RdpDescription *target() const { return _description; }
+    /* The target's space `name` of banked code for pages of 2^pageBits bytes: one the CPU
+     * sees through windows (RdpSpace.window_bits) no bigger than they are (for readers). */
+    IDEBankSpace bankSpace(const char *name, unsigned pageBits) const;
+    /* `cpu` as the symbols' addresses have it: in their space of banked code when the page
+     * shown there is one they have something in, else as it is (code outside the banks).
+     * Lookups (nearest, describe, lineAt) take the CPU's addresses so. */
+    RdpAddress own(const RdpAddress &cpu) const;
+    /* Whether `a` (a breakpoint's, a line's) is the code the CPU runs at `cpu`. */
+    bool       isAt(const RdpAddress &a, const RdpAddress &cpu) const
+    {
+        return rdp_address_same(a, cpu) || rdp_address_same(a, own(cpu));
+    }
     /* The image starts at `base`: every address moves by it. */
     void relocate(const RdpAddress &base);
     /* The addresses move as `rows` say (an extender's objects); those no row holds stay. */
@@ -133,6 +190,9 @@ public:
      * installed). */
     void        mapSources(const UIStringList &prefixes, const UIStringList &roots);
 
+    /* The trampoline whose code holds the CPU's `cpu`, or NULL. */
+    const IDETrampoline *trampolineAt(const RdpAddress &cpu) const;
+
     /* ---- Types and variables ---- */
     const IDEVariables &variables() const { return _variables; }
 
@@ -141,6 +201,7 @@ public:
     void add(const char *name, size_t length, const RdpAddress &at);
     int  addFile(const char *name, size_t length);
     void addLine(int file, int line, const RdpAddress &at, uint64_t end);
+    void addTrampoline(const IDETrampoline &t);
 
 private:
     CoreArray    _symbols;   /* IDESymbol *, in the order of their addresses */
@@ -148,9 +209,18 @@ private:
     UIStringList _files;
     UIStringList _sectionNames;
     CoreArray    _sectionStarts;   /* RdpAddress */
+    CoreArray    _trampolines;     /* IDETrampoline */
     UIString     _mainSource;
     UIString     _relativeTo;
     IDEVariables _variables;
+    const RdpDescription *_description;
+    const IDEBankMap     *_banks;
+    int                   _bankedSpace;   /* the space of banked code used, or -1 */
+    CoreArray             _bankedPages;   /* uint8_t by pageOf: 1 when it has symbols */
+
+    /* A page of the space of banked code: its segment, or its window without segments. */
+    uint32_t pageOf(const RdpAddress &at) const;
+    void     noteSpace(const RdpAddress &at);
 
     void sort();
 

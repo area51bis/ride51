@@ -90,11 +90,11 @@ int IDEBreakpoints::findLine(const char *file, int line) const
     return -1;
 }
 
-int IDEBreakpoints::findAddress(const RdpAddress &a) const
+int IDEBreakpoints::findAddress(const RdpAddress &cpu, const IDESymbols &symbols) const
 {
     for (int i = 0; i < count(); i++) {
         if ((at(i).kind == IDE_BREAK_LINE || at(i).kind == IDE_BREAK_ADDRESS) && at(i).placed &&
-            rdp_address_same(at(i).at, a)) {
+            symbols.isAt(at(i).at, cpu)) {
             return i;
         }
     }
@@ -113,9 +113,10 @@ void IDEBreakpoints::toggleLine(const char *file, int line)
     b->line = line;
 }
 
-void IDEBreakpoints::toggleAddress(const RdpAddress &a, const char *symbol)
+void IDEBreakpoints::toggleAddress(const RdpAddress &a, const char *symbol,
+                                   const IDESymbols &symbols)
 {
-    int i = findAddress(a);
+    int i = findAddress(a, symbols);
     if (i >= 0) {
         remove(i);
         return;

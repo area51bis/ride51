@@ -282,6 +282,7 @@ CoreStatus rdp_client_describe(RdpClient *c, const RdpDescription **out, CoreErr
         c->spaces[i].offset_bits = (uint8_t)rdp_get_u8(&r);
         c->spaces[i].flags = (uint8_t)rdp_get_u8(&r);
         c->spaces[i].segments = rdp_get_u32(&r);
+        c->spaces[i].window_bits = (uint8_t)rdp_get_u8(&r);
     }
     c->desc.space_count = n;
     n = rdp_get_u16(&r);
@@ -312,6 +313,7 @@ CoreStatus rdp_client_describe(RdpClient *c, const RdpDescription **out, CoreErr
         c->pointers[i].offset = (uint8_t)rdp_get_u8(&r);
         c->pointers[i].kind = (uint8_t)rdp_get_u8(&r);
         c->pointers[i].views = (uint8_t)rdp_get_u8(&r);
+        c->pointers[i].base = rdp_get_u32(&r);
     }
     c->desc.pointer_count = n;
     /* the names, now that their buffer stays where it is */
@@ -613,11 +615,6 @@ CoreStatus rdp_client_input(RdpClient *c, const RdpInput *list, unsigned count,
         rdp_put_u16(&c->out, list[i].height);
     }
     return request(c, RDP_INPUT, &r, err);
-}
-
-bool rdp_client_wait(RdpClient *c, int timeout_ms)
-{
-    return plat_socket_wait(c->conn.socket, timeout_ms, NULL) == CORE_STATUS_OK;
 }
 
 CoreStatus rdp_client_quit(RdpClient *c, CoreError *err)

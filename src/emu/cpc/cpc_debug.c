@@ -28,7 +28,7 @@ static const RdpField FIELDS[] = {
     {                                                                                      \
         { "memory", 0, 16, 0, 0 },                                                         \
         { "io", 0, 16, 0, 0 },                                                             \
-        { "bank", 3, 14, 0, banks },                                                       \
+        { "bank", 3, 14, 0, banks, 14 },                                                     \
         { "ay", 0, 4, 0, 0 },                                                              \
         { "crtc", 0, 5, 0, 0 },                                                            \
         { "ink", 0, 5, 0, 0 },                                                             \
@@ -211,7 +211,7 @@ static void op_set_breakpoint(void *machine, uint16_t address, bool on)
     cpc_machine_set_breakpoint((CpcMachine *)machine, address, on);
 }
 
-static void op_set_watches(void *machine, const Z80Watch *list, unsigned count)
+static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
 {
     cpc_machine_set_watches((CpcMachine *)machine, list, count);
 }
@@ -236,7 +236,7 @@ static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
 }
 
 static const Z80DebugOps OPS = {
-    op_peek, op_set_breakpoint, op_set_watches, op_execute, NULL
+    { op_peek, op_set_breakpoint, op_set_watches, op_execute }, NULL
 };
 
 /* ---- Object ------------------------------------------------------------------- */
@@ -244,12 +244,12 @@ static const Z80DebugOps OPS = {
 CpcDebug *cpc_debug_create(CpcMachine *m)
 {
     CpcDebug *d = CORE_NEW(CpcDebug);
-    RdpTarget *t = &d->z80.target;
+    RdpTarget *t = &d->z80.base.target;
     d->m = m;
     z80_debug_init(&d->z80, &m->z, &OPS, m);
-    d->z80.banks.space = CPC_SPACE_BANK;
-    d->z80.banks.count = m->model->bank_count;
-    d->z80.banks.size = CPC_PAGE_SIZE;
+    d->z80.base.banks.space = CPC_SPACE_BANK;
+    d->z80.base.banks.count = m->model->bank_count;
+    d->z80.base.banks.size = CPC_PAGE_SIZE;
     t->describe = describe;
     t->read_registers = read_registers;
     t->write_register = write_register;
@@ -264,11 +264,11 @@ void cpc_debug_destroy(CpcDebug *d)
     if (d == NULL) {
         return;
     }
-    z80_debug_fini(&d->z80);
+    cpu_debug_fini(&d->z80.base);
     core_free(d);
 }
 
 const RdpTarget *cpc_debug_target(CpcDebug *d)
 {
-    return &d->z80.target;
+    return &d->z80.base.target;
 }

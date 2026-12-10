@@ -2,11 +2,13 @@
 
 #include "core/alloc.h"
 #include "core/checksum.h"
+#include "core/path.h"
 #include "core/str.h"
 #include "ide/lang/IDEHeaders.h"
 #include "plat/fs.h"
 #include "ui/text/UINameMatch.h"
 #include "z51/z51.h"
+#include "z51/z51_runner.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,19 +59,35 @@ static char *readSource(void *user, const char *path, size_t *length)
 
 /* How the build compiles the document: the folders where its imports are and the compiler's
  * options its builds give (the defines, the mode, org, the machine: z51_options_parse reads the
- * build's arguments, the rest are the build's own). */
+ * build's arguments, the rest are the build's own); the outputs of its files through external
+ * commands, run as the build runs them (D-102), into the same cache: each runs again only when
+ * its input or program changed, and one that fails is the problem. */
 struct Z51Build {
-    UIStringList dirs;
-    UIStringList arguments;
-    Z51Options   options;
+    UIStringList      dirs;
+    UIStringList      arguments;
+    Z51Options        options;
+    Z51CommandRunner *runner;
 
-    Z51Build(const char *path, const IDEHeaders *headers)
+    Z51Build(const char *path, const IDEHeaders *headers) : runner(NULL)
     {
         CoreArray words;
         char      err[160];
         z51_options_init(&options);
         if (headers == NULL) {
             return;
+        }
+        UIString dir, tools;
+        headers->buildDir(path, &dir);
+        if (!dir.empty()) {
+            CoreStrBuf cache;
+            core_strbuf_init(&cache);
+            core_strbuf_append_cstr(&cache, dir.cStr());
+            core_path_append(&cache, CORE_STR_LIT(".ride51/commands"));
+            /* the build's tools/: its commands' programs are in the cache's keys */
+            headers->commandTools(path, &tools);
+            runner = z51_runner_create(dir.cStr(), tools.empty() ? NULL : tools.cStr(),
+                                       core_strbuf_cstr(&cache), false);
+            core_strbuf_fini(&cache);
         }
         headers->includeDirs(path, &dirs);
         headers->compileArguments(path, &arguments);
@@ -88,9 +106,14 @@ struct Z51Build {
     }
 
     /* A compiler reading through `reading`, as the build would compile the document. */
+    ~Z51Build() { z51_runner_destroy(runner); }
+
     Z51 *compiler(Z51Reading *reading) const
     {
         Z51 *r = z51_create(readSource, reading);
+        if (runner != NULL) {
+            z51_set_runner(r, z51_runner_run, runner);
+        }
         z51_options_apply(r, &options);
         z51_allow_module(r);   /* a module opened alone (screen.z51): no main, its T-states */
         for (int i = 0; i < dirs.count(); i++) {
@@ -98,7 +121,22 @@ struct Z51Build {
         }
         return r;
     }
+
+private:
+    Z51Build(const Z51Build &);
+    Z51Build &operator=(const Z51Build &);
 };
+
+/* Where a name of file f is declared to the editor: its own place, or, in a command's output
+ * (no file on disk), the #include whose commands made it (that of an output's output too). */
+static int declaredIn(const Z51 *r, int f, int *line, int *col)
+{
+    int file, l, c;
+    while (z51_file_made_at(r, f, &file, &l, &c) && file >= 0 && file != f) {
+        f = file, *line = l, *col = c;
+    }
+    return f;
+}
 
 /* What each kind of name is to the editor, and how its declaration reads. */
 static const struct {
@@ -222,9 +260,12 @@ bool IDEZ51Analysis::Costs::noteTip(int line, UIString *out) const
         "The Z80's clock cycles: 4 million a second.\n"
         "Without the Gate Array's waits, which round each\n"
         "instruction up to a whole microsecond (4 T-states).",
+        "The Z80's clock cycles: 3.58 million a second.\n"
+        "Without the wait the MSX adds to each opcode fetch\n"
+        "(1 T-state, 2 for prefixed instructions).",
     };
     char        text[400];
-    const char *clock = CLOCKS[_family == Z51_CPC ? 1 : 0];
+    const char *clock = CLOCKS[_family];
     if (line < 0 || (size_t)line >= _lines.count) {
         return false;
     }
@@ -464,9 +505,10 @@ void IDEZ51Analysis::analyze(const CoreStr *lines, int count, const char *file,
             for (int i = 0; i < count; i++) {
                 *CORE_ARRAY_AT(&_inactive, bool, (size_t)i) = z51_line_inactive(r, (int)f, i + 1);
             }
-        } else {
+        } else {   /* (a command's output: the file of its #include, kept apart) */
+            int line = 0, col = 0;
             of[f] = new IDEFileIndex;
-            of[f]->setPath(z51_file_name(r, (int)f));
+            of[f]->setPath(z51_file_name(r, declaredIn(r, (int)f, &line, &col)));
             core_array_append(&_imported, &of[f]);
         }
     }
@@ -486,8 +528,10 @@ void IDEZ51Analysis::analyze(const CoreStr *lines, int count, const char *file,
         d.name = x.keep(core_str_from_cstr(s->name));
         d.nameLength = (uint32_t)strlen(s->name);
         d.kind = KINDS[s->kind].kind;
-        d.line = s->line - 1;
-        d.column = s->col > 0 ? s->col - 1 : 0;
+        int line = s->line, col = s->col;
+        declaredIn(r, s->file, &line, &col);
+        d.line = line - 1;
+        d.column = col > 0 ? col - 1 : 0;
         d.detail = x.keep(core_str_from_cstr(s->type));
         if (s->kind == Z51_SYMBOL_FN) { /* as the index has them: "(x: byte, y: byte)" */
             char params[sizeof s->params + 2];

@@ -1,0 +1,613 @@
+# The 6502's instructions: what each does. Their forms, opcodes, bytes, cycles and the flags
+# they change come from m6502isa (forms 6502: IDEHelp6502); what the undocumented ones do is
+# emu/m6502's. The format: ide/help/IDEHelpBook.h.
+book 6502 instructions
+shelf 6502 assembly
+place 25
+languages 6502asm
+ignorecase
+forms 6502
+text
+    The 6502's instructions, for every assembler (asm6f, ca65). The NES's CPU, the 2A03, is a
+    6502 without decimal mode: D can be set, but ADC and SBC stay binary.
+
+    Each topic lists the instruction's forms, one an addressing mode ([[Addressing modes]]):
+
+        #n       a byte
+        zp       an address in page zero (0000h-00FFh): one byte
+        abs      any address: two bytes, the low one first
+        rel      a branch's target, -128 to 127 bytes from the next instruction
+        A        the accumulator itself
+
+    The cycles:
+
+    - Two values are without and with a page crossed: an indexed read whose address is in
+      the next page takes a cycle more. A branch: not taken, and taken across a page (taken
+      within its page: one more than not taken).
+    - Writes and read-modify-writes always take the longer count.
+
+    The flags, a letter for each flag the instruction changes ([[P]]):
+
+        N  negative     V  overflow     D  decimal     I  interrupts off
+        Z  zero         C  carry
+
+    The undocumented instructions are every NMOS 6502's (the NES's too), named as ca65's 6502X
+    names them; asm6f calls SHA AHX and ANE XAA.
+
+# ---------------------------------------------------------------------------------------
+section The processor
+
+topic Registers
+also A, X, Y, S, PC
+text
+    The 6502 has few registers, all of 8 bits but PC:
+
+    - A, the accumulator: arithmetic and logic work on it.
+    - X and Y, the index registers: counters and offsets ([[Addressing modes]]).
+    - S, the stack pointer: the stack is page 1, 0100h-01FFh, and S the low byte of its
+      next free byte ([[Stack]]).
+    - P, the flags ([[P]]).
+    - PC, the program counter: 16 bits, so the whole 64 KB.
+
+    Page zero (0000h-00FFh) is almost a set of registers more: its addresses take one byte
+    and a cycle less, and only there do the indirect modes find their pointers.
+see P, Stack, Addressing modes
+
+topic P
+also flags, status register
+text
+    The processor's status: a flag a bit.
+
+        bit 7  N  the result's bit 7 (negative)
+        bit 6  V  a signed overflow of ADC or SBC; BIT's bit 6
+        bit 5  -  always 1 when pushed
+        bit 4  B  only on the stack: 1 pushed by PHP and BRK, 0 by an interrupt
+        bit 3  D  decimal mode for ADC and SBC (none on the NES's 2A03)
+        bit 2  I  maskable interrupts (IRQ) off
+        bit 1  Z  the result was zero
+        bit 0  C  carry: out of an addition or a shift; no borrow in a subtraction
+
+    Loads, transfers, logic, increments and shifts set N and Z from their result; compares
+    set N, Z and C. PHP and PLP move P to and from the stack.
+see Registers, php, plp, Interrupts
+
+topic Stack
+text
+    The stack is page 1 (0100h-01FFh). A push writes at 0100h+S, then S goes down; a pull
+    takes S up, then reads. It wraps within the page.
+
+    JSR pushes the return address (minus one), RTS pulls it; an interrupt and BRK push PC and
+    P, RTI pulls them. PHA, PHP, PLA and PLP save and restore A and P; TSX and TXS read and
+    set S. A program usually starts with LDX #$FF and TXS.
+example
+    pha            ; keep A
+    txa
+    pha            ; and X
+    jsr work
+    pla
+    tax
+    pla
+see pha, pla, jsr, rts, Interrupts
+
+topic Addressing modes
+text
+    Where an instruction's operand is:
+
+        #n        the byte n itself
+        zp        the byte at zp, in page zero
+        zp,X      the byte at zp + X, wrapping in page zero (zp,Y: LDX and STX only)
+        abs       the byte at abs
+        abs,X     the byte at abs + X (abs,Y: + Y); a cycle more across a page
+        (zp,X)    the byte at the address read from zp + X and the next byte, in page zero
+        (zp),Y    the byte at the address read from zp and zp + 1, plus Y
+        (abs)     JMP only: the address read from abs and abs + 1
+        A         the accumulator (ASL, LSR, ROL, ROR)
+        rel       a branch's target, -128 to 127 from the next instruction
+
+    (zp),Y is the usual pointer: a 16-bit address in page zero, Y an index over a table of up
+    to 256 bytes. JMP (abs) never crosses a page reading its address: JMP ($10FF) reads
+    10FFh and 1000h.
+example
+    lda #$20        ; the number 20h
+    lda $20         ; the byte at 0020h
+    lda $0400,x     ; the byte at 0400h + X
+    lda ($20),y     ; the byte at (the word at 0020h) + Y
+see Registers
+
+topic Interrupts
+also NMI, IRQ, RESET, vectors
+text
+    The 6502 takes three: their addresses (vectors) are the last six bytes of memory.
+
+        FFFAh  NMI      cannot be masked (on the NES: the start of the vertical blank)
+        FFFCh  RESET    at power on and reset: I set, S down by 3
+        FFFEh  IRQ/BRK  masked by I (on the NES: the APU's frame counter and DMC, mappers)
+
+    An NMI or an IRQ pushes PC and P (B 0), sets I and jumps through its vector; BRK does the
+    same with B 1. RTI returns. An IRQ handler tells BRK from an IRQ by B in the pushed P.
+example
+            .segment "VECTORS"
+            .addr nmi, reset, irq
+see rti, brk, sei, cli, P
+
+# ---------------------------------------------------------------------------------------
+section Load and store
+
+topic lda
+text
+    Loads A from memory or a number. N and Z follow the byte.
+example
+    lda #0
+    sta $2001       ; the PPU's rendering off
+see ldx, ldy, sta
+
+topic ldx
+text
+    Loads X from memory or a number. N and Z follow the byte.
+see lda, ldy, stx
+
+topic ldy
+text
+    Loads Y from memory or a number. N and Z follow the byte.
+see lda, ldx, sty
+
+topic sta
+text
+    Stores A in memory. No flag changes.
+see lda, stx, sty
+
+topic stx
+text
+    Stores X in memory. No flag changes.
+see ldx, sta, sty
+
+topic sty
+text
+    Stores Y in memory. No flag changes.
+see ldy, sta, stx
+
+# ---------------------------------------------------------------------------------------
+section Transfers
+
+topic tax
+text
+    Copies A to X. N and Z follow the byte.
+see txa, tay
+
+topic tay
+text
+    Copies A to Y. N and Z follow the byte.
+see tya, tax
+
+topic txa
+text
+    Copies X to A. N and Z follow the byte.
+see tax, tya
+
+topic tya
+text
+    Copies Y to A. N and Z follow the byte.
+see tay, txa
+
+topic tsx
+text
+    Copies S, the stack pointer, to X. N and Z follow the byte.
+see txs, Stack
+
+topic txs
+text
+    Copies X to S, the stack pointer. No flag changes (the only transfer that sets none).
+example
+    ldx #$FF
+    txs             ; the stack empty
+see tsx, Stack
+
+# ---------------------------------------------------------------------------------------
+section Stack
+
+topic pha
+text
+    Pushes A on the stack.
+see pla, php, Stack
+
+topic pla
+text
+    Pulls A from the stack. N and Z follow the byte.
+see pha, plp, Stack
+
+topic php
+text
+    Pushes P on the stack, with B and bit 5 set.
+see plp, P
+
+topic plp
+text
+    Pulls P from the stack (B and bit 5 are not flags: they are left). A change of I takes
+    effect after the next instruction.
+see php, P
+
+# ---------------------------------------------------------------------------------------
+section Arithmetic
+
+topic adc
+text
+    Adds memory or a number and the carry to A: A = A + M + C. C is the carry out, V a
+    signed overflow (two numbers of one sign giving the other). Clear C first (CLC) for a
+    plain addition; for 16 bits, add the low bytes, then the high ones with the carry.
+
+    With D set the 6502 adds in decimal (BCD); the NES's 2A03 has no decimal mode.
+example
+    clc
+    lda score
+    adc #10
+    sta score
+    lda score+1
+    adc #0
+    sta score+1
+see sbc, clc, inc
+
+topic sbc
+text
+    Subtracts memory or a number and the borrow from A: A = A - M - (1 - C). C is 1 when no
+    borrow was needed (A was at least M), V a signed overflow. Set C first (SEC) for a plain
+    subtraction.
+
+    With D set the 6502 subtracts in decimal (BCD); the NES's 2A03 has no decimal mode.
+example
+    sec
+    lda lives
+    sbc #1
+    sta lives
+see adc, sec, dec
+
+topic cmp
+text
+    Compares A with memory or a number: A - M without keeping it. C is 1 when A >= M
+    (unsigned), Z when they are equal, N the difference's bit 7.
+example
+    cmp #10
+    bcc less        ; A < 10
+    beq equal       ; A = 10
+see cpx, cpy, bcc, beq
+
+topic cpx
+text
+    Compares X with memory or a number, as CMP does with A.
+see cmp, cpy
+
+topic cpy
+text
+    Compares Y with memory or a number, as CMP does with A.
+see cmp, cpx
+
+topic inc
+text
+    Adds 1 to a byte of memory. N and Z follow it; C does not change.
+see dec, inx, iny
+
+topic dec
+text
+    Takes 1 from a byte of memory. N and Z follow it; C does not change.
+see inc, dex, dey
+
+topic inx
+text
+    Adds 1 to X. N and Z follow it.
+see dex, iny, inc
+
+topic iny
+text
+    Adds 1 to Y. N and Z follow it.
+see dey, inx, inc
+
+topic dex
+text
+    Takes 1 from X. N and Z follow it.
+example
+            ldx #8
+    loop:   dex
+            bne loop
+see inx, dey, dec
+
+topic dey
+text
+    Takes 1 from Y. N and Z follow it.
+see iny, dex, dec
+
+# ---------------------------------------------------------------------------------------
+section Logic
+
+topic and
+text
+    ANDs A with memory or a number: the bits set in both stay. N and Z follow the result.
+example
+    lda buttons
+    and #%00010000  ; Start alone
+see ora, eor, bit
+
+topic ora
+text
+    ORs A with memory or a number: the bits set in either. N and Z follow the result.
+see and, eor
+
+topic eor
+text
+    Exclusive-ORs A with memory or a number: the bits set in one only. EOR #$FF inverts A.
+    N and Z follow the result.
+see and, ora
+
+topic bit
+text
+    Tests bits of memory: Z is 1 when A AND M is 0; N and V are the byte's bits 7 and 6. A
+    does not change, so BIT reads a status without losing A.
+example
+    wait:   bit $2002       ; PPUSTATUS: bit 7, the vertical blank
+            bpl wait
+see and, bmi, bvs
+
+# ---------------------------------------------------------------------------------------
+section Shifts and rotations
+
+topic asl
+text
+    Shifts A or a byte of memory left: bit 7 goes to C, a 0 into bit 0. Twice a number.
+    N and Z follow the result.
+see lsr, rol
+
+topic lsr
+text
+    Shifts A or a byte of memory right: bit 0 goes to C, a 0 into bit 7. Half a number.
+    N is 0 after it; Z follows the result.
+see asl, ror
+
+topic rol
+text
+    Rotates A or a byte of memory left through C: C into bit 0, bit 7 into C. After an ASL
+    it carries the shift into a higher byte.
+see ror, asl
+
+topic ror
+text
+    Rotates A or a byte of memory right through C: C into bit 7, bit 0 into C. After an LSR
+    it carries the shift into a lower byte.
+see rol, lsr
+
+# ---------------------------------------------------------------------------------------
+section Jumps and calls
+
+topic jmp
+text
+    Goes on at an address. JMP (abs) takes it from a word in memory (a table of jumps), but
+    never crosses a page reading it: JMP ($10FF) reads 10FFh and 1000h.
+see jsr, Addressing modes
+
+topic jsr
+text
+    Calls a subroutine: pushes the address of its own last byte (the return address minus
+    one), then jumps. RTS returns after it.
+example
+    jsr read_pad
+see rts, jmp, Stack
+
+topic rts
+text
+    Returns from a subroutine: pulls the address JSR pushed and goes on one byte after it.
+see jsr, rti
+
+topic rti
+text
+    Returns from an interrupt: pulls P, then PC (unlike RTS, not one more), so the flags and
+    I are as they were.
+see Interrupts, brk, rts
+
+topic brk
+text
+    A software interrupt: pushes PC + 2 and P with B set, sets I and jumps through FFFEh, the
+    IRQ's vector. The byte after BRK is skipped: assemblers write it as BRK's operand
+    (brk #$00).
+see Interrupts, rti
+
+# ---------------------------------------------------------------------------------------
+section Branches
+
+topic bcc
+text
+    Branches if C is 0: after a compare, the register was lower (unsigned). 2 cycles when
+    not taken, 3 taken, 4 taken across a page.
+see bcs, cmp
+
+topic bcs
+text
+    Branches if C is 1: after a compare, the register was greater or equal (unsigned).
+see bcc, cmp
+
+topic beq
+text
+    Branches if Z is 1: the result was zero; after a compare, equal.
+see bne, cmp
+
+topic bne
+text
+    Branches if Z is 0: the result was not zero; after a compare, not equal.
+example
+            ldx #0
+    clear:  sta $0200,x
+            inx
+            bne clear       ; 256 times
+see beq
+
+topic bmi
+text
+    Branches if N is 1: the result's bit 7 is set (negative).
+see bpl, bit
+
+topic bpl
+text
+    Branches if N is 0: the result's bit 7 is clear.
+see bmi, bit
+
+topic bvc
+text
+    Branches if V is 0: no signed overflow.
+see bvs, clv
+
+topic bvs
+text
+    Branches if V is 1: a signed overflow, or bit 6 of the byte BIT read.
+see bvc, bit
+
+# ---------------------------------------------------------------------------------------
+section Flags
+
+topic clc
+text
+    Clears C: before ADC.
+see sec, adc
+
+topic sec
+text
+    Sets C: before SBC.
+see clc, sbc
+
+topic cli
+text
+    Clears I: IRQs are taken (after the next instruction).
+see sei, Interrupts
+
+topic sei
+text
+    Sets I: IRQs wait (NMIs do not). A program starts with it.
+example
+    reset:  sei
+            cld
+            ldx #$FF
+            txs
+see cli, Interrupts
+
+topic cld
+text
+    Clears D: ADC and SBC in binary.
+see sed
+
+topic sed
+text
+    Sets D: ADC and SBC in decimal (BCD) on the 6502; the NES's 2A03 ignores it.
+see cld
+
+topic clv
+text
+    Clears V. No instruction sets V alone: ADC, SBC, BIT, PLP and RTI change it.
+see bvc
+
+topic nop
+text
+    Does nothing for 2 cycles. The undocumented NOPs (of 1, 2 or 3 bytes) read their operand
+    and do nothing either.
+
+# ---------------------------------------------------------------------------------------
+section Undocumented
+
+topic slo
+text
+    Shifts memory left (ASL) and ORs the result into A. Undocumented.
+see asl, ora
+
+topic rla
+text
+    Rotates memory left (ROL) and ANDs the result into A. Undocumented.
+see rol, and
+
+topic sre
+text
+    Shifts memory right (LSR) and exclusive-ORs the result into A. Undocumented.
+see lsr, eor
+
+topic rra
+text
+    Rotates memory right (ROR) and adds the result to A with the carry it shifted out (ADC).
+    Undocumented.
+see ror, adc
+
+topic sax
+text
+    Stores A AND X in memory. No flag changes. Undocumented.
+see lax
+
+topic lax
+text
+    Loads A and X with one byte. Undocumented. LAX #n is unstable: it ANDs (A OR a constant)
+    with n, the constant one chip's own (the NES's: FFh, so A = X = n).
+see lda, ldx, sax
+
+topic dcp
+text
+    Takes 1 from memory (DEC) and compares A with the result (CMP). Undocumented.
+see dec, cmp
+
+topic isc
+text
+    Adds 1 to memory (INC) and subtracts the result from A with the borrow (SBC).
+    Undocumented.
+see inc, sbc
+
+topic anc
+text
+    ANDs A with a number; C is the result's bit 7, as N. Undocumented.
+see and
+
+topic alr
+text
+    ANDs A with a number, then shifts A right (LSR). Undocumented.
+see and, lsr
+
+topic arr
+text
+    ANDs A with a number, then rotates A right through C (ROR); C is then bit 6 of A and V
+    bit 6 exclusive-OR bit 5. Undocumented.
+see and, ror
+
+topic axs
+text
+    Sets X to (A AND X) minus a number, without the borrow; C, N and Z as CMP sets them.
+    Undocumented.
+see cmp, dex
+
+topic las
+text
+    ANDs a byte of memory with S and loads the result into A, X and S. Undocumented.
+see tsx
+
+topic tas
+text
+    Sets S to A AND X, then stores S AND (the address's high byte + 1). Undocumented and
+    unstable.
+see sha
+
+topic sha
+also ahx
+text
+    Stores A AND X AND (the address's high byte + 1). Undocumented and unstable: across a
+    page the address's high byte becomes that value.
+see shx, shy, tas
+
+topic shx
+text
+    Stores X AND (the address's high byte + 1). Undocumented and unstable.
+see sha, shy
+
+topic shy
+text
+    Stores Y AND (the address's high byte + 1). Undocumented and unstable.
+see sha, shx
+
+topic ane
+also xaa
+text
+    A = (A OR EEh) AND X AND a number. Undocumented and unstable: the constant changes from
+    chip to chip, and with the temperature.
+see and, txa
+
+topic jam
+text
+    Stops the processor: it reads the bus forever, and only a reset starts it again.
+    Undocumented.

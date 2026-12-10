@@ -1,7 +1,7 @@
 /*
  * ui/widgets/UIAppRoot.h - Root widget of an application screen (03 §6):
- * menu bar at the top, an optional toolbar under it (only in looks that
- * have one: not in the retro look), the dock area in the
+ * menu bar at the top, an optional toolbar under it (while it is
+ * visible: Window ▸ Toolbar, UIApplication), the dock area in the
  * middle (panels around the desktop of windows, which is its document
  * area), status bar at the bottom, and a popup layer above everything
  * (menus, tooltips).

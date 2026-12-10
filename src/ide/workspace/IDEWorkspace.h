@@ -5,11 +5,12 @@
  * One project at a time. While one is open, Build, Run and Debug act on
  * it in its active build configuration, target and run configuration (the
  * user, 2026-11-23: always the project; D-093), the platform the active
- * target's; without one, on the current document as a loose
- * file (setLooseFile) of the global platform (MS-DOS until the selector
- * exists, 05 §1), or of the first platform whose toolchains take it when
- * the global one's do not (a .z51 is the Spectrum's), over that
- * platform's globals. resolve() gives either context's settings;
+ * target's; without one nothing builds or runs (D-104), and the context
+ * is the current document's (setLooseFile), only for its analysis: the
+ * global platform (MS-DOS until the selector exists, 05 §1), or the first
+ * platform whose toolchains take it when the global one's do not (a .z51
+ * is the Spectrum's), over that platform's globals. resolve() gives
+ * either context's settings;
  * platformOf() and resolveFor() give those of any file (the language
  * services ask for the documents they analyse). usesMain() says
  * whether the context's toolchain makes the program from the file the
@@ -27,12 +28,13 @@
  * "breakpoints" and "watches", the recent files), written when it changes; a name the
  * project no longer has falls back to its list's first. Without a project the
  * clients' parts are kept in the IDE's own state file (setLooseStateFile:
- * config/ride51/workspace.json, D-081), the loose files' state.
+ * config/ride51/workspace.json, D-081), the state of the files outside a project.
  *
  * create() makes a new project: `<location>/<name>/` with ride51.json,
  * src/ and res/, and, if asked, a first source that builds with the
- * toolchain chosen (a C program for Open Watcom; a .COM for NASM alone,
- * which is then the project's main and its format), then opens it.
+ * toolchain chosen, as its profile says (IDEToolchainStarter, the
+ * catalog's: a C program for Open Watcom; a .COM for NASM alone, which is
+ * then the project's main and its format), then opens it.
  *
  * Listeners hear what changed (IDEWorkspaceChange bits).
  *
@@ -44,6 +46,7 @@
 #ifndef IDE_WORKSPACE_WORKSPACE_H
 #define IDE_WORKSPACE_WORKSPACE_H
 
+#include "ide/build/IDEToolchains.h"
 #include "ide/config/IDEPlatformGlobals.h"
 #include "ide/workspace/IDEProject.h"
 
@@ -159,7 +162,7 @@ public:
     const IDESettingsLayer *globals(const char *platform) const;
     /* The settings of the context (see above). */
     void resolve(IDEResolvedConfig *out) const;
-    /* The settings a file is built with: the project's, or those of loose file `file`. */
+    /* The settings a file is analysed with: the project's, or those of loose file `file`. */
     void resolveFor(const char *file, IDEResolvedConfig *out) const;
     /* Whether the context's toolchain builds the program from the project's `main` (see above). */
     bool usesMain() const;
@@ -171,9 +174,6 @@ public:
     static const char *starterFile(const char *platform, const char *toolchain);
 
 private:
-    struct Starter;
-    static const Starter STARTERS[];
-
     IDEPlatformGlobals *_globals;
     const IDEEditorLayers *_editor;
     IDEProject          _project;
@@ -189,8 +189,7 @@ private:
     void readState();
     void writeState() const;
     static void writeStateMembers(CoreJsonWriter *w, void *user);
-    static const Starter *starterOf(const char *platform, const char *toolchain);
-    bool writeStarter(const Starter &starter, UIString *path, CoreError *err);
+    bool writeStarter(const IDEToolchain &toolchain, UIString *path, CoreError *err);
 
     IDEWorkspace(const IDEWorkspace &);
     IDEWorkspace &operator=(const IDEWorkspace &);

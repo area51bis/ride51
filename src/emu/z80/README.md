@@ -1,12 +1,13 @@
 # emu/z80 — the Z80 CPU core
 
-Part of `emuchips` (the chips Z80 machines share, 15 §6; D-011, D-050: linked into the emulators and the tests). C99 (D-017). Prefix (D-030): `z80_` / `Z80` / `Z80_`.
+Part of `emuchips` (the chips machines share, 15 §6; D-011, D-050: linked into the emulators and the tests). C99 (D-017). Prefix (D-030): `z80_` / `Z80` / `Z80_`.
 
 An interpreter of the NMOS Z80 (06 §1-2, D-052 step 1).
 
 | File | Contents |
 |------|----------|
 | `z80.h/.c` | The CPU: registers, the bus interface (16 KB pages, hooks, I/O), interrupts, NMI, HALT, marks, the run loop and every instruction |
+| `z80_watch.h/.c` | The common watches (emu_watch) over the Z80's pages, stopping it; its interrupts numbered as vectors (RST n, IM 1 38h, IM 2 100h + the bus's byte) |
 
 Design notes:
 - Time is counted per bus access: M1 4 T-states, memory 3, I/O 4, and the

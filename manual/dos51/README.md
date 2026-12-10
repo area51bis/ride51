@@ -1,6 +1,6 @@
 # dos51 manual
 
-This manual describes dos51 0.10.0, the MS-DOS PC emulator. RIDE51 runs
+This manual describes dos51 0.11.0, the MS-DOS PC emulator. RIDE51 runs
 and debugs DOS programs in it; it also runs on its own.
 
 ## Starting dos51
@@ -95,8 +95,24 @@ Ctrl+Alt+G again or Right Ctrl releases them.
 |------|-------|
 | File | Open program..., Drives..., Exit |
 | Machine | Capture keyboard and mouse, Pause, Reset |
-| Options | Sound, Full speed; CPU; Video card; Sound card; Memory manager; DPMI host |
+| Options | Sound, Full speed; CPU; Video card; Sound card; Memory manager; DPMI host; Input... |
 | View | Style (retro or modern), Theme, Zoom (Auto: as the desktop says; or 100% to 400%: the window's text and menus that many times as large), Font (the modern style's: System, the emulator's own, or a monospaced font installed in the system) and Font Size (a system font's, 8 to 32) |
+
+**Joysticks**: the game port at 201h, with joysticks A and B (two axes
+and two buttons each), read through the port with IBM's timing or through
+the BIOS (INT 15h, AH=84h). A gamepad's stick moves a joystick through
+its whole range; the D-pad and keys move it to its ends. A joystick is
+there only while one of its controls is: a gamepad connected, or a key
+given to it. By default the first gamepad is joystick A and the second
+joystick B.
+
+**Options ▸ Input...** chooses what moves each controller: a tab a
+controller, and each direction and button takes up to three of your keys
+or a gamepad's controls (its D-pad, sticks, buttons and triggers; up to
+four gamepads). Click a box and press the key or the control (Esc: none);
+Delete clears it; **Default** puts the controller's own back. A key
+given to a controller no longer reaches the PC's keyboard. The choice is
+kept in `config/dos51/input.json`.
 
 Full speed runs the PC as fast as your computer can instead of at real
 time. The window's style, theme and zoom are kept in

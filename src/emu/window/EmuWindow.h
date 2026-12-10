@@ -17,6 +17,8 @@
  *                      releases it, as the title says
  *   machine.pause      Pause (not while a debugger drives it)
  *   machine.reset      Reset (machineReset; not while a debugger drives it)
+ *   options.input      Input... (with setInput: the controllers' mappings, D-112;
+ *                      EmuInputDialog; OK keeps them in input.json, Cancel reads it again)
  *   options.sound      Sound
  *   options.fullSpeed  Full speed (no pacing to real time); the machine
  *                      may also ask for it a while (machineWantsFullSpeed:
@@ -25,7 +27,8 @@
  *   menu.activate      Right Ctrl: the menus, or the end of a capture
  * and the helpers that place them (the emulator lays out its menus).
  *
- * The machine runs in turns of the app loop (a timer): each runs it up to
+ * The machine runs in turns of the app loop (a timer): each reads the gamepads (setInput's
+ * controllers) and runs it up to
  * where the clock is (emu_pace), or, at full speed, for a slice of host
  * time drawing once (so the picture costs little), or serves the
  * debugger; while the
@@ -44,6 +47,7 @@
 
 #include "core/str.h"
 #include "emu/front/emu_front.h"
+#include "emu/front/emu_input.h"
 #include "ui/UIApplication.h"
 #include "ui/widgets/UIPictureView.h"
 
@@ -62,6 +66,9 @@ public:
     /* While debugging: the server the turns serve (pausing is then the
      * debugger's). */
     void setDebugServer(RdpServer *server) { _server = server; }
+    /* The machine's controllers (before it runs; the emulator's): Options ▸ Input... and the
+     * gamepads read at each turn. */
+    void setInput(EmuInput *input) { _input = input; }
 
     virtual bool commandChecked(UICommandId id);
 
@@ -121,7 +128,7 @@ protected:
     const EmuOptions *options() const { return _o; }
     /* Machine items: Capture, Pause, Reset. */
     void addMachineItems(UIMenu *menu);
-    /* Options: Sound, Full speed. */
+    /* Options: Input... (with setInput), Sound, Full speed. */
     UIMenu *createOptionsMenu();
     /* View: Style, Theme. */
     UIMenu *createViewMenu();
@@ -140,6 +147,13 @@ protected:
      * could not be read, said in a message box titled `title`). */
     bool pickInArchive(const char *title, const char *path, EmuOpenableFn openable,
                        UIString *entry);
+    /* Browse tape: the tape's blocks in a list (tape_describe; the current one marked), the
+     * one picked in `block` (false: none). In EmuWindowTape.cpp, linked only into the
+     * emulators with tapes. */
+    bool pickTapeBlock(const struct Tape *tape, size_t *block);
+    /* No debugger drives the machine (setDebugServer): what makes it again or switches it on
+     * is the user's. */
+    bool notDebugging();
 
 private:
     UIString      _program;
@@ -147,6 +161,7 @@ private:
     EmuSound     *_sound;
     EmuAudio    **_audio;
     RdpServer    *_server;
+    EmuInput     *_input;
     UIPictureView *_view;
     EmuPace       _pace;
     bool          _hasMouse;
@@ -157,10 +172,10 @@ private:
     void capture();
     void pause();
     void sound();
+    void editInput();
     void fullSpeed();
     void exit();
     void reset();
-    bool notDebugging();
     void turn();
     bool runTurn(int *result);
     bool screenshot();

@@ -1,7 +1,7 @@
 /*
  * ide/lang/IDEAsmAnalysis.h - What the names of an assembler's file mean
- * (04 §3, D-047): x86 (NASM, JWasm and WASM's MASM syntax) and Z80
- * (SjASMPlus, z88dk's z80asm). The file's labels, constants, macros and
+ * (04 §3, D-047): x86 (NASM, JWasm and WASM's MASM syntax), Z80
+ * (SjASMPlus, z88dk's z80asm) and 6502 (asm6f, ca65). The file's labels, constants, macros and
  * structures, and those of the files it includes, kept in indexes
  * (IDEFileIndex), so IDEAssist completes them (with the instructions,
  * registers and directives), documents them and finds their declarations
@@ -10,16 +10,19 @@
  * What declares a name, by the shape of the line, the same table for every
  * assembler (a word of one never names something in another):
  *   name:  or a name in column 0          a label ("start:", "loop")
- *   .name (a label starting with '.')     a local label: of the label above
- *                                         it, seen until the next one
+ *   .name (a label starting with the      a local label: of the label above
+ *   language's IDEAsmScopes.local: '@'    it, seen until the next one
+ *   in 6502 assembly)
  *   name equ value, name = value          a constant (also "defl")
  *   %define name value, %xdefine,         a constant
  *   %assign, DEFINE name value,
- *   DEFC name = value
+ *   .define name value, DEFC name = value
  *   %macro name n, MACRO name args,       a macro
- *   name MACRO args
+ *   .macro name args, name MACRO args
  *   name PROC                             a procedure (a label)
- *   STRUC name, STRUCT name, name STRUC   a structure
+ *   .proc name ... .endproc,              a label, and a scope: the labels
+ *   .scope name ... .endscope (ca65)      in it are its own, seen in it
+ *   STRUC name, STRUCT name, name STRUC   a structure (.struct name)
  * Documentation: the ';' comment lines right above the name (no blank line
  * between), else the comment after it on its line.
  * Includes (includeSyntax: %include, include, INCLUDE name): the files
@@ -29,8 +32,9 @@
  *
  * Limits: no preprocessing or macro expansion (every branch of %if is
  * read); a local label is found by its own name (".loop"), not by its full
- * one ("main.loop"); z88dk's ".name" labels are read as SjASMPlus' local
- * ones; MASM's names are read with their case.
+ * one ("main.loop"), a scope's label not by its scope's ("clear::loop");
+ * z88dk's ".name" labels are read as SjASMPlus' local ones; MASM's names
+ * are read with their case.
  * Ownership: owns its indexes and those of the files included.
  * Thread-safety: UI thread only.
  */
@@ -40,11 +44,22 @@
 #include "ide/lang/IDEDocumentAnalysis.h"
 #include "ui/UIStringList.h"
 
+/* What an assembler's language writes for its local labels and scopes. */
+struct IDEAsmScopes {
+    char               local;   /* a local label's first character ('.', '@') */
+    const char *const *open;    /* directives that open a scope, its name after (".proc") */
+    const char *const *close;   /* ... and close it (".endproc"); both NULL-ended */
+};
+
+extern const IDEAsmScopes IDE_ASM_DOT_LOCALS;   /* x86's, the Z80's: ".loop" */
+extern const IDEAsmScopes IDE_ASM_6502;         /* asm6f's and ca65's: "@loop", .proc */
+
 class IDEAsmAnalysis : public IDEIndexedAnalysis {
 public:
     enum { MAX_DEPTH = 8 };
 
-    explicit IDEAsmAnalysis(const IDESpecLexer &lexer);
+    explicit IDEAsmAnalysis(const IDESpecLexer   &lexer,
+                            const IDEAsmScopes &scopes = IDE_ASM_DOT_LOCALS);
     virtual ~IDEAsmAnalysis();
 
     virtual void analyze(const CoreStr *lines, int count, const char *file,
@@ -69,6 +84,7 @@ private:
     struct File;
 
     const IDESpecLexer &_lexer;
+    const IDEAsmScopes &_scopes;
     IDEFileIndex        _index;
     UIStringList        _includes;   /* what the document includes, as C writes it */
     CoreArray           _files;      /* File *: every file read, kept while unchanged */

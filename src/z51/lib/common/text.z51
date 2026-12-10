@@ -1,0 +1,223 @@
+/// text.z51 — text at the cursor, the same on every machine: characters, texts, numbers, text
+/// tall and big, and on a bitmap (not the Master System's) text at any pixel. Made of the
+/// machine's module (zx/text, cpc/text, msx/text, sms/text). It prints in the colors the machine's
+/// module set; what else a machine's text does (the Spectrum's control codes) is there.
+#if ZX
+import "zx/text"
+#elif CPC
+import "cpc/text"
+#elif MSX
+import "msx/text"
+#elif MASTER_SYSTEM
+import "sms/screen"
+import "sms/text"
+#endif
+import "screen"
+import "strings"
+
+/// the cells: columns and rows
+#if ZX
+const COLUMNS = ZX_COLUMNS
+#elif CPC
+const COLUMNS = CPC_COLUMNS
+#elif MSX
+const COLUMNS = MSX_COLUMNS
+#elif MASTER_SYSTEM
+const COLUMNS = SMS_COLUMNS
+#endif
+
+#if ZX
+const ROWS = ZX_ROWS
+#elif CPC
+const ROWS = CPC_ROWS
+#elif MSX
+const ROWS = MSX_ROWS
+#elif MASTER_SYSTEM
+const ROWS = SMS_ROWS
+#endif
+
+/// another font: 96 characters of 8 bytes, from the space (32)
+inline fn set_font(f: *byte) {
+#if ZX
+    zx_set_font(f)
+#elif CPC
+    cpc_set_font(f)
+#elif MSX
+    msx_set_font(f)
+#elif MASTER_SYSTEM
+    sms_set_font(f)
+#endif
+}
+
+/// the 8 bytes of a character in the font (from its top line)
+inline fn get_char_gfx(c: byte): *byte {
+#if ZX
+    return zx_get_char_gfx(c)
+#elif CPC
+    return cpc_get_char_gfx(c)
+#elif MSX
+    return msx_get_char_gfx(c)
+#elif MASTER_SYSTEM
+    return sms_get_char_gfx(c)
+#endif
+}
+
+/// where the next character goes: column x (0-31), row y (0-23) from the top left
+inline fn set_cursor_pos(x: byte, y: byte) {
+#if ZX
+    zx_set_cursor_pos(x, y)
+#elif CPC
+    cpc_set_cursor_pos(x, y)
+#elif MSX
+    msx_set_cursor_pos(x, y)
+#elif MASTER_SYSTEM
+    sms_set_cursor_pos(x, y)
+#endif
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with set_scroll); \n goes to the next row
+inline fn print_char(c: byte) {
+#if ZX
+    zx_print_char(c)
+#elif CPC
+    cpc_print_char(c)
+#elif MSX
+    msx_print_char(c)
+#elif MASTER_SYSTEM
+    sms_print_char(c)
+#endif
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn print(s: *byte, n: byte = LEN_Z) {
+#if ZX
+    zx_print(s, n)
+#elif CPC
+    cpc_print(s, n)
+#elif MSX
+    msx_print(s, n)
+#elif MASTER_SYSTEM
+    sms_print(s, n)
+#endif
+}
+
+/// a number in decimal
+inline fn print_num(n: word) {
+#if ZX
+    zx_print_num(n)
+#elif CPC
+    cpc_print_num(n)
+#elif MSX
+    msx_print_num(n)
+#elif MASTER_SYSTEM
+    sms_print_num(n)
+#endif
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: print_digits(120, 5) is 00120
+inline fn print_digits(n: word, count: byte) {
+#if ZX
+    zx_print_digits(n, count)
+#elif CPC
+    cpc_print_digits(n, count)
+#elif MSX
+    msx_print_digits(n, count)
+#elif MASTER_SYSTEM
+    sms_print_digits(n, count)
+#endif
+}
+
+/// a byte in hexadecimal, two digits
+inline fn print_hex(b: byte) {
+#if ZX
+    zx_print_hex(b)
+#elif CPC
+    cpc_print_hex(b)
+#elif MSX
+    msx_print_hex(b)
+#elif MASTER_SYSTEM
+    sms_print_hex(b)
+#endif
+}
+
+/// a word in hexadecimal, four digits
+inline fn print_hex_word(w: word) {
+#if ZX
+    zx_print_hex_word(w)
+#elif CPC
+    cpc_print_hex_word(w)
+#elif MSX
+    msx_print_hex_word(w)
+#elif MASTER_SYSTEM
+    sms_print_hex_word(w)
+#endif
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+inline fn set_scroll(on: bool) {
+#if ZX
+    zx_set_scroll(on)
+#elif CPC
+    cpc_set_scroll(on)
+#elif MSX
+    msx_set_scroll(on)
+#elif MASTER_SYSTEM
+    sms_set_scroll(on)
+#endif
+}
+
+#if ZX || CPC || MSX
+/// a text at any pixel (x 0-255, y 0-191), its 1s over the screen (OR); the attributes are not
+/// touched. n characters, or (LEN_Z) up to its 0, as print
+inline fn print_px(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
+#if ZX
+    zx_print_px(x, y, s, n)
+#elif CPC
+    cpc_print_px(x, y, s, n)
+#elif MSX
+    msx_print_px(x, y, s, n)
+#endif
+}
+#endif
+
+#if ZX || CPC || MSX
+/// the same with XOR: printed again at the same place, it is gone
+inline fn print_px_xor(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
+#if ZX
+    zx_print_px_xor(x, y, s, n)
+#elif CPC
+    cpc_print_px_xor(x, y, s, n)
+#elif MSX
+    msx_print_px_xor(x, y, s, n)
+#endif
+}
+#endif
+
+/// a text twice as tall, at the cell (x, y): it takes rows y and y + 1, in the colors set
+inline fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+#if ZX
+    zx_print_tall(x, y, s, n)
+#elif CPC
+    cpc_print_tall(x, y, s, n)
+#elif MSX
+    msx_print_tall(x, y, s, n)
+#elif MASTER_SYSTEM
+    sms_print_tall(x, y, s, n)
+#endif
+}
+
+/// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
+inline fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+#if ZX
+    zx_print_big(x, y, s, n)
+#elif CPC
+    cpc_print_big(x, y, s, n)
+#elif MSX
+    msx_print_big(x, y, s, n)
+#elif MASTER_SYSTEM
+    sms_print_big(x, y, s, n)
+#endif
+}
+

@@ -133,18 +133,11 @@ IDEProjectPanel::IDEProjectPanel(IDEWorkspace *workspace, IDEDocuments *document
     : UIDockPanel("project", "&Project", UI_DOCK_LEFT), _workspace(workspace),
       _documents(documents), _tree(new UITreeView()), _configs(NULL)
 {
-    static const char *const NAMES[IDE_LIST_COUNT] = { "Build configuration", "Target",
-                                                       "Run configuration" };
     UIBox *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
     UIBox *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);   /* shared out evenly */
     size_t i;
-    /* as Visual Studio's toolbar's: named in their tooltips; they do not take the focus,
-     * it stays in the tree */
-    for (i = 0; i < IDE_LIST_COUNT; i++) {
-        _lists[i] = new UIComboBox();
-        _lists[i]->setFocusable(false);
-        _lists[i]->setTooltip(NAMES[i]);
-        _lists[i]->setMinimumChars(3);
+    for (i = 0; i < CORE_ARRAY_COUNT(_lists); i++) {
+        _lists[i] = new IDEActiveList(workspace, (IDEProjectList)i);
         row->add(_lists[i], 1);
     }
     _configs = row;
@@ -172,6 +165,9 @@ void IDEProjectPanel::detach()
     if (_workspace != NULL) {
         _workspace->removeListener(this);
         _workspace = NULL;
+    }
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(_lists); i++) {
+        _lists[i]->detach();
     }
 }
 
@@ -292,12 +288,6 @@ bool IDEProjectPanel::onNotify(const UINotification &n)
         runOpen();
         return true;
     }
-    for (int l = 0; n.kind == UI_NOTIFY_CHANGED && l < IDE_LIST_COUNT; l++) {
-        if (n.source == _lists[l]) {
-            _workspace->setActive((IDEProjectList)l, _lists[l]->selected());
-            return true;
-        }
-    }
     return UIDockPanel::onNotify(n);   /* a folder: the tree opens or closes it */
 }
 
@@ -368,20 +358,11 @@ void IDEProjectPanel::workspaceChanged(IDEWorkspace &workspace, unsigned what)
 
 /* ---- The tree ---------------------------------------------------------------------- */
 
-/* The project's lists, the active entries chosen; no row without one. */
+/* The row of the lists (IDEActiveList fills them): none without a project. */
 void IDEProjectPanel::showConfigs()
 {
-    const IDEProject *project = _workspace->project();
-    _configs->setVisible(project != NULL);
-    for (int l = 0; l < IDE_LIST_COUNT; l++) {
-        IDEProjectList list = (IDEProjectList)l;
-        _lists[l]->clearItems();
-        for (int i = 0; project && i < project->count(list); i++) {
-            _lists[l]->addItem(project->name(list, i));
-        }
-        _lists[l]->setSelected(_workspace->active(list));
-    }
-    _configs->parent()->layout();   /* the row shown or not, the lists' widths */
+    _configs->setVisible(_workspace->project() != NULL);
+    _configs->parent()->layout();
 }
 
 /* The tree of the project as it is now, its folders closed. */

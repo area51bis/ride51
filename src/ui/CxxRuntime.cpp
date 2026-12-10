@@ -2,6 +2,10 @@
  * The small part of the C++ runtime the UI needs (03 §1). The program does
  * not link libstdc++: allocation goes through core/alloc, and a call to a
  * pure virtual function is a programming error that panics.
+ *
+ * On macOS the system's frameworks are C++ too, in the same process: dyld would give
+ * them an executable's exported operator new as well (their caches counted as our leaks,
+ * their memory in our heap). build.def links the programs there without exporting these.
  */
 #include "core/alloc.h"
 #include "core/assert.h"

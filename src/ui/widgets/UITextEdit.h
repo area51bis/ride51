@@ -152,8 +152,12 @@ private:
     bool             _readOnly;
 
     bool hasText() const { return !isEmpty(); }
-    bool canCut() const { return !_readOnly && hasSelection(); }
+    /* Copy and Cut: a selection; in several lines, without one, the cursor's line (IntelliJ's) */
+    bool canCopy() const { return hasSelection() || _multiline; }
+    bool canCut() const { return !_readOnly && canCopy(); }
     bool canPaste() const { return !_readOnly; }
+    bool copiesLine() const;
+    void pasteLine(const char *text, size_t length);
     int  charCount() const;
     void filter(CoreStrBuf *out, const char *utf8, size_t len) const;
     /* The standard edit commands: what each does, and when it can. */

@@ -60,6 +60,32 @@ bool core_str_ends_with(CoreStr s, CoreStr suffix)
     return s.len >= suffix.len && memcmp(s.ptr + s.len - suffix.len, suffix.ptr, suffix.len) == 0;
 }
 
+CoreStr core_str_trim(CoreStr s)
+{
+    while (s.len > 0 && (s.ptr[0] == ' ' || s.ptr[0] == '\t')) {
+        s.ptr++;
+        s.len--;
+    }
+    while (s.len > 0 && (s.ptr[s.len - 1] == ' ' || s.ptr[s.len - 1] == '\t')) {
+        s.len--;
+    }
+    return s;
+}
+
+bool core_str_next_line(const char *text, size_t size, size_t *at, CoreStr *line)
+{
+    const char *nl;
+    size_t len;
+    if (*at >= size) {
+        return false;
+    }
+    nl = (const char *)memchr(text + *at, '\n', size - *at);
+    len = nl != NULL ? (size_t)(nl - (text + *at)) : size - *at;
+    *line = core_str_make(text + *at, len > 0 && text[*at + len - 1] == '\r' ? len - 1 : len);
+    *at += len + 1;
+    return true;
+}
+
 /* ---- String builder ---------------------------------------------------- */
 
 void core_strbuf_init(CoreStrBuf *sb)

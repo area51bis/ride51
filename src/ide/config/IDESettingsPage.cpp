@@ -15,7 +15,7 @@
 /* The Reset buttons' command, handled here. */
 #define CMD_RESET "settings.reset"
 
-enum { FIELD_CHARS = 30, ORIGIN_CHARS = 16, TEXT_MAX = 4096 };
+enum { FIELD_CHARS = 18, ORIGIN_CHARS = 10, TEXT_MAX = 4096 };
 
 static const char SET_HERE[] = "set here";
 static const char NOT_VALID[] = "not valid";

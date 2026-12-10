@@ -12,6 +12,7 @@
 #include "emu/cpc/cpc_debug.h"
 #include "emu/cpc/cpc_machine.h"
 #include "emu/front/emu_front.h"
+#include "emu/front/emu_input.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -30,6 +31,14 @@ typedef struct Options {
     long            entry;       /* debugging: where the program starts (-1: none) */
 } Options;
 
+/* The joysticks (Options ▸ Input..., config/cpc51/input.json): joystick 1 (row 9 of the
+ * keyboard's matrix) and joystick 2 (keys 6, 5, R, T, G and F of row 6, as the CPC wires
+ * it), each up, down, left, right, fire 1 and fire 2. By default no key (the arrows are the
+ * CPC's cursor keys), the first gamepad joystick 1 (its D-pad and left stick, A fire 1, B
+ * fire 2), the second joystick 2. */
+enum { CPC_JOYSTICK_1, CPC_JOYSTICK_2, CPC_CONTROLLER_COUNT };
+extern const EmuController CPC_CONTROLLERS[CPC_CONTROLLER_COUNT];
+
 /* The running emulator. */
 typedef struct Front {
     const Options *o;
@@ -41,11 +50,12 @@ typedef struct Front {
     EmuAudio      *audio;        /* NULL headless, muted, or without a device */
     char          *input;        /* --input, "\n" as '\r' */
     char           name[80];     /* the file's name, or "" */
-    char          *disk_path[CPC_DRIVES];   /* the file each drive's disk is written back
-                                             * to (NULL: none) */
+    EmuDiskFiles   disks;        /* where each drive's disk is written back */
     uint64_t       pictures;     /* the machine's pictures when last drawn */
     EmuTime        ready;        /* when BASIC takes keys after the machine's power on */
-    uint8_t        held[CPC_KEY_COUNT];   /* host keys holding each CPC key */
+    uint8_t        held[CPC_KEY_COUNT];   /* host keys and joysticks holding each CPC key */
+    EmuInput      *controllers; /* the joysticks (D-112) */
+    uint32_t       joystick[CPC_CONTROLLER_COUNT];   /* what each holds, as last given */
     RdpServer     *server;      /* NULL unless debugging */
     CpcDebug      *debug;
 } Front;
@@ -55,6 +65,13 @@ typedef struct Front {
 /* Makes the machine of `model` with the front's CRTC type (powered on, its
  * ROMs from --rom-dir or data/cpc/), replacing the one there was. False
  * with why in `error` (a ROM missing: the old machine stays). */
+/* A front end of options `o`, empty: no machine yet (front_make_machine). */
+void front_init(Front *front, const Options *o);
+
+/* The front end's end (after front_flush_disks): the machine, the joysticks, the disks'
+ * files, --input. */
+void front_fini(Front *front);
+
 bool front_make_machine(Front *front, const CpcModel *model, CoreError *error);
 
 /* Types `text` once BASIC is ready after power on (at once if it is). */
@@ -152,9 +169,8 @@ bool front_save_picture(const Front *front, const char *path, CoreError *error);
 
 /* ---- Debugging (D-050) -------------------------------------------------------- */
 
-/* Listens, says "cpc51: debug port N" on stderr and, with --entry, runs to
- * the program's first instruction, where the debugger finds it (else it is
- * stopped where it is). False (why on stderr) if it cannot. */
+/* The machine served to the debugger (emu_debug_start: --entry); false (why
+ * on stderr) if it cannot. */
 bool debug_start(Front *front);
 void debug_end(Front *front);
 

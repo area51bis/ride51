@@ -1,66 +1,68 @@
-/// text.z51 — text on the screen: at the cursor in the cells (print, print_codes, numbers), at any
-/// pixel, and two and four times as large. The characters are the ROM's (always there, at 3D00h)
-/// unless set_font gives others: 96 of 8 bytes, from the space. The cursor (set_cursor_pos) is
-/// where the next character goes; it gets the colors set (screen.z51; clear_screen keeps the
-/// cursor). COLUMNS x ROWS cells.
-/// print writes text there, print_codes also takes the Spectrum's control codes ("\{INK, RED}HI").
-import "screen"
-import "graphics"
+/// text.z51 — text on the screen: at the cursor in the cells (print, zx_print_codes, numbers), at
+/// any pixel, and two and four times as large. The characters are the ROM's (always there, at
+/// 3D00h) unless zx_set_font gives others: 96 of 8 bytes, from the space. The cursor
+/// (zx_set_cursor_pos) is where the next character goes; it gets the colors set (screen.z51;
+/// zx_clear_screen keeps the cursor). ZX_COLUMNS x ZX_ROWS cells.
+/// print writes text there, zx_print_codes also takes the Spectrum's control codes ("\{ZX_INK,
+/// ZX_RED}HI").
+import "zx/screen"
+import "zx/graphics"
 import "strings"
 
-/// the Spectrum's control codes, as PRINT takes them; print_codes reads them in a text, each
-/// followed by its value: INK, PAPER 0-7; FLASH, BRIGHT, INVERSE (ink and paper swapped), OVER
-/// (the character XORed with what is there) 0 or 1; AT a row and a column; TAB a column
-const INK = 16
-const PAPER = 17
-const FLASH = 18
-const BRIGHT = 19
-const INVERSE = 20
-const OVER = 21
-const AT = 22
-const TAB = 23
+/// the Spectrum's control codes, as PRINT takes them; zx_print_codes reads them in a text, each
+/// followed by its value: ZX_INK, ZX_PAPER 0-7; ZX_FLASH, ZX_BRIGHT, ZX_INVERSE (ink and paper
+/// swapped), ZX_OVER (the character XORed with what is there) 0 or 1; ZX_AT a row and a column;
+/// ZX_TAB a column
+const ZX_INK = 16
+const ZX_PAPER = 17
+const ZX_FLASH = 18
+const ZX_BRIGHT = 19
+const ZX_INVERSE = 20
+const ZX_OVER = 21
+const ZX_AT = 22
+const ZX_TAB = 23
 
 /// the cells: columns and rows
-const COLUMNS = 32
-const ROWS = 24
+const ZX_COLUMNS = 32
+const ZX_ROWS = 24
 
 /// the ROM's characters, from the space
-const ROM_FONT: *byte = 0x3D00
+const ZX_ROM_FONT: *byte = 0x3D00
 
-var _glyphs: *byte = 0x3C00  // the font as if it began at character 0 (ROM_FONT - 256)
-var _cell: *byte = 0x5800   // the cursor: its cell's attribute (its pixels: get_cell_pixels)
+var _glyphs: *byte = 0x3C00  // the font as if it began at character 0 (ZX_ROM_FONT - 256)
+var _cell: *byte = 0x5800   // the cursor: its cell's attribute (its pixels: zx_get_cell_pixels)
 var _scroll: bool
-var _style: byte            // INVERSE in bit 0, OVER in bit 1 (print_codes)
-var _code: byte             // a control code waiting for its values (print_codes); 0: none
-var _row: byte              // AT's row, until its column comes
+var _style: byte            // ZX_INVERSE in bit 0, ZX_OVER in bit 1 (zx_print_codes)
+var _code: byte             // a control code waiting for its values (zx_print_codes); 0: none
+var _row: byte              // ZX_AT's row, until its column comes
 /// another font: 96 characters of 8 bytes, from the space (32)
-fn set_font(f: *byte) {
+fn zx_set_font(f: *byte) {
     _glyphs = f - 256
 }
 
 /// the 8 bytes of a character in the font (from its top line)
-fn get_char_gfx(c: byte): *byte {
+fn zx_get_char_gfx(c: byte): *byte {
     return _glyphs + (word)c * 8
 }
 
 /// where the next character goes: column x (0-31), row y (0-23) from the top left
-fn set_cursor_pos(x: byte, y: byte) {
-    _cell = get_attr_addr(x, y)
+fn zx_set_cursor_pos(x: byte, y: byte) {
+    _cell = zx_get_attr_addr(x, y)
 }
 
 /// a character at the cursor, which moves on: the next row after the last column, the top
-/// after the last row (or a scroll, with set_scroll); \n goes to the next row
-fn print_char(c: byte) {
+/// after the last row (or a scroll, with zx_set_scroll); \n goes to the next row
+fn zx_print_char(c: byte) {
     if c == 13 {
         _new_line()
         return
     }
     if _style == 0 {
-        _put_glyph(_glyphs + (word)c * 8, get_cell_pixels(_cell))
+        _put_glyph(_glyphs + (word)c * 8, zx_get_cell_pixels(_cell))
     } else {
-        _put_glyph_style(_glyphs + (word)c * 8, get_cell_pixels(_cell))
+        _put_glyph_style(_glyphs + (word)c * 8, zx_get_cell_pixels(_cell))
     }
-    *_cell = cell_attr
+    *_cell = zx_cell_attr
     _cell++   // past the last column: the next row's first
     if _cell == (*byte)0x5B00 { _past_bottom() }
 }
@@ -77,10 +79,10 @@ line:
     ret
 }
 
-/// the same with INVERSE (each byte complemented) and OVER (XORed with the screen's)
+/// the same with ZX_INVERSE (each byte complemented) and ZX_OVER (XORed with the screen's)
 asm fn _put_glyph_style(g: *byte in DE, p: *byte in HL) {
     ld a,(_style)
-    rrca                ; INVERSE: a mask of 1s
+    rrca                ; ZX_INVERSE: a mask of 1s
     sbc a,a
     ld c,a
     ld a,(_style)
@@ -88,7 +90,7 @@ asm fn _put_glyph_style(g: *byte in DE, p: *byte in HL) {
     ld b,8
 line:
     jr z,plain
-    ld a,(de)           ; OVER
+    ld a,(de)           ; ZX_OVER
     xor c
     xor (hl)
     jr put
@@ -105,16 +107,16 @@ put:
     ret
 }
 
-/// the start of the next row: under the last, the top (or the screen scrolls, with set_scroll)
+/// the start of the next row: under the last, the top (or the screen scrolls, with zx_set_scroll)
 fn _new_line() {
     _cell = (*byte)(((word)_cell & 0xFFE0) + 32)
     if _cell == (*byte)0x5B00 { _past_bottom() }
 }
 
-/// the cursor went past the last row: to the top, or the screen up a row (set_scroll)
+/// the cursor went past the last row: to the top, or the screen up a row (zx_set_scroll)
 fn _past_bottom() {
     if _scroll {
-        scroll_up()
+        zx_scroll_up()
         _cell = 0x5AE0
     } else {
         _cell = 0x5800
@@ -123,17 +125,49 @@ fn _past_bottom() {
 
 /// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
 /// default)
-fn set_scroll(on: bool) {
+fn zx_set_scroll(on: bool) {
     _scroll = on
 }
 
+type _TextX = ZxScreenX
+#define _PX_TEXT
 #include "text_common.inc"
 
-/// a text with the Spectrum's control codes (INK, PAPER, FLASH, BRIGHT, INVERSE, OVER, AT, TAB),
-/// each with its values: "\{INK, RED, AT, 2, 0}HI" (AT a row, then a column, as PRINT). n
-/// characters, or (LEN_Z) up to its 0 (a code's value may be 0: it does not end the text).
-/// INK and the rest stay for the next texts, as set_ink and the rest
-fn print_codes(s: *byte, n: byte = LEN_Z) {
+/// (text_common.inc's: a character at the cursor)
+inline fn _print_char(c: byte) {
+    zx_print_char(c)
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn zx_print(s: *byte, n: byte = LEN_Z) {
+    _print(s, n)
+}
+
+/// a number in decimal
+inline fn zx_print_num(n: word) {
+    _print_num(n)
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: zx_print_digits(120, 5) is 00120
+inline fn zx_print_digits(n: word, count: byte) {
+    _print_digits(n, count)
+}
+
+/// a byte in hexadecimal, two digits
+inline fn zx_print_hex(b: byte) {
+    _print_hex(b)
+}
+
+/// a word in hexadecimal, four digits
+inline fn zx_print_hex_word(w: word) {
+    _print_hex_word(w)
+}
+
+/// a text with the Spectrum's control codes (ZX_INK, ZX_PAPER, ZX_FLASH, ZX_BRIGHT, ZX_INVERSE,
+/// ZX_OVER, ZX_AT, ZX_TAB), each with its values: "\{ZX_INK, ZX_RED, ZX_AT, 2, 0}HI" (ZX_AT a row,
+/// then a column, as PRINT). n characters, or (LEN_Z) up to its 0 (a code's value may be 0: it does
+/// not end the text). ZX_INK and the rest stay for the next texts, as zx_set_ink and the rest
+fn zx_print_codes(s: *byte, n: byte = LEN_Z) {
     if n == LEN_Z {
         for c in s while c != 0 || _code != 0 { _print_code(c) }
     } else {
@@ -141,30 +175,30 @@ fn print_codes(s: *byte, n: byte = LEN_Z) {
     }
 }
 
-/// a character of print_codes: a code, a code's value, or one to print
+/// a character of zx_print_codes: a code, a code's value, or one to print
 fn _print_code(c: byte) {
     if _code == 0 {
-        if c >= INK && c <= TAB {
+        if c >= ZX_INK && c <= ZX_TAB {
             _code = c
         } else {
-            print_char(c)
+            zx_print_char(c)
         }
         return
     }
     when _code {
-        INK: set_ink(c & 7)
-        PAPER: set_paper(c & 7)
-        FLASH: set_flash(c & 1 != 0)
-        BRIGHT: set_bright(c & 1 != 0)
-        INVERSE: _style = (_style & 2) | (c & 1)
-        OVER: _style = (_style & 1) | (c & 1) << 1
-        AT: {
+        ZX_INK: zx_set_ink(c & 7)
+        ZX_PAPER: zx_set_paper(c & 7)
+        ZX_FLASH: zx_set_flash(c & 1 != 0)
+        ZX_BRIGHT: zx_set_bright(c & 1 != 0)
+        ZX_INVERSE: _style = (_style & 2) | (c & 1)
+        ZX_OVER: _style = (_style & 1) | (c & 1) << 1
+        ZX_AT: {
             _row = c
-            _code = 0x80 | AT   // its column next
+            _code = 0x80 | ZX_AT   // its column next
             return
         }
-        0x80 | AT: set_cursor_pos(c & 31, _row)
-        TAB: {
+        0x80 | ZX_AT: zx_set_cursor_pos(c & 31, _row)
+        ZX_TAB: {
             if c & 31 < lo((word)_cell) & 31 { _new_line() }
             _cell = (*byte)(((word)_cell & 0xFFE0) | (word)(c & 31))
         }
@@ -172,75 +206,57 @@ fn _print_code(c: byte) {
     _code = 0
 }
 
-var _big_pixels: *byte   // print_tall, print_big: the next character's cell's first pixel row
+var _big_pixels: *byte   // zx_print_tall, zx_print_big: the next character's cell's first pixel row
 var _big_cell: *byte     // and its attribute
 var _big_attr: byte      // the attribute they get
 
 /// a text at any pixel (x 0-255, y 0-191), its 1s over the screen (OR); the attributes are not
 /// touched. n characters, or (LEN_Z) up to its 0, as print
-fn print_px(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
-    _print_px(x, y, s, n, false)
+inline fn zx_print_px(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px_or(x, y, s, n)
 }
 
 /// the same with XOR: printed again at the same place, it is gone
-fn print_px_xor(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
-    _print_px(x, y, s, n, true)
+inline fn zx_print_px_xor(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px_xor(x, y, s, n)
 }
 
-fn _print_px(x: byte, y: byte, s: *byte, n: byte, xor: bool) {
-    if n == LEN_Z {
-        for c in s while c != 0 { x = _px_char(x, y, c, xor) }
-    } else {
-        for c in s[0..<n] { x = _px_char(x, y, c, xor) }
-    }
-}
-
-/// a character at pixel (x, y); the x of the next
+/// (text_common.inc's) a character at pixel (x, y); the x of the next
 fn _px_char(x: byte, y: byte, c: byte, xor: bool): byte {
     if xor {
-        draw_xor(x, y, 1, 8, get_char_gfx(c))
+        zx_draw_xor(x, y, 1, 8, zx_get_char_gfx(c))
     } else {
-        draw_or(x, y, 1, 8, get_char_gfx(c))
+        zx_draw_or(x, y, 1, 8, zx_get_char_gfx(c))
     }
     return x + 8
 }
 
 /// a text twice as tall, at the cell (x, y): it takes rows y and y + 1, in the colors set
-fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
-    _start(x, y)
-    if n == LEN_Z {
-        for c in s while c != 0 { _tall_char(c) }
-    } else {
-        for c in s[0..<n] { _tall_char(c) }
-    }
+inline fn zx_print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_tall(x, y, s, n)
 }
 
 /// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
-fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
-    _start(x, y)
-    if n == LEN_Z {
-        for c in s while c != 0 { _big_char(c) }
-    } else {
-        for c in s[0..<n] { _big_char(c) }
-    }
+inline fn zx_print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_big(x, y, s, n)
 }
 
-/// where print_tall and print_big begin, and with what attribute
-fn _start(x: byte, y: byte) {
-    _big_pixels = get_cell_addr(x, y)
-    _big_cell = get_attr_addr(x, y)
-    _big_attr = (byte)get_attr()
+/// (text_common.inc's) where zx_print_tall and zx_print_big begin, and with what attribute
+fn _big_start(x: byte, y: byte) {
+    _big_pixels = zx_get_cell_addr(x, y)
+    _big_cell = zx_get_attr_addr(x, y)
+    _big_attr = (byte)zx_get_attr()
 }
 
-/// a character twice as tall at _big_pixels, which moves to the next cell
+/// (text_common.inc's) a character twice as tall at _big_pixels, which moves to the next cell
 fn _tall_char(c: byte) {
-    var g: *byte = get_char_gfx(c)
+    var g: *byte = zx_get_char_gfx(c)
     var p: *byte = _big_pixels
     repeat 8 {
         *p = *g
-        p = get_next_line(p)
+        p = zx_get_next_line(p)
         *p = *g
-        p = get_next_line(p)
+        p = zx_get_next_line(p)
         g++
     }
     _big_cell[0] = _big_attr
@@ -249,19 +265,20 @@ fn _tall_char(c: byte) {
     _big_cell++
 }
 
-/// a character twice as wide and twice as tall at _big_pixels (2 x 2 cells), which moves on two
+/// (text_common.inc's) a character twice as wide and tall at _big_pixels (2 x 2 cells), which
+/// moves on two
 fn _big_char(c: byte) {
-    var g: *byte = get_char_gfx(c)
+    var g: *byte = zx_get_char_gfx(c)
     var p: *byte = _big_pixels
     repeat 8 {
         var left: byte = _DOUBLE[*g >> 4]
         var right: byte = _DOUBLE[*g & 15]
         p[0] = left
         p[1] = right
-        p = get_next_line(p)
+        p = zx_get_next_line(p)
         p[0] = left
         p[1] = right
-        p = get_next_line(p)
+        p = zx_get_next_line(p)
         g++
     }
     _big_cell[0] = _big_attr

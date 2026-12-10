@@ -1,0 +1,174 @@
+/// input.z51 — two players' directions and buttons, the same on every machine: get_input(player)
+/// gives the bits INPUT_LEFT, INPUT_RIGHT, INPUT_UP, INPUT_DOWN, INPUT_BUTTON_1 and
+/// INPUT_BUTTON_2 down now. Where each player's come from is chosen as the program runs
+/// (a menu's "1 Kempston, 2 Sinclair, 3 keys"): set_input_source(player, read_kempston). A
+/// source is a function, so only the sources a program names go into it. A source without a
+/// second button gives INPUT_BUTTON_2 never.
+///
+/// The sources:
+/// - read_keys: the player's keys (set_input_keys; player 1's at the start O P Q A, SPACE, M);
+/// - read_cursor: the cursor keys and a button (the Spectrum's 5 8 7 6 and 0; the CPC's and
+///   COPY; the MSX's and SPACE);
+/// - read_kempston, read_sinclair_1, read_sinclair_2: the Spectrum's joysticks (Sinclair 1 on
+///   6-0, 2 on 1-5);
+/// - read_joystick_1, read_joystick_2: the CPC's and the MSX's;
+/// - read_pad_1, read_pad_2: the Master System's.
+///
+/// At the start player 1 reads the keys (the Master System's pad 1), player 2 Sinclair 2 (the
+/// CPC's and the MSX's joystick 2, the Master System's pad 2).
+#if ZX
+import "zx/keys"
+#elif CPC
+import "cpc/keys"
+#elif MSX
+import "msx/keys"
+#elif MASTER_SYSTEM
+import "sms/pads"
+#endif
+#if !MASTER_SYSTEM
+import "keys"
+#endif
+
+/// the bits of get_input: each 1 while down
+const INPUT_UP = 0x01
+const INPUT_DOWN = 0x02
+const INPUT_LEFT = 0x04
+const INPUT_RIGHT = 0x08
+const INPUT_BUTTON_1 = 0x10
+const INPUT_BUTTON_2 = 0x20
+
+/// a source of a player's bits (its argument: the player, 0 or 1)
+type InputSource = *(fn(byte): byte)
+
+/// player 1 or 2's bits down now (INPUT_), from its source
+fn get_input(player: byte): byte {
+    return _source[player - 1](player - 1)
+}
+
+/// where player 1 or 2's bits come from: read_keys, read_kempston...
+fn set_input_source(player: byte, source: InputSource) {
+    _source[player - 1] = source
+}
+
+#if MASTER_SYSTEM
+
+var _source: InputSource[2] = [read_pad_1, read_pad_2]
+
+/// the Master System's pad 1 (its bits are the INPUT_ ones)
+fn read_pad_1(p: byte): byte {
+    return sms_get_pad(1)
+}
+
+/// the Master System's pad 2
+fn read_pad_2(p: byte): byte {
+    return sms_get_pad(2)
+}
+
+#else
+
+/// each player's keys: left, right, up, down, button 1, button 2 (0: none)
+var _keys: word[12] = [KEY_O, KEY_P, KEY_Q, KEY_A, KEY_SPACE, KEY_M, 0, 0, 0, 0, 0, 0]
+
+/// player 1 or 2's keys, read by read_keys (0: none): set_input_keys(1, KEY_O, KEY_P, KEY_Q,
+/// KEY_A, KEY_SPACE, KEY_M) is player 1's at the start; get_key_down() gives the key a menu waits
+/// for
+fn set_input_keys(player: byte, left: word, right: word, up: word, down: word, button_1: word,
+                  button_2: word) {
+    var k: *word = &_keys[(player - 1) * 6]
+    k[0] = left
+    k[1] = right
+    k[2] = up
+    k[3] = down
+    k[4] = button_1
+    k[5] = button_2
+}
+
+/// the player's keys (set_input_keys)
+fn read_keys(p: byte): byte {
+    return _read_list(&_keys[p * 6])
+}
+
+/// the bit of each key of a list, in its order
+const _BITS: byte[6] = [INPUT_LEFT, INPUT_RIGHT, INPUT_UP, INPUT_DOWN, INPUT_BUTTON_1,
+                        INPUT_BUTTON_2]
+
+/// the bits of a list of 6 keys down now (left, right, up, down, button 1, button 2; 0: none)
+fn _read_list(k: *word): byte {
+    var down: byte = 0
+    for i in 0..5 {
+        if k[i] != 0 && is_key_down(k[i]) { down |= _BITS[i] }
+    }
+    return down
+}
+
+#if ZX
+
+var _source: InputSource[2] = [read_keys, read_sinclair_2]
+
+const _CURSOR: word[6] = [ZX_KEY_5, ZX_KEY_8, ZX_KEY_7, ZX_KEY_6, ZX_KEY_0, 0]
+const _SINCLAIR_1: word[6] = [ZX_KEY_6, ZX_KEY_7, ZX_KEY_9, ZX_KEY_8, ZX_KEY_0, 0]
+const _SINCLAIR_2: word[6] = [ZX_KEY_1, ZX_KEY_2, ZX_KEY_4, ZX_KEY_3, ZX_KEY_5, 0]
+
+/// the Kempston's right, left, down and up as INPUT_ bits (its fire is INPUT_BUTTON_1's bit)
+const _KEMPSTON: byte[16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15]
+
+/// the Kempston joystick (port 1Fh): one button
+fn read_kempston(p: byte): byte {
+    var j: byte = zx_get_kempston()
+    return _KEMPSTON[j & 15] | (j & INPUT_BUTTON_1)
+}
+
+/// the Sinclair joystick 1 (the Interface 2's: 6 left, 7 right, 9 up, 8 down, 0 fire)
+fn read_sinclair_1(p: byte): byte {
+    return _read_list(&_SINCLAIR_1[0])
+}
+
+/// the Sinclair joystick 2 (1 left, 2 right, 4 up, 3 down, 5 fire)
+fn read_sinclair_2(p: byte): byte {
+    return _read_list(&_SINCLAIR_2[0])
+}
+
+#else
+
+var _source: InputSource[2] = [read_keys, read_joystick_2]
+
+#if CPC
+const _CURSOR: word[6] = [CPC_KEY_LEFT, CPC_KEY_RIGHT, CPC_KEY_UP, CPC_KEY_DOWN, CPC_KEY_COPY, 0]
+
+/// fire 1 and fire 2 (bits 5 and 4) as INPUT_BUTTON_1 and _2
+fn _cpc_buttons(j: byte): byte {
+    return (j & 0x0F) | ((j & 0x20) >> 1) | ((j & 0x10) << 1)
+}
+
+/// the CPC's joystick 1
+fn read_joystick_1(p: byte): byte {
+    return _cpc_buttons(cpc_get_joystick(1))
+}
+
+/// the CPC's joystick 2 (on the keys 6, 5, R, T, G, F)
+fn read_joystick_2(p: byte): byte {
+    return _cpc_buttons(cpc_get_joystick(2))
+}
+#else
+const _CURSOR: word[6] = [MSX_KEY_LEFT, MSX_KEY_RIGHT, MSX_KEY_UP, MSX_KEY_DOWN, MSX_KEY_SPACE, 0]
+
+/// the MSX's joystick port 1 (its bits are the INPUT_ ones)
+fn read_joystick_1(p: byte): byte {
+    return msx_get_joystick(1)
+}
+
+/// the MSX's joystick port 2
+fn read_joystick_2(p: byte): byte {
+    return msx_get_joystick(2)
+}
+#endif
+
+#endif
+
+/// the cursor keys and a button (the Spectrum's 5 8 7 6 and 0; the CPC's and COPY; the MSX's
+/// and SPACE)
+fn read_cursor(p: byte): byte {
+    return _read_list(&_CURSOR[0])
+}
+
+#endif

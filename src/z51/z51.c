@@ -45,6 +45,7 @@ void z51_destroy(Z51 *r)
         core_free(r->fns[i]->labels);
         core_free(r->fns[i]->inl_of);
         core_free(r->fns[i]->inl_as);
+        core_free(r->fns[i]->inl_calls);
     }
     for (int i = 0; i < r->npaths; i++) {
         core_free(r->paths[i]);
@@ -60,6 +61,7 @@ void z51_destroy(Z51 *r)
     core_free(r->types);
     core_free(r->tnames);
     core_free(r->syms);
+    core_free(r->ram_jumps);
     core_free(r->fns);
     core_free(r->datas);
     core_free(r->out);
@@ -101,12 +103,29 @@ void z51_set_optimize(Z51 *r, Z51Optimize mode)
     r->optimize = mode;
 }
 
+/* The default org: the profile's, its ROM's with the code in the ROM. */
+static void default_org(Z51 *r)
+{
+    if (!r->org_set) {
+        r->org = r->in_rom && r->profile->rom_org >= 0 ? (uint16_t)r->profile->rom_org
+                                                       : r->profile->org;
+    }
+}
+
 void z51_set_machine(Z51 *r, Z51Machine machine)
 {
     r->profile = z51_profile(machine);
-    if (!r->org_set) {
-        r->org = r->profile->org;
+    if (!r->code_set) {
+        r->in_rom = r->profile->in_rom;
     }
+    default_org(r);
+}
+
+void z51_set_code(Z51 *r, bool rom)
+{
+    r->in_rom = rom;
+    r->code_set = true;
+    default_org(r);
 }
 
 const Z51Profile *z51_machine_profile(const Z51 *r)
@@ -125,8 +144,24 @@ void z51_define(Z51 *r, const char *name, bool has_value, int32_t value)
     z51_add_define(r, name, strlen(name), has_value, value, -1, 0);
 }
 
+/* The code in the ROM only where the profile has a ROM for it, above its vectors. */
+static bool check_code(Z51 *r)
+{
+    if (r->in_rom && r->profile->rom_org < 0) {
+        z51_err_file(r, -1, 0, 0, "--code rom: %s's programs run in RAM", r->profile->name);
+    } else if (r->in_rom && r->org < r->profile->rom_org) {
+        z51_err_file(r, -1, 0, 0, "--org %04Xh: with the code in the ROM it starts at %04Xh or "
+                     "above (the vectors are under it)", (unsigned)r->org,
+                     (unsigned)r->profile->rom_org);
+    }
+    return r->nerrors == 0;
+}
+
 bool z51_compile_unit(Z51 *r, int file)
 {
+    if (!check_code(r)) {
+        return false;
+    }
     z51_predefine(r);
     z51_load_unit(r, file, -1, 0);
     for (int u = 0; u < r->nunits; u++) {

@@ -1,6 +1,8 @@
 #include "ide/build/IDEBuilder.h"
 
+#include "app/dirs.h"
 #include "core/path.h"
+#include "ide/tools/IDECatalog.h"
 #include "ide/tools/IDEPlatformsDialog.h"
 #include "plat/fs.h"
 #include "ui/widgets/UIMessageBox.h"
@@ -67,7 +69,7 @@ IDEBuilder::~IDEBuilder()
     _documents->headers().setProvider(NULL);
 }
 
-/* Without a project, the current document is what Build builds: its platform is the context's. */
+/* Without a project, the current document's platform is the context's (its analysis). */
 void IDEBuilder::documentShown(IDEEditorPage *page)
 {
     _workspace->setLooseFile(page ? page->path().cStr() : "");
@@ -81,8 +83,11 @@ void IDEBuilder::workspaceChanged(IDEWorkspace &workspace, unsigned what)
         return;
     }
     for (i = 0; i < _documents->count(); i++) {
-        _documents->page(i)->analyzeNow();
-        _documents->page(i)->annotateNow();
+        IDEEditorPage *page = _documents->page(i);
+        if (!page->updateLanguage()) {   /* a new language analyses its text */
+            page->analyzeNow();
+            page->annotateNow();
+        }
     }
 }
 
@@ -127,23 +132,8 @@ void IDEBuilder::includeDirs(const char *file, UIStringList *out)
     if (tool && _tools.locate(*tool, &location, NULL)) {
         IDEBuildPlan::includeDirs(*toolchain, location, out);
     }
-    /* the libraries its options use (Allegro): their headers, in include/ */
-    for (const IDEToolchainOption *row = step ? step->options : NULL; row && row->setting;
-         row++) {
-        const IDEToolInfo *library = IDEToolchains::libraryOf(*row);
-        CoreStrBuf         dir;
-        if (library == NULL || !IDEToolchains::applies(*row, config) ||
-            !_tools.locate(*library, &location, NULL)) {
-            continue;
-        }
-        core_strbuf_init(&dir);
-        core_strbuf_append_cstr(&dir, location.root.cStr());
-        core_path_append(&dir, CORE_STR_LIT("include"));
-        if (out->find(core_strbuf_cstr(&dir)) < 0) {
-            out->add(core_strbuf_cstr(&dir));
-        }
-        core_strbuf_fini(&dir);
-    }
+    /* the libraries of the catalog it links (Allegro): their headers */
+    IDEBuildPlan::libraryIncludeDirs(config, _tools, out);
 }
 
 /* The step of `plan` (made for `file`) that compiles `file`, or the program's; -1: none. */
@@ -188,6 +178,22 @@ void IDEBuilder::compileTool(const char *file, UIString *out)
     out->set(step >= 0 ? plan.at(step).step->tool : "");
 }
 
+void IDEBuilder::compilePlatform(const char *file, UIString *out)
+{
+    IDEBuildRequest request;
+    this->request(file, &request);
+    out->set(request.config.platform());
+}
+
+void IDEBuilder::assemblyLanguage(const char *file, UIString *out)
+{
+    UIString    platform;
+    const char *assembly;
+    compilePlatform(file, &platform);
+    assembly = IDEToolchains::platformAssembly(platform.cStr());
+    out->set(assembly ? assembly : "");
+}
+
 /* The sources the plan that builds `file` compiles. */
 void IDEBuilder::sources(const char *file, UIStringList *out)
 {
@@ -200,6 +206,24 @@ void IDEBuilder::sources(const char *file, UIStringList *out)
             out->add(plan.at(i).source.cStr());
         }
     }
+}
+
+void IDEBuilder::buildDir(const char *file, UIString *out)
+{
+    IDEBuildRequest request;
+    this->request(file, &request);
+    out->set(request.dir.cStr());
+}
+
+/* z51c's: it is beside the IDE (${bin}), so its tools/ are the IDE's */
+void IDEBuilder::commandTools(const char *file, UIString *out)
+{
+    CoreStrBuf dir;
+    CORE_UNUSED(file);
+    core_strbuf_init(&dir);
+    out->set(app_dir(APP_DIR_TOOLS, NULL, &dir, NULL) == CORE_STATUS_OK ? core_strbuf_cstr(&dir)
+                                                                         : "");
+    core_strbuf_fini(&dir);
 }
 
 const IDEBuilder::Command *IDEBuilder::find(UICommandId id)
@@ -229,32 +253,24 @@ void IDEBuilder::commandExecute(UICommandId id)
 
 /* ---- Building ------------------------------------------------------------ */
 
-/* Every document with changes that has a file saved; a loose file's
- * document even when new (asking where). False if the user cancelled. */
-bool IDEBuilder::saveForBuild()
+/* Every document with changes that has a file saved. */
+void IDEBuilder::saveForBuild()
 {
-    IDEEditorPage *loose = _workspace->project() ? NULL : _documents->current();
-    int            i;
-
-    if (loose && (loose->isModified() || !loose->hasPath()) && !_documents->save(loose)) {
-        return false;
-    }
-    for (i = 0; i < _documents->count(); i++) {
+    for (int i = 0; i < _documents->count(); i++) {
         IDEEditorPage *page = _documents->page(i);
-        if (page != loose && page->hasPath() && page->isModified()) {
+        if (page->hasPath() && page->isModified()) {
             _documents->save(page);
         }
     }
-    return true;
 }
 
-void IDEBuilder::request(const char *loose, IDEBuildRequest *out) const
+void IDEBuilder::request(const char *file, IDEBuildRequest *out) const
 {
     if (_workspace->project()) {
         targetRequest(_workspace->active(IDE_LIST_TARGET), out);
     } else {
-        const char *platform = _workspace->platformOf(loose);
-        out->forFile(loose, platform, _workspace->globals(platform));
+        const char *platform = _workspace->platformOf(file);
+        out->forFile(file, platform, _workspace->globals(platform));
     }
 }
 
@@ -283,30 +299,23 @@ void IDEBuilder::startOutput()
     if (!_tools.loadProblem().empty()) {
         say(_tools.loadProblem().cStr(), IDE_SEVERITY_WARNING);
     }
+    for (int i = 0; i < IDECatalog::instance().problems().count(); i++) {   /* D-097 */
+        say(IDECatalog::instance().problems().at(i).cStr(), IDE_SEVERITY_WARNING);
+    }
 }
 
-void IDEBuilder::activeRequest(IDEBuildRequest *out) const
-{
-    /* a project builds without a document open; a loose file is the current document */
-    request(_documents->current() ? _documents->current()->path().cStr() : "", out);
-}
-
-/* Removes what building `request` writes: the objects' directory (a project's whole build
- * directory of its configuration) and every output of its plan; says what it did. */
+/* Removes what building `request` writes: the project's build directory of its target and
+ * configuration, and every output of its plan; says what it did. */
 void IDEBuilder::clean(const IDEBuildRequest &request)
 {
     IDEBuildPlan plan;
     UIStringList files;
     PlatFileInfo info;
     CoreError    err;
-    const char  *tree = request.loose ? request.objects.cStr() : request.build.cStr();
+    const char  *tree = request.build.cStr();
     char         line[512];
     int          removed = 0, i;
 
-    if (!core_path_is_absolute(core_str_from_cstr(request.dir.cStr()))) {
-        say("Clean: nothing to remove (the file is not saved)", IDE_SEVERITY_NONE);
-        return;   /* a new document: nothing was built, and no directory to clean */
-    }
     plan.make(request, _tools);   /* what it cannot plan (a tool missing) it does not write */
     plan.outputs(&files);
     if (!request.dist.empty() && !plan.program().empty()) {
@@ -345,7 +354,7 @@ void IDEBuilder::runClean()
         return;
     }
     startOutput();
-    activeRequest(&request);
+    targetRequest(_workspace->active(IDE_LIST_TARGET), &request);
     clean(request);
 }
 
@@ -353,11 +362,12 @@ bool IDEBuilder::buildActive(IDEBuildFollower *then, bool cleanFirst)
 {
     IDEBuildRequest request;
 
-    if (!canBuild() || !saveForBuild()) {
+    if (!canBuild()) {
         return false;
     }
+    saveForBuild();
     startOutput();
-    activeRequest(&request);
+    targetRequest(_workspace->active(IDE_LIST_TARGET), &request);
     if (cleanFirst) {
         clean(request);
     }
@@ -387,9 +397,10 @@ bool IDEBuilder::canBuildAllTargets() const
 void IDEBuilder::runBuildAllTargets()
 {
     IDEBuildRequest request;
-    if (!canBuildAllTargets() || !saveForBuild()) {
+    if (!canBuildAllTargets()) {
         return;
     }
+    saveForBuild();
     startOutput();
     _batch = 0;
     targetRequest(0, &request);
@@ -403,9 +414,9 @@ bool IDEBuilder::offerTool(const IDEToolInfo &tool)
     char            text[512];
     IDEToolLocation location;
     snprintf(text, sizeof text,
-             "%s, which builds this %s, is not installed. Install it from Platforms and "
+             "%s, which builds this project, is not installed. Install it from Platforms and "
              "tools?",
-             tool.name, _workspace->project() ? "project" : "file");
+             tool.name);
     if (UIMessageBox::show(_dock, "Build", text, UI_MESSAGE_YES_NO) != UI_COMMAND_YES) {
         return false;
     }

@@ -119,6 +119,13 @@ UIRect UIDropDown::arrowRect(const UILook &look, const UIRect &local)
     return UIRect(local.right() - w, local.y, w, local.h);
 }
 
+UISize UIDropDown::fieldSize(const UILook &look, int chars)
+{
+    const UIRect probe(0, 0, 1000, 1);
+    int          padding = probe.w - look.textInputTextRect(probe).w;   /* the field's margins */
+    return UISize(padding + chars * look.charWidth() + look.comboArrowWidth(), look.fieldHeight());
+}
+
 bool UIDropDown::onKey(const UIKeyEvent &e)
 {
     if (isToggleKey(e)) {

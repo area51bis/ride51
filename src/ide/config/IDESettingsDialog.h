@@ -50,7 +50,7 @@
 
 class IDESettingsDialog : public UIDialog, private IDESettingsPageListener {
 public:
-    enum { LABEL_CHARS = 44, KEY_CHARS = 22 };
+    enum { LABEL_CHARS = 34, KEY_CHARS = 18 };
 
     /* `keymap` is edited in place and applied to `table` at once; so is
      * `editor`, the IDE's editor settings. Appearance starts at `appearance`;

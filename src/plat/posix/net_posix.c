@@ -1,4 +1,9 @@
-#define _POSIX_C_SOURCE 200809L
+#if defined(__linux__)
+#  define _GNU_SOURCE        /* accept4 */
+#else
+#  define _POSIX_C_SOURCE 200809L
+#  define _DARWIN_C_SOURCE   /* INADDR_LOOPBACK, SO_NOSIGPIPE */
+#endif
 
 #include "plat/net.h"
 
@@ -7,6 +12,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -17,6 +23,30 @@
 struct PlatSocket {
     int fd;
 };
+
+/* Sockets are closed on exec (a program started does not keep them) and never raise SIGPIPE:
+ * Linux says so when it opens and sends, macOS with fcntl and SO_NOSIGPIPE. */
+#if defined(__linux__)
+#  define SEND_FLAGS MSG_NOSIGNAL
+
+static int open_socket(void) { return socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0); }
+static int accept_socket(int listener) { return accept4(listener, NULL, NULL, SOCK_CLOEXEC); }
+#else
+#  define SEND_FLAGS 0
+
+static int prepared(int fd)
+{
+    int on = 1;
+    if (fd >= 0) {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+    }
+    return fd;
+}
+
+static int open_socket(void) { return prepared(socket(AF_INET, SOCK_STREAM, 0)); }
+static int accept_socket(int listener) { return prepared(accept(listener, NULL, NULL)); }
+#endif
 
 static PlatSocket *wrap(int fd)
 {
@@ -47,7 +77,7 @@ CoreStatus plat_socket_listen(uint16_t port, PlatSocket **out, uint16_t *bound, 
 {
     struct sockaddr_in a = loopback(port);
     socklen_t len = sizeof(a);
-    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = open_socket();
     int on = 1;
     *out = NULL;
     if (fd < 0) {
@@ -90,7 +120,7 @@ CoreStatus plat_socket_accept(PlatSocket *listener, int timeout_ms, PlatSocket *
     if (status != CORE_STATUS_OK) {
         return status;
     }
-    fd = accept(listener->fd, NULL, NULL);
+    fd = accept_socket(listener->fd);
     if (fd < 0) {
         return posix_error(err, errno, "cannot accept on", "socket");
     }
@@ -107,7 +137,7 @@ CoreStatus plat_socket_wait(PlatSocket *s, int timeout_ms, CoreError *err)
 CoreStatus plat_socket_connect(uint16_t port, PlatSocket **out, CoreError *err)
 {
     struct sockaddr_in a = loopback(port);
-    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = open_socket();
     *out = NULL;
     if (fd < 0) {
         return posix_error(err, errno, "cannot open a socket", "127.0.0.1");
@@ -126,7 +156,7 @@ CoreStatus plat_socket_send(PlatSocket *s, const void *data, size_t size, CoreEr
 {
     const char *p = (const char *)data;
     while (size > 0) {
-        ssize_t n = send(s->fd, p, size, MSG_NOSIGNAL);
+        ssize_t n = send(s->fd, p, size, SEND_FLAGS);
         if (n < 0) {
             if (errno == EINTR) {
                 continue;

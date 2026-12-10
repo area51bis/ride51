@@ -35,7 +35,7 @@ bool UIButton::tooltipAt(int x, int y, UIString *out, UIRect *area) const
     if (s && s->commands() && s->commands()->exists(_command) &&
         !s->commands()->shortcut(_command).empty()) {
         core_strbuf_append_cstr(&text, " (");
-        UICommandTable::formatShortcut(s->commands()->shortcut(_command), &text);
+        UICommandTable::shortcutLabel(s->commands()->shortcut(_command), &text);
         core_strbuf_append_char(&text, ')');
     }
     out->set(core_strbuf_cstr(&text), text.len);

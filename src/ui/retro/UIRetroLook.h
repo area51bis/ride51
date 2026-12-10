@@ -21,6 +21,10 @@ public:
     virtual UISize minWindowSize() const { return UISize(16, 5); }
     virtual int    menuBarHeight() const { return 1; }
     virtual int    statusBarHeight() const { return 1; }
+    virtual int    toolBarHeight() const { return 1; }
+    virtual int    toolBarStart() const { return 1; }
+    virtual int    toolItemWidth(const UIToolItemView &item) const;
+    virtual int    toolBarMoreWidth() const { return 3; }
 
     virtual UIFramePart framePartAt(const UIRect &frame, const UIFrameInfo &info, int x,
                                     int y) const;
@@ -94,6 +98,9 @@ public:
     virtual void paintStatusBar(UIPaintContext &ctx, const UIRect &bar,
                                 const UIStatusItemView *items, int count,
                                 int pressed) const;
+    virtual void paintToolBar(UIPaintContext &ctx, const UIRect &bar,
+                              const UIToolItemView *items, int count, int pressed,
+                              bool more) const;
 
     virtual void paintButton(UIPaintContext &ctx, const UIRect &r,
                              const UIButtonView &view) const;

@@ -1,47 +1,10 @@
 #include "ide/debug/IDENasm.h"
 
 #include "core/path.h"
+#include "core/str.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-/* The lines of `data`, one at a time. */
-struct LineReader {
-    const char *data;
-    size_t      size, at;
-
-    bool next(CoreStr *line)
-    {
-        if (at >= size) {
-            return false;
-        }
-        size_t end = at;
-        while (end < size && data[end] != '\n') {
-            end++;
-        }
-        size_t stop = end > at && data[end - 1] == '\r' ? end - 1 : end;
-        *line = core_str_make(data + at, stop - at);
-        at = end + 1;
-        return true;
-    }
-};
-
-static CoreStr trim(CoreStr s)
-{
-    while (s.len > 0 && (s.ptr[0] == ' ' || s.ptr[0] == '\t')) {
-        s.ptr++, s.len--;
-    }
-    while (s.len > 0 && (s.ptr[s.len - 1] == ' ' || s.ptr[s.len - 1] == '\t')) {
-        s.len--;
-    }
-    return s;
-}
-
-static bool startsWith(CoreStr s, const char *prefix)
-{
-    size_t n = strlen(prefix);
-    return s.len >= n && strncmp(s.ptr, prefix, n) == 0;
-}
 
 /* A hex number at the start of `s` (moved past it and the blanks after); false if none. */
 static bool hexWord(CoreStr *s, uint64_t *out)
@@ -63,7 +26,7 @@ static bool hexWord(CoreStr *s, uint64_t *out)
         return false;
     }
     s->ptr += i, s->len -= i;
-    *s = trim(*s);
+    *s = core_str_trim(*s);
     return true;
 }
 
@@ -71,24 +34,24 @@ static bool hexWord(CoreStr *s, uint64_t *out)
 
 bool ideReadNasmMap(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
 {
-    LineReader r = { (const char *)data, size, 0 };
+    size_t  next = 0;
     CoreStr    line;
     enum { NONE, SUMMARY, SYMBOLS } part = NONE;
     bool       sections = false;
-    while (r.next(&line)) {
-        CoreStr t = trim(line);
-        if (startsWith(t, "Source file:")) {
-            CoreStr name = trim(core_str_make(t.ptr + 12, t.len - 12));
+    while (core_str_next_line((const char *)data, size, &next, &line)) {
+        CoreStr t = core_str_trim(line);
+        if (core_str_starts_with(t, CORE_STR_LIT("Source file:"))) {
+            CoreStr name = core_str_trim(core_str_make(t.ptr + 12, t.len - 12));
             s.setMainSource(UIString(name.ptr, name.len).cStr());
-        } else if (startsWith(t, "-- Sections (summary)")) {
+        } else if (core_str_starts_with(t, CORE_STR_LIT("-- Sections (summary)"))) {
             part = SUMMARY;
-        } else if (startsWith(t, "-- Symbols")) {
+        } else if (core_str_starts_with(t, CORE_STR_LIT("-- Symbols"))) {
             part = SYMBOLS;
-        } else if (part == SYMBOLS && startsWith(t, "---- Section ")) {
+        } else if (part == SYMBOLS && core_str_starts_with(t, CORE_STR_LIT("---- Section "))) {
             sections = true;   /* the labels of a section follow: Real, Virtual, Name */
-        } else if (part == SYMBOLS && startsWith(t, "---- No Section")) {
+        } else if (part == SYMBOLS && core_str_starts_with(t, CORE_STR_LIT("---- No Section"))) {
             sections = false;   /* constants (equ): not addresses */
-        } else if (startsWith(t, "--")) {
+        } else if (core_str_starts_with(t, CORE_STR_LIT("--"))) {
             part = NONE;
         } else if (part == SUMMARY || (part == SYMBOLS && sections)) {
             uint64_t a, b, c, d;
@@ -102,7 +65,7 @@ bool ideReadNasmMap(IDESymbols &s, const uint8_t *data, size_t size, UIString *w
                 while (k < klass.len && klass.ptr[k] != ' ') {
                     k++;
                 }
-                CoreStr name = trim(core_str_make(klass.ptr + k, klass.len - k));
+                CoreStr name = core_str_trim(core_str_make(klass.ptr + k, klass.len - k));
                 at.offset = b;
                 s.addSection(UIString(name.ptr, name.len).cStr(), at);
             } else if (part == SYMBOLS && hexWord(&rest, &a) && hexWord(&rest, &b) &&
@@ -189,7 +152,7 @@ static bool keyword(CoreStr text, const char *word, CoreStr *rest)
         (text.len > n && text.ptr[n] != ' ' && text.ptr[n] != '\t')) {
         return false;
     }
-    *rest = trim(core_str_make(text.ptr + n, text.len - n));
+    *rest = core_str_trim(core_str_make(text.ptr + n, text.len - n));
     return true;
 }
 
@@ -244,7 +207,7 @@ struct ListingState {
 
 bool ideReadNasmListing(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
 {
-    LineReader   r = { (const char *)data, size, 0 };
+    size_t       at = 0;
     CoreStr      text;
     ListingState st = { s, { 0 }, { 0 }, {}, -1, UIString(), UIString(".text"), 0, false, 0, 0,
                         RdpAddress(), 0 };
@@ -254,7 +217,7 @@ bool ideReadNasmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStrin
     }
     st.paths[0].set(s.mainSource());
     st.files[0] = s.addFile(s.mainSource(), strlen(s.mainSource()));
-    while (r.next(&text)) {
+    while (core_str_next_line((const char *)data, size, &at, &text)) {
         if (text.len < LINE_COLUMN || text.ptr[LINE_COLUMN - 1] < '0' ||
             text.ptr[LINE_COLUMN - 1] > '9') {
             continue;
@@ -264,7 +227,7 @@ bool ideReadNasmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStrin
                                     ? core_str_make(text.ptr + ADDRESS_COLUMN, 8)
                                     : core_str_make("", 0);
         CoreStr  bytesField = text.len > BYTES_COLUMN
-                                  ? trim(core_str_make(text.ptr + BYTES_COLUMN,
+                                  ? core_str_trim(core_str_make(text.ptr + BYTES_COLUMN,
                                                        CORE_MIN(text.len, (size_t)DEPTH_COLUMN) -
                                                            BYTES_COLUMN))
                                   : core_str_make("", 0);
@@ -276,7 +239,8 @@ bool ideReadNasmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStrin
             lineDepth = atoi(UIString(text.ptr + DEPTH_COLUMN + 1, 3).cStr());
         }
         if (text.len > SOURCE_COLUMN) {
-            source = trim(core_str_make(text.ptr + SOURCE_COLUMN, text.len - SOURCE_COLUMN));
+            source = core_str_trim(core_str_make(text.ptr + SOURCE_COLUMN,
+                                                 text.len - SOURCE_COLUMN));
         }
         if (hasAddress && source.len == 0 && st.open && number == st.openLine) {
             st.openEnd += byteCount(bytesField, &more);   /* bytes going on */

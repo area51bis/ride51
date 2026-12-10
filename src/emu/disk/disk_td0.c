@@ -358,13 +358,13 @@ static CoreStatus read_tracks(Disk *d, const uint8_t *p, size_t size, unsigned s
             x->side = h[1];
             x->sector = h[2];
             x->size_code = h[3];
-            x->flags = (uint8_t)(((h[4] & FLAG_BAD_DATA) ? ZX_SECTOR_BAD_DATA : 0u) |
-                                 ((h[4] & FLAG_DELETED) ? ZX_SECTOR_DELETED : 0u));
+            x->flags = (uint8_t)(((h[4] & FLAG_BAD_DATA) ? DISK_SECTOR_BAD_DATA : 0u) |
+                                 ((h[4] & FLAG_DELETED) ? DISK_SECTOR_DELETED : 0u));
             x->data = data;
             length = disk_sector_length(h[3]);
             stored = !(h[4] & (FLAG_NO_DATA | FLAG_NOT_KEPT)) && h[3] <= 7u;
             if ((h[4] & FLAG_NO_DATA) || h[3] > 7u) {
-                x->flags |= ZX_SECTOR_NO_DATA;
+                x->flags |= DISK_SECTOR_NO_DATA;
             } else if (!stored) {
                 memset(data, 0xE5, length);
             }
@@ -447,7 +447,7 @@ CoreStatus disk_save_td0(const Disk *d, uint8_t **out, size_t *size, CoreError *
             total += 4u;
             for (i = 0; i < n; i++) {
                 total += 6u;
-                if (!(found[i].flags & ZX_SECTOR_NO_DATA)) {
+                if (!(found[i].flags & DISK_SECTOR_NO_DATA)) {
                     total += 3u + disk_sector_length(found[i].size_code);
                 }
             }
@@ -476,11 +476,11 @@ CoreStatus disk_save_td0(const Disk *d, uint8_t **out, size_t *size, CoreError *
                 h[1] = x->side;
                 h[2] = x->sector;
                 h[3] = x->size_code;
-                h[4] = (uint8_t)(((x->flags & ZX_SECTOR_BAD_DATA) ? FLAG_BAD_DATA : 0u) |
-                                 ((x->flags & ZX_SECTOR_DELETED) ? FLAG_DELETED : 0u) |
-                                 ((x->flags & ZX_SECTOR_NO_DATA) ? FLAG_NO_DATA : 0u));
+                h[4] = (uint8_t)(((x->flags & DISK_SECTOR_BAD_DATA) ? FLAG_BAD_DATA : 0u) |
+                                 ((x->flags & DISK_SECTOR_DELETED) ? FLAG_DELETED : 0u) |
+                                 ((x->flags & DISK_SECTOR_NO_DATA) ? FLAG_NO_DATA : 0u));
                 at += 6;
-                if (!(x->flags & ZX_SECTOR_NO_DATA)) {
+                if (!(x->flags & DISK_SECTOR_NO_DATA)) {
                     core_put_le16(t + at, (uint16_t)(length + 1u));
                     t[at + 2] = 0;
                     disk_read(d, c, s, x->data_at, t + at + 3, length);

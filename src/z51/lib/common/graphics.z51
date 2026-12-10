@@ -1,0 +1,192 @@
+/// graphics.z51 — points, lines and shapes on the bitmap, the same on every machine that has one
+/// (not the Master System: tiles only). Made of the machine's module (zx/graphics,
+/// cpc/graphics, msx/graphics). It draws in the colors the machine's module set.
+#if ZX
+import "zx/graphics"
+#elif CPC
+import "cpc/graphics"
+#elif MSX
+import "msx/graphics"
+#elif MASTER_SYSTEM
+#error "the Master System has no shapes on the bitmap"
+#endif
+import "screen"
+
+#if ZX
+const DRAW_SET = ZX_DRAW_SET
+#elif CPC
+const DRAW_SET = CPC_DRAW_SET
+#elif MSX
+const DRAW_SET = MSX_DRAW_SET
+#endif
+
+#if ZX
+const DRAW_RESET = ZX_DRAW_RESET
+#elif CPC
+const DRAW_RESET = CPC_DRAW_RESET
+#elif MSX
+const DRAW_RESET = MSX_DRAW_RESET
+#endif
+
+#if ZX
+const DRAW_XOR = ZX_DRAW_XOR
+#elif CPC
+const DRAW_XOR = CPC_DRAW_XOR
+#elif MSX
+const DRAW_XOR = MSX_DRAW_XOR
+#endif
+
+/// how the next points, lines and shapes are drawn: DRAW_SET, DRAW_RESET or DRAW_XOR
+inline fn set_draw_mode(m: byte) {
+#if ZX
+    zx_set_draw_mode(m)
+#elif CPC
+    cpc_set_draw_mode(m)
+#elif MSX
+    msx_set_draw_mode(m)
+#endif
+}
+
+/// the draw mode now
+inline fn get_draw_mode(): byte {
+#if ZX
+    return zx_get_draw_mode()
+#elif CPC
+    return cpc_get_draw_mode()
+#elif MSX
+    return msx_get_draw_mode()
+#endif
+}
+
+/// a point
+inline fn draw_pixel(x: ScreenX, y: byte) {
+#if ZX
+    zx_draw_pixel(x, y)
+#elif CPC
+    cpc_draw_pixel(x, y)
+#elif MSX
+    msx_draw_pixel(x, y)
+#endif
+}
+
+/// whether the point is set (false past the bottom)
+inline fn get_pixel(x: ScreenX, y: byte): bool {
+#if ZX
+    return zx_get_pixel(x, y)
+#elif CPC
+    return cpc_get_pixel(x, y)
+#elif MSX
+    return msx_get_pixel(x, y)
+#endif
+}
+
+/// a line from (x1, y1) to (x2, y2), both ends drawn (Bresenham's: from the top end down, the
+/// error starting at half the longer side). Past the bottom it stops
+inline fn draw_line(x1: ScreenX, y1: byte, x2: ScreenX, y2: byte) {
+#if ZX
+    zx_draw_line(x1, y1, x2, y2)
+#elif CPC
+    cpc_draw_line(x1, y1, x2, y2)
+#elif MSX
+    msx_draw_line(x1, y1, x2, y2)
+#endif
+}
+
+/// a rectangle's outline: w x h pixels from (x, y); what is past the screen is not drawn
+inline fn draw_rect(x: ScreenX, y: byte, w: ScreenX, h: byte) {
+#if ZX
+    zx_draw_rect(x, y, w, h)
+#elif CPC
+    cpc_draw_rect(x, y, w, h)
+#elif MSX
+    msx_draw_rect(x, y, w, h)
+#endif
+}
+
+/// a filled rectangle: w x h pixels from (x, y); what is past the screen is not drawn
+inline fn fill_rect(x: ScreenX, y: byte, w: ScreenX, h: byte) {
+#if ZX
+    zx_fill_rect(x, y, w, h)
+#elif CPC
+    cpc_fill_rect(x, y, w, h)
+#elif MSX
+    msx_fill_rect(x, y, w, h)
+#endif
+}
+
+/// a circle's outline: its centre (cx, cy), its radius r (0: a point), each point once (a whole
+/// circle with DRAW_XOR). Midpoint: the eighth from the top of the right side worked out, the
+/// other seven by symmetry; what is past the screen is not drawn
+inline fn draw_circle(cx: ScreenX, cy: byte, r: byte) {
+#if ZX
+    zx_draw_circle(cx, cy, r)
+#elif CPC
+    cpc_draw_circle(cx, cy, r)
+#elif MSX
+    msx_draw_circle(cx, cy, r)
+#endif
+}
+
+/// with XOR: drawn again at the same place, it is gone and the screen as it was
+inline fn draw_xor(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+#if ZX
+    zx_draw_xor(x, y, w, h, gfx)
+#elif CPC
+    cpc_draw_xor(x, y, w, h, gfx)
+#elif MSX
+    msx_draw_xor(x, y, w, h, gfx)
+#endif
+}
+
+/// its 1s over the screen (OR): what was there stays
+inline fn draw_or(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+#if ZX
+    zx_draw_or(x, y, w, h, gfx)
+#elif CPC
+    cpc_draw_or(x, y, w, h, gfx)
+#elif MSX
+    msx_draw_or(x, y, w, h, gfx)
+#endif
+}
+
+/// a masked graphic: under its mask's 1s the screen becomes its graphic
+inline fn draw_mask(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+#if ZX
+    zx_draw_mask(x, y, w, h, gfx)
+#elif CPC
+    cpc_draw_mask(x, y, w, h, gfx)
+#elif MSX
+    msx_draw_mask(x, y, w, h, gfx)
+#endif
+}
+
+/// the bytes save_rect keeps for each of a rectangle's (the MSX's colors too)
+#if MSX
+const RECT_BYTES = MSX_RECT_BYTES
+#else
+const RECT_BYTES = 1
+#endif
+
+/// `w` bytes by `h` lines of the screen from pixel (x, y) (the byte that holds it) into `buf`, to
+/// be put back with restore_rect: w * h * RECT_BYTES bytes (fewer where the screen ends)
+inline fn save_rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte) {
+#if ZX
+    zx_save_rect(x, y, w, h, buf)
+#elif CPC
+    cpc_save_rect(x, y, w, h, buf)
+#elif MSX
+    msx_save_rect(x, y, w, h, buf)
+#endif
+}
+
+/// puts back what save_rect kept, at the same place
+inline fn restore_rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte) {
+#if ZX
+    zx_restore_rect(x, y, w, h, buf)
+#elif CPC
+    cpc_restore_rect(x, y, w, h, buf)
+#elif MSX
+    msx_restore_rect(x, y, w, h, buf)
+#endif
+}
+

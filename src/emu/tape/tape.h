@@ -12,7 +12,9 @@
  * sequence, 14h pure data, 15h direct recording, 18h CSW (RLE), 19h
  * generalized data, 20h pause/stop, 23h jump, 24h/25h loop, 26h/27h call
  * sequence and return, 2Ah stop in 48K mode (`mode_48k`, which the machine
- * keeps), 2Bh signal level. Read and skipped: 21h/22h groups, 28h select,
+ * keeps), 2Bh signal level, 4Bh Kansas City Standard (the MSX's TSX
+ * files: bytes framed by start and stop bits, each bit some pulses).
+ * Read and skipped: 21h/22h groups, 28h select,
  * 30h-35h texts and information, 5Ah glue, the deprecated 16h, 17h, 34h,
  * 40h, and any later block (by its length). CSW blocks with Z-RLE
  * compression are unpacked when the tape is opened (the tape's copy of the
@@ -110,8 +112,8 @@ EmuTime tape_next_edge(const Tape *tape);
 
 /* ---- Reading what a tape holds ---------------------------------------------------- */
 
-/* Block `index`'s bytes if it is a block of bytes (10h, 11h, 14h), for a front end that
- * reads a tape's files itself. */
+/* Block `index`'s bytes if it is a block of bytes (10h, 11h, 14h, 4Bh), for a front end
+ * that reads a tape's files itself. */
 bool tape_block_bytes(const Tape *tape, size_t index, const uint8_t **bytes, size_t *length);
 
 /* Whether block `index` plays no signal and leaves the blocks' order as it is: a pause,

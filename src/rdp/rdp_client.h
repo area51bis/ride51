@@ -5,6 +5,9 @@
  * wrote to its console) that arrive meanwhile are kept in order for
  * rdp_client_event.
  *
+ * Threads: one thread uses a client, and no other thread may wait on its
+ * connection meanwhile (on Windows that holds up its requests for seconds).
+ *
  * Failures: CORE_STATUS_ACCESS_DENIED when the emulator refused (the
  * message says why), CORE_STATUS_CANCELLED when it went away,
  * CORE_STATUS_TIMEOUT when it did not answer in time.
@@ -99,10 +102,6 @@ typedef struct RdpEvent {
  * CORE_STATUS_TIMEOUT when none came. */
 CoreStatus rdp_client_event(RdpClient *client, int timeout_ms, RdpEvent *out, CoreError *err);
 
-/* Waits up to `timeout_ms` until the emulator sent something (or went away), without reading
- * it: true then. Another thread may wait while the client's own thread uses it (a thread
- * that wakes the client's when an event comes). */
-bool rdp_client_wait(RdpClient *client, int timeout_ms);
 
 CORE_EXTERN_C_END
 

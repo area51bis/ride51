@@ -5,61 +5,12 @@
 #include "core/path.h"
 #include "core/template.h"
 #include "plat/fs.h"
-#include "plat/thread.h"
 #include "plat/time.h"
 #include "rdp/rdp_wire.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* The thread that waits on the connection and wakes the loop when the emulator sends
- * something; it waits again once the loop has read it (`pending` cleared). */
-struct IDEDebugSession::Waker {
-    RdpClient   *client;
-    AppLoop     *loop;
-    AppSignalId  signal;
-    PlatMutex   *lock;
-    PlatCond    *cond;
-    PlatThread  *thread;
-    bool         stop, pending;
-};
-
-enum { WAKER_WAIT_MS = 50 };   /* how often the thread looks at `stop` */
-
-int IDEDebugSession::wakerThread(void *user)
-{
-    Waker *w = (Waker *)user;
-    for (;;) {
-        plat_mutex_lock(w->lock);
-        while (w->pending && !w->stop) {
-            plat_cond_wait(w->cond, w->lock);
-        }
-        bool stop = w->stop;
-        plat_mutex_unlock(w->lock);
-        if (stop) {
-            return 0;
-        }
-        if (rdp_client_wait(w->client, WAKER_WAIT_MS)) {
-            plat_mutex_lock(w->lock);
-            w->pending = true;
-            plat_mutex_unlock(w->lock);
-            app_loop_raise(w->loop, w->signal);
-        }
-    }
-}
-
-void IDEDebugSession::woken(void *user)
-{
-    IDEDebugSession *s = (IDEDebugSession *)user;
-    poll(s);
-    if (s->_waker != NULL) {   /* read: the thread waits again */
-        plat_mutex_lock(s->_waker->lock);
-        s->_waker->pending = false;
-        plat_cond_signal(s->_waker->cond);
-        plat_mutex_unlock(s->_waker->lock);
-    }
-}
 
 IDEDebugListener::~IDEDebugListener() {}
 
@@ -132,6 +83,53 @@ static const IDEToolchainOption CPC51_SETTINGS[] = {
     { "cpc.crtc", "4", "--crtc 4", NULL },
     { NULL, NULL, NULL, NULL },
 };
+/* msx51: a cartridge is in slot 1 as the machine starts, debugged from its INIT (the BIOS
+ * started); a tape's binary program starts at once (--auto-load) */
+static const char *const MSX51_RUN[] = { "${file}", NULL };
+static const char *const MSX51_DEBUG[] = { "--debug-port", "0", "--debug-token", "${token}",
+                                           "${file}", NULL };
+static const char *const MSX51_LOAD[] = { "--auto-load", NULL };
+static const IDEToolchainOption MSX51_SETTINGS[] = {
+    { "run.fastLoad", "true", "--fast-load", NULL }, { "run.fastLoad", "false", "", NULL },
+    { "msx.machine", "cbios", "--machine cbios", NULL },
+    { "msx.machine", "cbios-eu", "--machine cbios-eu", NULL },
+    { "msx.machine", "cbios-br", "--machine cbios-br", NULL },
+    { "msx.machine", "cbios-jp", "--machine cbios-jp", NULL },
+    { "msx.machine", "cbios-msx2", "--machine cbios-msx2", NULL },
+    { "msx.machine", "cbios-msx2-eu", "--machine cbios-msx2-eu", NULL },
+    { "msx.machine", "cbios-msx2-br", "--machine cbios-msx2-br", NULL },
+    { "msx.machine", "cbios-msx2-jp", "--machine cbios-msx2-jp", NULL },
+    { "msx.machine", "vg8020", "--machine vg8020", NULL },
+    { "msx.machine", "nms8245", "--machine nms8245", NULL },
+    { "msx.machine", "svi728-es", "--machine svi728-es", NULL },
+    { "msx.machine", "v20-fr", "--machine v20-fr", NULL },
+    { "msx.machine", "cf2700-de", "--machine cf2700-de", NULL },
+    { "msx.machine", "cf2700-gb", "--machine cf2700-gb", NULL },
+    { NULL, NULL, NULL, NULL },
+};
+/* sms51: the cartridge in its slot as the machine starts, without a BIOS */
+static const char *const SMS51_RUN[] = { "${file}", NULL };
+static const char *const SMS51_DEBUG[] = { "--debug-port", "0", "--debug-token", "${token}",
+                                           "${file}", NULL };
+static const IDEToolchainOption SMS51_SETTINGS[] = {
+    { "sms.machine", "sms", "--machine sms", NULL },
+    { "sms.machine", "sms-pal", "--machine sms-pal", NULL },
+    { "sms.machine", "sms2", "--machine sms2", NULL },
+    { "sms.machine", "sms2-pal", "--machine sms2-pal", NULL },
+    { "sms.machine", "sms-jp", "--machine sms-jp", NULL },
+    { NULL, NULL, NULL, NULL },
+};
+/* nes51: the cartridge in its slot as the machine starts */
+static const char *const NES51_RUN[] = { "${file}", NULL };
+static const char *const NES51_DEBUG[] = { "--debug-port", "0", "--debug-token", "${token}",
+                                           "${file}", NULL };
+static const IDEToolchainOption NES51_SETTINGS[] = {
+    { "nes.machine", "ntsc", "--machine ntsc", NULL },
+    { "nes.machine", "pal", "--machine pal", NULL },
+    { "nes.machine", "famicom", "--machine famicom", NULL },
+    { "nes.machine", "dendy", "--machine dendy", NULL },
+    { NULL, NULL, NULL, NULL },
+};
 static const IDEToolchainOption ZX51_SETTINGS[] = {
     { "run.fastLoad", "true", "--fast-load", NULL }, { "run.fastLoad", "false", "", NULL },
     { "zx.machine", "48k", "--machine 48k", NULL },
@@ -170,6 +168,10 @@ static const struct Emulator {
       ZX51_SETTINGS },
     { "amstradcpc", "cpc51", CPC51_RUN, CPC51_DEBUG, "--headless", "cdt;tzx;dsk", CPC51_LOAD,
       CPC51_SETTINGS },
+    { "msx", "msx51", MSX51_RUN, MSX51_DEBUG, "--headless", "cas;tsx;dsk", MSX51_LOAD,
+      MSX51_SETTINGS },
+    { "sms", "sms51", SMS51_RUN, SMS51_DEBUG, "--headless", NULL, NULL, SMS51_SETTINGS },
+    { "nes", "nes51", NES51_RUN, NES51_DEBUG, "--headless", NULL, NULL, NES51_SETTINGS },
 };
 
 /* Whether `program` is one of what `emulator` loads (a tape, a disk). */
@@ -224,7 +226,7 @@ static bool lookup(CoreStr name, CoreStrBuf *out, void *user)
 IDEDebugSession::IDEDebugSession(AppLoop *loop)
     : _loop(loop), _run(loop), _listener(NULL), _client(NULL), _description(NULL),
       _state(IDE_DEBUG_IDLE), _stop(RDP_STOP_NONE), _breakpoint(0), _stopHits(0),
-      _conditionError(false), _exitCode(0), _stops(0), _timer(0), _waker(NULL),
+      _conditionError(false), _exitCode(0), _stops(0), _timer(0),
       _headless(false), _relocating(true), _integrated(true), _muted(false), _debug(false),
       _screen(NULL), _screenShown(false)
 {
@@ -345,11 +347,13 @@ bool IDEDebugSession::start(const char *platform, const char *program, bool debu
     _symbolPaths.clear();
     _symbolFormats.clear();
     _symbolDirs.clear();
+    _symbolSources.clear();
     for (unsigned i = 0; i < count; i++) {
         if (sources[i].path != NULL && sources[i].path[0] != '\0' && sources[i].format != NULL) {
             _symbolPaths.add(sources[i].path);
             _symbolFormats.add(sources[i].format);
             _symbolDirs.add(sources[i].dir != NULL ? sources[i].dir : "");
+            _symbolSources.add(sources[i].source != NULL ? sources[i].source : "");
         }
     }
     _symbols.clear();
@@ -379,22 +383,10 @@ void IDEDebugSession::disconnect()
         app_loop_cancel_timer(_loop, _timer);
         _timer = 0;
     }
-    if (_waker != NULL) {
-        Waker *w = _waker;
-        _waker = NULL;
-        plat_mutex_lock(w->lock);
-        w->stop = true;
-        plat_cond_signal(w->cond);
-        plat_mutex_unlock(w->lock);
-        plat_thread_join(w->thread);
-        app_loop_remove_signal(_loop, w->signal);
-        plat_cond_destroy(w->cond);
-        plat_mutex_destroy(w->lock);
-        delete w;
-    }
     rdp_client_destroy(_client);
     _client = NULL;
     _description = NULL;
+    _symbols.setTarget(NULL, NULL);
 }
 
 void IDEDebugSession::stop()
@@ -449,23 +441,9 @@ void IDEDebugSession::connect(uint16_t port)
         stop();
         return;
     }
+    /* The loop's thread alone uses the connection: on Windows another thread waiting on the
+     * socket holds up this one's requests (seconds each, the connection lost). */
     _timer = app_loop_add_timer(_loop, (uint64_t)POLL_MS * 1000000u, true, poll, this);
-    _waker = new Waker();
-    _waker->client = _client;
-    _waker->loop = _loop;
-    _waker->signal = app_loop_add_signal(_loop, woken, this);
-    _waker->lock = plat_mutex_create();
-    _waker->cond = plat_cond_create();
-    _waker->stop = false;
-    _waker->pending = false;
-    _waker->thread = plat_thread_create("debug-events", wakerThread, _waker, NULL);
-    if (_waker->thread == NULL) {   /* the timer alone */
-        app_loop_remove_signal(_loop, _waker->signal);
-        plat_cond_destroy(_waker->cond);
-        plat_mutex_destroy(_waker->lock);
-        delete _waker;
-        _waker = NULL;
-    }
     poll(this);   /* MODULE and STOPPED (attached), sent after the hello */
 }
 
@@ -497,9 +475,13 @@ void IDEDebugSession::event(const RdpEvent &e)
     case RDP_MODULE: {
         int i;
         _symbols.clear();
+        _symbols.setTarget(_description, this);
         for (i = 0; i < _symbolPaths.count() && _debug; i++) {   /* running: none needed */
             UIString why;
             _symbols.setRelativeTo(_symbolDirs.at(i).cStr());
+            if (!_symbolSources.at(i).empty()) {
+                _symbols.setMainSource(_symbolSources.at(i).cStr());
+            }
             if (!_symbols.load(_symbolPaths.at(i).cStr(), _symbolFormats.at(i).cStr(), &why) &&
                 _listener != NULL) {
                 _listener->debugMessage(*this, why.cStr());
@@ -559,6 +541,15 @@ bool IDEDebugSession::setRegister(unsigned index, const RdpValue &value, UIStrin
         return false;
     }
     return true;
+}
+
+/* The bank the target shows at `cpu` (asked each time: the program pages banks in and out,
+ * and so may the user, writing a port). */
+bool IDEDebugSession::bankOf(const RdpAddress &cpu, unsigned space, RdpAddress *out) const
+{
+    bool ok = false;
+    return _client != NULL && _state == IDE_DEBUG_STOPPED &&
+           rdp_client_translate(_client, &cpu, space, out, &ok, NULL) == CORE_STATUS_OK && ok;
 }
 
 /* The screen's memory (made once, formatted for each session): false if there is none. */

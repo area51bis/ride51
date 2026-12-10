@@ -1,0 +1,152 @@
+/// tiles.z51 — the Master System's tiles and the cells showing them. A tile is 8 x 8 pixels of
+/// 16 colors, 32 bytes: its lines from the top, each 4 bytes, the bits 0-3 of its 8 pixels' colors
+/// (bit 7 of a byte the pixel on the left). There are 448 (0-447: 256 and on are also the
+/// sprites'). A cell's name says its tile (0-511) and flags: SMS_TILE_FLIP_X, SMS_TILE_FLIP_Y, the
+/// sprites' palette (SMS_TILE_SPRITE_PALETTE) and in front of the sprites (SMS_TILE_IN_FRONT, its
+/// pixels of color 0 behind them): sms_put_tile(x, y, 5 | SMS_TILE_FLIP_X).
+import "sms/screen"
+
+const SMS_TILE_FLIP_X = 0x0200
+const SMS_TILE_FLIP_Y = 0x0400
+const SMS_TILE_SPRITE_PALETTE = 0x0800
+const SMS_TILE_IN_FRONT = 0x1000
+
+/// VDP register 0 as the start-up leaves it (mode 4)
+var _r0: byte = 0x06
+
+/// n tiles from tile `first`, 32 bytes each from `data`
+fn sms_set_tiles(first: word, data: *byte, n: word) {
+    sms_copy_to_vram(SMS_VRAM_TILES + (first << 5), data, n << 5)
+}
+
+/// n tiles from tile `first` with two colors, from 8 bytes each (a bit a pixel, 1 ink): a font,
+/// a picture of one color
+fn sms_set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    for plane in 0..3 {                 // each plane's byte: (bits & x) ^ p
+        var i: byte = 0
+        var p: byte = 0
+        if ink & (1 << plane) != 0 { i = 0xFF }
+        if paper & (1 << plane) != 0 { p = 0xFF }
+        _masks[plane * 2] = i ^ p
+        _masks[plane * 2 + 1] = p
+    }
+    _mono_out(SMS_VRAM_TILES + (first << 5), data, n << 3)
+}
+
+/// sms_set_mono_tiles' masks: each plane's x and p
+var _masks: byte[8]
+
+/// `lines` lines of bits from `data` to the VRAM at `a`, 4 planes each by _masks (each write at
+/// least 26 T-states after the last)
+asm fn _mono_out(a: word in HL, data: *byte in DE, lines: word in BC) {
+    ld a,b
+    or c
+    ret z
+    call sms_hold_interrupts
+    call sms_set_vram_write
+    push ix
+    ld ix,_masks
+line:
+    ld a,(de)
+    ld h,a
+    and (ix+0)
+    xor (ix+1)
+    out (SMS_VDP_DATA),a
+    ld a,h
+    and (ix+2)
+    xor (ix+3)
+    out (SMS_VDP_DATA),a
+    ld a,h
+    and (ix+4)
+    xor (ix+5)
+    out (SMS_VDP_DATA),a
+    ld a,h
+    and (ix+6)
+    xor (ix+7)
+    out (SMS_VDP_DATA),a
+    inc de
+    dec bc
+    ld a,b
+    or c
+    jr nz,line
+    pop ix
+    jp sms_release_interrupts
+}
+
+/// a cell's name's VRAM address (x 0-31, y 0-27)
+fn sms_get_name_addr(x: byte, y: byte): word {
+    return SMS_VRAM_NAMES + ((word)y << 6) + ((word)x << 1)
+}
+
+/// the cell (x, y) shows a tile, with its flags
+fn sms_put_tile(x: byte, y: byte, tile: word) {
+    _fill_names(sms_get_name_addr(x, y), tile, 1)
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `tiles` (with their flags), a row after another
+fn sms_put_tiles(x: byte, y: byte, w: byte, h: byte, tiles: *word) {
+    var a: word = sms_get_name_addr(x, y)
+    for row in 0..<h {
+        sms_copy_to_vram(a, (*byte)tiles, (word)w << 1)
+        tiles += w
+        a += SMS_COLUMNS * 2
+    }
+}
+
+/// a rectangle of cells from (x, y), w x h, all one tile
+fn sms_fill_tiles(x: byte, y: byte, w: byte, h: byte, tile: word) {
+    var a: word = sms_get_name_addr(x, y)
+    for row in 0..<h {
+        _fill_names(a, tile, w)
+        a += SMS_COLUMNS * 2
+    }
+}
+
+/// n names from `a` all v (each write at least 27 T-states after the last: the VDP's slots in
+/// the display)
+asm fn _fill_names(a: word in HL, v: word in DE, n: byte in B) {
+    ld a,b
+    or a
+    ret z
+    call sms_hold_interrupts
+    call sms_set_vram_write
+put:
+    ld a,e
+    out (SMS_VDP_DATA),a
+    ld a,d
+    jr next
+next:
+    out (SMS_VDP_DATA),a
+    djnz put
+    jp sms_release_interrupts
+}
+
+/// the cells moved: x pixels to the right (0-255, wrapping round), y up (0-223, the 28 rows of
+/// names wrapping round)
+fn sms_set_background_scroll(x: byte, y: byte) {
+    sms_set_vdp_register(8, x)
+    sms_set_vdp_register(9, y)
+}
+
+/// the screen's left column (8 pixels) in the border's color, as games that scroll sideways do
+/// (the column the tiles come in)
+fn sms_set_left_column_hidden(hide: bool) {
+    _set_r0(0x20, hide)
+}
+
+/// the top two rows not scrolled sideways (a status line over a background that scrolls)
+fn sms_set_top_rows_fixed(fixed: bool) {
+    _set_r0(0x40, fixed)
+}
+
+/// the right 8 columns not scrolled up and down
+fn sms_set_right_columns_fixed(fixed: bool) {
+    _set_r0(0x80, fixed)
+}
+
+/// VDP register 0's bit on or off
+fn _set_r0(bit: byte, on: bool) {
+    _r0 &= ~bit
+    if on { _r0 |= bit }
+    sms_set_vdp_register(0, _r0)
+}

@@ -1,11 +1,13 @@
 #include "ide/build/IDEBuildPlan.h"
 
+#include "ide/build/IDELibraries.h"
 #include "ide/build/IDEResources.h"
 
 #include "core/alloc.h"
 #include "core/assert.h"
 #include "core/path.h"
 #include "core/regex.h"
+#include "core/str.h"
 #include "core/template.h"
 #include "ide/tools/IDEProcessRun.h"
 #include "ide/workspace/IDEProject.h"
@@ -177,8 +179,10 @@ struct IDEBuildPlan::Context {
     UIString               sourceDir;   /* the directory of `source` */
     UIString               sourceName;  /* its file's name */
     IDEToolLocation        locations[IDE_TOOLCHAIN_MAX_STEPS];   /* one per step */
-    /* the tools the options name by ${root:<tool>} (libraries) */
-    IDEToolLocation        libraries[IDE_TOOLCHAIN_MAX_LIBRARIES];
+    /* the libraries of the catalog it links (IDELibraries::choose: the catalog's order), and
+     * where each is */
+    IDEChosenLibrary       libraries[IDE_LIBRARIES_MAX];
+    IDEToolLocation        libraryAt[IDE_LIBRARIES_MAX];
     int                    libraryCount;
 };
 
@@ -214,15 +218,9 @@ static bool lookup(CoreStr name, CoreStrBuf *out, void *user)
         core_strbuf_append_cstr(out, CORE_HOST_EXE_SUFFIX);
         return true;
     }
-    if (name.len > 5 && memcmp(name.ptr, "root:", 5) == 0) {   /* another tool's root */
-        for (i = 0; i < (size_t)c->libraryCount; i++) {
-            if (core_str_eq_cstr(core_str_make(name.ptr + 5, name.len - 5),
-                                 c->libraries[i].tool->id)) {
-                core_strbuf_append_cstr(out, c->libraries[i].root.cStr());
-                return true;
-            }
-        }
-        return false;
+    if (core_str_eq_cstr(name, "program") && c->location != NULL && c->location->tool != NULL) {
+        core_strbuf_append_cstr(out, IDETools::program(*c->location->tool));   /* asm6f_64 */
+        return true;
     }
     for (i = 0; i < CORE_ARRAY_COUNT(VALUES); i++) {
         if (core_str_eq_cstr(name, VALUES[i].name)) {
@@ -347,13 +345,16 @@ bool IDEBuildPlan::checkSettings(Context &c)
         const IDEToolchainOption *rows = s % 2 == 0 ? step->options : step->after, *row, *other;
         for (row = rows; row != NULL && row->setting; row++) {
             const CoreJsonValue *value = config.value(row->setting);
-            bool taken = false;
-            if (!value || (row > rows && strcmp(row[-1].setting, row->setting) == 0)) {
-                continue;   /* not the platform's, or seen with the first row */
+            bool taken = false, seen = false;
+            for (other = rows; other < row && !seen; other++) {
+                seen = strcmp(other->setting, row->setting) == 0;
             }
-            for (other = row; other->setting && strcmp(other->setting, row->setting) == 0;
-                 other++) {
-                taken |= IDEToolchains::applies(*other, config);
+            if (!value || row->setting[0] == '$' || seen) {
+                continue;   /* not the platform's, a place, or seen with its first row */
+            }
+            for (other = row; other->setting; other++) {   /* its rows, wherever they are */
+                taken |= strcmp(other->setting, row->setting) == 0 &&
+                         IDEToolchains::applies(*other, config);
             }
             if (!taken) {
                 core_strbuf_clear(&why);
@@ -366,11 +367,15 @@ bool IDEBuildPlan::checkSettings(Context &c)
             }
         }
     }
-    for (r = _toolchain->requirements; r->setting; r++) {
-        bool other = r->needsValue[0] == '!';   /* "!none": anything but none */
-        bool equal = strcmp(config.string(r->needs), r->needsValue + (other ? 1 : 0)) == 0;
-        if (strcmp(config.string(r->setting), r->value) == 0 && equal == other) {
-            problem(r->why);
+    for (int list = 0; list < 2; list++) {   /* the profile's, then its platform's */
+        r = list == 0 ? _toolchain->requirements
+                      : IDEToolchains::platformRequirements(_toolchain->platform);
+        for (; r != NULL && r->setting; r++) {
+            bool other = r->needsValue[0] == '!';   /* "!none": anything but none */
+            bool equal = strcmp(config.string(r->needs), r->needsValue + (other ? 1 : 0)) == 0;
+            if (strcmp(config.string(r->setting), r->value) == 0 && equal == other) {
+                problem(r->why);
+            }
         }
     }
     core_strbuf_fini(&why);
@@ -392,49 +397,20 @@ static bool toolchainEnvironment(const IDEToolchain &t, IDEBuildPlan::Context &c
     return true;
 }
 
-/* The tools that rows of `rows` taken by the settings name by ${root:<tool>}, found into
- * c.libraries (once each); the first missing is *missing. */
-static void locateLibraries(const IDEToolchainOption *rows, IDEBuildPlan::Context &c,
-                            const IDETools &tools, UIStringList *problems,
-                            const IDEToolInfo **missing)
-{
-    for (const IDEToolchainOption *row = rows; row != NULL && row->setting; row++) {
-        const IDEToolInfo *tool = IDEToolchains::libraryOf(*row);
-        bool               known = false;
-        CoreError          err;
-        if (tool == NULL || !IDEToolchains::applies(*row, c.request->config)) {
-            continue;
-        }
-        for (int i = 0; i < c.libraryCount; i++) {
-            known = known || c.libraries[i].tool == tool;
-        }
-        if (known || c.libraryCount >= IDE_TOOLCHAIN_MAX_LIBRARIES) {
-            continue;
-        }
-        if (tools.locate(*tool, &c.libraries[c.libraryCount], &err)) {
-            c.libraryCount++;
-            continue;
-        }
-        if (problems->find(err.message) < 0) {
-            problems->add(err.message);
-        }
-        if (*missing == NULL) {
-            *missing = tool;
-        }
-    }
-}
-
-/* Finds the tool of every step, and the libraries its options name; the first missing is
+/* Finds the tool of every step, and the libraries it links; the first missing is
  * missingTool(). */
 bool IDEBuildPlan::locateTools(Context &c, const IDETools &tools)
 {
     CoreError err;
     int       s;
-    c.libraryCount = 0;
-    for (s = 0; s < count(); s++) {
-        IDEPlannedStep &p = **CORE_ARRAY_AT(&_steps, IDEPlannedStep *, s);
-        locateLibraries(p.step->options, c, tools, &_problems, &_missing);
-        locateLibraries(p.step->after, c, tools, &_problems, &_missing);
+    for (int i = 0; i < c.libraryCount; i++) {
+        const IDEToolInfo &tool = *c.libraries[i].library->tool;
+        if (!tools.locate(tool, &c.libraryAt[i], &err)) {
+            problem(err.message);
+            if (!_missing) {
+                _missing = &tool;
+            }
+        }
     }
     for (s = 0; s < count(); s++) {
         IDEPlannedStep &p = **CORE_ARRAY_AT(&_steps, IDEPlannedStep *, s);
@@ -467,6 +443,49 @@ IDEPlannedStep *IDEBuildPlan::addStep(Context &c, const IDEToolchainStep &step)
 }
 
 static const char INCLUDE_DIRS[] = "build.includeDirs";
+static const char LIBRARIES[] = "build.libraries";
+
+/* The arguments of the libraries the build links at the place `place` (IDE_LIBRARIES_COMPILE:
+ * in the catalog's order; IDE_LIBRARIES_LINK: each before those it needs), ${root} each
+ * library's. */
+static bool libraryArguments(const char *place, IDEBuildPlan::Context &c, UIStringList *out,
+                             CoreError *err)
+{
+    IDEChosenLibrary       linked[IDE_LIBRARIES_MAX];
+    const IDEToolLocation *location = c.location;
+    bool                   link = strcmp(place, IDE_LIBRARIES_LINK) == 0, ok = true;
+    if (link) {
+        IDELibraries::linkOrder(c.libraries, c.libraryCount, linked);
+    }
+    for (int i = 0; i < c.libraryCount && ok; i++) {
+        const IDEChosenLibrary &l = link ? linked[i] : c.libraries[i];
+        int at = 0;
+        while (c.libraries[at].library != l.library) {
+            at++;
+        }
+        c.location = &c.libraryAt[at];
+        ok = expandWords(link ? l.build->link[l.variant] : l.build->compile[l.variant], c, out,
+                         err);
+    }
+    c.location = location;
+    return ok;
+}
+
+/* The items of `setting` (a list) as a row takes them: build.libraries' without the
+ * catalog's (they come at their places, libraryArguments). */
+static void listItems(const IDEResolvedConfig &config, const char *setting, UIStringList *out)
+{
+    UIStringList all;
+    config.list(setting, &all);
+    for (int i = 0; i < all.count(); i++) {
+        IDELibraryVariant variant;
+        bool              bad;
+        if (strcmp(setting, LIBRARIES) != 0 ||
+            (IDELibraries::ofItem(all.at(i).cStr(), &variant, &bad) == NULL && !bad)) {
+            out->add(all.at(i).cStr());
+        }
+    }
+}
 
 /* The arguments of the option rows `rows` (a step's options, or those after its inputs). */
 static bool optionArguments(const IDEToolchainOption *rows, IDEBuildPlan::Context &c,
@@ -480,6 +499,12 @@ static bool optionArguments(const IDEToolchainOption *rows, IDEBuildPlan::Contex
     for (row = rows; row != NULL && row->setting; row++) {
         const CoreJsonValue  *value = config.value(row->setting);
         const IDESettingInfo *info = IDESettingsSchema::find(row->setting);
+        if (row->setting[0] == '$') {
+            if (!libraryArguments(row->setting, c, out, err)) {
+                return false;
+            }
+            continue;
+        }
         if (!info || !IDEToolchains::applies(*row, config)) {
             continue;
         }
@@ -489,7 +514,7 @@ static bool optionArguments(const IDEToolchainOption *rows, IDEBuildPlan::Contex
             IDEProcessRun::splitArguments(value->as.string.ptr, &items);
             break;
         case IDE_SETTING_STRING_LIST:
-            config.list(row->setting, &items);
+            listItems(config, row->setting, &items);
             break;
         case IDE_SETTING_PATH_LIST: {
             UIStringList relative;
@@ -620,13 +645,10 @@ bool IDEBuildPlan::programSource(const IDEBuildRequest &request, const IDEToolch
             plat_file_read_all(path, &data, &size, NULL) != CORE_STATUS_OK) {
             continue;
         }
-        while (at < size && !has) {   /* line by line: ^ is a line's start */
-            const char    *line = data + at;
-            const char    *end = (const char *)memchr(line, '\n', size - at);
-            size_t         len = end ? (size_t)(end - line) : size - at;
+        CoreStr line;
+        while (!has && core_str_next_line(data, size, &at, &line)) {   /* ^: a line's start */
             CoreRegexMatch m;
-            has = core_regex_search(entry, line, len, 0, &m);
-            at += len + 1;
+            has = core_regex_search(entry, line.ptr, line.len, 0, &m);
         }
         core_free(data);
         if (has && out->empty()) {
@@ -667,6 +689,7 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
     c.location = NULL;
     _dir = request.dir;
     core_strbuf_init(&text);
+    c.libraryCount = 0;
     _toolchain = IDEToolchains::find(request.config.platform(), toolchainId);
     if (!_toolchain) {
         core_strbuf_append_fmt(&text, "%s has no toolchain \"%s\"",
@@ -707,6 +730,8 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
         }
     }
     core_strbuf_fini(&text);
+    c.libraryCount = IDELibraries::choose(request.config, c.libraries, IDE_LIBRARIES_MAX,
+                                          &_problems);
     if (_problems.count() > 0 || !checkSettings(c) || !locateTools(c, tools)) {
         return false;
     }
@@ -741,12 +766,12 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
     if (_toolchain->lines && strcmp(request.config.string("build.debugInfo"), "none") != 0) {
         expand(_toolchain->lines, c, &_lines, &err);
     }
-    c.lines = _lines;
     for (i = 0; i < count(); i++) {
         IDEPlannedStep &p = **CORE_ARRAY_AT(&_steps, IDEPlannedStep *, i);
         if (p.step->kind == IDE_STEP_LINK) {
             p.inputs.assign(objects);
             p.output = _output;
+            c.lines = _lines;
             if (!commandOf(c, p, &objects)) {
                 return false;
             }
@@ -776,10 +801,14 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
         p.depfile.set(p.step->dependencies == IDE_DEPENDENCIES_MAKE ? c.depfile.cStr() : "");
         p.inputs.clear();
         p.inputs.add(p.source.cStr());
+        if (p.step->lines && strcmp(request.config.string("build.debugInfo"), "none") != 0 &&
+            !expand(p.step->lines, c, &p.lines, &err)) {
+            problem(err.message);
+            return false;
+        }
+        c.lines = p.step->lines ? p.lines : _lines;   /* ${lines}: the step's, or the profile's */
         if (!commandOf(c, p, NULL) ||
-            (p.step->workingDir && !expand(p.step->workingDir, c, &p.workingDir, &err)) ||
-            (p.step->lines && strcmp(request.config.string("build.debugInfo"), "none") != 0 &&
-             !expand(p.step->lines, c, &p.lines, &err))) {
+            (p.step->workingDir && !expand(p.step->workingDir, c, &p.workingDir, &err))) {
             if (err.message[0] != '\0') {
                 problem(err.message);
             }
@@ -816,19 +845,36 @@ void IDEBuildPlan::includeDirs(const IDEToolchain &toolchain, const IDEToolLocat
 {
     IDEBuildRequest request;
     Context         c;
-    const char     *p = toolchain.includes ? toolchain.includes : "";
     UIString        dir;
 
     c.request = &request;
     c.location = &location;
-    while (*p) {
-        const char *end = strchr(p, ';');
-        size_t      len = end ? (size_t)(end - p) : strlen(p);
-        UIString    pattern(p, len);
-        if (expand(pattern.cStr(), c, &dir, NULL)) {
+    for (const char *const *p = toolchain.includes; p && *p; p++) {
+        if (expand(*p, c, &dir, NULL)) {
             out->add(dir.cStr());
         }
-        p += end ? len + 1 : len;
+    }
+}
+
+void IDEBuildPlan::libraryIncludeDirs(const IDEResolvedConfig &config, const IDETools &tools,
+                                      UIStringList *out)
+{
+    IDEChosenLibrary chosen[IDE_LIBRARIES_MAX];
+    int              n = IDELibraries::choose(config, chosen, IDE_LIBRARIES_MAX, NULL);
+    for (int i = 0; i < n; i++) {
+        IDEToolLocation location;
+        if (tools.locate(*chosen[i].library->tool, &location, NULL)) {
+            IDEBuildRequest request;
+            Context         c;
+            UIString        dir;
+            c.request = &request;
+            c.location = &location;
+            for (const char *const *p = chosen[i].library->includes; p && *p; p++) {
+                if (expand(*p, c, &dir, NULL) && out->find(dir.cStr()) < 0) {
+                    out->add(dir.cStr());
+                }
+            }
+        }
     }
 }
 

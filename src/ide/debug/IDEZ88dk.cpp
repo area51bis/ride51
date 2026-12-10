@@ -10,41 +10,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The most a line's code can be: past it, the next name or line ends it anyway. */
-enum { MOST_LINE = 0x10000 };
+/* Where the 64 KB a map's value is in end (a bank's, D-110): a line or a function runs
+ * to the next one or name at most up to there. */
+static uint64_t bankEnd(uint64_t value)
+{
+    return (value | 0xFFFFu) + 1u;
+}
 
 /* ---- Text ------------------------------------------------------------------- */
-
-/* The next line of `data` from *at (without its end), *at moved past it. */
-static bool nextLine(const uint8_t *data, size_t size, size_t *at, CoreStr *line)
-{
-    const char *text = (const char *)data;
-    if (*at >= size) {
-        return false;
-    }
-    const char *nl = (const char *)memchr(text + *at, '\n', size - *at);
-    size_t      len = nl ? (size_t)(nl - (text + *at)) : size - *at;
-    *line = core_str_make(text + *at, len > 0 && text[*at + len - 1] == '\r' ? len - 1 : len);
-    *at += len + 1;
-    return true;
-}
-
-static CoreStr trimmed(CoreStr s)
-{
-    while (s.len > 0 && (s.ptr[0] == ' ' || s.ptr[0] == '\t')) {
-        s.ptr++, s.len--;
-    }
-    while (s.len > 0 && (s.ptr[s.len - 1] == ' ' || s.ptr[s.len - 1] == '\t')) {
-        s.len--;
-    }
-    return s;
-}
-
-static bool startsWith(CoreStr s, const char *prefix)
-{
-    size_t n = strlen(prefix);
-    return s.len >= n && memcmp(s.ptr, prefix, n) == 0;
-}
 
 static int hexDigit(char c)
 {
@@ -110,6 +83,57 @@ void ideZ80asmLineName(const char *file, size_t length, int line, UIString *out)
 
 /* ---- The map ------------------------------------------------------------------ */
 
+/* z88dk's banked sections (its crt's BANK_n, D-110) are at their bank's number << 16 plus
+ * the CPU's address, the bank 16 KB of the target's banks (the 128K's, a cartridge's ROM);
+ * the CPC's number is its RAM configuration (C4h-C7h: banks 4-7; C0h: the CPU's 64 KB). */
+static const struct {
+    const char *platform, *space;
+    unsigned    plain;   /* the number of the CPU's own memory */
+} BANKED[] = {
+    { "zx", "bank", 0x00 }, { "cpc", "bank", 0xC0 }, { "msx", "rom", 0x00 },
+    { "sms", "rom", 0x00 },
+};
+
+enum { BANK_BITS = 14 };
+
+/* Where a value of the map is in the target. */
+struct Banks {
+    IDEBankSpace space;
+    unsigned     plain;
+
+    explicit Banks(const IDESymbols &s)
+    {
+        const RdpDescription *d = s.target();
+        size_t                i;
+        space.space = -1;
+        space.pageBits = BANK_BITS;
+        space.offsetBits = 0;
+        plain = 0;
+        for (i = 0; d != NULL && d->platform != NULL && i < CORE_ARRAY_COUNT(BANKED); i++) {
+            if (strcmp(d->platform, BANKED[i].platform) == 0) {
+                space = s.bankSpace(BANKED[i].space, BANK_BITS);
+                plain = BANKED[i].plain;
+            }
+        }
+    }
+
+    /* False for a bank the target has not. */
+    bool place(uint64_t value, RdpAddress *out) const
+    {
+        uint64_t high = value >> 16;
+        if (value <= 0xFFFFu || high == plain) {
+            memset(out, 0, sizeof(*out));
+            out->offset = value & 0xFFFFu;
+            return true;
+        }
+        if (space.space < 0 || high < plain) {
+            return false;
+        }
+        *out = space.place((uint32_t)(high - plain), value & 0xFFFFu);
+        return true;
+    }
+};
+
 /* A line of the map: its name, value, kind, section and the place it was defined. */
 struct MapEntry {
     CoreStr  name;
@@ -131,8 +155,8 @@ static bool mapEntry(CoreStr line, MapEntry *e)
     if (eq == NULL || semi == NULL || semi < eq) {
         return false;
     }
-    e->name = trimmed(core_str_make(line.ptr, (size_t)(eq - line.ptr)));
-    CoreStr value = trimmed(core_str_make(eq + 1, (size_t)(semi - eq - 1)));
+    e->name = core_str_trim(core_str_make(line.ptr, (size_t)(eq - line.ptr)));
+    CoreStr value = core_str_trim(core_str_make(eq + 1, (size_t)(semi - eq - 1)));
     if (e->name.len == 0 || value.len < 2 || value.ptr[0] != '$' ||
         !hexNumber(core_str_make(value.ptr + 1, value.len - 1), &e->value)) {
         return false;
@@ -140,7 +164,7 @@ static bool mapEntry(CoreStr line, MapEntry *e)
     start = (size_t)(semi + 1 - line.ptr);
     for (i = start; i <= line.len && n < 6; i++) {   /* the place: the rest */
         if (i == line.len || (line.ptr[i] == ',' && n < 5)) {
-            fields[n++] = trimmed(core_str_make(line.ptr + start, i - start));
+            fields[n++] = core_str_trim(core_str_make(line.ptr + start, i - start));
             start = i + 1;
         }
     }
@@ -262,7 +286,8 @@ static uint64_t endOf(const CoreArray *names, uint64_t at, int module, uint64_t 
 
 /* sccz80's functions from their lines: from the first to the end of the last, the body from
  * the first line inside it (after the prologue, which sets up the frame). */
-static void addFunctions(IDESymbols &s, const CoreArray *lines, const UIStringList &functions)
+static void addFunctions(IDESymbols &s, const Banks &banks, const CoreArray *lines,
+                         const UIStringList &functions)
 {
     IDEVariables &v = s.variables();
     for (int f = 0; f < functions.count(); f++) {
@@ -281,14 +306,12 @@ static void addFunctions(IDESymbols &s, const CoreArray *lines, const UIStringLi
             }
             any = true;
         }
-        if (!any) {
+        RdpAddress where;
+        if (!any || !banks.place(low, &where)) {
             continue;
         }
-        RdpAddress where;
-        memset(&where, 0, sizeof(where));
-        where.offset = low;
         const char *name = v.keep(functions.at(f).cStr(), functions.at(f).length());
-        int scope = v.addScope(name, where, high);
+        int scope = v.addScope(name, where, where.offset + (high - low));
         v.editScope(scope).ready = inside && body > low ? (uint32_t)(body - low) : 0;
     }
 }
@@ -328,17 +351,17 @@ struct CdbLocal {
 /* What the reader keeps while it reads the records. */
 class CdbReader {
 public:
-    CdbReader(IDESymbols &s, const CoreArray *names, const CoreArray *lines, bool sccz80,
-              uint64_t framePointer)
-        : _s(s), _v(s.variables()), _names(names), _lines(lines), _sccz80(sccz80),
-          _framePointer(framePointer)
+    CdbReader(IDESymbols &s, const Banks &banks, const CoreArray *names, const CoreArray *lines,
+              bool sccz80, uint64_t framePointer)
+        : _v(s.variables()), _banks(banks), _names(names), _lines(lines),
+          _sccz80(sccz80), _framePointer(framePointer)
     {
     }
     void read(const CoreArray *records);
 
 private:
-    IDESymbols       &_s;
     IDEVariables     &_v;
+    const Banks      &_banks;
     const CoreArray  *_names;    /* NamedEntry, sorted by name */
     const CoreArray  *_lines;    /* CLine */
     bool              _sccz80;   /* its frames: the chain in __debug_framepointer */
@@ -445,10 +468,10 @@ static unsigned arrayCount(CoreStr element)
 unsigned CdbReader::sizeOf(CoreStr chain) const
 {
     CoreStr rest, first = firstOf(chain, &rest);
-    if (startsWith(first, "DA")) {
+    if (core_str_starts_with(first, CORE_STR_LIT("DA"))) {
         return arrayCount(first) * sizeOf(rest);
     }
-    if (startsWith(first, "DF")) {
+    if (core_str_starts_with(first, CORE_STR_LIT("DF"))) {
         return 0;
     }
     if (first.len > 0 && first.ptr[0] == 'D') {
@@ -459,14 +482,14 @@ unsigned CdbReader::sizeOf(CoreStr chain) const
         unsigned    size;
     } SIZES[] = { { "SC", 1 }, { "SS", 2 }, { "SI", 2 }, { "SL", 4 }, { "S6", 8 }, { "SV", 0 } };
     for (size_t i = 0; i < CORE_ARRAY_COUNT(SIZES); i++) {
-        if (startsWith(first, SIZES[i].spec)) {
+        if (core_str_starts_with(first, core_str_from_cstr(SIZES[i].spec))) {
             return SIZES[i].size;
         }
     }
-    if (startsWith(first, "SF")) {
+    if (core_str_starts_with(first, CORE_STR_LIT("SF"))) {
         return _sccz80 ? 6 : 4;
     }
-    if (startsWith(first, "ST")) {
+    if (core_str_starts_with(first, CORE_STR_LIT("ST"))) {
         const char *colon = (const char *)memchr(first.ptr, ':', first.len);
         int t = structType(core_str_make(first.ptr + 2,
                                          colon ? (size_t)(colon - first.ptr) - 2 : first.len - 2));
@@ -493,7 +516,7 @@ int CdbReader::baseType(CoreStr spec, unsigned size)
     };
     const char *colon = (const char *)memchr(spec.ptr, ':', spec.len);
     bool        isSigned = colon == NULL || colon[1] != 'U';
-    if (startsWith(spec, "ST")) {
+    if (core_str_starts_with(spec, CORE_STR_LIT("ST"))) {
         int t = structType(core_str_make(spec.ptr + 2,
                                          colon ? (size_t)(colon - spec.ptr) - 2 : spec.len - 2));
         if (t >= 0) {
@@ -507,7 +530,7 @@ int CdbReader::baseType(CoreStr spec, unsigned size)
     t.size = size;
     t.element = -1;
     for (size_t i = 0; i < CORE_ARRAY_COUNT(SPECS); i++) {
-        if (startsWith(spec, SPECS[i].spec)) {
+        if (core_str_starts_with(spec, core_str_from_cstr(SPECS[i].spec))) {
             t.kind = SPECS[i].kind;
             t.name = isSigned ? SPECS[i].name : SPECS[i].unsignedName;
             break;
@@ -538,13 +561,15 @@ int CdbReader::typeOf(CoreStr chain, unsigned size)
     memset(&t, 0, sizeof(t));
     t.name = "";
     t.element = -1;
-    if (startsWith(first, "DA")) {   /* an array: its elements share the size */
+    if (core_str_starts_with(first, CORE_STR_LIT("DA"))) {
+        /* an array: its elements share the size */
         t.kind = IDE_TYPE_ARRAY;
         t.count = arrayCount(first);
         t.size = size;
         t.element = typeOf(rest, t.count > 0 ? size / t.count : 0);
         index = _v.addType(t);
-    } else if (startsWith(first, "DF")) {   /* a function: what a pointer to code points at */
+    } else if (core_str_starts_with(first, CORE_STR_LIT("DF"))) {
+        /* a function: what a pointer to code points at */
         t.kind = IDE_TYPE_VOID;
         t.name = "function";
         index = _v.addType(t);
@@ -615,7 +640,8 @@ void CdbReader::readVariable(CoreStr record, int module, CoreArray *locals)
     upTo(record, &at, '$');   /* level_block */
     upTo(record, &at, '(');
     at--;
-    if (scope.len == 0 || !typeAt(record, &at, &size, &chain) || startsWith(chain, "DF")) {
+    if (scope.len == 0 || !typeAt(record, &at, &size, &chain) ||
+        core_str_starts_with(chain, CORE_STR_LIT("DF"))) {
         return;   /* a function's own record (its prototype) */
     }
     at++;   /* ',' */
@@ -633,15 +659,14 @@ void CdbReader::readVariable(CoreStr record, int module, CoreArray *locals)
         core_strbuf_append_str(&label, name);
         const NamedEntry *e = named(core_strbuf_cstr(&label), label.len);
         core_strbuf_fini(&label);
-        if (e != NULL && e->module == module) {
+        if (e != NULL && e->module == module && _banks.place(e->at, &v.at)) {
             v.where = IDE_IN_MEMORY;
-            v.at.offset = e->at;
             v.type = typeOf(chain, size);
             _v.addGlobal(v);
         }
         return;
     }
-    if (startsWith(name, "sloc")) {
+    if (core_str_starts_with(name, CORE_STR_LIT("sloc"))) {
         return;   /* zsdcc's own spill places */
     }
     CdbLocal *l = new CdbLocal;
@@ -685,7 +710,7 @@ void CdbReader::addFunction(const UIString &name, int module, const CoreArray *l
     if (e == NULL || e->module != module) {
         return;
     }
-    uint64_t low = e->at, next = MOST_LINE + low, high = low, body = 0;
+    uint64_t low = e->at, next = bankEnd(low), high = low, body = 0;
     Place    declared;
     long     declaredLine = placeOf(e->place, &declared) ? declared.line : 0;
     for (size_t i = 0; i < _names->count; i++) {   /* the next function of its module */
@@ -716,9 +741,11 @@ void CdbReader::addFunction(const UIString &name, int module, const CoreArray *l
         framed = l->function.equals(name.cStr()) && l->v.where == IDE_IN_FRAME;
     }
     RdpAddress where;
-    memset(&where, 0, sizeof(where));
-    where.offset = low;
-    int scope = _v.addScope(_v.keep(name.cStr(), name.length()), where, high);
+    if (!_banks.place(low, &where)) {
+        return;
+    }
+    int scope = _v.addScope(_v.keep(name.cStr(), name.length()), where,
+                            where.offset + (high - low));
     IDEScope &f = _v.editScope(scope);
     f.ready = found && body > low ? (uint32_t)(body - low) : 0;
     if (framed) {
@@ -772,7 +799,7 @@ void CdbReader::read(const CoreArray *records)
     for (i = 0; i < records->count; i++) {   /* every struct first: fields name them */
         const CdbRecord *r = *CORE_ARRAY_AT(records, CdbRecord *, i);
         CoreStr text = core_str_from_cstr(r->text.cStr());
-        if (startsWith(text, "T:")) {
+        if (core_str_starts_with(text, CORE_STR_LIT("T:"))) {
             size_t at = 2;
             upTo(text, &at, '$');
             CoreStr  name = upTo(text, &at, '[');
@@ -797,11 +824,11 @@ void CdbReader::read(const CoreArray *records)
     for (i = 0; i < records->count; i++) {
         const CdbRecord *r = *CORE_ARRAY_AT(records, CdbRecord *, i);
         CoreStr text = core_str_from_cstr(r->text.cStr());
-        if (startsWith(text, "T:")) {
+        if (core_str_starts_with(text, CORE_STR_LIT("T:"))) {
             readStruct(text);
-        } else if (startsWith(text, "S:")) {
+        } else if (core_str_starts_with(text, CORE_STR_LIT("S:"))) {
             readVariable(text, r->module, &locals);
-        } else if (startsWith(text, "F:")) {
+        } else if (core_str_starts_with(text, CORE_STR_LIT("F:"))) {
             size_t   at = 2;
             upTo(text, &at, '$');
             CoreStr  name = upTo(text, &at, '$');
@@ -832,11 +859,12 @@ bool ideReadZ88dkMap(IDESymbols &s, const uint8_t *data, size_t size, UIString *
     size_t       at = 0, entries = 0, i;
 
     CoreArray    named, records;   /* NamedEntry; CdbRecord * */
+    Banks        banks(s);
     core_array_init(&lines, sizeof(CLine));
     core_array_init(&names, sizeof(MapName));
     core_array_init(&named, sizeof(NamedEntry));
     core_array_init(&records, sizeof(CdbRecord *));
-    while (nextLine(data, size, &at, &line)) {
+    while (core_str_next_line((const char *)data, size, &at, &line)) {
         MapEntry e;
         if (!mapEntry(line, &e)) {
             continue;
@@ -847,23 +875,21 @@ bool ideReadZ88dkMap(IDESymbols &s, const uint8_t *data, size_t size, UIString *
         if (moduleIndex < 0) {
             moduleIndex = modules.add(module.cStr());
         }
-        if (startsWith(e.name, "__CDBINFO__")) {
+        if (core_str_starts_with(e.name, CORE_STR_LIT("__CDBINFO__"))) {
             CdbRecord *r = new CdbRecord;
             core_array_append(&records, &r);
             decodeCdb(core_str_make(e.name.ptr + 11, e.name.len - 11), &r->text);
             r->module = moduleIndex;
             continue;
         }
-        if (!core_str_eq_cstr(e.kind, "addr") || e.value > 0xFFFF) {
+        RdpAddress where;
+        if (!core_str_eq_cstr(e.kind, "addr") || !banks.place(e.value, &where)) {
             continue;
         }
-        RdpAddress where;
-        memset(&where, 0, sizeof(where));
-        where.offset = e.value;
-        if (startsWith(e.name, "__ASM_LINE_")) {
+        if (core_str_starts_with(e.name, CORE_STR_LIT("__ASM_LINE_"))) {
             UIString name(e.name.ptr, e.name.len);
             s.addSection(name.cStr(), where);
-        } else if (startsWith(e.name, "__C_LINE_")) {
+        } else if (core_str_starts_with(e.name, CORE_STR_LIT("__C_LINE_"))) {
             Place place;
             if (e.section.len > 0 && placeOf(e.place, &place) && place.line > 0) {
                 CLine l;
@@ -913,13 +939,14 @@ bool ideReadZ88dkMap(IDESymbols &s, const uint8_t *data, size_t size, UIString *
         if (next < lines.count && CORE_ARRAY_AT(&lines, CLine, next)->at == l->at) {
             continue;   /* the last line at this address holds its code (end 0: none) */
         }
-        uint64_t limit = next < lines.count ? CORE_ARRAY_AT(&lines, CLine, next)->at
-                                            : l->at + MOST_LINE;
+        uint64_t limit = bankEnd(l->at);
+        if (next < lines.count && CORE_ARRAY_AT(&lines, CLine, next)->at < limit) {
+            limit = CORE_ARRAY_AT(&lines, CLine, next)->at;
+        }
         RdpAddress where;
-        memset(&where, 0, sizeof(where));
-        where.offset = l->at;
         l->end = endOf(&names, l->at, l->module, limit);
-        s.addLine(l->file, l->line, where, l->end);
+        banks.place(l->at, &where);   /* (it was placed when read) */
+        s.addLine(l->file, l->line, where, where.offset + (l->end - l->at));
     }
     s.variables().setLanguage(IDE_LANGUAGE_C);
     qsort(named.data, named.count, sizeof(NamedEntry), compareNamed);
@@ -928,10 +955,10 @@ bool ideReadZ88dkMap(IDESymbols &s, const uint8_t *data, size_t size, UIString *
         key.name = CORE_STR_LIT("__debug_framepointer");
         const NamedEntry *fp = (const NamedEntry *)bsearch(&key, named.data, named.count,
                                                            sizeof(NamedEntry), compareNamed);
-        CdbReader cdb(s, &named, &lines, fp != NULL, fp != NULL ? fp->at : 0);
+        CdbReader cdb(s, banks, &named, &lines, fp != NULL, fp != NULL ? fp->at : 0);
         cdb.read(&records);
     } else {
-        addFunctions(s, &lines, functions);
+        addFunctions(s, banks, &lines, functions);
     }
     for (i = 0; i < records.count; i++) {
         delete *CORE_ARRAY_AT(&records, CdbRecord *, i);
@@ -959,20 +986,20 @@ struct ListedCode {
 
 /* A section of the listing: where its next byte goes, and where its offset 0 is. */
 struct ListedSection {
-    uint32_t pc;
-    bool     placed;
-    uint64_t base;
+    uint32_t   pc;
+    bool       placed;
+    RdpAddress base;
 };
 
 /* The section named in `text` by a SECTION directive, or an empty view. */
 static CoreStr sectionDirective(CoreStr text)
 {
-    CoreStr t = trimmed(text);
+    CoreStr t = core_str_trim(text);
     if (t.len <= 8 || !core_str_eq_nocase(core_str_make(t.ptr, 7), CORE_STR_LIT("section")) ||
         (t.ptr[7] != ' ' && t.ptr[7] != '\t')) {
         return core_str_make(t.ptr, 0);
     }
-    CoreStr name = trimmed(core_str_make(t.ptr + 8, t.len - 8));
+    CoreStr name = core_str_trim(core_str_make(t.ptr + 8, t.len - 8));
     size_t  end = 0;
     while (end < name.len && name.ptr[end] != ' ' && name.ptr[end] != '\t' &&
            name.ptr[end] != ';') {
@@ -988,7 +1015,7 @@ static int bytesOf(CoreStr line)
         return -1;
     }
     size_t end = line.len < (size_t)COLUMN_TEXT ? line.len : (size_t)COLUMN_TEXT, n = 0;
-    CoreStr bytes = trimmed(core_str_make(line.ptr + COLUMN_BYTES, end - COLUMN_BYTES));
+    CoreStr bytes = core_str_trim(core_str_make(line.ptr + COLUMN_BYTES, end - COLUMN_BYTES));
     for (n = 0; n < bytes.len && hexDigit(bytes.ptr[n]) >= 0; n++) {
     }
     return n == 0 || n != bytes.len || n % 2 != 0 ? -1 : (int)(n / 2);
@@ -1008,7 +1035,7 @@ bool ideReadZ80asmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStr
     core_array_init(&sections, sizeof(ListedSection));
     sectionNames.add("");   /* z80asm's own, before any SECTION */
     memset(core_array_push(&sections), 0, sizeof(ListedSection));
-    while (nextLine(data, size, &at, &line)) {
+    while (core_str_next_line((const char *)data, size, &at, &line)) {
         long    number;
         int     count;
         if (line.len > 1 && line.ptr[0] != ' ' && line.ptr[line.len - 1] == ':') {
@@ -1020,10 +1047,10 @@ bool ideReadZ80asmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStr
         if (file < 0) {
             continue;
         }
-        if (!decimalNumber(trimmed(core_str_make(line.ptr, line.len < 6 ? line.len : 6)),
+        if (!decimalNumber(core_str_trim(core_str_make(line.ptr, line.len < 6 ? line.len : 6)),
                            &number)) {
             count = bytesOf(line);   /* bytes too many for the line before */
-            if (last != NULL && count > 0 && trimmed(core_str_make(line.ptr,
+            if (last != NULL && count > 0 && core_str_trim(core_str_make(line.ptr,
                                                                    COLUMN_BYTES)).len == 0) {
                 last->size += (uint32_t)count;
                 CORE_ARRAY_AT(&sections, ListedSection, last->section)->pc += (uint32_t)count;
@@ -1064,7 +1091,8 @@ bool ideReadZ80asmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStr
         ideZ80asmLineName(fileName.cStr(), fileName.length(), (int)number, &anchor);
         if (!in->placed && s.sectionStart(anchor.cStr(), &place) && place.offset >= in->pc) {
             in->placed = true;
-            in->base = place.offset - in->pc;
+            in->base = place;
+            in->base.offset -= in->pc;
         }
     }
     if (file < 0) {
@@ -1080,8 +1108,8 @@ bool ideReadZ80asmListing(IDESymbols &s, const uint8_t *data, size_t size, UIStr
         if (!in->placed) {
             continue;
         }
-        memset(&where, 0, sizeof(where));
-        where.offset = in->base + c->offset;
+        where = in->base;
+        where.offset += c->offset;
         s.addLine(c->file, c->line, where, where.offset + c->size);
     }
     core_array_fini(&codes);

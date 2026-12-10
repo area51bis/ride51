@@ -24,13 +24,17 @@ mygame/
 The source and resource folders can be others, or several, and outside
 the project; `build/` and `dist/` are always inside it.
 
-**Project ▸ New project...** creates one: name, folder, platform and
-toolchain, and, if wanted, a first source that already builds. **Project
-▸ Open project...** opens a `ride51.json` or a project's folder: in its
-file chooser a folder that holds a project is marked (◘, a folder with a
-box in the modern style) and opens with Enter or a double click. Opening,
+**File ▸ New project...** creates one: name, folder, platform and
+toolchain, and, if wanted, a first source that already builds. **File ▸
+Open project...** (Ctrl+Shift+O) opens a `ride51.json` or a project's
+folder: in its file chooser a folder that holds a project is marked (a
+folder with a box) and opens with Enter or a double
+click. **File ▸ Recent projects** has the last ones opened. The project
+button at the toolbar's left (the open project's name) has the same: New
+project, Open project, the recent ones and Close project. Opening,
 creating or closing a project closes the files open first (asking about
-their changes).
+their changes). **File ▸ Open file...** (Ctrl+O) opens a file alone: it
+is edited, but only a project builds and runs.
 
 ## The Project panel
 
@@ -69,9 +73,11 @@ applies only to that platform's targets.
 How the program runs: its command line, the screen (in the Screen panel
 or in the emulator's own window) and the emulated machine (on MS-DOS the
 CPU, clock, memory, video and sound card; on the Spectrum the model and
-ROMs; on the CPC the model and the CRTC type). On the Spectrum and the CPC,
+ROMs; on the CPC the model and the CRTC type; on the MSX and the Master
+System the model). On the Spectrum and the CPC,
 **Fast tape loading** (on by default) loads a tape's program at once; off,
-it loads at the tape's speed, as on the machine. There can be several, and one is active.
+it loads at the tape's speed, as on the machine. There can be several, and one is active:
+chosen in the toolbar's list beside Run or in **Project ▸ Run configuration**.
 
 ## Project settings
 
@@ -82,8 +88,13 @@ it loads at the tape's speed, as on the machine. There can be several, and one i
 - **Build**: per configuration and per target, or for all: optimization, debug
   information, defines, include and library folders, warnings, memory
   model or protected mode (MS-DOS), output format (Spectrum: `.sna`,
-  `.tap`, a TR-DOS or a +3DOS disk; CPC: `.cdt`, `.sna` or `.dsk`) and
-  start address, the platform's libraries, and extra options per tool.
+  `.tap`, a TR-DOS or a +3DOS disk; CPC: `.cdt`, `.sna` or `.dsk`; MSX: a
+  cartridge or a tape; Master System: a cartridge) and
+  start address, the libraries it links, and extra options per tool.
+  **Libraries** takes a library of the catalog by its name (`allegro`;
+  `allegro:debug`, its debugging build), with its headers and the
+  libraries it needs (JGMOD brings Allegro), or any other library by the
+  name its linker takes.
 - **Run**: the run configurations.
 - **Code Style**: the project's indentation and line rules (see
   [Settings](05-settings.md)).
@@ -93,8 +104,8 @@ project, a configuration, a target, `zx48 | debug`) and can be reset.
 
 ## Files without a project
 
-A source can be built and run alone, without a project: it is built for
-the platform its type belongs to (a `.z51` for the Spectrum, the rest for
-MS-DOS), with the platform's settings, which **Tools ▸ Platform
-settings...** edits. Those are also what new projects of that platform
-start from.
+A source opened without a project can be edited, but not built, run or
+debugged: Build, Run and Debug need a project. Its completion and
+navigation take it as a file of the platform its type belongs to (a
+`.z51` the Spectrum's, the rest MS-DOS). **Tools ▸ Platform settings...**
+edits each platform's settings, which its projects inherit.

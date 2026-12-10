@@ -9,7 +9,7 @@ enum { MAX_DEPTH = 4, MAX_ELEMENTS = 16 };
 
 bool ideRelocate(RdpAddress *a, const IDERelocation *rows, unsigned count, int64_t *delta)
 {
-    for (unsigned i = 0; i < count; i++) {
+    for (unsigned i = 0; i < count && a->space == 0; i++) {
         const IDERelocation &r = rows[i];
         if (r.any) {
             a->space = r.base.space;

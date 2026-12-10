@@ -23,6 +23,15 @@ public:
     virtual void setText(const char *utf8, size_t len) = 0;
     /* Appends the clipboard text to `out`. Returns false if it holds no text. */
     virtual bool getText(CoreStrBuf *out) = 0;
+
+    /* A whole line copied (Copy or Cut without a selection, IntelliJ's): set as text, and
+     * known as a line, so a paste of it goes in above the cursor's line. */
+    void setLine(const char *utf8, size_t len);
+    /* Whether `utf8` is the last line set (the clipboard's text, as getText gave it). */
+    bool isLine(const char *utf8, size_t len) const;
+
+private:
+    UIString _line;
 };
 
 /* Keeps the text inside the process (tests, and screens without a window). */

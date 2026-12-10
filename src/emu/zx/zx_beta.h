@@ -2,7 +2,7 @@
  * emu/zx/zx_beta.h - The Beta 128 disk interface (D-060's Pentagon step
  * 2), built into the Pentagon.
  *
- * A WD1793 at 1 MHz (zx_wd1793) with four drives, TR-DOS's ROM and a
+ * A WD1793 at 1 MHz (disk_wd1793) with four drives, TR-DOS's ROM and a
  * system register. The machine pages the ROM in when the CPU fetches an
  * opcode from 3D00h-3DFFh with the 48K BASIC's ROM in, and out when it
  * fetches one from 4000h or above (zx_machine); only while it is in do
@@ -19,7 +19,7 @@
 #ifndef EMU_ZX_ZX_BETA_H
 #define EMU_ZX_ZX_BETA_H
 
-#include "emu/zx/zx_wd1793.h"
+#include "emu/disk/disk_wd1793.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -27,7 +27,7 @@ CORE_EXTERN_C_BEGIN
 #define ZX_BETA_PORT_VALUE 0x001Fu
 
 typedef struct ZxBeta {
-    ZxWd1793 fdc;
+    DiskWd1793 fdc;
     uint8_t  system;      /* the last byte written to port FFh */
     bool     paged;       /* TR-DOS's ROM at 0000h, the ports answering */
 } ZxBeta;

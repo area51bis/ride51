@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "colors",
   "settings": {
     "toolchain": "z51"
@@ -29,6 +29,14 @@
         "cpc.mode": "2",
         "cpc.output": "dsk"
       }
+    },
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    },
+    "sms": {
+      "platform": "sms",
+      "settings": {}
     }
   }
 }

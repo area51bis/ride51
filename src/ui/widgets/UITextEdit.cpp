@@ -245,24 +245,45 @@ void UITextEdit::moveTo(UITextPos pos, bool extend)
 
 /* ---- Clipboard and history --------------------------------------------- */
 
+/* A copy without a selection, in several lines and one cursor: the cursor's line, its break
+ * with it */
+bool UITextEdit::copiesLine() const
+{
+    return _multiline && !hasSelection() && _editor.selectionCount() == 1;
+}
+
 void UITextEdit::copy()
 {
     UIScreen  *s = screen();
     CoreStrBuf out;
-    if (!s || (!hasSelection() && _editor.selectionCount() < 2)) {
+    if (!s || !canCopy()) {
         return;
     }
     core_strbuf_init(&out);
-    _editor.appendSelectedText(&out);
-    s->clipboard()->setText(core_strbuf_cstr(&out), out.len);
+    if (copiesLine()) {
+        CoreStr line = _buffer.line(_editor.cursor().line);
+        core_strbuf_append(&out, line.ptr, line.len);
+        core_strbuf_append_char(&out, '\n');
+        s->clipboard()->setLine(out.data, out.len);
+    } else {
+        _editor.appendSelectedText(&out);
+        s->clipboard()->setText(core_strbuf_cstr(&out), out.len);
+    }
     core_strbuf_fini(&out);
 }
 
 void UITextEdit::cut()
 {
+    if (!canCut()) {
+        return;
+    }
     if (hasSelection()) {
         copy();
         deleteTo(UITextEditor::MOVE_CHAR_BACK);   /* the selection */
+    } else if (_multiline) {
+        copy();
+        _editor.deleteLines();                    /* each cursor's line, its break with it */
+        updated();
     }
 }
 
@@ -279,11 +300,29 @@ void UITextEdit::paste()
         CoreStrBuf accepted;
         core_strbuf_init(&accepted);
         filter(&accepted, in.data, in.len);
-        _editor.paste(accepted.data, accepted.len);   /* each cursor its line, when it can */
+        if (copiesLine() && s->clipboard()->isLine(accepted.data, accepted.len)) {
+            pasteLine(accepted.data, accepted.len);
+        } else {
+            _editor.paste(accepted.data, accepted.len);   /* each cursor its line, when it can */
+        }
         core_strbuf_fini(&accepted);
         updated();
     }
     core_strbuf_fini(&in);
+}
+
+/* A whole line copied (`text`, its break with it) goes in above the cursor's line; the cursor
+ * stays where it was in its line */
+void UITextEdit::pasteLine(const char *text, size_t length)
+{
+    UITextPos at = _editor.cursor();
+    int lines = 0;
+    for (size_t k = 0; k < length; k++) {
+        lines += text[k] == '\n';
+    }
+    _editor.select(uiTextPos(at.line, 0), uiTextPos(at.line, 0));
+    _editor.insert(text, length, UITextHistory::OTHER);
+    _editor.select(uiTextPos(at.line + lines, at.column), uiTextPos(at.line + lines, at.column));
 }
 
 void UITextEdit::undo()
@@ -489,7 +528,7 @@ const UITextEdit::EditCommand UITextEdit::EDIT_COMMANDS[EDIT_COMMAND_COUNT] = {
     { UI_COMMAND_UNDO, &UITextEdit::undo, &UITextEdit::canUndo },
     { UI_COMMAND_REDO, &UITextEdit::redo, &UITextEdit::canRedo },
     { UI_COMMAND_CUT, &UITextEdit::cut, &UITextEdit::canCut },
-    { UI_COMMAND_COPY, &UITextEdit::copy, &UITextEdit::hasSelection },
+    { UI_COMMAND_COPY, &UITextEdit::copy, &UITextEdit::canCopy },
     { UI_COMMAND_PASTE, &UITextEdit::paste, &UITextEdit::canPaste },
     { UI_COMMAND_SELECT_ALL, &UITextEdit::selectAll, &UITextEdit::hasText },
 };

@@ -1,0 +1,120 @@
+/// sprites.z51 — the sprites (D-102), the same on every machine: images at pixels, shown or
+/// hidden, sprite 0 in front, put on the screen at once by update_sprites() once a frame. Made of
+/// the machine's module (zx/sprites, cpc/sprites: drawn in the bitmap; msx/sprites, sms/sprites:
+/// made of the sprite planes), whose image (Image) is the machine's own: its pieces, its other
+/// ways (the Spectrum's cells' color) are there. SPRITES (8) and SPRITE_BYTES are the project's
+/// defines (-D).
+#if ZX
+import "zx/sprites"
+#elif CPC
+import "cpc/sprites"
+#elif MSX
+import "msx/sprites"
+#elif MASTER_SYSTEM
+import "sms/sprites"
+#endif
+import "screen"
+
+/// an image: the machine's (ZxImage, CpcImage, MsxImage, SmsImage)
+#if ZX
+type Image = ZxImage
+#elif CPC
+type Image = CpcImage
+#elif MSX
+type Image = MsxImage
+#elif MASTER_SYSTEM
+type Image = SmsImage
+#endif
+
+/// image img where the machine's sprites take it: the VRAM's patterns or tiles (the MSX, the
+/// Master System); nothing on the Spectrum and the CPC
+inline fn load_image(img: *Image) {
+#if MSX
+    msx_load_image(img)
+#elif MASTER_SYSTEM
+    sms_load_image(img)
+#endif
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+inline fn set_sprite_image(s: byte, img: *Image) {
+#if ZX
+    zx_set_sprite_image(s, img)
+#elif CPC
+    cpc_set_sprite_image(s, img)
+#elif MSX
+    msx_set_sprite_image(s, img)
+#elif MASTER_SYSTEM
+    sms_set_sprite_image(s, img)
+#endif
+}
+
+/// sprite s's top left corner at (x, y); what passes the right edge or the bottom is cut
+inline fn set_sprite_pos(s: byte, x: ScreenX, y: byte) {
+#if ZX
+    zx_set_sprite_pos(s, x, y)
+#elif CPC
+    cpc_set_sprite_pos(s, x, y)
+#elif MSX
+    msx_set_sprite_pos(s, (sword)x, y)
+#elif MASTER_SYSTEM
+    sms_set_sprite_pos(s, x, y)
+#endif
+}
+
+/// sprite s shown (its image set, and loaded, first)
+inline fn show_sprite(s: byte) {
+#if ZX
+    zx_show_sprite(s)
+#elif CPC
+    cpc_show_sprite(s)
+#elif MSX
+    msx_show_sprite(s)
+#elif MASTER_SYSTEM
+    sms_show_sprite(s)
+#endif
+}
+
+inline fn hide_sprite(s: byte) {
+#if ZX
+    zx_hide_sprite(s)
+#elif CPC
+    cpc_hide_sprite(s)
+#elif MSX
+    msx_hide_sprite(s)
+#elif MASTER_SYSTEM
+    sms_hide_sprite(s)
+#endif
+}
+
+/// the sprites on the screen as the program left them (once a frame, after halt())
+inline fn update_sprites() {
+#if ZX
+    zx_update_sprites()
+#elif CPC
+    cpc_update_sprites()
+#elif MSX
+    msx_update_sprites()
+#elif MASTER_SYSTEM
+    sms_update_sprites()
+#endif
+}
+
+/// the bitmap's sprites XORed, no background kept (the Spectrum, the CPC; on the others, nothing)
+inline fn set_sprites_xor() {
+#if ZX
+    zx_set_sprites_xor()
+#elif CPC
+    cpc_set_sprites_xor()
+#endif
+}
+
+/// the sprites' planes always in their order, no turns (the MSX, the Master System; on the
+/// others, nothing)
+inline fn set_sprites_no_turns() {
+#if MSX
+    msx_set_sprites_no_turns()
+#elif MASTER_SYSTEM
+    sms_set_sprites_no_turns()
+#endif
+}

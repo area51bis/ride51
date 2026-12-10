@@ -27,9 +27,9 @@ static void map_watches(ZxMachine *m)
     unsigned page;
     for (page = 0; page < Z80_PAGE_COUNT; page++) {
         ram_at[page] = zx_machine_page_is_ram(m, page) ? m->bank_at[page] * ZX_PAGE_SIZE
-                                                       : Z80_NO_RAM;
+                                                       : EMU_NO_RAM;
     }
-    z80_watches_map(&m->watch, ram_at);
+    emu_watches_map(&m->watch, ram_at);
 }
 
 /* ---- Bus ------------------------------------------------------------------- */
@@ -60,10 +60,10 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
     if (CORE_UNLIKELY(m->beta.paged) && kind == Z80_ACCESS_FETCH && address >= 0x4000u) {
         zx_machine_page_dos(m, false);                 /* an opcode from RAM: TR-DOS out */
     }
-    if (CORE_UNLIKELY(z80_watches_page(&m->watch, address)) &&
+    if (CORE_UNLIKELY(emu_watches_page(&m->watch, address)) &&
         (kind == Z80_ACCESS_READ || kind == Z80_ACCESS_WRITE)) {
-        z80_watches_memory(&m->watch, z, address,
-                           kind == Z80_ACCESS_READ ? Z80_WATCH_READ : Z80_WATCH_WRITE, false);
+        emu_watches_memory(&m->watch, address,
+                           kind == Z80_ACCESS_READ ? EMU_WATCH_READ : EMU_WATCH_WRITE, false);
     }
     if (page_contended(m, address) && cycle_contended(m, kind)) {
         z->t += zx_ula_delay(&m->ula, z->t);
@@ -479,7 +479,7 @@ static uint8_t on_in(void *user, Z80 *z, uint16_t port)
     uint32_t end = io_late(m, port, io_early(m, port, z->t));
     uint8_t value = port_read(m, port, end - 1u);
     if (CORE_UNLIKELY(m->watch.ports)) {
-        z80_watches_port(&m->watch, &m->z, port, Z80_WATCH_READ);
+        emu_watches_port(&m->watch, port, EMU_WATCH_READ);
     }
     if (!(port & 1u) && m->tape.playing) {
         m->tape_sampled = m->frames;   /* a program listens: zx_machine_loading */
@@ -503,7 +503,7 @@ static void on_out(void *user, Z80 *z, uint16_t port, uint8_t value)
     port_write(m, port, value, (port & 1u) || !io_contended(m) ? t : t + zx_ula_delay(&m->ula, t));
     z->t = io_late(m, port, t) - 4u;
     if (CORE_UNLIKELY(m->watch.ports)) {
-        z80_watches_port(&m->watch, &m->z, port, Z80_WATCH_WRITE);
+        emu_watches_port(&m->watch, port, EMU_WATCH_WRITE);
     }
 }
 
@@ -536,7 +536,7 @@ static uint8_t on_int_ack(void *user, Z80 *z)
         int_write(m, z);
     }
     if (m->watch.interrupts) {
-        z80_watches_vector(&m->watch, z, z->r.im == 2 ? Z80_VECTOR_IM2 + 0xFFu : 0x38u);
+        emu_watches_vector(&m->watch, z80_watches_int_vector(z));
     }
     return 0xFF;
 }
@@ -544,7 +544,8 @@ static uint8_t on_int_ack(void *user, Z80 *z)
 /* RST n: a software interrupt watched by its address. */
 static void on_rst(void *user, Z80 *z, uint8_t address)
 {
-    z80_watches_vector(&((ZxMachine *)user)->watch, z, address);
+    CORE_UNUSED(z);
+    emu_watches_vector(&((ZxMachine *)user)->watch, address);
 }
 
 /* The ROM's loader at LD-START with a tape in the player. The tape starts
@@ -643,14 +644,16 @@ static void sched_sooner(void *user, EmuTime when)
 #define TYPE_REPEAT  20uLL
 #define TYPE_ENTER   40uLL
 
-static bool keys_of(char c, int keys[2])
+static bool keys_of(void *machine, char c, int keys[EMU_TYPING_KEYS])
 {
     ZxKey first, second;
+    CORE_UNUSED(machine);
     if (!zx_keys_of_char(c, &first, &second)) {
         return false;
     }
     keys[0] = (int)first;
     keys[1] = second != ZX_KEY_COUNT ? (int)second : EMU_TYPING_NO_KEY;
+    keys[2] = EMU_TYPING_NO_KEY;
     return true;
 }
 
@@ -688,7 +691,7 @@ static const DiskUpdDrive PLUS3_DRIVES[DISK_UPD_DRIVES] = { { 1, 41, true }, { 2
 ZxMachine *zx_machine_create(const ZxModel *model)
 {
     ZxMachine *m = CORE_NEW(ZxMachine);
-    z80_watches_init(&m->watch);
+    z80_watches_init(&m->watch, &m->z);
     Z80Bus bus;
     unsigned i;
     CORE_ASSERT(model->rom_count <= ZX_MAX_ROMS && model->bank_count <= ZX_MAX_BANKS);
@@ -747,7 +750,7 @@ void zx_machine_destroy(ZxMachine *m)
     zx_serial_fini(&m->serial);
     zx_beta_fini(&m->beta);
     disk_upd_fini(&m->upd);
-    z80_watches_fini(&m->watch);
+    emu_watches_fini(&m->watch);
     emu_sound_fini(&m->sound);
     zx_ula_fini(&m->ula);
     core_free(m->rom);
@@ -868,8 +871,8 @@ void zx_machine_insert_disk(ZxMachine *m, unsigned drive, Disk *disk)
         disk_upd_sync(&m->upd, zx_machine_now(m));
         disk_upd_insert(&m->upd, drive, disk);
     } else {
-        zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
-        zx_wd_insert(&m->beta.fdc, drive, disk);
+        disk_wd_sync(&m->beta.fdc, zx_machine_now(m));
+        disk_wd_insert(&m->beta.fdc, drive, disk);
     }
 }
 
@@ -879,8 +882,8 @@ void zx_machine_eject_disk(ZxMachine *m, unsigned drive)
         disk_upd_sync(&m->upd, zx_machine_now(m));
         disk_upd_eject(&m->upd, drive);
     } else {
-        zx_wd_sync(&m->beta.fdc, zx_machine_now(m));
-        zx_wd_eject(&m->beta.fdc, drive);
+        disk_wd_sync(&m->beta.fdc, zx_machine_now(m));
+        disk_wd_eject(&m->beta.fdc, drive);
     }
 }
 
@@ -930,7 +933,7 @@ ZxStop zx_machine_run(ZxMachine *m, EmuTime until)
     const ZxModel *model = m->model;
     uint32_t last = model->frame_tstates - 1u;
     ZxStop stop = ZX_STOP_TIME;
-    z80_watches_rearm(&m->watch);
+    emu_watches_rearm(&m->watch);
     on_i_written(m, &m->z);           /* I set from outside (a debugger, a snapshot) */
     while (zx_machine_now(m) < until) {
         EmuTime end;
@@ -1042,10 +1045,10 @@ bool zx_machine_breakpoint(const ZxMachine *m, uint16_t address)
 
 /* ---- Watches ------------------------------------------------------------------ */
 
-void zx_machine_set_watches(ZxMachine *m, const Z80Watch *watches, unsigned count)
+void zx_machine_set_watches(ZxMachine *m, const EmuWatch *watches, unsigned count)
 {
     Z80Bus bus = m->z.bus;
-    z80_watches_set(&m->watch, watches, count);
+    emu_watches_set(&m->watch, watches, count);
     bus.rst = m->watch.interrupts ? on_rst : NULL;    /* nothing per RST without them */
     m->z.bus = bus;
     map_memory(m);
@@ -1053,7 +1056,7 @@ void zx_machine_set_watches(ZxMachine *m, const Z80Watch *watches, unsigned coun
 
 bool zx_machine_watch_hit(const ZxMachine *m, unsigned *index)
 {
-    return z80_watches_hit(&m->watch, index);
+    return emu_watches_hit(&m->watch, index);
 }
 
 /* ---- Serial ------------------------------------------------------------------ */

@@ -13,7 +13,7 @@ UIStatusItemView UIStatusBar::view(int i, UIString *key) const
     CoreStrBuf text;
 
     core_strbuf_init(&text);
-    UICommandTable::formatShortcut(commands()->shortcut(id), &text);
+    UICommandTable::shortcutLabel(commands()->shortcut(id), &text);
     key->set(core_strbuf_cstr(&text), text.len);
     core_strbuf_fini(&text);
     v.key = key->cStr();

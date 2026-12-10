@@ -1,10 +1,23 @@
 #include "ui/UIClipboard.h"
 
+#include <string.h>
+
 /* How long a paste waits for the program that owns the clipboard. */
 static const uint64_t PASTE_TIMEOUT_NS = 500000000u;
 
 UIClipboard::~UIClipboard()
 {
+}
+
+void UIClipboard::setLine(const char *utf8, size_t len)
+{
+    setText(utf8, len);
+    _line.set(utf8, len);
+}
+
+bool UIClipboard::isLine(const char *utf8, size_t len) const
+{
+    return len > 0 && _line.length() == len && memcmp(_line.cStr(), utf8, len) == 0;
 }
 
 void UIMemoryClipboard::setText(const char *utf8, size_t len)

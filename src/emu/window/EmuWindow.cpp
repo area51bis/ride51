@@ -3,6 +3,8 @@
  */
 #include "emu/window/EmuWindow.h"
 
+#include "emu/window/EmuInputDialog.h"
+
 #include "ui/widgets/UIMenuBar.h"
 #include "ui/widgets/UIMessageBox.h"
 #include "ui/widgets/UIPickDialog.h"
@@ -22,7 +24,7 @@ static const int STOPPED_WAIT_MS = 5;
 EmuWindow::EmuWindow(const char *program, const EmuOptions *options, EmuSound *sound,
                      EmuAudio **audio, uint64_t hz, uint64_t frame, bool hasMouse)
     : UIApplication(program, program), _program(program), _o(options), _sound(sound),
-      _audio(audio), _server(NULL), _view(NULL), _hasMouse(hasMouse), _paused(false),
+      _audio(audio), _server(NULL), _input(NULL), _view(NULL), _hasMouse(hasMouse), _paused(false),
       _held(false), _unlimited(options->unlimited), _shot(false)
 {
     emu_pace_init(&_pace, hz, frame, 0);
@@ -72,6 +74,9 @@ bool EmuWindow::onStart(int argc, char **argv)
     addCommand("machine.reset", "&Reset", UIShortcut(), UI_ACTION(EmuWindow, reset),
                UI_CONDITION(EmuWindow, notDebugging));
     addCommand("app.exit", "E&xit", UIShortcut(), UI_ACTION(EmuWindow, exit));
+    if (_input != NULL) {
+        addCommand("options.input", "&Input...", UIShortcut(), UI_ACTION(EmuWindow, editInput));
+    }
     addCommand("options.sound", "&Sound", UIShortcut(), UI_ACTION(EmuWindow, sound));
     addCommand("options.fullSpeed", "&Full speed", UIShortcut(),
                UI_ACTION(EmuWindow, fullSpeed));
@@ -114,6 +119,10 @@ void EmuWindow::addMachineItems(UIMenu *menu)
 UIMenu *EmuWindow::createOptionsMenu()
 {
     UIMenu *options = new UIMenu("&Options");
+    if (_input != NULL) {
+        options->addCommand("options.input");
+        options->addSeparator();
+    }
     options->addCommand("options.sound");
     options->addCommand("options.fullSpeed");
     return options;
@@ -211,6 +220,23 @@ void EmuWindow::pause()
 {
     _paused = !_paused;
     emu_pace_restart(&_pace, machineNow());   /* paused time is not owed */
+}
+
+/* The dialog changes the mappings as they are chosen: OK keeps them, Cancel reads the file
+ * again. */
+void EmuWindow::editInput()
+{
+    EmuInputDialog dialog(_input);
+    CoreError err;
+    hold(true);
+    if (dialog.exec(root()) == UI_COMMAND_OK) {
+        if (emu_input_save(_input, &err) != CORE_STATUS_OK) {
+            showError("Input", err);
+        }
+    } else {
+        emu_input_load(_input, &err);
+    }
+    hold(false);
 }
 
 void EmuWindow::sound()
@@ -311,6 +337,9 @@ void EmuWindow::turn()
     if (_shot) {
         quit(screenshot() ? 0 : EMU_EXIT_FAILED);
         return;
+    }
+    if (_input != NULL) {
+        emu_input_poll(_input);
     }
     if (_server != NULL) {
         waiting = !rdp_server_running(_server);

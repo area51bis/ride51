@@ -485,7 +485,7 @@ bool UIRichTextView::onMouse(const UIMouseEvent &e)
             _across.glideBy(UIScrollBar::wheelDelta(e.wheelDy) * charWidth());
         } else {
             _scroll.glideBy(UIScrollBar::wheelDelta(e.wheelDy) * lineHeight());
-            _across.glideBy(UIScrollBar::wheelDelta(e.wheelDx) * charWidth());
+            _across.glideBy(UIScrollBar::wheelDeltaAcross(e.wheelDx) * charWidth());
         }
         return true;
     default: return false;

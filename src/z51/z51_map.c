@@ -210,10 +210,38 @@ static long span(const Z51 *r, int32_t from, int32_t to)
     return n;
 }
 
+/* With the code in the ROM: the ROM (the code with the start-up, the constants with those in
+ * the vectors' holes, the variables' values) and the RAM. */
+static size_t rom_summary(const Z51 *r, char *out, size_t cap)
+{
+    static const char *const LABELS[] = { "@code.end", "@init", "@consts", "@start", "@rom.end",
+                                          "@data", "@data.end", "@common.end" };
+    int32_t v[8];
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(LABELS); i++) {
+        if (!z51_asm_symbol(r->as, LABELS[i], &v[i])) {
+            return 0;
+        }
+    }
+    long code = (v[0] - r->org) + (v[4] - v[3]), consts = (v[3] - v[2]) + r->im2_vars;
+    int32_t top = z51_memory_top(r);
+    int k = snprintf(out, cap,
+                     "ROM 0000h-%04Xh, %ld bytes: code %ld, constants %ld, values %ld; "
+                     "RAM %04Xh-%04Xh, %ld bytes: data %ld, locals %ld; %ld free for the stack "
+                     "(up to %04Xh)\n",
+                     (unsigned)(v[4] - 1), (long)v[4], code, consts, (long)(v[2] - v[1]),
+                     (unsigned)v[5], (unsigned)(v[7] - 1), (long)(v[7] - v[5]),
+                     (long)(v[6] - v[5]), (long)r->overlay, (long)(top - v[7]),
+                     (unsigned)(top - 1));
+    return k < 0 ? 0 : (size_t)k < cap ? (size_t)k : cap - 1;
+}
+
 size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
 {
     if (!r->as || !cap) {
         return 0;
+    }
+    if (r->in_rom) {
+        return rom_summary(r, out, cap);
     }
     out[0] = 0;
     int32_t end, data, data_end;
@@ -233,8 +261,7 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
         (size_t)snprintf(out, cap, "Memory %04Xh-%04Xh, %ld bytes: code %ld, data %ld, locals %ld",
                          (unsigned)org, (unsigned)(end - 1), all, code, vars, locals);
     if (im2 > 0 && k < cap) {
-        k += (size_t)snprintf(out + k, cap - k, ", interrupt %s %ld",
-                              r->profile->family == Z51_CPC ? "handler" : "table", im2);
+        k += (size_t)snprintf(out + k, cap - k, ", %s %ld", z51_startup(r)->tail_name, im2);
     }
     if (k < cap) {
         k += (size_t)snprintf(out + k, cap - k, "; %ld free for the stack (up to %04Xh)\n",

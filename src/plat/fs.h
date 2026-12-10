@@ -112,6 +112,7 @@ CoreStatus plat_dir_list(const char *path, PlatDirEntryFn fn, void *user, CoreEr
  * the only location the platform layer provides: there are no per-user
  * directories (XDG, %APPDATA%) and no system temp directory.
  *   Linux:   /proc/self/exe
+ *   macOS:   _NSGetExecutablePath, then realpath
  *   Windows: GetModuleFileNameW */
 CoreStatus plat_program_path(CoreStrBuf *out, CoreError *err);
 

@@ -2,7 +2,7 @@
 
 Part of `zxcore` (D-011, D-050: linked only into `zx51` and the tests). C99 (D-017). Prefix (D-030): `zx_` / `Zx` / `ZX_`.
 
-A Spectrum 48K or 128K, a +2A or +3, a Pentagon 128 or an Inves Spectrum+, built on the shared chips of `emuchips` (15 §6): the Z80 core of `emu/z80`, the AY of `emu/ay`, the disks and µPD765A of `emu/disk`, the tape player of `emu/tape` (06, D-052 step 2, D-060).
+A Spectrum 48K or 128K, a +2A or +3, a Pentagon 128 or an Inves Spectrum+, built on the shared chips of `emuchips` (15 §6): the Z80 core of `emu/z80`, the AY of `emu/ay`, the disks, the µPD765A and the WD1793 of `emu/disk`, the tape player of `emu/tape` (06, D-052 step 2, D-060).
 
 | File | Contents |
 |------|----------|
@@ -11,9 +11,8 @@ A Spectrum 48K or 128K, a +2A or +3, a Pentagon 128 or an Inves Spectrum+, built
 | `zx_ula.h/.c` | The ULA: lazy video in 8-pixel blocks, border, FLASH, the shadow screen, the contention table, the floating bus, early or late timings, port FEh |
 | `zx_serial.h/.c` | The 128K's RS232/MIDI socket on the AY's port A and a serial device on it: the Spectrum's bytes read as a UART does (each bit at its middle), bytes sent while its CTS says ready, DTR ready; lazy, nothing per T-state |
 | `zx_beta.h/.c` | The Beta 128 disk interface (the Pentagon's): the WD1793's registers at 1Fh-7Fh and the system register at FFh (drive, master reset, HLT, side, density), answering only while TR-DOS's ROM is paged in |
-| `zx_wd1793.h/.c` | The WD1793 and four drives, lazy: its state a function of time brought up to each access; every command (type I with step rates and verify, read/write sector, read address, read/write track, force interrupt), the disk's bytes met at 300 rpm (LOST DATA, RECORD NOT FOUND after 5 index pulses), the head unloading after 15, the master reset |
 | `zx_disk_image.h/.c` | TR-DOS's images, TRD (its layout, sectors 1, 9, 2, 10...) and SCL (through a TRD), and the Spectrum's list of formats (these and `emu/disk`'s FDI, UDI, TD0, DSK), by extension |
-| `zx_beeper.h/.c` | The beeper: EAR and MIC levels integrated per output frame in emulated time |
+| `zx_beeper.h/.c` | The beeper: EAR, MIC and the tape as the levels of a one-bit speaker (emu_beeper) |
 | `zx_keys.h/.c` | The 40 keys: matrix positions and names |
 | `zx_snapshot.h/.c` | Snapshots of the models: SNA (its bytes from `fileformat`; the 128K's TR-DOS byte), Z80 (versions 1-3) and SZX (with the Beta's B128) load and save, the model a file is of, Z80's compression |
 | `zx_debug.h/.c` | The debug target (D-050): Z80 registers and the frame's T-state, memory, ports read without effects; on the 128K port 7FFDh as a register, every bank (space `bank`, translated to and from the CPU's view) and the AY's registers (space `ay`); disassembly from the instruction set's data (`z80isa`), breakpoints, the goals of `rdp_goals` |

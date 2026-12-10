@@ -79,6 +79,9 @@ int emu_options_parse(int argc, char **argv, EmuOptions *common, const EmuOption
 /* --input's text with "\n" as '\r' (Enter); core_free it. */
 char *emu_input_unescape(const char *text);
 
+/* A Z80 address in hex ("8000", "8000h"; --entry) into `address`; false if `text` is not one. */
+bool emu_parse_address(const char *text, long *address);
+
 /* ---- Pacing ----------------------------------------------------------------- */
 
 /* Emulated time that follows the host's clock: each turn runs the machine
@@ -125,6 +128,33 @@ void      emu_audio_close(EmuAudio *audio);
 RdpServer *emu_debug_listen(const RdpTarget *target, int port, const char *program,
                             const char *token);
 
+/* Whether the instruction the target stopped before, at the entry's address, is the
+ * program's (the memory mapped there its, not another's at the same address). */
+typedef bool (*EmuEntryCheck)(void *user);
+
+/* emu_debug_listen, then with `entry` >= 0 the target run to it (an
+ * execution breakpoint, up to a minute of emulated time; with `check`, only
+ * where check(user) says it is the program's), where the debugger finds it;
+ * `module` loaded at address 0 of space `space` (the MODULE event). NULL
+ * (why on stderr) if it cannot listen or the program does not reach
+ * `entry`. */
+RdpServer *emu_debug_start(const RdpTarget *target, const EmuOptions *common,
+                           const char *program, long entry, EmuEntryCheck check, void *user,
+                           const char *module, uint8_t space);
+
+/* What an emulator does in each of the ways it runs (emu_run); `front` its own. */
+typedef struct EmuRunner {
+    int        (*headless)(void *front);     /* the exit status */
+    int        (*window)(void *front);       /* the exit status */
+    bool       (*integrated)(void *front);   /* in the IDE's screen (--screen) */
+    RdpServer *(*debug_start)(void *front);  /* NULL: it cannot (why on stderr) */
+    void       (*debug_end)(void *front);    /* also after a debug_start that failed */
+} EmuRunner;
+
+/* Runs the machine, or serves it to the debugger (--debug-port), headless,
+ * in the window or in the IDE's screen; the exit status. */
+int emu_run(const EmuOptions *common, const EmuRunner *runner, void *front);
+
 /* One turn of serving the debugger: while the target runs, slices up to
  * where `pace` says (`now` gives the machine's time); else waits up to
  * `wait_ms` for requests (and the time stopped is not owed). False once
@@ -149,6 +179,8 @@ typedef struct EmuScreenMachine {
     /* The machine's picture to the screen if it changed, or `now` (rdp_screen_back, then
      * rdp_screen_publish): true when it published one. */
     bool    (*draw)(void *user, RdpScreenWriter *screen, bool now);
+    /* Its controllers (emu_input.h), whose gamepads each turn reads; NULL: none. */
+    struct EmuInput *input;
 } EmuScreenMachine;
 
 /* Serves the debugger with the machine's picture in the IDE's screen, paced as the window
@@ -168,6 +200,32 @@ struct Disk;
 struct DiskFormat;
 bool emu_disk_save(struct Disk *disk, const struct DiskFormat *format, const char *path,
                    CoreError *error);
+
+/* The disks' files: where each drive's disk is written back, as a real disk keeps what is
+ * written (emu_disk.c too). `format_of` gives an image's format by its name; `formats` the
+ * extensions said when a name has none of them ("(.dsk)"). */
+#define EMU_DISK_DRIVES 4
+typedef const struct DiskFormat *(*EmuDiskFormatFn)(const char *name);
+typedef struct EmuDiskFiles {
+    char           *path[EMU_DISK_DRIVES];   /* NULL: not written back (none, or from an
+                                              * archive) */
+    EmuDiskFormatFn format_of;
+    const char     *formats;
+} EmuDiskFiles;
+
+/* Drive `drive`'s disk saved at `path`, its file from then on. False with why (naming the
+ * drive and the file) in `error`. */
+bool emu_disk_save_as(EmuDiskFiles *files, unsigned drive, struct Disk *disk, const char *path,
+                      CoreError *error);
+
+/* Drive `drive`'s disk (NULL: no drive) written back to its file if it changed. */
+bool emu_disk_flush(EmuDiskFiles *files, unsigned drive, struct Disk *disk, CoreError *error);
+
+/* Drive `drive`'s file (NULL: none). */
+void emu_disk_set_file(EmuDiskFiles *files, unsigned drive, const char *path);
+
+/* Every drive's file forgotten. */
+void emu_disk_files_close(EmuDiskFiles *files);
 
 /* ---- Files and ZIP archives ------------------------------------------------- */
 

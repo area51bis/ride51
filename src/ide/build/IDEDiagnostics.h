@@ -1,28 +1,27 @@
 /*
  * ide/build/IDEDiagnostics.h - What tools say about the code (05 §5): the
  * Diagnostic stream from a tool's output to the problems and the editor,
- * and the parsers that read it, one per output format.
+ * and the parser that reads it, as each tool's format says.
  *
- * A format (IDEDiagnosticFormat, one built-in table, D-043) is a list of
- * line rules: a regular expression (core/regex) and which of its groups
- * hold the file, line, column, severity word, code and message. A rule
- * either makes a diagnostic of each line it matches or only marks the
- * line's severity (the summary a tool prints, "Error: Linker returned a
- * bad status"). The first rule that matches decides. A diagnostic of
- * severity "note" belongs to the diagnostic before it (GCC and Open Watcom
- * explain an error with notes on the lines after it); one of severity
- * "info" is information of its own (VS Code's third severity). Severity
- * words are read without case ("Error", "warning", "fatal error").
+ * A format (IDEDiagnosticFormat: a tool's, from its file of the catalog,
+ * D-097) is a list of line rules: a regular expression (core/regex) and
+ * which of its groups hold the file, line, column, severity word, code and
+ * message. A rule either makes a diagnostic of each line it matches or only
+ * marks the line's severity (the summary a tool prints, "Error: Linker
+ * returned a bad status"). The first rule that matches decides. A
+ * diagnostic of severity "note" belongs to the diagnostic before it (GCC
+ * and Open Watcom explain an error with notes on the lines after it); one
+ * of severity "info" is information of its own (VS Code's third severity).
+ * Severity words are read without case ("Error", "warning", "fatal error").
  *
  * File names are taken relative to the directory the tool ran in, and
  * stored absolute and normalized. A diagnostic said again, the same in
  * every part (SjASMPlus repeats some in each pass), is the one there is.
  *
- * Limits: one line per rule (multi-line formats need a code adapter, to
- * come with the toolchains that have them); formats: Open Watcom (wcc, wpp,
- * wasm, wlink), NASM, GCC's (DJGPP), SjASMPlus, z88dk (sccz80, zsdcc, z80asm).
- * Ownership: the parser owns its diagnostics and compiled rules.
- * Thread-safety: one thread at a time per parser.
+ * Limits: one line per rule (a format whose messages take several lines
+ * needs a code adapter, none so far).
+ * Ownership: the parser owns its diagnostics and compiled rules; formats
+ * are the catalog's. Thread-safety: one thread at a time per parser.
  */
 #ifndef IDE_BUILD_DIAGNOSTICS_H
 #define IDE_BUILD_DIAGNOSTICS_H
@@ -67,7 +66,7 @@ struct IDEDiagnosticRule {
 };
 
 struct IDEDiagnosticFormat {
-    const char              *id;      /* "watcom": toolchains name it */
+    const char              *id;      /* the tool's: "openwatcom" */
     const IDEDiagnosticRule *rules;
     int                      ruleCount;
 };
@@ -77,13 +76,14 @@ public:
     IDEDiagnosticParser();
     ~IDEDiagnosticParser();
 
+    /* The format of tool `id` (IDETools), or NULL. */
     static const IDEDiagnosticFormat *findFormat(const char *id);
     /* The severity a word names ("Error", "warning"), NONE if none. */
     static IDESeverity                severityOf(CoreStr word);
 
-    /* Reads lines of format `id` from a tool run in `workingDir` from now
-     * on (a build runs several tools); the diagnostics read before stay,
-     * but a note no longer joins them. False if there is no such format. */
+    /* Reads lines of tool `id`'s format from a tool run in `workingDir` from
+     * now on (a build runs several tools); the diagnostics read before stay,
+     * but a note no longer joins them. False if there is no such tool. */
     bool setFormat(const char *id, const char *workingDir, CoreError *err);
     void clear();
 

@@ -52,15 +52,15 @@ static uint8_t sector_flags(uint8_t st1, uint8_t st2, size_t stored)
 {
     uint8_t flags = 0;
     if ((st1 & ST1_DATA_ERR) && (st2 & ST2_DATA_ERR)) {
-        flags |= ZX_SECTOR_BAD_DATA;
+        flags |= DISK_SECTOR_BAD_DATA;
     } else if (st1 & ST1_DATA_ERR) {
-        flags |= ZX_SECTOR_BAD_ID;
+        flags |= DISK_SECTOR_BAD_ID;
     }
     if (st2 & ST2_CONTROL) {
-        flags |= ZX_SECTOR_DELETED;
+        flags |= DISK_SECTOR_DELETED;
     }
     if (((st1 & ST1_NO_MARK) && (st2 & ST2_NO_DATA)) || stored == 0) {
-        flags |= ZX_SECTOR_NO_DATA;
+        flags |= DISK_SECTOR_NO_DATA;
     }
     return flags;
 }
@@ -75,7 +75,7 @@ static void sector_data(DiskSector *x, const uint8_t *data, size_t stored, uint8
     x->data = data;
     x->weak = NULL;
     x->length = 0;
-    if (stored == size || (x->flags & ZX_SECTOR_NO_DATA)) {
+    if (stored == size || (x->flags & DISK_SECTOR_NO_DATA)) {
         return;
     }
     copies = stored / size;
@@ -197,7 +197,7 @@ static size_t data_length(const DiskFound *found, unsigned count, unsigned i)
     const DiskFound *f = &found[i];
     size_t end = i + 1u < count ? found[i + 1].id_at - ID_LEAD : DISK_TRACK_BYTES;
     size_t room = end > f->data_at + 2u ? end - f->data_at - 2u : 0u;
-    if (f->flags & ZX_SECTOR_NO_DATA) {
+    if (f->flags & DISK_SECTOR_NO_DATA) {
         return 0;
     }
     return CORE_MIN(disk_sector_length(f->size_code), room);
@@ -250,7 +250,7 @@ static uint8_t track_gap3(const Track *t)
 {
     uint8_t byte;
     unsigned at, gap = 0;
-    if (t->count == 0 || (t->found[0].flags & ZX_SECTOR_NO_DATA)) {
+    if (t->count == 0 || (t->found[0].flags & DISK_SECTOR_NO_DATA)) {
         return GAP3_DEFAULT;
     }
     at = (unsigned)(t->found[0].data_at + data_length(t->found, t->count, 0) + 2u);
@@ -299,12 +299,12 @@ static size_t save_track(const Disk *d, unsigned c, unsigned s, uint8_t *out)
         info[1] = f->side;
         info[2] = f->sector;
         info[3] = f->size_code;
-        info[4] = (uint8_t)(((f->flags & (ZX_SECTOR_BAD_DATA | ZX_SECTOR_BAD_ID)) ? ST1_DATA_ERR
+        info[4] = (uint8_t)(((f->flags & (DISK_SECTOR_BAD_DATA | DISK_SECTOR_BAD_ID)) ? ST1_DATA_ERR
                                                                                   : 0u) |
-                            ((f->flags & ZX_SECTOR_NO_DATA) ? ST1_NO_MARK : 0u));
-        info[5] = (uint8_t)(((f->flags & ZX_SECTOR_BAD_DATA) ? ST2_DATA_ERR : 0u) |
-                            ((f->flags & ZX_SECTOR_DELETED) ? ST2_CONTROL : 0u) |
-                            ((f->flags & ZX_SECTOR_NO_DATA) ? ST2_NO_DATA : 0u));
+                            ((f->flags & DISK_SECTOR_NO_DATA) ? ST1_NO_MARK : 0u));
+        info[5] = (uint8_t)(((f->flags & DISK_SECTOR_BAD_DATA) ? ST2_DATA_ERR : 0u) |
+                            ((f->flags & DISK_SECTOR_DELETED) ? ST2_CONTROL : 0u) |
+                            ((f->flags & DISK_SECTOR_NO_DATA) ? ST2_NO_DATA : 0u));
         core_put_le16(info + 6, (uint16_t)length);
         store_data(&t, i, out + at);
         at += length;

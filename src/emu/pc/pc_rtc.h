@@ -57,15 +57,6 @@ void    pc_rtc_write(PcRtc *rtc, unsigned port, uint8_t value);
 /* Seconds since 1970 that the clock shows now. */
 int64_t pc_rtc_seconds(const PcRtc *rtc);
 
-/* Calendar conversions (proleptic Gregorian), shared with the BIOS. */
-typedef struct PcDateTime {
-    int      year;
-    unsigned month, day, hour, minute, second, weekday;   /* weekday 0 = Sunday */
-} PcDateTime;
-
-void    pc_date_from_seconds(int64_t seconds, PcDateTime *out);
-int64_t pc_date_to_seconds(const PcDateTime *date);
-
 CORE_EXTERN_C_END
 
 #endif /* EMU_PC_PC_RTC_H */

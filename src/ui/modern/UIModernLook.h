@@ -86,7 +86,6 @@ public:
         CORE_UNUSED(quiet);
         return 3;
     }
-    virtual bool   hasToolBar() const { return true; }
     virtual int    toolBarHeight() const { return _line + 8; }
     virtual int    toolBarStart() const { return 6; }
     virtual int    toolItemWidth(const UIToolItemView &item) const;

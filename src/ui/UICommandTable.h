@@ -21,6 +21,13 @@
 #include "ui/UIHotkeyLabel.h"
 #include "ui/UIIcon.h"
 
+/* Whether shortcuts are shown as macOS shows them (UICommandTable::shortcutLabel). */
+#if defined(CORE_OS_MACOS)
+#define UI_SHORTCUT_LABEL_MAC true
+#else
+#define UI_SHORTCUT_LABEL_MAC false
+#endif
+
 struct UIShortcut {
     PlatKey  key;          /* PLAT_KEY_NONE = no shortcut */
     uint32_t modifiers;    /* PLAT_MOD_CTRL | PLAT_MOD_SHIFT | PLAT_MOD_ALT */
@@ -73,8 +80,14 @@ public:
      * case-insensitively. */
     UICommandId findShortcut(PlatKey key, uint32_t modifiers) const;
 
-    /* Human-readable shortcut, e.g. "Ctrl+S", "Alt+X", "F9" (appended to `out`). */
+    /* A shortcut as files keep it, e.g. "Ctrl+S", "Alt+X", "F9" (appended to `out`). */
     static void formatShortcut(UIShortcut shortcut, CoreStrBuf *out);
+    /* A shortcut as the user sees it on this system (menus, tooltips, the keymap's list): the
+     * same as formatShortcut, but on macOS as its programs show it, the modifiers as symbols
+     * in Apple's order, Ctrl being Command: "\xE2\x87\xA7\xE2\x8C\x98O" (Shift+Command+O). `mac`
+     * says which (UI_SHORTCUT_LABEL_MAC: this system's). */
+    static void shortcutLabel(UIShortcut shortcut, CoreStrBuf *out,
+                              bool mac = UI_SHORTCUT_LABEL_MAC);
     /* The other way ("ctrl+shift+f9" too); "" is no shortcut. False if it names no key. */
     static bool parseShortcut(const char *text, UIShortcut *out);
 

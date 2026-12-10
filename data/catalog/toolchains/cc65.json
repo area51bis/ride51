@@ -1,0 +1,71 @@
+// cc65 (D-097; the format: docs/05 §8): cl65 compiles each C source (cc65, then ca65) and
+// assembles each assembler source (ca65's syntax) into an object, then links them with the
+// target's library and configuration (ld65, nes.cfg: an iNES file of NROM). With debugging
+// information (-g) ld65 writes its debug file: the names, the C lines and the assembler lines.
+{
+    "format": 1,
+    "order": 40,
+    "id": "cc65",
+    "name": "cc65",
+    "options": {
+        "debug": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-g"],
+            ["build.debugInfo", "full", "-g"]
+        ],
+        // cc65 warns of every class by default; none takes each away, and it has warnings as
+        // errors (+error).
+        "c": [
+            "debug",
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"],
+            ["build.optimize", "none", ""], ["build.optimize", "size", "-O"],
+            ["build.optimize", "speed", "-Oirs"],
+            ["build.warnings", "none", "-W -const-comparison,-no-effect,-remap-zero,-struct-param,-unknown-pragma,-unused-label,-unused-param,-unused-var"],
+            ["build.warnings", "default", ""], ["build.warnings", "all", ""],
+            ["build.warningsAsErrors", "true", "-W +error"],
+            ["build.warningsAsErrors", "false", ""],
+            "$libraries.compile",
+            ["tool.cc65.cflags", null, "${item}"]
+        ],
+        // ca65: its warning level; it has no warnings as errors.
+        "assembler": [
+            "debug",
+            ["build.defines", null, "--asm-define ${item}"],
+            ["build.includeDirs", null, "--asm-include-dir ${item}"],
+            ["build.warnings", "none", "-Wa -W0"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-Wa -W2"],
+            ["build.warningsAsErrors", "false", ""],
+            ["tool.cc65.asmflags", null, "${item}"]
+        ],
+        "link": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-g -Wl --dbgfile,${symbols}"],
+            ["build.debugInfo", "full", "-g -Wl --dbgfile,${symbols}"],
+            ["tool.cc65.ldflags", null, "${item}"]
+        ]
+    },
+    "object": "${objectDir}/${stem}.o",
+    "includes": ["${root}/include"],
+    "symbols": "${build}/${name}.dbg",
+    "symbolFormat": "cc65-debug",
+    "profiles": [
+        {
+            "platform": "nes",
+            "output": "${build}/${name}.nes",
+            "newProject": { "main": "src/main.c", "template": "nes-hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t nes -c --create-dep ${depfile} -o ${object}",
+                  "options": ["c"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "compile", "sources": "*.s", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t nes -c --create-dep ${depfile} -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                { "kind": "link", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t nes -o ${output}",
+                  "options": ["link"], "inputs": "${object}",
+                  "after": ["$libraries.link"], "verb": "Linking" }
+            ]
+        }
+    ]
+}

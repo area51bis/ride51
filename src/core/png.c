@@ -160,18 +160,37 @@ static bool unfilter(uint8_t *rows, size_t n, int height, size_t bpp)
     return true;
 }
 
+/* Sample `i` of a row of `depth`-bit samples (1, 2, 4: packed from the byte's top). */
+static unsigned sample(const uint8_t *row, size_t i, unsigned depth)
+{
+    if (depth == 8) {
+        return row[i];
+    }
+    size_t bit = i * depth;
+    return (unsigned)(row[bit / 8] >> (8 - depth - bit % 8)) & ((1u << depth) - 1u);
+}
+
 CoreStatus core_png_decode(const uint8_t *data, size_t size, CorePicture *out, CoreError *err)
+{
+    return core_png_decode_palette(data, size, out, NULL, err);
+}
+
+CoreStatus core_png_decode_palette(const uint8_t *data, size_t size, CorePicture *out,
+                                   CorePngPalette *indexed, CoreError *err)
 {
     static const uint8_t SIGNATURE[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
     uint32_t   palette[256];
     size_t     pos = 8, idat_size = 0, n = 0, unpacked = 0, i;
     uint8_t   *idat = NULL, *rows = NULL;
     int        width = 0, height = 0, channels = 0, x, y;
-    unsigned   type = 0, colors = 0;
+    unsigned   type = 0, colors = 0, depth = 8;
     bool       header = false, end = false;
     CoreStatus status = CORE_STATUS_PARSE_ERROR;
 
     memset(out, 0, sizeof *out);
+    if (indexed) {
+        memset(indexed, 0, sizeof *indexed);
+    }
     for (i = 0; i < 256; i++) {
         palette[i] = 0xFF000000u;
     }
@@ -195,13 +214,16 @@ CoreStatus core_png_decode(const uint8_t *data, size_t size, CorePicture *out, C
             width = (int)get32(body) > 0 ? (int)get32(body) : 0;
             height = (int)get32(body + 4) > 0 ? (int)get32(body + 4) : 0;
             type = body[9];
+            depth = body[8];
             channels = channels_of(type);
             if (width == 0 || height == 0 || width > CORE_PNG_MAX_SIDE ||
-                height > CORE_PNG_MAX_SIDE || body[8] != 8 || channels == 0 || body[10] != 0 ||
-                body[11] != 0 || body[12] != 0) {
+                height > CORE_PNG_MAX_SIDE || channels == 0 || body[10] != 0 ||
+                body[11] != 0 || body[12] != 0 ||
+                !(depth == 8 || ((type == 0 || type == 3) && (depth == 1 || depth == 2 ||
+                                                              depth == 4)))) {
                 status = core_error_set(err, CORE_STATUS_UNSUPPORTED,
-                               "a PNG picture of a kind not read (8 bits a sample, at most "
-                               "%dx%d, not interlaced)",
+                               "a PNG picture of a kind not read (8 bits a sample, or 1, 2, 4 "
+                               "a pixel of grey or a palette, at most %dx%d, not interlaced)",
                                (int)CORE_PNG_MAX_SIDE, (int)CORE_PNG_MAX_SIDE);
                 goto done;
             }
@@ -238,24 +260,36 @@ CoreStatus core_png_decode(const uint8_t *data, size_t size, CorePicture *out, C
         status = core_error_set(err, CORE_STATUS_PARSE_ERROR, "a PNG picture without its pixels");
         goto done;
     }
-    n = (size_t)width * (size_t)channels;
+    n = ((size_t)width * (size_t)channels * depth + 7) / 8;   /* a row's bytes */
     rows = (uint8_t *)core_alloc((n + 1) * (size_t)height);
     if (core_zlib_inflate(idat, idat_size, rows, (n + 1) * (size_t)height, &unpacked, err) !=
             CORE_STATUS_OK ||
-        unpacked != (n + 1) * (size_t)height || !unfilter(rows, n, height, (size_t)channels)) {
+        unpacked != (n + 1) * (size_t)height ||
+        !unfilter(rows, n, height, depth == 8 ? (size_t)channels : 1u)) {
         status = core_error_set(err, CORE_STATUS_PARSE_ERROR, "a PNG picture's pixels are broken");
         goto done;
     }
     out->pixels = (uint32_t *)core_alloc(sizeof(uint32_t) * (size_t)width * (size_t)height);
+    if (indexed && type == 3) {
+        memcpy(indexed->colors, palette, sizeof palette);
+        indexed->count = (int)colors;
+        indexed->indices = (uint8_t *)core_alloc((size_t)width * (size_t)height);
+    }
     for (y = 0; y < height; y++) {
         const uint8_t *row = rows + (size_t)y * (n + 1) + 1;
         for (x = 0; x < width; x++) {
             const uint8_t *s = row + (size_t)x * (size_t)channels;
+            unsigned       v = sample(row, (size_t)x, depth);   /* grey's or a palette's */
             uint32_t       p;
             switch (type) {
-            case 0:  p = 0xFF000000u | (uint32_t)s[0] * 0x010101u; break;
+            case 0:  p = 0xFF000000u | (uint32_t)(v * 255u / ((1u << depth) - 1u)) * 0x010101u;
+                     break;
             case 2:  p = 0xFF000000u | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2]; break;
-            case 3:  p = palette[s[0]]; break;
+            case 3:  p = palette[v];
+                     if (indexed) {
+                         indexed->indices[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)v;
+                     }
+                     break;
             case 4:  p = (uint32_t)s[1] << 24 | (uint32_t)s[0] * 0x010101u; break;
             default: p = (uint32_t)s[3] << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
                      break;

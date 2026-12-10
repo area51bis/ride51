@@ -1,10 +1,10 @@
 /*
- * emu/z80debug/z80_debug.c - A Z80 machine's debug target, the common part
+ * emu/z80debug/z80_debug.c - A Z80 machine's debug target, the Z80's part
  * (see z80_debug.h).
  */
 #include "emu/z80debug/z80_debug.h"
 
-#include "core/alloc.h"
+#include "emu/z80/z80_watch.h"
 #include "z80isa/z80isa.h"
 
 #include <stddef.h>
@@ -92,7 +92,7 @@ static void decode_at(const Z80Debug *d, uint16_t address, Z80IsaInsn *insn)
     uint8_t code[Z80ISA_MAX_LENGTH];
     unsigned i;
     for (i = 0; i < Z80ISA_MAX_LENGTH; i++) {
-        code[i] = d->ops->peek(d->machine, (uint16_t)(address + i));
+        code[i] = cpu_debug_peek(&d->base, (uint16_t)(address + i));
     }
     z80isa_decode(code, Z80ISA_MAX_LENGTH, address, insn);
 }
@@ -108,36 +108,13 @@ static RdpFlow flow_of(const Z80IsaInsn *insn)
     }
 }
 
-static unsigned disassemble(void *user, const RdpAddress *at, RdpInsn *out, unsigned count)
+static void decode(void *user, uint16_t address, RdpInsn *out)
 {
-    Z80Debug *d = (Z80Debug *)user;
-    uint16_t address = (uint16_t)at->offset;
-    unsigned n, i;
-    if (at->space != 0) {
-        return 0;
-    }
-    for (n = 0; n < count; n++) {
-        Z80IsaInsn insn;
-        decode_at(d, address, &insn);
-        out[n].at.space = 0;
-        out[n].at.segment = 0;
-        out[n].at.offset = address;
-        out[n].length = insn.length;
-        out[n].flow = (uint8_t)flow_of(&insn);
-        for (i = 0; i < insn.length; i++) {
-            out[n].bytes[i] = d->ops->peek(d->machine, (uint16_t)(address + i));
-        }
-        z80isa_format(&insn, out[n].text, sizeof out[n].text);
-        address = (uint16_t)(address + insn.length);
-    }
-    return n;
-}
-
-static void position(void *user, RdpAddress *out)
-{
-    out->space = 0;
-    out->segment = 0;
-    out->offset = ((Z80Debug *)user)->z->r.pc.w;
+    Z80IsaInsn insn;
+    decode_at((const Z80Debug *)user, address, &insn);
+    out->length = insn.length;
+    out->flow = (uint8_t)flow_of(&insn);
+    z80isa_format(&insn, out->text, sizeof out->text);
 }
 
 /* ---- Goals (rdp_goals): the Z80's part ----------------------------------------- */
@@ -145,13 +122,6 @@ static void position(void *user, RdpAddress *out)
 static uint64_t op_here(void *user)
 {
     return ((Z80Debug *)user)->z->r.pc.w;
-}
-
-static bool op_code_address(void *user, const RdpAddress *at, uint64_t *out)
-{
-    CORE_UNUSED(user);
-    *out = at->offset & 0xFFFFu;
-    return at->space == 0 && at->offset <= 0xFFFFu;
 }
 
 static void op_stack(void *user, RdpStackMark *out)
@@ -167,7 +137,7 @@ static RdpFlow op_flow(void *user, unsigned *length)
     decode_at(d, d->z->r.pc.w, &insn);
     *length = insn.length;
     if (insn.op == Z80ISA_RST && insn.has_target && d->ops->restart != NULL) {
-        return d->ops->restart(d->machine, (uint8_t)insn.target, length) ? RDP_FLOW_CALL
+        return d->ops->restart(d->base.machine, (uint8_t)insn.target, length) ? RDP_FLOW_CALL
                                                                         : RDP_FLOW_NEXT;
     }
     return flow_of(&insn);
@@ -191,142 +161,22 @@ static uint64_t op_interrupts(void *user)
     return ((Z80Debug *)user)->z->interrupts;
 }
 
-static void op_set_breakpoints(void *user, const uint64_t *at, unsigned count)
-{
-    Z80Debug *d = (Z80Debug *)user;
-    unsigned i;
-    for (i = 0; i < d->break_count; i++) {
-        d->ops->set_breakpoint(d->machine, d->breaks[i], false);
-    }
-    core_free(d->breaks);
-    d->breaks = (uint16_t *)core_alloc((count ? count : 1u) * sizeof(uint16_t));
-    for (i = 0; i < count; i++) {
-        d->breaks[i] = (uint16_t)at[i];
-        d->ops->set_breakpoint(d->machine, d->breaks[i], true);
-    }
-    d->break_count = count;
-}
-
 static void op_skip_breakpoint(void *user)
 {
     z80_skip_mark(((Z80Debug *)user)->z);
 }
 
-/* One breakpoint as a watch; false if it cannot be. */
-static bool watch_of(const Z80Debug *d, const RdpBreak *b, Z80Watch *w)
-{
-    uint64_t length = b->length ? b->length : 1, first = b->at.offset, limit = 0x10000;
-    bool ok = true;
-    w->access = (uint8_t)((b->access & RDP_ACCESS_READ ? Z80_WATCH_READ : 0u) |
-                          (b->access & RDP_ACCESS_WRITE ? Z80_WATCH_WRITE : 0u));
-    switch (b->kind) {
-    case RDP_BREAK_MEMORY:
-        w->kind = Z80_WATCH_MEMORY;
-        if (d->banks.space != 0 && b->at.space == d->banks.space) {
-            w->kind = Z80_WATCH_BANK;
-            ok = b->at.segment < d->banks.count && first < d->banks.size;
-            first += b->at.segment * d->banks.size;
-            limit = (uint64_t)d->banks.count * d->banks.size;
-        } else {
-            ok = b->at.space == 0;
-        }
-        break;
-    case RDP_BREAK_IO:
-        w->kind = Z80_WATCH_PORT;
-        break;
-    case RDP_BREAK_INTERRUPT:
-        w->kind = Z80_WATCH_INTERRUPT;
-        limit = Z80_VECTOR_IM2 + 0x100u;
-        break;
-    default:
-        return false;
-    }
-    w->first = (uint32_t)first;
-    w->last = (uint32_t)(first + length - 1u);
-    return ok && first + length <= limit;
-}
-
-static bool op_set_watches(void *user, const RdpBreak *list, unsigned count)
-{
-    Z80Debug *d = (Z80Debug *)user;
-    Z80Watch *watches = (Z80Watch *)core_alloc((count ? count : 1u) * sizeof(Z80Watch));
-    unsigned i;
-    bool ok = true;
-    for (i = 0; i < count && ok; i++) {
-        ok = watch_of(d, &list[i], &watches[i]);
-    }
-    if (ok) {
-        d->ops->set_watches(d->machine, watches, count);
-    }
-    core_free(watches);
-    return ok;
-}
-
-static RdpStop op_execute(void *user, bool one, RdpStopInfo *info)
-{
-    Z80Debug *d = (Z80Debug *)user;
-    return d->ops->execute(d->machine, one, info);
-}
-
 static const RdpGoalOps GOAL_OPS = {
-    op_here, op_code_address, op_stack, op_flow, op_after, op_halted, op_interrupts,
-    op_set_breakpoints, op_set_watches, op_skip_breakpoint, op_execute
+    op_here, cpu_debug_code_address, op_stack, op_flow, op_after, op_halted, op_interrupts,
+    cpu_debug_set_breakpoints, cpu_debug_set_watches, op_skip_breakpoint, cpu_debug_execute
 };
-
-static bool set_breakpoints(void *user, const RdpBreak *list, unsigned count)
-{
-    return rdp_goals_set_breakpoints(&((Z80Debug *)user)->goals, list, count);
-}
-
-static void hits(void *user, uint32_t *out, unsigned count)
-{
-    rdp_goals_hits(&((Z80Debug *)user)->goals, out, count);
-}
-
-static void start(void *user, const RdpGoal *goal)
-{
-    rdp_goals_start(&((Z80Debug *)user)->goals, goal);
-}
-
-static RdpStop run(void *user, RdpStopInfo *info)
-{
-    return rdp_goals_run(&((Z80Debug *)user)->goals, info);
-}
-
-static void pause(void *user)
-{
-    rdp_goals_pause(&((Z80Debug *)user)->goals);
-}
-
-static const uint8_t *traces(void *user, size_t *size)
-{
-    return rdp_goals_traces(&((Z80Debug *)user)->goals, size);
-}
 
 /* ---- Object ------------------------------------------------------------------- */
 
 void z80_debug_init(Z80Debug *d, Z80 *z, const Z80DebugOps *ops, void *machine)
 {
-    memset(d, 0, sizeof *d);
+    cpu_debug_init(&d->base, &GOAL_OPS, decode, Z80_VECTOR_COUNT, true, &ops->machine,
+                   machine);
     d->z = z;
     d->ops = ops;
-    d->machine = machine;
-    d->target.user = d;
-    d->target.disassemble = disassemble;
-    d->target.position = position;
-    d->target.set_breakpoints = set_breakpoints;
-    d->target.hits = hits;
-    d->target.start = start;
-    d->target.run = run;
-    d->target.pause = pause;
-    d->target.traces = traces;
-    rdp_goals_init(&d->goals, &GOAL_OPS, d, &d->target);
-}
-
-void z80_debug_fini(Z80Debug *d)
-{
-    rdp_goals_fini(&d->goals);   /* clears its breakpoints */
-    d->ops->set_watches(d->machine, NULL, 0);
-    core_free(d->breaks);
-    d->breaks = NULL;
 }

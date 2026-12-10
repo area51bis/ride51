@@ -3,6 +3,10 @@
  * D-055): every setting a project, a platform's globals, a build
  * configuration or a run configuration may give, with its one definition.
  *
+ * The IDE's own settings are its table; a tool's or a toolchain's own
+ * (`tool.<id>.*`, Open Watcom's `dos.extender`) are defined by its file of
+ * the catalog (IDECatalog, D-097), after the IDE's.
+ *
  * A setting has a key ("build.optimize"), a type, a default (JSON text),
  * a label and a description for the Project settings dialog, the
  * category that is its page there, the platform it belongs to (NULL: all)
@@ -21,11 +25,8 @@
  * choice among its values for the platform, a whole number within its
  * range) and why not.
  *
- * Limits: built-in settings only; the Spectrum's: `zx.output`, `zx.org`
- * (Z51's; SjASMPlus's and z88dk's with M1 steps 4b, 4c); the
- * run takes its arguments only (`run.arguments`): its machine and
- * environment come when dos51 and zx51 take them from the IDE.
- * Thread-safety: the table is constant.
+ * Limits: the catalog's settings are read when the IDE starts.
+ * Thread-safety: the table and the catalog are constant.
  */
 #ifndef IDE_CONFIG_SETTINGS_SCHEMA_H
 #define IDE_CONFIG_SETTINGS_SCHEMA_H
@@ -95,6 +96,10 @@ public:
     static const IDESettingInfo &at(int index);
     /* The setting `key`, or NULL if the schema has none. */
     static const IDESettingInfo *find(const char *key);
+    /* Its index (at()), or -1. */
+    static int                   indexOf(const char *key);
+    /* The IDE's own setting `key` (not the catalog's), or NULL. */
+    static const IDESettingInfo *findBuiltIn(const char *key);
     static const char           *categoryName(IDESettingCategory category);
     static const char           *typeName(IDESettingType type);
     /* Whether `info` applies to projects of `platform`. */

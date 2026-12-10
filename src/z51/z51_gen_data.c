@@ -3,8 +3,6 @@
  */
 #include "z51/z51_internal.h"
 
-#include "fileformat/cpc/fmt_cpc_amsdos.h"
-
 #include <stdio.h>
 #include <string.h>
 
@@ -247,22 +245,46 @@ static void init_data(Z51 *r, dbuf *d, Z51Node *e, int type)
     }
 }
 
-/* the label of a string or a constant literal: its data, written after the code */
+/* a string's data already written where `bd` puts it with the same bytes and type (literals are
+ * read-only: one copy serves them all); NULL if none */
+static Z51Sym *same_string(Z51 *r, const Z51Node *e, const Z51BankDecl *bd)
+{
+    if (e->kind != Z51_N_STR || e->at) {
+        return NULL;
+    }
+    for (int i = 0; i < r->ndatas; i++) {
+        Z51Sym *d = r->datas[i];
+        if (d->bd == bd && d->type == e->type && d->e->kind == Z51_N_STR && !d->e->at &&
+            d->e->nbytes == e->nbytes && !memcmp(d->e->bytes, e->bytes, (size_t)e->nbytes)) {
+            return d;
+        }
+    }
+    return NULL;
+}
+
+/* the label of a string or a constant literal: its data, written after the code (a string the
+ * same as one already there: that one's) */
 const char *z51_data_label(Z51 *r, Z51Node *e)
 {
     if (e->label) {
         return e->label;
     }
-    Z51Sym *s = z51_alloc(r, sizeof *s);
-    s->kind = Z51_S_VAR, s->readonly = true, s->e = e, s->type = e->type, s->unit = r->unit;
-    s->label = e->label = z51_strf(r, "@d%d", r->ndatas + 1);
+    Z51BankDecl *bd = NULL;
     if (!r->far_args && r->ctx_bank >= 0) { /* with the code that uses it, in its bank */
-        for (int i = 0; i < r->nbds && !s->bd; i++) {
+        for (int i = 0; i < r->nbds && !bd; i++) {
             if (r->bds[i]->bank == r->ctx_bank) {
-                s->bd = r->bds[i];
+                bd = r->bds[i];
             }
         }
     }
+    Z51Sym *same = same_string(r, e, bd);
+    if (same) {
+        return e->label = same->label;
+    }
+    Z51Sym *s = z51_alloc(r, sizeof *s);
+    s->kind = Z51_S_VAR, s->readonly = true, s->e = e, s->type = e->type, s->unit = r->unit;
+    s->label = e->label = z51_strf(r, "@d%d", r->ndatas + 1);
+    s->bd = bd;
     r->datas = z51_grow(r->datas, &r->capdatas, r->ndatas + 1, sizeof *r->datas);
     r->datas[r->ndatas++] = s;
     return s->label;
@@ -296,16 +318,9 @@ static void data_part(Z51 *r, Z51Sym *s, int bank)
     around_end(r, part);
 }
 
-static void gen_data(Z51 *r, int bank)
+/* the constants and the literals the code made */
+static void gen_consts(Z51 *r, int bank)
 {
-    r->ctx_bank = bank, r->cur = NULL;
-    for (int i = 0; i < r->nsyms; i++) {
-        Z51Sym *s = r->syms[i];
-        r->unit = s->unit;
-        if (s->kind == Z51_S_VAR && !s->at && s->needed && !s->in_hole && z51_sym_bank(s) == bank) {
-            data_part(r, s, bank);
-        }
-    }
     for (int i = 0; i < r->nsyms; i++) {
         Z51Sym *s = r->syms[i];
         if (s->kind == Z51_S_CONST && s->readonly && s->needed && !s->in_hole &&
@@ -318,6 +333,19 @@ static void gen_data(Z51 *r, int bank)
             data_part(r, r->datas[i], bank);
         }
     }
+}
+
+static void gen_data(Z51 *r, int bank)
+{
+    r->ctx_bank = bank, r->cur = NULL;
+    for (int i = 0; i < r->nsyms; i++) {
+        Z51Sym *s = r->syms[i];
+        r->unit = s->unit;
+        if (s->kind == Z51_S_VAR && !s->at && s->needed && !s->in_hole && z51_sym_bank(s) == bank) {
+            data_part(r, s, bank);
+        }
+    }
+    gen_consts(r, bank);
 }
 
 /* A part of the memory always there that goes round the banks' window when it would cross it
@@ -415,18 +443,19 @@ static void gen_locals(Z51 *r)
     }
 }
 
-/* data that may go round the interrupt's table: the memory always there's, not aligned */
-static bool hole_data(const Z51Sym *s)
+/* data that may go in a hole of the code: the memory always there's, not aligned; with the code
+ * in the ROM only what is never written (constants, literals) */
+static bool hole_data(const Z51 *r, const Z51Sym *s)
 {
     if (s->align || z51_sym_bank(s) != -1 || !s->needed || s->in_hole) {
         return false;
     }
-    return (s->kind == Z51_S_VAR && !s->at) || (s->kind == Z51_S_CONST && s->readonly);
+    return !s->at && ((s->kind == Z51_S_VAR && !r->in_rom) || s->readonly);
 }
 
 /* one hole of n bytes filled, the largest pieces first (the locals' area one of them), the rest
  * zeros; what goes there is left out of the rest of the data */
-static void fill_hole(Z51 *r, int n)
+void z51_fill_hole(Z51 *r, int n)
 {
     char buf[300];
     for (;;) {
@@ -436,13 +465,14 @@ static void fill_hole(Z51 *r, int n)
             int count = pass ? r->ndatas : r->nsyms;
             for (int i = 0; i < count; i++) {
                 Z51Sym *s = pass ? r->datas[i] : r->syms[i];
-                int size = hole_data(s) ? z51_size_of(r, s->type) : 0;
+                int size = hole_data(r, s) ? z51_size_of(r, s->type) : 0;
                 if (size > best_n && size <= n) {
                     best = s, best_n = size;
                 }
             }
         }
-        if (r->overlay && !r->locals_in_hole && r->overlay <= n && r->overlay > best_n) {
+        if (r->overlay && !r->locals_in_hole && !r->in_rom && r->overlay <= n &&
+            r->overlay > best_n) {
             r->locals_in_hole = true;
             gen_locals(r);
             n -= r->overlay;
@@ -475,240 +505,14 @@ static void place_holes(Z51 *r)
     z51_out_line(r, "@code.end:");
     snprintf(buf, sizeof buf, "\torg %d", (int)r->org);
     z51_out_line(r, buf);
-    fill_hole(r, r->im2_table - r->org);
+    z51_fill_hole(r, r->im2_table - r->org);
     snprintf(buf, sizeof buf, "@im2table:\tds 257,%d", page);
     z51_out_line(r, buf);
-    fill_hole(r, r->im2_jp - (r->im2_table + 257));
+    z51_fill_hole(r, r->im2_jp - (r->im2_table + 257));
     snprintf(buf, sizeof buf, "\tassert $ == %s", r->interrupt->s->label);
     z51_out_line(r, buf);
     z51_out_line(r, "\torg @code.end");
 }
-
-/* ---- Each machine's start-up (14 §E, Machine profiles) ---------------------------------- */
-
-/* The Spectrum's: its device (the memory as its ROM leaves it), the stack, the 128K's bank 0,
- * IM 2 to the interrupt fn (its table placed by z51_gen_program) or the ROM's IM 1 */
-static void device_spectrum(Z51 *r)
-{
-    z51_out_line(r, r->profile->banks ? "\tdevice zxspectrum128" : "\tdevice zxspectrum48");
-}
-
-static void start_spectrum(Z51 *r)
-{
-    /* the stack: with banks, under C000h (above it the bank changes); with the ROM, under its user
-     * graphics; else at the top */
-    z51_out_line(r, r->banks ? "\tld sp,0xC000" : r->rom ? "\tld sp,0xFF58" : "\tld sp,0");
-    if (r->banks) { /* bank 0 at C000h, the 48 BASIC ROM (the characters at 3D00h), screen 5 */
-        z51_out_line(r, "\tld a,0x10");
-        z51_out_line(r, "\tld (@bankm),a");
-        z51_out_line(r, "\tld bc,0x7FFD");
-        z51_out_line(r, "\tout (c),a");
-    }
-    if (r->interrupt) { /* IM 2: I is the table's page; each entry points at a jump to the interrupt
-                           fn */
-        z51_out_line(r, "\tld a,@im2table>>8"); /* (a label after it, at its first page boundary) */
-        z51_out_line(r, "\tld i,a");
-        z51_out_line(r, "\tim 2");
-    } else {
-        z51_out_line(r, "\tim 1");
-    }
-}
-
-/* The CPC's: no device (64K of RAM, nothing in it); the ROMs paged out and the program's mode
- * (CPC_MODE, 1 by default) through the Gate Array's RMR, the firmware's inks and border, the
- * stack under the screen, IM 1 to @isr (its jump written at 0038h now: a tape or disk loads the
- * program while the firmware's restarts are there) */
-static void device_cpc(Z51 *r)
-{
-    if (r->banks) {   /* the 6128's banks 4-7 at 4000h */
-        z51_out_line(r, "\tdevice amstradcpc6128");
-    }
-}
-
-/* Before the program takes the machine, the firmware still there. From a disk (@load.disk, set
- * by the .dsk's writer) AMSDOS first, when the program reads files (its banks, import "rom"):
- * RUN" started the program with the firmware reset, the cassette's CAS IN back (KL INIT BACK
- * of ROM 7, its memory under ABFFh, above the program's). With banks (D-087), each part in
- * @loads read from its file (a tape's next ones, a disk's NAME.B4...) with CAS IN, its bank
- * paged in at 4000h, the firmware's cassette messages off; the memory's own banks after */
-static void load_cpc(Z51 *r)
-{
-    static const char *const DISK[] = {
-        "\tld a,(@load.disk)", "\tor a", "\tjr z,@load.tape",
-        "\tld c,7", "\tld de,0x0040", "\tld hl,0xABFF", "\tcall 0xBCCE",   /* KL INIT BACK */
-        "@load.tape:",
-    };
-    static const char *const LOAD[] = {
-        "\tld a,1", "\tcall 0xBC6B",                       /* CAS NOISY: no messages */
-        "\tld hl,@loads",
-        "@load.next:", "\tld a,(hl)", "\tor a", "\tjr z,@load.done",
-        "\tpush hl", "\tld b,0x7F", "\tout (c),a",         /* its bank at 4000h */
-        "\tinc hl", "\tld e,(hl)", "\tinc hl", "\tld d,(hl)", "\tinc hl", "\tpush de",
-        "\tld e,(hl)", "\tinc hl", "\tld d,(hl)", "\tinc hl",   /* the firmware's 2 KB */
-        "\tld b,(hl)", "\tinc hl",                           /* the name */
-        "\tcall 0xBC77",                                       /* CAS IN OPEN */
-        "\tpop hl", "\tcall 0xBC83",                         /* CAS IN DIRECT */
-        "\tcall 0xBC7A",                                       /* CAS IN CLOSE */
-        "\tpop hl", "\tld de,@load.size", "\tadd hl,de", "\tjr @load.next",
-        "@load.done:", "\tld bc,0x7FC0", "\tout (c),c",
-    };
-    if (!r->banks && !r->rom) {
-        return;
-    }
-    for (size_t i = 0; i < CORE_ARRAY_COUNT(DISK); i++) {
-        z51_out_line(r, DISK[i]);
-    }
-    for (size_t i = 0; i < CORE_ARRAY_COUNT(LOAD) && r->banks; i++) {
-        z51_out_line(r, LOAD[i]);
-    }
-}
-
-/* load_cpc's list: for each bank used, its configuration (C4h-C7h), where it loads (4000h),
- * the firmware's buffer (8000h: not loaded yet), its name; then the memory from 8000h if the
- * program reaches it (its buffer 4000h, the memory's own bank 1 there); a 0 ends it */
-static void loads_cpc(Z51 *r)
-{
-    char name[FMT_CPC_AMSDOS_NAME + 1], file[16], buf[160];
-    if (r->banks || r->rom) {
-        z51_out_line(r, "@load.disk:\tdb 0");   /* (1 on a disk) */
-    }
-    if (!r->banks) {
-        return;
-    }
-    fmt_cpc_amsdos_name(r->name, name);
-    z51_out_line(r, "@loads:");
-    for (int b = 0; b < 8; b++) {
-        bool used = false;
-        for (int i = 0; i < r->nbds; i++) {
-            used |= r->bds[i]->bank == b;
-        }
-        if (used) {
-            snprintf(file, sizeof file, "%s.B%d", name, b);
-            snprintf(buf, sizeof buf, "\tdb 0x%02X\n\tdw 0x4000,0x8000\n\tdb %d\n\tdm \"%-12s\"",
-                     0xC0 | b, (int)strlen(file), file);
-            z51_out_text(r, buf);
-        }
-    }
-    snprintf(file, sizeof file, "%s.B2", name);
-    snprintf(buf, sizeof buf,
-             "\tdb 0xC0*((@common.end-1)>>15)\n\tdw 0x8000,0x4000\n\tdb %d\n\tdm \"%-12s\"",
-             (int)strlen(file), file);
-    z51_out_text(r, buf);
-    z51_out_line(r, "\tdb 0");
-    z51_out_line(r, "@load.size\tequ 18");
-}
-
-/* the firmware's inks for pens 0-15 and the border, as hardware colors */
-static const char CPC_INKS[] = "\tdb 0x04,0x0A,0x13,0x0C,0x0B,0x14,0x15,0x0D,0x06,0x1E,0x1F,0x07,"
-                               "0x12,0x19,0x04,0x07,0x04";
-
-static void start_cpc(Z51 *r)
-{
-    char buf[64];
-    Z51Define *d = z51_find_define(r, "CPC_MODE", 8, -1, 0);   /* (z51_predefine's, or given) */
-    int mode = d && d->has_value && d->value >= 0 && d->value <= 2 ? (int)d->value : 1;
-    z51_out_line(r, "\tld sp,0xC000");
-    if (r->rom) {   /* import "rom": the firmware kept, its interrupt, its inks; its mode set */
-        snprintf(buf, sizeof buf, "\tld a,%d", mode);
-        z51_out_line(r, buf);
-        z51_out_line(r, "\tcall 0xBC0E");   /* SCR SET MODE */
-        return;
-    }
-    snprintf(buf, sizeof buf, "\tld bc,0x7F%02X", 0x8C | mode);   /* RMR: both ROMs off, the mode */
-    z51_out_line(r, buf);
-    z51_out_line(r, "\tout (c),c");
-    z51_out_line(r, "\tld hl,@inks");
-    z51_out_line(r, "\tld e,0");
-    z51_out_line(r, "@inks.next:");
-    z51_out_line(r, "\tout (c),e");                  /* the pen (16: the border) */
-    z51_out_line(r, "\tld a,(hl)");
-    z51_out_line(r, "\tor 0x40");
-    z51_out_line(r, "\tout (c),a");                  /* its color */
-    z51_out_line(r, "\tinc hl");
-    z51_out_line(r, "\tinc e");
-    z51_out_line(r, "\tld a,e");
-    z51_out_line(r, "\tcp 17");
-    z51_out_line(r, "\tjr nz,@inks.next");
-    z51_out_line(r, "\tld a,0xC3");                  /* 0038h: jp @isr */
-    z51_out_line(r, "\tld (0x0038),a");
-    z51_out_line(r, "\tld hl,@isr");
-    z51_out_line(r, "\tld (0x0039),hl");
-    z51_out_line(r, "\tim 1");
-}
-
-/* The CPC's interrupt, six a frame: the one during the VSYNC (PPI port B bit 0) is the frame's:
- * it sets @frame (halt(): @halt waits for it) and goes on in the interrupt fn, if any (it keeps
- * every register and returns with EI, RETI); the others return at once */
-static void tail_cpc(Z51 *r)
-{
-    static const char *const VSYNC[] = {   /* import "rom": halt() waits for the next VSYNC */
-        "@halt:", "\tld b,0xF5", "@halt.in:", "\tin a,(c)", "\trra", "\tjr c,@halt.in",
-        "@halt.out:", "\tin a,(c)", "\trra", "\tjr nc,@halt.out", "\tret",
-    };
-    static const char *const ISR[] = {
-        "@isr:", "\tpush af", "\tpush bc", "\tld b,0xF5", "\tin a,(c)", "\tpop bc", "\trra",
-        "\tjr c,@isr.frame", "\tpop af", "\tei", "\tret",
-        "@isr.frame:", "\tld a,1", "\tld (@frame),a", "\tpop af",
-    };
-    static const char *const HALT[] = {
-        "@halt:", "\txor a", "\tld (@frame),a", "@halt.wait:", "\thalt", "\tld a,(@frame)",
-        "\tor a", "\tjr z,@halt.wait", "\tret", "@frame:\tdb 0",
-    };
-    char buf[160];
-    if (r->rom) {
-        for (size_t i = 0; i < CORE_ARRAY_COUNT(VSYNC); i++) {
-            z51_out_line(r, VSYNC[i]);
-        }
-        return;
-    }
-    z51_out_line(r, "@inks:");
-    z51_out_line(r, CPC_INKS);
-    for (size_t i = 0; i < CORE_ARRAY_COUNT(ISR); i++) {
-        z51_out_line(r, ISR[i]);
-    }
-    if (r->interrupt) {
-        snprintf(buf, sizeof buf, "\tjp %s", r->interrupt->s->label);
-        z51_out_line(r, buf);
-    } else {
-        z51_out_line(r, "\tei");
-        z51_out_line(r, "\tret");
-    }
-    for (size_t i = 0; i < CORE_ARRAY_COUNT(HALT); i++) {
-        z51_out_line(r, HALT[i]);
-    }
-}
-
-static void tail_spectrum(Z51 *r)
-{
-    char buf[160];
-    if (r->interrupt && r->im2_table < 0) { /* the table (257 bytes: the bus may give any one), then
-                                               the jump where it points */
-        z51_out_line(r, "\talign 256");
-        z51_out_line(r, "@im2table:\tds 257,@im2jp&255");
-        z51_out_line(r, "@im2jp\tequ (($>>8)+1)*257");
-        z51_out_line(r, "\torg @im2jp");
-        snprintf(buf, sizeof buf, "\tjp %s", r->interrupt->s->label);
-        z51_out_line(r, buf);
-    }
-}
-
-static void no_load(Z51 *r)
-{
-    CORE_UNUSED(r);
-}
-
-/* by Z51Family */
-static const struct {
-    void (*device)(Z51 *r);
-    bool im2;                  /* the interrupt fn through IM 2's table, placed first if it can */
-    void (*load)(Z51 *r);      /* at @start, before its DI */
-    void (*start)(Z51 *r);     /* after @start's DI */
-    void (*loads)(Z51 *r);     /* after @stop: what `load` reads */
-    void (*tail)(Z51 *r);      /* after the data */
-} STARTUP[] = {
-    { device_spectrum, true, no_load, start_spectrum, no_load, tail_spectrum },
-    { device_cpc, false, load_cpc, start_cpc, loads_cpc, tail_cpc },
-};
 
 /* a runtime routine, as a part round the banks' window */
 static void out_rt_part(Z51 *r, const char *t)
@@ -718,20 +522,203 @@ static void out_rt_part(Z51 *r, const char *t)
     around_end(r, part);
 }
 
+/* The start-up: the machine's, then main; its stop */
+static void gen_start(Z51 *r)
+{
+    z51_out_line(r, "@start:");
+    z51_startup(r)->load(r);
+    z51_out_line(r, "@take:");   /* where a snapshot starts: with the loading done */
+    z51_out_line(r, "\tdi");
+    z51_startup(r)->start(r);
+    z51_out_line(r, "\tei");
+    if (!r->module_allowed || z51_lookup(r, "main")) { /* (a module alone has none) */
+        z51_out_line(r, "\tcall main");
+    }
+    z51_out_line(r, "@stop:"); /* main returned: the program stops here */
+    z51_out_line(r, "\tdi");
+    z51_out_line(r, "\thalt");
+    z51_startup(r)->loads(r);
+}
+
+/* ---- The code in the ROM (z51_set_code): the variables in the RAM ---------------------------- */
+
+/* Whether a value the compiler knows is all zeros (none: zeros). */
+static bool zero_value(const Z51Node *e)
+{
+    if (!e) {
+        return true;
+    }
+    switch (e->kind) {
+    case Z51_N_NUM: return e->value == 0;
+    case Z51_N_STR:
+        for (int i = 0; i < e->nbytes; i++) {
+            if (e->bytes[i]) {
+                return false;
+            }
+        }
+        return true;
+    case Z51_N_ARRAY:
+    case Z51_N_LIT:
+        if (e->kind == Z51_N_ARRAY && e->a) {
+            return zero_value(e->a);
+        }
+        for (int i = 0; i < e->nargs; i++) {
+            if (!zero_value(e->args[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+/* A variable of the RAM: the start-up copies it from the ROM (`with_value`) or clears it */
+static bool ram_var(const Z51Sym *s, bool with_value)
+{
+    return s->kind == Z51_S_VAR && !s->readonly && !s->at && s->needed &&
+           z51_sym_bank(s) == -1 && (s->has_init && !zero_value(s->e)) == with_value;
+}
+
+/* The bytes the start-up copies; an aligned one is refused (its copy would not be aligned) */
+static int ram_init_size(Z51 *r)
+{
+    int n = 0;
+    for (int i = 0; i < r->nsyms; i++) {
+        Z51Sym *s = r->syms[i];
+        if (!ram_var(s, true)) {
+            continue;
+        }
+        if (s->align) {
+            z51_err_at(r, s->line, s->col,
+                       "%s is aligned and has a value: with the code in the ROM its value is "
+                       "copied to the RAM, and the copy is not aligned (give it its values in "
+                       "main)", s->name);
+        }
+        n += z51_size_of(r, s->type);
+    }
+    return n + 3 * r->nram_jumps;
+}
+
+/* The ROM's data: the values the start-up copies to the RAM (@init), the constants */
+static void gen_rom_data(Z51 *r)
+{
+    r->ctx_bank = -1, r->cur = NULL;
+    z51_out_line(r, "; the variables' values, copied to the RAM by the start-up");
+    z51_out_line(r, "@init:");
+    for (int i = 0; i < r->nsyms; i++) {
+        if (ram_var(r->syms[i], true)) {
+            r->unit = r->syms[i]->unit;
+            data_sym(r, r->syms[i], false);
+        }
+    }
+    for (int i = 0; i < r->nram_jumps; i++) { /* (gen_ram's JPs) */
+        z51_out_line(r, "\tdb 0xC3,0,0");
+    }
+    z51_out_line(r, "; the constants");
+    z51_out_line(r, "@consts:");
+    gen_consts(r, -1);
+}
+
+/* The RAM: the variables (those with a value first, as @init has them; the cleared from @zero),
+ * the machine's, the locals */
+static void gen_ram(Z51 *r)
+{
+    char buf[300];
+    snprintf(buf, sizeof buf, "\torg %d", (int)r->profile->ram);
+    z51_out_line(r, buf);
+    z51_out_line(r, "; the variables");
+    z51_out_line(r, "@data:");
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            z51_out_line(r, "@zero:");
+        }
+        for (int i = 0; i < r->nsyms; i++) {
+            Z51Sym *s = r->syms[i];
+            if (!ram_var(s, !pass)) {
+                continue;
+            }
+            if (s->align) {
+                snprintf(buf, sizeof buf, "\talign %d", (int)s->align);
+                z51_out_line(r, buf);
+            }
+            snprintf(buf, sizeof buf, "%s:\tds %d", s->label, z51_size_of(r, s->type));
+            z51_out_line(r, buf);
+        }
+        for (int i = 0; !pass && i < r->nram_jumps; i++) { /* a call through a pointer's JP */
+            snprintf(buf, sizeof buf, "%s:\tds 3", r->ram_jumps[i]);
+            z51_out_line(r, buf);
+        }
+    }
+    z51_startup(r)->vars(r);
+    z51_out_line(r, "@data.end:");
+    if (r->overlay) {
+        gen_locals(r);
+    }
+}
+
+/* With the code in the ROM: its vectors, its data, the start-up and the machine's tail, then the
+ * RAM's */
+static void gen_rom(Z51 *r)
+{
+    z51_startup(r)->vectors(r);
+    r->ram_init = ram_init_size(r);
+    gen_rom_data(r);
+    r->at = (Z51SourcePos){ -1, 0, 0 };
+    r->ctx_bank = -1;
+    gen_start(r);
+    z51_startup(r)->tail(r);
+    z51_out_line(r, "@rom.end:");
+    gen_ram(r);
+    z51_out_line(r, "@common.end:");
+}
+
+/* With the code in the RAM: the data, the locals and the machine's tail after the code */
+static void gen_memory(Z51 *r)
+{
+    char buf[300];
+    z51_out_line(r, "; the variables");
+    z51_out_line(r, "@data:");
+    gen_data(r, -1);
+    r->ctx_bank = -1;
+    int part = around_begin(r);
+    if (r->banks) { /* the bank paged in, as the port has it (it cannot be read) */
+        if (r->rom) {
+            z51_out_line(r, "@bankm\tequ 0x5B5C"); /* the 128 ROM's BANKM */
+        } else {
+            snprintf(buf, sizeof buf, "@bankm:\tdb %d,0", r->profile->banks->start);
+            z51_out_line(r, buf);
+        }
+    }
+    z51_startup(r)->vars(r);
+    z51_out_line(r, "@data.end:");
+    around_end(r, part);
+    if (r->overlay && !r->locals_in_hole) {
+        part = around_begin(r);
+        gen_locals(r);
+        around_end(r, part);
+    }
+    part = around_begin(r);
+    z51_startup(r)->tail(r);
+    around_end(r, part);
+    z51_out_line(
+        r,
+        "@common.end:"); /* where the memory always there ends: the stack is above (the summary) */
+}
+
 void z51_gen_program(Z51 *r)
 {
     char buf[600];
     r->at = (Z51SourcePos){ -1, 0, 0 };
     snprintf(buf, sizeof buf, "; Z51: %s", r->files[r->units[0].file].path);
     z51_out_line(r, buf);
-    STARTUP[r->profile->family].device(r);
+    z51_startup(r)->device(r);
     /* the interrupt's table first, from the first page boundary (org's own, 8000h by default), the
      * interrupt fn where its entries point ((page + 1) * 257), and the rest of the code after it;
      * the holes round them hold data (place_holes). Under 8000h (the I register there makes the
      * 48K's screen snow) the table goes after the data, with a jump to the interrupt fn */
     r->im2_table = r->im2_jp = -1, r->im2_lost = r->im2_vars = 0, r->locals_in_hole = false;
     int32_t code = r->org;
-    if (r->interrupt && STARTUP[r->profile->family].im2 && r->org >= 0x8000 &&
+    if (r->interrupt && z51_startup(r)->im2 && r->org >= 0x8000 &&
         ((r->org + 255) & ~255) <= 0xFD00) {
         r->im2_table = (r->org + 255) & ~255;
         r->im2_jp = ((r->im2_table >> 8) + 1) * 257;
@@ -744,19 +731,9 @@ void z51_gen_program(Z51 *r)
         r->at = (Z51SourcePos){ -1, 0, 0 };
         r->cur = NULL;
     }
-    z51_out_line(r, "@start:");
-    STARTUP[r->profile->family].load(r);
-    z51_out_line(r, "@take:");   /* where a snapshot starts: with the loading done */
-    z51_out_line(r, "\tdi");
-    STARTUP[r->profile->family].start(r);
-    z51_out_line(r, "\tei");
-    if (!r->module_allowed || z51_lookup(r, "main")) { /* (a module alone has none) */
-        z51_out_line(r, "\tcall main");
+    if (!r->in_rom) {   /* (in the ROM after the code: it copies the variables, known then) */
+        gen_start(r);
     }
-    z51_out_line(r, "@stop:"); /* main returned: the program stops here */
-    z51_out_line(r, "\tdi");
-    z51_out_line(r, "\thalt");
-    STARTUP[r->profile->family].loads(r);
     for (int i = 0; i < r->nfns; i++) {
         if (r->fns[i]->reach && !r->fns[i]->external && !r->fns[i]->is_inline &&
             !r->fns[i]->is_sig && z51_fn_bank(r->fns[i]) < 0 &&
@@ -898,32 +875,11 @@ void z51_gen_program(Z51 *r)
     if (r->im2_table >= 0) {
         place_holes(r);
     }
-    z51_out_line(r, "; the variables");
-    z51_out_line(r, "@data:");
-    gen_data(r, -1);
-    r->ctx_bank = -1;
-    int part = around_begin(r);
-    if (r->banks) { /* the bank paged in, as the port has it (it cannot be read) */
-        if (r->rom) {
-            z51_out_line(r, "@bankm\tequ 0x5B5C"); /* the 128 ROM's BANKM */
-        } else {
-            snprintf(buf, sizeof buf, "@bankm:\tdb %d,0", r->profile->banks->start);
-            z51_out_line(r, buf);
-        }
+    if (r->in_rom) {
+        gen_rom(r);
+    } else {
+        gen_memory(r);
     }
-    z51_out_line(r, "@data.end:");
-    around_end(r, part);
-    if (r->overlay && !r->locals_in_hole) {
-        part = around_begin(r);
-        gen_locals(r);
-        around_end(r, part);
-    }
-    part = around_begin(r);
-    STARTUP[r->profile->family].tail(r);
-    around_end(r, part);
-    z51_out_line(
-        r,
-        "@common.end:"); /* where the memory always there ends: the stack is above (the summary) */
     for (int i = 0; i < r->nsyms; i++) {
         Z51Sym *s = r->syms[i];
         if (s->kind != Z51_S_VAR || !s->at || !s->needed) {
@@ -932,6 +888,10 @@ void z51_gen_program(Z51 *r)
         if (!s->has_init) {
             snprintf(buf, sizeof buf, "%s\tequ %d", s->label, (int)s->addr);
             z51_out_line(r, buf);
+        } else if (r->in_rom) {
+            z51_err_at(r, s->line, s->col,
+                       "%s is at an address and has a value: with the code in the ROM nothing "
+                       "puts it there (give it its value in main)", s->name);
         } else {
             if (z51_sym_bank(s) >= 0) {
                 snprintf(buf, sizeof buf, "\tpage %d", z51_sym_bank(s));

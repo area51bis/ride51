@@ -1,0 +1,723 @@
+/// sprites.z51 — the CPC's sprites (D-102): it has none in its hardware, so they are drawn in the
+/// bitmap (graphics.z51's), what was under each kept and put back. A sprite is an image at a
+/// pixel, shown or hidden, in front of those numbered after it (sprite 0 in front of all). The
+/// program changes them (cpc_set_sprite_image, cpc_set_sprite_pos, cpc_show_sprite,
+/// cpc_hide_sprite) and calls cpc_update_sprites() once a frame, after halt(): every sprite put
+/// back and drawn again there.
+///
+/// SPRITES sprites (default 8), each keeping SPRITE_BYTES bytes of what is under it (default: an
+/// image 16 pixels wide and 16 high, shifted, in the program's mode: 144 bytes in mode 0 or with
+/// more modes, 80 in mode 1, 48 in mode 2): defines of the project (-D). An image whose lines do not fit in them
+/// is drawn only down to the lines that do. x a CpcScreenX, y 0-199: what passes the right edge
+/// or the bottom is cut. A mode set as the program runs: the sprites hidden first (what is under
+/// them is the old mode's).
+///
+/// The ways, chosen as the program runs (only those it names go into it):
+/// - what is under each sprite kept and put back (the default);
+/// - XORed (cpc_set_sprites_xor): nothing kept, a sprite drawn again where it was to take it off;
+///   where they cross, their pens turn over.
+import "cpc/screen"
+import "cpc/graphics"
+
+#include "_mode.inc"
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+#ifndef SPRITE_BYTES
+#if CPC_MODE == 0 || CPC_MODES > 1
+#define SPRITE_BYTES 144
+#elif CPC_MODE == 1
+#define SPRITE_BYTES 80
+#else
+#define SPRITE_BYTES 48
+#endif
+#endif
+
+/// an image: `w` bytes by `h` lines at `data`, graphics.z51's graphic in the mode's own bytes;
+/// masked, each byte its mask and then its graphic (the screen shows through the mask's 0s); not
+/// masked, its pens ORed over what is there
+struct CpcImage {
+    w: byte
+    h: byte
+    masked: bool
+    data: *byte
+}
+
+/// a sprite: what the program set, and what the way drew last, to take it off (its lines: 0,
+/// nothing; the rest the way's: its screen address and its bytes a line; XORed, the image, y and
+/// x it was drawn with); cpc_update_sprites and the default way read its fields by their offsets
+struct _Sprite {
+    image: *CpcImage      // 0
+    x: word               // 2
+    y: byte               // 4
+    shown: bool           // 5
+    a: word               // 6
+    b: byte               // 8
+    h: byte               // 9
+    c: word               // 10
+}
+#assert sizeof(_Sprite) == 12
+
+const _N = SPRITES
+const _SIZE = 12
+const _BYTES: word = SPRITE_BYTES
+
+var _spr: _Sprite[SPRITES]
+
+/// the way: sprite p drawn (shown, its y on the screen), and taken off (its lines not 0); what is
+/// under it at _pbuf, the sprite in IX too (for those in asm)
+type _Way = *(fn(*_Sprite))
+var _draw: _Way = _draw_kept
+var _undo: _Way = _undo_kept
+
+/// what is under each sprite, SPRITE_BYTES each (the default way's)
+var _back: byte[SPRITES * SPRITE_BYTES]
+
+/// the lines kept of a sprite n bytes wide (n - 1 the index)
+const _FIT: word[81] = { i => SPRITE_BYTES / (i + 1) }
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn cpc_set_sprite_image(s: byte, img: *CpcImage) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y)
+fn cpc_set_sprite_pos(s: byte, x: CpcScreenX, y: byte) {
+    _spr[s].x = (word)x
+    _spr[s].y = y
+}
+
+/// sprite s shown (its image set first)
+fn cpc_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn cpc_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites XORed: nothing under them kept (SPRITE_BYTES can be 1), each drawn again where it
+/// was to take it off; set before the first cpc_update_sprites
+fn cpc_set_sprites_xor() {
+    _draw = _draw_xor
+    _undo = _undo_xor
+}
+
+/// the sprites on the screen as the program left them: each taken off (sprite 0 first, as they
+/// were drawn the other way), then each drawn again from the last to sprite 0
+fn cpc_update_sprites() {
+#if CPC_MODES > 1
+    _now()
+#endif
+    _update()
+}
+
+/// cpc_update_sprites's: the way's routines called for each sprite (IX and HL the sprite, _pbuf
+/// what is under it)
+asm fn _update() {
+    ld hl,(_undo)
+    ld (undo+1),hl
+    ld hl,(_draw)
+    ld (draw+1),hl
+    ld ix,_spr
+    ld hl,_back
+    ld b,_N
+back:
+    ld a,(ix+9)         ; its lines drawn
+    or a
+    jr z,off
+    ld (_pbuf),hl
+    push bc
+    push hl
+    push ix
+    push ix
+    pop hl
+undo:
+    call 0
+    pop ix
+    pop hl
+    pop bc
+off:
+    ld de,_BYTES
+    add hl,de
+    ld de,_SIZE
+    add ix,de
+    djnz back
+    ld b,_N
+again:
+    ld de,-_SIZE
+    add ix,de
+    ld de,-_BYTES
+    add hl,de
+    ld (ix+9),0
+    ld a,(ix+5)         ; shown
+    or a
+    jr z,hidden
+    ld a,(ix+4)         ; y on the screen
+    cp 200
+    jr nc,hidden
+    ld (_pbuf),hl
+    push bc
+    push hl
+    push ix
+    push ix
+    pop hl
+draw:
+    call 0
+    pop ix
+    pop hl
+    pop bc
+hidden:
+    djnz again
+    ret
+}
+
+/// the lines of image `img` at y on the screen
+fn _lines(img: *CpcImage, y: byte): byte {
+    var h = img->h
+    if h > 200 - y { h = 200 - y }
+    return h
+}
+
+#if CPC_MODES > 1
+/// the mode's own pixels of a shifted byte, by the shift (_put's _pown)
+var _from_now: *byte
+
+/// the mode's tables for _draw_kept and _put, once a frame
+fn _now() {
+    when cpc_current_screen_mode {
+#if defined(CPC_MODE_0)
+        0: { _from_now = &_FROM0[0]; _pturn = &_TURN0[0] }
+#endif
+#if defined(CPC_MODE_1)
+        1: { _from_now = &_FROM1[0]; _pturn = &_TURN1[0] }
+#endif
+#if defined(CPC_MODE_2)
+        2: { _from_now = &_FROM2[0]; _pturn = &_TURN2[0] }
+#endif
+    }
+}
+#endif
+
+/// the default way: sprite IX drawn, what it covers kept at _pbuf; its screen address, bytes a
+/// line and lines into its fields (its lines left 0 past the right edge)
+asm fn _draw_kept(p: *_Sprite in HL) {
+    ld l,(ix+2)         ; x
+    ld h,(ix+3)
+#if CPC_MODES == 1
+    ld a,l
+    and _PER_BYTE - 1
+    ld c,a              ; C its place in its byte: the shift
+    srl h               ; HL x's byte in its line
+    rr l
+#if CPC_MODE >= 1
+    srl h
+    rr l
+#endif
+#if CPC_MODE == 2
+    srl h
+    rr l
+#endif
+#else
+    ld a,(cpc_screen_px_last)
+    and l
+    ld c,a
+    ld a,(cpc_screen_shift)
+    ld b,a
+in_line:
+    srl h
+    rr l
+    djnz in_line
+#endif
+    ld a,h
+    or a
+    ret nz              ; past the right edge
+    ld a,l
+    cp 80
+    ret nc
+    ld a,80
+    sub l
+    ld b,a              ; B the room: the screen's bytes from x's
+    push hl
+    ld l,(ix+4)         ; y's line
+    ld h,0
+    add hl,hl
+    ld de,_LINE
+    add hl,de
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    pop hl
+    ld a,l
+    add a,e
+    ld e,a
+    adc a,d
+    sub e
+    ld d,a
+    ld (ix+6),e         ; its screen address
+    ld (ix+7),d
+    push de
+    ld l,(ix+0)         ; the image
+    ld h,(ix+1)
+    ld e,(hl)           ; E its bytes a line
+    inc hl
+    ld d,(hl)           ; D its lines
+    inc hl
+    ld a,(hl)
+    ld (_pmask),a
+    inc hl
+    ld a,(hl)
+    inc hl
+    ld h,(hl)
+    ld l,a
+    push hl             ; its data
+    ld a,200            ; the lines: to the bottom
+    sub (ix+4)
+    cp d
+    jr nc,above
+    ld d,a
+above:
+    ld a,e
+    cp b
+    jr nc,cut
+    ld (_pm),a          ; all of it, and the byte after when shifted
+    ld l,a
+    ld a,c
+    or a
+    jr z,whole
+    ld a,1
+    inc l
+whole:
+    ld (_pedge),a
+    ld a,l
+    ld hl,0
+    ld (_pskip),hl
+    jr fit
+cut:
+    ld a,b              ; to the right edge: the rest of each line's data skipped
+    ld (_pm),a
+    xor a
+    ld (_pedge),a
+    ld a,e
+    sub b
+    ld l,a
+    ld h,0
+    ld a,(_pmask)
+    or a
+    jr z,plain
+    add hl,hl
+plain:
+    ld (_pskip),hl
+    ld a,b
+fit:
+    ld (ix+8),a         ; its bytes a line
+    add a,a             ; its lines: at most those SPRITE_BYTES keeps
+    ld l,a
+    ld h,0
+    ld a,d
+    ld de,_FIT - 2
+    add hl,de
+    ld d,a
+    ld a,(hl)
+    inc hl
+    ld e,(hl)
+    inc e
+    dec e
+    jr nz,all
+    cp d
+    jr nc,all
+    ld d,a
+all:
+    ld a,d
+    or a
+    jr z,none
+    ld (_ph),a
+    ld (ix+9),a
+    ld a,c
+    or a
+    jr z,ready
+                        ; shifted: its own pixels
+#if CPC_MODES == 1
+#if CPC_MODE == 0
+    ld hl,_FROM0
+#elif CPC_MODE == 1
+    ld hl,_FROM1
+#else
+    ld hl,_FROM2
+#endif
+#else
+    ld hl,(_from_now)
+#endif
+    add a,l
+    ld l,a
+    adc a,h
+    sub l
+    ld h,a
+    ld a,(hl)
+    ld (_pown),a
+ready:
+    pop de              ; the data
+    pop hl              ; the screen address
+    jp _put
+none:
+    pop de
+    pop de
+    ret
+}
+
+/// the default way: what sprite IX covered put back from _pbuf
+asm fn _undo_kept(p: *_Sprite in HL) {
+    ld e,(ix+6)
+    ld d,(ix+7)
+    ld c,(ix+8)
+    ld b,(ix+9)
+    ld hl,(_pbuf)
+    jp _restore
+}
+
+/// _put's: its bytes a line with data on the screen, whether the byte after them is (the
+/// shift's), its data's bytes a line past the right edge, its lines, masked, where what it covers
+/// goes; shifted, a byte's own pixels (and with more modes the turn of the others)
+var _pm: byte
+var _pedge: bool
+var _pskip: word
+var _ph: byte
+var _pmask: bool
+var _pbuf: *byte
+var _pown: byte
+#if CPC_MODES > 1
+var _pturn: *byte
+#endif
+
+/// n bytes by h lines (not 0) from buf to the screen from `at` (a line's first byte)
+asm fn _restore(at: *byte in DE, buf: *byte in HL, n: byte in C, h: byte in B) {
+    ld a,c
+    ld (rn+1),a
+    ld a,b
+line:
+    push de
+rn:
+    ld bc,0
+    ldir
+    pop de
+    ex de,hl            ; the next line
+    ld bc,0x800
+    add hl,bc
+    jr nc,below
+    ld bc,0xC050
+    add hl,bc
+below:
+    ex de,hl
+    dec a
+    jr nz,line
+    ret
+}
+
+/// the image at `data` drawn from `at` (x's byte), shifted right by `shift` pixels (graphics.z51's
+/// way: a byte turned, its own pixels _pown into its screen byte, the others turned on into the
+/// next one), what it covers kept at _pbuf as it is drawn: _pm bytes a line with data, the byte
+/// after them too when _pedge, _pskip bytes of data a line past them; masked (_pmask): the screen
+/// = the screen AND NOT the mask OR the graphic; else OR the graphic. _ph lines (not 0). Not
+/// shifted, each byte where it is. The data and the buffer in HL' and DE' (HL' kept).
+asm fn _put(at: *byte in HL, shift: byte in C, data: *byte in DE) {
+    ld a,(_pm)
+    ld (cnt+2),a
+    ld a,c
+    or a
+    jr nz,shifted
+    ld bc,whole_m       ; not shifted
+    ld a,(_pmask)
+    or a
+    jr nz,whole_masked
+    ld bc,whole_o
+whole_masked:
+    ld (sel+1),bc
+    jr ready
+shifted:
+    ld a,7              ; `shift` RRCA: a jump over 7 - shift of them
+    sub c
+    ld (rm+1),a
+    ld (rg+1),a
+    ld (ro+1),a
+    ld a,(_pown)
+    ld (hm+1),a
+    ld (hg+1),a
+    ld (ho+1),a
+    cpl
+    ld (lm+1),a
+    ld (lg+1),a
+    ld (lo+1),a
+#if CPC_MODES > 1
+    push de
+    push hl
+    ld hl,(_pturn)      ; the mode's turn, at the three places
+    ld de,tm
+    ld bc,4
+    ldir
+    ld hl,(_pturn)
+    ld de,tg
+    ld c,4
+    ldir
+    ld hl,(_pturn)
+    ld de,to
+    ld c,4
+    ldir
+    pop hl
+    pop de
+#endif
+    ld bc,nextm
+    ld a,(_pmask)
+    or a
+    jr nz,masked
+    ld bc,nexto
+masked:
+    ld (sel+1),bc
+ready:
+    ld bc,edge          ; the byte after, or past the data beyond the right edge
+    ld a,(_pedge)
+    or a
+    jr nz,edged
+    ld bc,skip
+edged:
+    ld (after+1),bc
+    ld a,(_ph)
+    ld ixh,a
+    push de
+    exx
+    ex (sp),hl          ; HL' the data, BASIC's kept on the stack
+    ld de,(_pbuf)
+    ld bc,(_pskip)
+    exx
+line:
+    push hl
+cnt:
+    ld ixl,0
+    ld bc,0             ; B the mask, C the graphic the last byte left for this one
+sel:
+    jp nextm
+nextm:
+    ld a,(hl)           ; the screen's byte, kept
+    exx
+    ld (de),a
+    inc de
+    ld a,(hl)           ; the mask
+    inc hl
+    ex af,af'
+    ld a,(hl)           ; the graphic
+    inc hl
+    exx
+rg:
+    jr rgs
+rgs:
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    ld d,a
+hg:
+    and 0
+    or c
+    ld e,a
+    ld a,d
+tg:
+#if CPC_MODES > 1
+    nop
+    nop
+    nop
+    nop
+#elif CPC_MODE == 1
+    rrca
+    rrca
+    rrca
+    rrca
+#elif CPC_MODE == 0
+    rlca
+    rlca
+#endif
+lg:
+    and 0
+    ld c,a
+    ex af,af'
+rm:
+    jr rms
+rms:
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    ld d,a
+hm:
+    and 0
+    or b
+    cpl
+    and (hl)
+    or e
+    ld (hl),a
+    ld a,d
+tm:
+#if CPC_MODES > 1
+    nop
+    nop
+    nop
+    nop
+#elif CPC_MODE == 1
+    rrca
+    rrca
+    rrca
+    rrca
+#elif CPC_MODE == 0
+    rlca
+    rlca
+#endif
+lm:
+    and 0
+    ld b,a
+    inc hl
+    dec ixl
+    jr nz,nextm
+after:
+    jp edge
+nexto:
+    ld a,(hl)           ; the screen's byte, kept
+    exx
+    ld (de),a
+    inc de
+    ld a,(hl)           ; the graphic
+    inc hl
+    exx
+ro:
+    jr ros
+ros:
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    rrca
+    ld d,a
+ho:
+    and 0
+    or c
+    or (hl)
+    ld (hl),a
+    ld a,d
+to:
+#if CPC_MODES > 1
+    nop
+    nop
+    nop
+    nop
+#elif CPC_MODE == 1
+    rrca
+    rrca
+    rrca
+    rrca
+#elif CPC_MODE == 0
+    rlca
+    rlca
+#endif
+lo:
+    and 0
+    ld c,a
+    inc hl
+    dec ixl
+    jr nz,nexto
+    jr after
+whole_m:
+    ld a,(hl)           ; the screen's byte, kept
+    exx
+    ld (de),a
+    inc de
+    ld a,(hl)           ; the mask
+    inc hl
+    ex af,af'
+    ld a,(hl)           ; the graphic
+    inc hl
+    exx
+    ld e,a
+    ex af,af'
+    cpl
+    and (hl)
+    or e
+    ld (hl),a
+    inc hl
+    dec ixl
+    jr nz,whole_m
+    jr after
+whole_o:
+    ld a,(hl)           ; the screen's byte, kept
+    exx
+    ld (de),a
+    inc de
+    ld a,(hl)           ; the graphic
+    inc hl
+    exx
+    or (hl)
+    ld (hl),a
+    inc hl
+    dec ixl
+    jr nz,whole_o
+    jr after
+edge:
+    ld a,(hl)           ; the byte after: what the shift took out of the last one
+    exx
+    ld (de),a
+    inc de
+    exx
+    ld a,b
+    cpl
+    and (hl)
+    or c
+    ld (hl),a
+    jr down
+skip:
+    exx
+    add hl,bc
+    exx
+down:
+    pop hl
+    ld a,h              ; the next line
+    add a,8
+    ld h,a
+    jr nc,next
+    ld bc,0xC050
+    add hl,bc
+next:
+    dec ixh
+    jp nz,line
+    exx
+    pop hl              ; BASIC's HL'
+    exx
+    ret
+}
+
+/// XORed: sprite p drawn; its image, y and x kept
+fn _draw_xor(p: *_Sprite) {
+    if p->x >= (word)CPC_SCREEN_W { return }
+    p->a = (word)p->image
+    p->b = p->y
+    p->c = p->x
+    p->h = _lines(p->image, p->y)
+    _xor((*CpcImage)p->a, (CpcScreenX)p->c, p->b, p->h)
+}
+
+/// XORed: sprite p drawn again as it was, taken off
+fn _undo_xor(p: *_Sprite) {
+    _xor((*CpcImage)p->a, (CpcScreenX)p->c, p->b, p->h)
+}
+
+fn _xor(img: *CpcImage, x: CpcScreenX, y: byte, h: byte) {
+    if img->masked {
+        cpc_draw_xor_masked(x, y, img->w, h, img->data)
+    } else {
+        cpc_draw_xor(x, y, img->w, h, img->data)
+    }
+}

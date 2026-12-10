@@ -1,0 +1,72 @@
+// DJGPP: a tool of RIDE51's catalog (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 30,
+    "id": "djgpp",
+    "name": "DJGPP",
+    "platforms": ["msdos"],
+    "version": "GCC 12.2.0 (build-djgpp 3.4)",
+    "description": "C and C++ compilers (GCC), assembler and linker for 32-bit DOS programs, which run on a DPMI host (dos51's own, or CWSDPMI on a real PC)",
+    "license": "GPL 3 (GCC, binutils), DJGPP's (its C library)",
+    "licenseUrl": "https://www.delorie.com/djgpp/dl/ofc/simtel/v2/copying.dj",
+    "homeUrl": "https://www.delorie.com/djgpp/",
+    "program": "i586-pc-msdosdjgpp-gcc",
+    "environment": ["PATH=${bin}${pathsep}${env:PATH}"],
+    // GCC 12.2 and binutils (build-djgpp 3.4). Our Linux build is static, our macOS builds
+    // need only the system (scripts/ride51-tools/djgpp.sh); its authors' Windows build is the
+    // "standalone" one (its DLLs beside the programs), all of it under djgpp/. GCC finds its parts from where it runs.
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/djgpp-12.2.0-linux-x64.tar.xz",
+            "sha256": "a80171c1c2b433a454b49fbe195f42125a975f5d9f7a8473c4a5a7a59aafa680",
+            "size": 26622944,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/andrewwutw/build-djgpp/releases/download/v3.4/djgpp-mingw-gcc1220-standalone.zip",
+            "sha256": "6f88b531d216f4d92668c960b5cde9a829b5611e06d2c3e431041e33f01c1a52",
+            "size": 126821837,
+            "archive": "zip",
+            "root": "djgpp",
+            "keep": ["bin/", "lib/", "libexec/", "i586-pc-msdosdjgpp/"]
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/djgpp-12.2.0-macos-x64.tar.xz",
+            "sha256": "d45d056d0ddac2d5c527c226ed4371ebfee083655e6e7868e3d0ca383fd287b7",
+            "size": 25899884,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/djgpp-12.2.0-macos-arm64.tar.xz",
+            "sha256": "9d8dac37ba65d89e578b4a7317a27e7249c0e4d92fbf12fd96828b256e437826",
+            "size": 23082852,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "bin", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    // GCC's, and make's failure:
+    //   src/main.c:12:5: error: 'x' undeclared (first use in this function)
+    //   src/main.c:3: warning: no newline at end of file
+    //   C:\src\main.c:12:5: fatal error: stdio.h: No such file or directory
+    //   make: *** [Makefile:4: game.exe] Error 1                     (a mark)
+    "diagnostics": [
+        { "pattern": "^(.+?):(\\d+):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 },
+        { "pattern": "^(.+?):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "message": 4 },
+        { "pattern": "^g?make(?:\\[\\d+\\])?: \\*\\*\\* ", "mark": "error" }
+    ],
+    "settings": [
+        { "key": "tool.djgpp.cflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "DJGPP: compiler",
+          "description": "Options given to gcc and g++ besides the settings' own (words between blanks; \"quotes\" keep blanks)" },
+        { "key": "tool.djgpp.ldflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "DJGPP: linker",
+          "description": "Options given to the link (g++) besides the settings' own" }
+    ]
+}

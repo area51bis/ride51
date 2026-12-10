@@ -53,8 +53,29 @@ void z51_destroy(Z51 *r);
 /* A folder where import and #include look after the importing file's (the
  * project's folders). */
 void z51_add_path(Z51 *r, const char *dir);
+/* Files through external commands (D-102): `embed "f" | "cmd args"` (the output as bytes) and
+ * `#include "f" | "cmd args"` (the output as Z51 source), chained with more `|`. The compiler
+ * splits each command into words (single quotes keep spaces in one), puts the machine's name for
+ * {machine} and a define's value for {NAME}; {file} is the input's path, which only the runner
+ * knows. The runner finds the input (`dirs`, in order: the naming file's folder, then the
+ * project's), runs the commands (the first's standard input the file, unless it names {file};
+ * each next one's the last one's output) and gives the last one's output (core_free it), or NULL
+ * and *error (core_free it) why not. Without a runner such a file is an error. */
+typedef struct Z51Command {
+    const char        *input;      /* the file or folder as the program writes it */
+    const char *const *dirs;       /* where it is looked for, in order */
+    int                ndirs;
+    const char *const *const *argv;   /* each command's words, NULL-terminated */
+    int                ncommands;
+} Z51Command;
+typedef char *(*Z51Runner)(void *user, const Z51Command *c, size_t *length, char **error);
+void z51_set_runner(Z51 *r, Z51Runner runner, void *user);
 /* Where the program starts (the profile's, 8000h on the Spectrum, by default). */
 void z51_set_org(Z51 *r, uint16_t org);
+/* Where the code runs (14 §E): from the ROM (`rom`: the variables in the RAM, those with a
+ * value copied there by the start-up; imm parameters plain ones) or in the RAM (a cartridge
+ * copies it there). Only a profile with rom_org has the choice; by default its in_rom. */
+void z51_set_code(Z51 *r, bool rom);
 /* The program's name ("PROGRAM" by default): its files' on a CPC's tape or disk, which its
  * start-up loads its banks from by name (D-087). */
 void z51_set_name(Z51 *r, const char *name);
@@ -68,12 +89,17 @@ typedef enum Z51Machine {
     Z51_ZX128,                 /* the 128K: bank { } */
     Z51_CPC464,
     Z51_CPC6128,
+    Z51_MSX1,                  /* an MSX1 with 64 KB of RAM (D-098) */
+    Z51_MSX2,                  /* an MSX2: its V9938, SCREEN 5 (D-100) */
+    Z51_SMS,                   /* the Master System: a cartridge, 8 KB of RAM (D-099) */
     Z51_MACHINE_COUNT
 } Z51Machine;
 
 typedef enum Z51Family {
     Z51_SPECTRUM,
-    Z51_CPC
+    Z51_CPC,
+    Z51_MSX,
+    Z51_MASTER_SYSTEM
 } Z51Family;
 
 /* A machine's banks for bank { } (14 §E, D-087): one at a time in a window of 16 KB. */
@@ -91,17 +117,35 @@ typedef struct Z51Profile {
     const char     *name;      /* --machine's: "zx48" */
     Z51Family       family;    /* its start-up, its outputs */
     const char     *library;   /* its library's folder (lib/<library>): "zx", "cpc" */
-    const char     *outputs;   /* the programs it makes, by extension, ';' between */
+    const char     *outputs;   /* the programs it makes, by extension, ';' between; the first
+                                  z51c's default */
     uint16_t        org;       /* where the code starts by default */
     uint32_t        top;       /* the memory's end the program has: its stack's top */
     uint32_t        loaded;    /* where what a tape or disk loads must end (the CPC's firmware) */
     uint32_t        rom_top;   /* the top with import "rom" (the Spectrum's user graphics) */
     const Z51Banks *banks;     /* bank { }; NULL: none */
+    const char     *ack;       /* the interrupt fn's first lines after it keeps AF: the interrupt
+                                  acknowledged (the MSX's VDP status, kept where the BIOS keeps
+                                  it); NULL none */
+    int32_t         rom_org;   /* the code in the ROM (z51_set_code): where it starts by default;
+                                  -1: the code always runs in RAM */
+    uint16_t        ram;       /* the code in the ROM: where the variables go (the RAM's start) */
+    uint16_t        rom_end;   /* the code in the ROM: where it ends at most (a header after) */
+    bool            in_rom;    /* the code in the ROM by default */
+    uint8_t         modes;     /* its screen modes (D-085), a bit each: those `any` gives */
+    int8_t          start_mode;   /* the mode a program starts in by default; -1: none */
+    bool            v9938;     /* the MSX2's VDP: its registers 8, 9 and 14 set too */
 } Z51Profile;
 
 const Z51Profile *z51_profile(Z51Machine machine);
 /* --machine's names: false if `name` is none. */
 bool z51_machine_named(const char *name, Z51Machine *machine);
+
+/* The colors the start-ups give: the CPC's pens 0-15 and its border, as the Gate Array's
+ * hardware colors; the Master System's palettes (the background's and the sprites' the same),
+ * 6 bits a color. imgconv makes images in them. */
+extern const uint8_t z51_cpc_start_inks[17];
+extern const uint8_t z51_sms_start_palette[16];
 void z51_set_machine(Z51 *r, Z51Machine machine);
 const Z51Profile *z51_machine_profile(const Z51 *r);
 /* B-10: where the code has several good translations, which one. balanced (the
@@ -117,15 +161,23 @@ void z51_set_optimize(Z51 *r, Z51Optimize mode);
  * has_value false: defined without a number. */
 void z51_define(Z51 *r, const char *name, bool has_value, int32_t value);
 
+/* The value of a screen mode's define given as `any` (-D CPC_MODE=any): the mode chosen as the
+ * program runs (D-085). */
+#define Z51_MODE_ANY (-1)
+
+/* A define's value as written after `=`: a number, or `any` (Z51_MODE_ANY). */
+int32_t z51_define_value(const char *text);
+
 /* ---- The compiler's options as a command line writes them (z51's; the IDE's builds) ---- */
 
 #define Z51_MAX_OPTION_LIST 32
 
-/* What -O, -D, -I, --org and --machine say; the texts are borrowed from the words read. */
+/* What -O, -D, -I, --org, --machine and --code say; the texts are borrowed from the words read. */
 typedef struct Z51Options {
     Z51Machine  machine;
     Z51Optimize optimize;
     int         org;           /* -1: the default */
+    int         code;          /* --code: 1 rom, 0 ram, -1 the profile's */
     const char *defines[Z51_MAX_OPTION_LIST];   /* NAME or NAME=N */
     const char *includes[Z51_MAX_OPTION_LIST];
     int         ndefines, nincludes;
@@ -239,6 +291,11 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap);
 
 size_t z51_file_count(const Z51 *r);
 const char *z51_file_name(const Z51 *r, int i);
+/* Whether file i is a command's output ("input | command"), no file on disk. */
+bool z51_file_is_output(const Z51 *r, int i);
+/* A command's output's: the file, line and column (1-based) of the `#include` or `embed` whose
+ * commands made it (the first, when more run the same); false for any other file. */
+bool z51_file_made_at(const Z51 *r, int i, int *file, int *line, int *col);
 /* Whether `line` (1-based) of file `file` is left out by the preprocessor (in an #if's branch not
  * taken, the directives that open, change and close such branches included; those of a branch
  * whose #if is read are not), as the file was first read. */
@@ -304,6 +361,9 @@ typedef struct Z51DebugFunc {
     int file, line;
     int bank;                  /* in a bank { }: its bank; -1 none */
     bool interrupt;            /* the interrupt fn: entered by IM 2, not called */
+    int32_t far, far_end;      /* where calls from outside its bank go: [far, far_end)
+                                  (@far.name: its bank paged in, the call, back through
+                                  @farret); -1 none */
 } Z51DebugFunc;
 
 /* A source line's code, its T-states: the fewest (jumps not taken, loops of one turn) and the

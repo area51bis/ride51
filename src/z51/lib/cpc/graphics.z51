@@ -2,12 +2,13 @@
 /// own bytes at any pixel; rectangles of the screen kept and put back.
 ///
 /// The mode is the program's (CPC_MODE: 0 160 x 200, 16 pens; 1 320 x 200, 4 pens; 2 640 x 200,
-/// 2 pens): x from 0 at the left (ScreenX: a byte in mode 0, a word in modes 1 and 2), y 0-199
+/// 2 pens; with others, CPC_MODE_n, the one cpc_set_screen_mode set): x from 0 at the left
+/// (CpcScreenX: a byte in mode 0 alone, else a word), y 0-199
 /// from the top; what falls outside the screen is not drawn. Points, lines and shapes are drawn
-/// in the draw mode: with the pen (DRAW_SET, the default), the background's (DRAW_RESET) or
-/// turned over (DRAW_XOR: the pen XORed; drawn twice, a shape is gone). screen.z51's set_pen and
-/// set_background_pen choose the pens (pen 1 and pen 0 at the start). The screen is the firmware's:
-/// 16 KB at C000h, 80 bytes a line.
+/// in the draw mode: with the pen (CPC_DRAW_SET, the default), the background's (CPC_DRAW_RESET) or
+/// turned over (CPC_DRAW_XOR: the pen XORed; drawn twice, a shape is gone). screen.z51's
+/// cpc_set_pen and cpc_set_background_pen choose the pens (pen 1 and pen 0 at the start). The
+/// screen is the firmware's: 16 KB at C000h, 80 bytes a line.
 ///
 /// A graphic is in the mode's own bytes, as the screen holds them (each pixel's pen in its bits:
 /// 2 pixels a byte in mode 0, 4 in mode 1, 8 in mode 2), `w` bytes by `h` lines, its lines from
@@ -16,76 +17,101 @@
 /// graphic for another mode, or the Spectrum's, is another graphic: each machine and mode has its
 /// own. It takes `w` bytes of each line it is drawn on, one more when x is not a byte's first
 /// pixel (the shift).
-import "screen"
-
-#if CPC_MODE == 0
-type ScreenX = byte
-const SCREEN_W: byte = 160
-const _X_LAST: byte = 159
-#elif CPC_MODE == 1
-type ScreenX = word
-const SCREEN_W: word = 320
-const _X_LAST: word = 319
-#else
-type ScreenX = word
-const SCREEN_W: word = 640
-const _X_LAST: word = 639
-#endif
-const SCREEN_H: byte = 200
-
-/// the draw modes: the pixels in the ink, in the paper, the ink turned over
-const DRAW_SET = 0
-const DRAW_RESET = 1
-const DRAW_XOR = 2
+import "cpc/screen"
 
 #include "_mode.inc"
 
-var _draw: byte = DRAW_SET
+type CpcScreenX = _X
+#if CPC_MODES == 1
+const CPC_SCREEN_W: CpcScreenX = 160 << CPC_MODE   // (with more modes: screen.z51's, by the mode)
+#endif
+const CPC_SCREEN_H: byte = 200
 
-/// how the next points, lines and shapes are drawn: DRAW_SET, DRAW_RESET or DRAW_XOR
-fn set_draw_mode(m: byte) {
+/// the draw modes: the pixels in the ink, in the paper, the ink turned over
+const CPC_DRAW_SET = 0
+const CPC_DRAW_RESET = 1
+const CPC_DRAW_XOR = 2
+
+var _draw: byte = CPC_DRAW_SET
+
+/// how the next points, lines and shapes are drawn: CPC_DRAW_SET, CPC_DRAW_RESET or CPC_DRAW_XOR
+fn cpc_set_draw_mode(m: byte) {
     _draw = m
 }
 
 /// the draw mode now
-fn get_draw_mode(): byte {
+fn cpc_get_draw_mode(): byte {
     return _draw
 }
 
 /// the byte of pixel (x, y) on the screen
-inline fn _byte_at(x: ScreenX, y: byte): *byte {
+inline fn _byte_at(x: CpcScreenX, y: byte): *byte {
+#if CPC_MODES == 1
     return (*byte)(_LINE[y] + (word)(x >> _SHIFT))
+#else
+    return (*byte)(_LINE[y] + (x >> cpc_screen_shift))
+#endif
 }
 
 /// a pixel's bits (`m`) in the byte at p, in the draw mode
 inline fn _put(p: *byte, m: byte) {
     when _draw {
-        DRAW_SET: *p = (*p & ~m) | (ink_bits & m)
-        DRAW_RESET: *p = (*p & ~m) | (paper_bits & m)
-        else: *p = *p ^ (ink_bits & m)
+        CPC_DRAW_SET: *p = (*p & ~m) | (cpc_ink_bits & m)
+        CPC_DRAW_RESET: *p = (*p & ~m) | (cpc_paper_bits & m)
+        else: *p = *p ^ (cpc_ink_bits & m)
     }
 }
 
 /// a point
-#if CPC_MODE == 0
-asm fn draw_pixel(x: byte in E, y: byte in C) {
+#if CPC_MODES == 1 && CPC_MODE == 0
+asm fn cpc_draw_pixel(x: byte in E, y: byte in C) {
     ld d,0
 #else
-asm fn draw_pixel(x: word in DE, y: byte in C) {
+asm fn cpc_draw_pixel(x: word in DE, y: byte in C) {
 #endif
     ld a,c
     cp 200
     ret nc              ; below the screen
-#if CPC_MODE == 0
-    ld hl,159
-#elif CPC_MODE == 1
-    ld hl,319
+#if CPC_MODES == 1
+    ld hl,CPC_SCREEN_W - 1
 #else
-    ld hl,639
+    ld hl,(CPC_SCREEN_W)
+    dec hl
 #endif
     or a
     sbc hl,de
     ret c               ; past the right edge
+#if CPC_MODES > 1
+    ld a,(cpc_screen_px_last)   ; B: the pixel's bits (the mode's), DE: the byte in the line
+    and e
+    ld hl,(cpc_screen_masks)
+    add a,l
+    ld l,a
+    adc a,h
+    sub l
+    ld h,a
+    ld b,(hl)
+    srl d
+    rr e
+#if defined(CPC_MODE_1) || defined(CPC_MODE_2)
+    ld a,(cpc_current_screen_mode)
+#if defined(CPC_MODE_0)
+    or a
+    jr z,shifted
+#endif
+    srl d
+    rr e
+#if defined(CPC_MODE_2)
+#if defined(CPC_MODE_1)
+    dec a
+    jr z,shifted
+#endif
+    srl d
+    rr e
+#endif
+shifted:
+#endif
+#else
     ld a,e              ; B: the pixel's bits
 #if CPC_MODE == 0
     and 1
@@ -110,6 +136,7 @@ asm fn draw_pixel(x: word in DE, y: byte in C) {
     srl d
     rr e
 #endif
+#endif
     ld l,c              ; HL: the line's first byte (_LINE[y]), then the pixel's
     ld h,0
     add hl,hl
@@ -124,18 +151,18 @@ asm fn draw_pixel(x: word in DE, y: byte in C) {
     ld h,(hl)
     ld l,a
     add hl,de
-    ld a,(_draw)        ; the pen's bits: the paper's for DRAW_RESET
-    cp DRAW_RESET
-    ld a,(ink_bits)
+    ld a,(_draw)        ; the pen's bits: the paper's for CPC_DRAW_RESET
+    cp CPC_DRAW_RESET
+    ld a,(cpc_ink_bits)
     jr nz,ink
-    ld a,(paper_bits)
+    ld a,(cpc_paper_bits)
 ink:
     ld c,a
     ld a,(_draw)
-    cp DRAW_XOR
+    cp CPC_DRAW_XOR
     ld a,c
     jr z,xor
-    xor (hl)            ; DRAW_SET, DRAW_RESET: the pixel's bits from the pen's
+    xor (hl)            ; CPC_DRAW_SET, CPC_DRAW_RESET: the pixel's bits from the pen's
 xor:
     and b
     xor (hl)
@@ -144,46 +171,52 @@ xor:
 }
 
 /// the pen of the point (0 past the screen)
-fn get_pen(x: ScreenX, y: byte): byte {
-    if y >= SCREEN_H || x > _X_LAST { return 0 }
-    var m: byte = _MASK[(byte)x & (_PER_BYTE - 1)]
+fn cpc_get_pen(x: CpcScreenX, y: byte): byte {
+    if y >= CPC_SCREEN_H || x >= CPC_SCREEN_W { return 0 }
+    var m: byte = _pixel_bits(x)
     var got: byte = *_byte_at(x, y) & m
+#if CPC_MODES == 1
     for pen in 0..<len(_FILL) {
         if (_FILL[pen] & m) == got { return pen }
     }
+#else
+    for pen in 0..cpc_screen_pens_last {
+        if (cpc_screen_fills[pen] & m) == got { return pen }
+    }
+#endif
     return 0
 }
 
 /// whether the point is in another pen than 0 (false past the screen)
-fn get_pixel(x: ScreenX, y: byte): bool {
-    return get_pen(x, y) != 0
+fn cpc_get_pixel(x: CpcScreenX, y: byte): bool {
+    return cpc_get_pen(x, y) != 0
 }
 
-// draw_line's line for its loops: from the top end down, to the right or the left, its sides
+// cpc_draw_line's line for its loops: from the top end down, to the right or the left, its sides
 var _right: bool
 var _dx: word
 var _dy: byte
 var _count: word             // _along_x: the pixels to draw
 var _lines: byte             // _along_x: the lines on the screen from the first's
-var _bits: byte              // the pen's bits in a byte (the ink's, DRAW_RESET the paper's)
-var _op: byte                // XOR (HL), or (DRAW_XOR) NOP: the pixel's bits from the screen's
+var _bits: byte              // the pen's bits in a byte (the ink's, CPC_DRAW_RESET the paper's)
+var _op: byte                // XOR (HL), or (CPC_DRAW_XOR) NOP: the pixel's bits from the screen's
 
 /// a line from (x1, y1) to (x2, y2), both ends drawn (Bresenham's: from the top end down, the
 /// error starting at half the longer side), each point once; what is past the screen is not
 /// drawn
-fn draw_line(x1: ScreenX, y1: byte, x2: ScreenX, y2: byte) {
+fn cpc_draw_line(x1: CpcScreenX, y1: byte, x2: CpcScreenX, y2: byte) {
     if y2 < y1 {
-        var x: ScreenX = x1
+        var x: CpcScreenX = x1
         var y: byte = y1
         x1 = x2
         y1 = y2
         x2 = x
         y2 = y
     }
-    if y1 >= SCREEN_H { return }
+    if y1 >= CPC_SCREEN_H { return }
     _right = x2 >= x1
     if _right {
-        if x1 > _X_LAST { return }
+        if x1 >= CPC_SCREEN_W { return }
         _dx = (word)(x2 - x1)
     } else {
         _dx = (word)(x1 - x2)
@@ -199,14 +232,14 @@ fn draw_line(x1: ScreenX, y1: byte, x2: ScreenX, y2: byte) {
 
 /// a line along x (dx >= dy) from (x, y): x past the right edge (going left), the pixels there
 /// stepped over; then those up to the screen's edges
-fn _along_x(x: ScreenX, y: byte) {
+fn _along_x(x: CpcScreenX, y: byte) {
     var err: sword = (sword)(_dx >> 1)
     var n: word = _dx + 1
-    if x > _X_LAST {
-        var k: word = (word)(x - _X_LAST)
+    if x >= CPC_SCREEN_W {
+        var k: word = (word)(x - (CPC_SCREEN_W - 1))
         if k >= n { return }
         n -= k
-        x = _X_LAST
+        x = CPC_SCREEN_W - 1
         while k != 0 {
             err -= (sword)_dy
             if err < 0 {
@@ -215,24 +248,24 @@ fn _along_x(x: ScreenX, y: byte) {
             }
             k--
         }
-        if y >= SCREEN_H { return }
+        if y >= CPC_SCREEN_H { return }
     }
     var edge: word = (word)x + 1
-    if _right { edge = (word)(_X_LAST - x) + 1 }
+    if _right { edge = (word)(CPC_SCREEN_W - 1 - x) + 1 }
     if n > edge { n = edge }
     _count = n
-    _lines = SCREEN_H - y
-    _x_loop(_byte_at(x, y), _MASK[(byte)x & (_PER_BYTE - 1)], (word)err)
+    _lines = CPC_SCREEN_H - y
+    _x_loop(_byte_at(x, y), _pixel_bits(x), (word)err)
 }
 
 /// a line along y (dx < dy, so dx below 200) from (x, y): x past the right edge (going left),
 /// the lines there stepped over; then those up to the screen's edges
-fn _along_y(x: ScreenX, y: byte) {
+fn _along_y(x: CpcScreenX, y: byte) {
     var dx: byte = (byte)_dx
     var err: byte = _dy >> 1
     var n: byte = _dy + 1
-    if n > SCREEN_H - y { n = SCREEN_H - y }
-    while x > _X_LAST {
+    if n > CPC_SCREEN_H - y { n = CPC_SCREEN_H - y }
+    while x >= CPC_SCREEN_W {
         if err < dx {
             err += _dy - dx
             x--
@@ -243,10 +276,10 @@ fn _along_y(x: ScreenX, y: byte) {
         n--
         if n == 0 { return }
     }
-    var steps: ScreenX = x
-    if _right { steps = _X_LAST - x }
-    if steps > (ScreenX)SCREEN_H { steps = (ScreenX)SCREEN_H }
-    _y_loop(_byte_at(x, y), _MASK[(byte)x & (_PER_BYTE - 1)], err, n, (byte)steps + 1)
+    var steps: CpcScreenX = x
+    if _right { steps = CPC_SCREEN_W - 1 - x }
+    if steps > (CpcScreenX)CPC_SCREEN_H { steps = (CpcScreenX)CPC_SCREEN_H }
+    _y_loop(_byte_at(x, y), _pixel_bits(x), err, n, (byte)steps + 1)
 }
 
 /// the draw mode's bits and instruction, the side's rotation and step into a loop's code
@@ -294,7 +327,7 @@ side:
 pixel:
 pen:
     ld a,0
-    xor (hl)            ; (NOP for DRAW_XOR)
+    xor (hl)            ; (NOP for CPC_DRAW_XOR)
     and c
     xor (hl)
     ld (hl),a
@@ -370,7 +403,7 @@ side:
 pixel:
 pen:
     ld a,0
-    xor (hl)            ; (NOP for DRAW_XOR)
+    xor (hl)            ; (NOP for CPC_DRAW_XOR)
     and c
     xor (hl)
     ld (hl),a
@@ -408,40 +441,91 @@ next:
 }
 
 /// the pixels from x to the right edge
-inline fn _to_edge(x: ScreenX): ScreenX {
-    return (ScreenX)SCREEN_W - x
+inline fn _to_edge(x: CpcScreenX): CpcScreenX {
+    return (CpcScreenX)CPC_SCREEN_W - x
 }
 
-/// a line's pixels from one to its byte's end, by its place; from its byte's start to one
+/// by each mode the program has, a line's pixels from its byte's start to one (_mode.inc's _FROM
+/// the other way)
+#if defined(CPC_MODE_0)
+const _UP_TO0: byte[2] = [0xAA, 0xFF]
+#endif
+#if defined(CPC_MODE_1)
+const _UP_TO1: byte[4] = [0x88, 0xCC, 0xEE, 0xFF]
+#endif
+#if defined(CPC_MODE_2)
+const _UP_TO2: byte[8] = [0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xFF]
+#endif
+
+#if CPC_MODES > 1
+/// the mode's _FROM and _UP_TO, and (_blit) the instructions that turn a graphic's byte's other
+/// pixels to their places in the next byte (mode 0 RLCA RLCA, mode 1 four RRCA, mode 2 none):
+/// _edges sets them when the mode is not the one they are for (_edges_mode)
 #if CPC_MODE == 0
-const _FROM: byte[2] = [0xFF, 0x55]
-const _UP_TO: byte[2] = [0xAA, 0xFF]
+var _from_at: *byte = &_FROM0[0]
+var _up_to_at: *byte = &_UP_TO0[0]
+var _turn_at: *byte = &_TURN0[0]
 #elif CPC_MODE == 1
-const _FROM: byte[4] = [0xFF, 0x77, 0x33, 0x11]
-const _UP_TO: byte[4] = [0x88, 0xCC, 0xEE, 0xFF]
+var _from_at: *byte = &_FROM1[0]
+var _up_to_at: *byte = &_UP_TO1[0]
+var _turn_at: *byte = &_TURN1[0]
 #else
-const _FROM: byte[8] = [0xFF, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01]
-const _UP_TO: byte[8] = [0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xFF]
+var _from_at: *byte = &_FROM2[0]
+var _up_to_at: *byte = &_UP_TO2[0]
+var _turn_at: *byte = &_TURN2[0]
+#endif
+var _edges_mode: byte = CPC_MODE
+
+inline fn _edges() {
+    if cpc_current_screen_mode != _edges_mode { _set_edges() }
+}
+
+fn _set_edges() {
+    _edges_mode = cpc_current_screen_mode
+    when cpc_current_screen_mode {
+#if defined(CPC_MODE_0)
+        0: { _from_at = &_FROM0[0]; _up_to_at = &_UP_TO0[0]; _turn_at = &_TURN0[0] }
+#endif
+#if defined(CPC_MODE_1)
+        1: { _from_at = &_FROM1[0]; _up_to_at = &_UP_TO1[0]; _turn_at = &_TURN1[0] }
+#endif
+#if defined(CPC_MODE_2)
+        2: { _from_at = &_FROM2[0]; _up_to_at = &_UP_TO2[0]; _turn_at = &_TURN2[0] }
+#endif
+    }
+}
 #endif
 
 /// h lines (1 or more, on the screen) of w pixels (1 or more, on the screen) from (x, y), in the
 /// draw mode: the bytes between whole, the two ends with their masks
-fn _spans(x: ScreenX, y: byte, w: ScreenX, h: byte) {
-    var last: ScreenX = x + w - 1
-    var bytes: byte = (byte)(last >> _SHIFT) - (byte)(x >> _SHIFT)   // after the first
-    var first: byte = _FROM[(byte)x & (_PER_BYTE - 1)]
-    var end: byte = _UP_TO[(byte)last & (_PER_BYTE - 1)]
+fn _spans(x: CpcScreenX, y: byte, w: CpcScreenX, h: byte) {
+    var last: CpcScreenX = x + w - 1
+    var bytes: byte = _byte_in_line(last) - _byte_in_line(x)   // after the first
+#if CPC_MODES > 1
+    _edges()
+    var first: byte = _from_at[_place_in_byte(x)]
+    var end: byte = _up_to_at[_place_in_byte(last)]
+#elif CPC_MODE == 0
+    var first: byte = _FROM0[_place_in_byte(x)]
+    var end: byte = _UP_TO0[_place_in_byte(last)]
+#elif CPC_MODE == 1
+    var first: byte = _FROM1[_place_in_byte(x)]
+    var end: byte = _UP_TO1[_place_in_byte(last)]
+#else
+    var first: byte = _FROM2[_place_in_byte(x)]
+    var end: byte = _UP_TO2[_place_in_byte(last)]
+#endif
     if bytes == 0 { first &= end }
     _draw_code()
     _span_loop(_byte_at(x, y), first, end, bytes, h)
 }
 
-/// the pen's bits and the draw mode's instruction for _span_loop and draw_line's loops
+/// the pen's bits and the draw mode's instruction for _span_loop and cpc_draw_line's loops
 fn _draw_code() {
-    _bits = ink_bits
-    if _draw == DRAW_RESET { _bits = paper_bits }
+    _bits = cpc_ink_bits
+    if _draw == CPC_DRAW_RESET { _bits = cpc_paper_bits }
     _op = 0xAE
-    if _draw == DRAW_XOR { _op = 0 }
+    if _draw == CPC_DRAW_XOR { _op = 0 }
 }
 
 /// h lines from p: the first byte's pixels in `first`, `bytes` more, the last's in `end`
@@ -461,7 +545,7 @@ line:
     push hl
 pen0:
     ld a,0              ; the first byte
-    xor (hl)            ; (NOP for DRAW_XOR)
+    xor (hl)            ; (NOP for CPC_DRAW_XOR)
 m0:
     and 0
     xor (hl)
@@ -475,7 +559,7 @@ m0:
     ld a,(_op)
     or a
     jr z,xor
-    push bc             ; DRAW_SET, DRAW_RESET: the first in the pen, LDIR the others
+    push bc             ; CPC_DRAW_SET, CPC_DRAW_RESET: the first in the pen, LDIR the others
     push de
     inc hl
     ld a,(_bits)
@@ -496,7 +580,7 @@ xor:
     ld a,(_bits)
     ld c,a
 between:
-    inc hl              ; DRAW_XOR: each XORed
+    inc hl              ; CPC_DRAW_XOR: each XORed
     ld a,c
     xor (hl)
     ld (hl),a
@@ -529,48 +613,58 @@ next:
 }
 
 /// a rectangle's outline: w x h pixels from (x, y); what is past the screen is not drawn
-fn draw_rect(x: ScreenX, y: byte, w: ScreenX, h: byte) {
-    if w == 0 || h == 0 || y >= SCREEN_H || x > _X_LAST { return }
+fn cpc_draw_rect(x: CpcScreenX, y: byte, w: CpcScreenX, h: byte) {
+    if w == 0 || h == 0 || y >= CPC_SCREEN_H || x >= CPC_SCREEN_W { return }
     var whole: bool = w <= _to_edge(x)          // its right side on the screen
     if !whole { w = _to_edge(x) }
     _spans(x, y, w, 1)
     if h == 1 { return }
     var bottom: word = (word)y + (word)h - 1
-    if bottom < SCREEN_H { _spans(x, (byte)bottom, w, 1) }
-    if h == 2 || y == SCREEN_H - 1 { return }
-    var sides: byte = (byte)min(bottom - 1, SCREEN_H - 1) - y
+    if bottom < CPC_SCREEN_H { _spans(x, (byte)bottom, w, 1) }
+    if h == 2 || y == CPC_SCREEN_H - 1 { return }
+    var sides: byte = (byte)min(bottom - 1, CPC_SCREEN_H - 1) - y
     _spans(x, y + 1, 1, sides)
     if whole && w > 1 { _spans(x + w - 1, y + 1, 1, sides) }
 }
 
 /// a filled rectangle: w x h pixels from (x, y); what is past the screen is not drawn
-fn fill_rect(x: ScreenX, y: byte, w: ScreenX, h: byte) {
-    if x > _X_LAST || y >= SCREEN_H || w == 0 || h == 0 { return }
+fn cpc_fill_rect(x: CpcScreenX, y: byte, w: CpcScreenX, h: byte) {
+    if x >= CPC_SCREEN_W || y >= CPC_SCREEN_H || w == 0 || h == 0 { return }
     if x != 0 && w > _to_edge(x) { w = _to_edge(x) }
-    if h > SCREEN_H - y { h = SCREEN_H - y }
+    if h > CPC_SCREEN_H - y { h = CPC_SCREEN_H - y }
     _spans(x, y, w, h)
 }
 
-var _ccx: word                  // draw_circle's centre
+var _ccx: word                  // cpc_draw_circle's centre
 var _ccy: byte
 var _cpx: byte                  // its point (x, y) from the centre in the first octant
 var _cpy: byte
 var _cerr: word
 
 /// a circle's outline: its centre (cx, cy), its radius r (0: a point), each point once (a whole
-/// circle with DRAW_XOR); what is past the screen is not drawn
-fn draw_circle(cx: ScreenX, cy: byte, r: byte) {
+/// circle with CPC_DRAW_XOR); what is past the screen is not drawn
+fn cpc_draw_circle(cx: CpcScreenX, cy: byte, r: byte) {
     _ccx = (word)cx
     _ccy = cy
     _draw_code()
     _circle(r)
 }
 
-/// draw_circle's points. Midpoint: the eighth from the top of the right side worked out, the
+/// cpc_draw_circle's points. Midpoint: the eighth from the top of the right side worked out, the
 /// other seven by symmetry; each line's address once for its two points
 asm fn _circle(r: byte in E) {
     ld hl,pen+1
     call _line_code
+#if CPC_MODES > 1
+    ld hl,(CPC_SCREEN_W)    ; - CPC_SCREEN_W for `point`
+    xor a
+    sub l
+    ld l,a
+    sbc a,a
+    sub h
+    ld h,a
+    ld (width+1),hl
+#endif
     ld a,e
     or a
     jr nz,circle
@@ -671,13 +765,50 @@ done:
     pop de
     ret
 point:                  ; the point at x HL in the line at `base`, if on the screen (keeps DE)
-    ld bc,0 - (_X_LAST + 1)
+#if CPC_MODES == 1
+    ld bc,0 - CPC_SCREEN_W
+#else
+width:
+    ld bc,0             ; (- CPC_SCREEN_W)
+#endif
     ld a,l
     add a,c
     ld a,h
     adc a,b
     ret c               ; past the right edge
     push de
+#if CPC_MODES > 1
+    ld a,(cpc_screen_px_last)   ; C: its bits in its byte (the mode's), HL: its byte in the line
+    and l
+    ld de,(cpc_screen_masks)
+    add a,e
+    ld e,a
+    adc a,d
+    sub e
+    ld d,a
+    ld a,(de)
+    ld c,a
+    srl h
+    rr l
+#if defined(CPC_MODE_1) || defined(CPC_MODE_2)
+    ld a,(cpc_current_screen_mode)
+#if defined(CPC_MODE_0)
+    or a
+    jr z,shifted
+#endif
+    srl h
+    rr l
+#if defined(CPC_MODE_2)
+#if defined(CPC_MODE_1)
+    dec a
+    jr z,shifted
+#endif
+    srl h
+    rr l
+#endif
+shifted:
+#endif
+#else
     ld a,l              ; C: its bits in its byte
 #if CPC_MODE == 0
     and 1
@@ -703,29 +834,19 @@ point:                  ; the point at x HL in the line at `base`, if on the scr
     srl h
     rr l
 #endif
+#endif
 base:
     ld de,0
     add hl,de
 pen:
     ld a,0
-    xor (hl)            ; (NOP for DRAW_XOR)
+    xor (hl)            ; (NOP for CPC_DRAW_XOR)
     and c
     xor (hl)
     ld (hl),a
     pop de
     ret
 }
-
-/// each shift's pixels a graphic's byte keeps in its own screen byte (the others go on to the
-/// next): a pixel's bits in a byte are `pixel` apart from its neighbour's (mode 0: pixel 0 in
-/// bits 7 5 3 1, pixel 1 in 6 4 2 0; mode 1: pixel p in bits 7 - p and 3 - p; mode 2: one bit)
-#if CPC_MODE == 0
-const _OWN: byte[2] = [0xFF, 0x55]
-#elif CPC_MODE == 1
-const _OWN: byte[4] = [0xFF, 0x77, 0x33, 0x11]
-#else
-const _OWN: byte[8] = [0xFF, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01]
-#endif
 
 // the graphic as _blit draws it
 var _blit_start: *byte            // its first line's first byte on the screen
@@ -736,30 +857,46 @@ var _blit_step: byte              // the graphic's bytes a line (a masked one's 
 var _blit_lines: byte
 
 /// with XOR: drawn again at the same place, it is gone and the screen as it was
-fn draw_xor(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+fn cpc_draw_xor(x: CpcScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
     if _place(x, y, w, h, w) { _blit(0xAE, gfx) }    // XOR (HL)
 }
 
 /// its bits ORed into the screen's: its pixels' pens over what was there
-fn draw_or(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+fn cpc_draw_or(x: CpcScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
     if _place(x, y, w, h, w) { _blit(0xB6, gfx) }    // OR (HL)
 }
 
 /// a masked graphic: where its mask's bits are 1 the screen's become its graphic's, elsewhere
 /// they stay
-fn draw_mask(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+fn cpc_draw_mask(x: CpcScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
     if _place(x, y, w, h, w * 2) { _blit(0, gfx) }
 }
 
+/// a masked graphic's graphic alone, with XOR (its mask not used): drawn again at the same place,
+/// it is gone (sprites.z51's XORed way)
+fn cpc_draw_xor_masked(x: CpcScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
+    if _place(x, y, w, h, w * 2) {
+        _xor_masked = true
+        _blit(0, gfx)
+        _xor_masked = false
+    }
+}
+
+/// cpc_draw_xor_masked's: the masked loop's instructions XOR the graphic
+var _xor_masked: bool
+
 /// where a graphic w x h (step bytes a line) at (x, y) goes, for _blit; false when none of it is
 /// on the screen
-fn _place(x: ScreenX, y: byte, w: byte, h: byte, step: byte): bool {
-    if y >= 200 || x > _X_LAST || w == 0 || h == 0 { return false }
+fn _place(x: CpcScreenX, y: byte, w: byte, h: byte, step: byte): bool {
+    if y >= 200 || x >= CPC_SCREEN_W || w == 0 || h == 0 { return false }
+#if CPC_MODES > 1
+    _edges()
+#endif
     _blit_lines = h
     if h > 200 - y { _blit_lines = 200 - y }
     _blit_step = step
-    _blit_shift = (byte)x & (_PER_BYTE - 1)
-    var first: byte = (byte)(x >> _SHIFT)
+    _blit_shift = _place_in_byte(x)
+    var first: byte = _byte_in_line(x)
     var room: byte = 80 - first                    // the screen's bytes from it
     _blit_cols = w
     _blit_extra = 0
@@ -773,21 +910,36 @@ fn _place(x: ScreenX, y: byte, w: byte, h: byte, step: byte): bool {
 }
 
 /// the graphic at gfx where _place put it: op XOR (HL) (AEh) or OR (HL) (B6h) puts each byte,
-/// 0 a masked one's. Shifted, a byte is turned right by the shift (`turn`): its own pixels
-/// (_OWN) go into its screen byte, the others, turned to their places, into the next one's
+/// 0 a masked one's (its graphic XORed alone with _xor_masked). Shifted, a byte is turned right by the shift (`turn`): its own pixels
+/// (the mode's _FROM) go into its screen byte, the others, turned to their places, into the next
+/// one's
 asm fn _blit(op: byte in A, gfx: *byte in DE) {
     ld (op0),a
     ld (op1),a
     ld (op2),a
     ld (kind+1),a
-    ld a,(_blit_shift)  ; `turn`: s RRCAs of 7, the own pixels _OWN[s]
+#if CPC_MODES > 1
+    ld a,(cpc_current_screen_mode)
+tuned:
+    cp 255              ; (the mode the turns of the others are set for: `tune`)
+    call nz,tune
+#endif
+    ld a,(_blit_shift)  ; `turn`: s RRCAs of 7, the own pixels _FROM[s]
     ld c,a
     ld a,7
     sub c
     ld (rot+1),a
     ld (rot_i+1),a
     ld b,0
-    ld hl,_OWN
+#if CPC_MODES > 1
+    ld hl,(_from_at)
+#elif CPC_MODE == 0
+    ld hl,_FROM0
+#elif CPC_MODE == 1
+    ld hl,_FROM1
+#else
+    ld hl,_FROM2
+#endif
     add hl,bc
     ld a,(hl)
     ld (own+1),a
@@ -831,7 +983,13 @@ op0:
     ld (hl),a
     inc hl
     ld a,ixl
-#if CPC_MODE == 1
+#if CPC_MODES > 1
+others_t_i:
+    nop                 ; (the mode's 4 bytes)
+    nop
+    nop
+    nop
+#elif CPC_MODE == 1
     rrca
     rrca
     rrca
@@ -876,7 +1034,11 @@ op2:
     jr nz,whole
     ret
 masked:                 ; a mask's byte and the graphic's, each turned: the screen's bits under
-mline:                  ; the mask's 1s the graphic's
+    ld a,(_xor_masked)  ; the mask's 1s the graphic's (_xor_masked: the screen XOR the graphic)
+xkind:
+    cp 0                ; (what the instructions are set for)
+    call nz,xset
+mline:
     push hl
     push de
     ld a,(_blit_cols)
@@ -903,10 +1065,12 @@ gspill:
     ld (gspill+1),a
 mt:
     ld a,0
-    cpl
-    and (hl)
+mcpl:
+    cpl                 ; kind 1: XOR A
+mand:
+    and (hl)            ; XOR (HL)
 gt:
-    or 0
+    or 0                ; XOR n
     ld (hl),a
     inc hl
     djnz meach
@@ -914,17 +1078,39 @@ gt:
     or a
     jr z,mnext
     ld a,(mspill+1)     ; the last ones' others
+ecpl:
     cpl
+eand:
     and (hl)
     ld c,a
     ld a,(gspill+1)
-    or c
+eor:
+    or c                ; XOR C
     ld (hl),a
 mnext:
     pop de
     pop hl
     call next_line
     jr nz,mline
+    ret
+xset:                   ; A _xor_masked: the masked loop's instructions for it (keeps HL, DE)
+    ld (xkind+1),a
+    or a
+    ld a,0x2F           ; CPL
+    ld bc,0xA6F6        ; AND (HL), OR n
+    jr z,xput
+    ld a,0xAF           ; XOR A
+    ld bc,0xAEEE        ; XOR (HL), XOR n
+xput:
+    ld (mcpl),a
+    ld (ecpl),a
+    ld a,b
+    ld (mand),a
+    ld (eand),a
+    ld a,c
+    ld (gt),a
+    sub 0x45            ; OR n (F6h) to OR C (B1h), XOR n (EEh) to XOR C (A9h)
+    ld (eor),a
     ret
 next_line:              ; DE the graphic's next line, HL the screen's; Z after the last
     ld a,(_blit_step)
@@ -966,7 +1152,13 @@ own:
     ld (res+1),a
 sv:
     ld a,0              ; the others to their places in the next byte
-#if CPC_MODE == 1
+#if CPC_MODES > 1
+others_t:
+    nop                 ; (the mode's 4 bytes)
+    nop
+    nop
+    nop
+#elif CPC_MODE == 1
     rrca
     rrca
     rrca
@@ -981,15 +1173,34 @@ others:
 res:
     ld a,0
     ret
+#if CPC_MODES > 1
+tune:                   ; A the mode now: its turn of the others (_turn_at) at both places
+    ld (tuned+1),a
+    push de
+    ld hl,(_turn_at)
+    ld de,others_t_i
+    ld bc,4
+    ldir
+    ld hl,(_turn_at)
+    ld de,others_t
+    ld c,4
+    ldir
+    pop de
+    ret
+#endif
 }
 
 /// the screen's byte of pixel (x, y)
-fn get_pixel_addr(x: ScreenX, y: byte): *byte {
+fn cpc_get_pixel_addr(x: CpcScreenX, y: byte): *byte {
+#if CPC_MODES == 1
     return (*byte)(_LINE[y] + (word)(x >> _SHIFT))
+#else
+    return (*byte)(_LINE[y] + (x >> cpc_screen_shift))
+#endif
 }
 
 /// the byte under p, a line down
-asm fn get_next_line(p: *byte in HL): *byte in HL {
+asm fn cpc_get_next_line(p: *byte in HL): *byte in HL {
     ld a,h
     add a,8
     ld h,a
@@ -1004,20 +1215,20 @@ asm fn get_next_line(p: *byte in HL): *byte in HL {
 }
 
 /// `w` bytes by `h` lines of the screen from the byte of pixel (x, y) into `buf`, to be put back
-/// with restore_rect: w * h bytes (fewer where the screen ends)
-fn save_rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte) {
+/// with cpc_restore_rect: w * h bytes (fewer where the screen ends)
+fn cpc_save_rect(x: CpcScreenX, y: byte, w: byte, h: byte, buf: *byte) {
     _rect(x, y, w, h, buf, false)
 }
 
-/// puts back what save_rect kept, at the same place
-fn restore_rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte) {
+/// puts back what cpc_save_rect kept, at the same place
+fn cpc_restore_rect(x: CpcScreenX, y: byte, w: byte, h: byte, buf: *byte) {
     _rect(x, y, w, h, buf, true)
 }
 
 /// the rectangle's bytes on the screen to buf, or back
-fn _rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte, back: bool) {
-    if y >= 200 || x > _X_LAST { return }
-    var first: byte = (byte)(x >> _SHIFT)
+fn _rect(x: CpcScreenX, y: byte, w: byte, h: byte, buf: *byte, back: bool) {
+    if y >= 200 || x >= CPC_SCREEN_W { return }
+    var first: byte = _byte_in_line(x)
     var n: byte = w
     if n > 80 - first { n = 80 - first }
     if h > 200 - y { h = 200 - y }

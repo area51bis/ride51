@@ -1,7 +1,9 @@
 #include "ide/tools/IDEPlatformsDialog.h"
 
 #include "core/path.h"
+#include "ide/build/IDELibraries.h"
 #include "ide/build/IDEToolchains.h"
+#include "ide/tools/IDECatalog.h"
 #include "ui/widgets/UIFileDialog.h"
 #include "ui/widgets/UIGrid.h"
 #include "ui/widgets/UILabel.h"
@@ -15,6 +17,7 @@
 #define CMD_UNINSTALL "tools.platforms.uninstall"
 #define CMD_MINE      "tools.platforms.mine"
 #define CMD_FORGET    "tools.platforms.forget"
+#define CMD_CATALOG   "tools.platforms.catalog"
 
 enum {
     PLATFORM_CHARS = 14,
@@ -112,10 +115,13 @@ IDEPlatformsDialog::IDEPlatformsDialog(IDETools *tools, AppLoop *loop)
       _about(new IDEFixedText(DETAIL_CHARS, 2)), _version(new IDEFixedText(DETAIL_CHARS, 1)),
       _license(new IDEFixedText(DETAIL_CHARS, 1)), _works(new IDEFixedText(DETAIL_CHARS, 1)),
       _state(new IDEFixedText(DETAIL_CHARS, 1)), _where(new IDEFixedText(DETAIL_CHARS, 1)),
+      _catalog(new IDEFixedText(DETAIL_CHARS, 1)),
       _installButton(new UIButton("&Install", CMD_INSTALL)),
       _uninstall(new UIButton("&Uninstall", CMD_UNINSTALL)),
       _mine(new UIButton("&Locate...", CMD_MINE)),
-      _forget(new UIButton("&Forget my path", CMD_FORGET)), _progress(new UIProgressBar()),
+      _forget(new UIButton("&Forget my path", CMD_FORGET)),
+      _catalogProblems(new UIButton("Ca&talog problems...", CMD_CATALOG)),
+      _progress(new UIProgressBar()),
       _progressText(new IDEFixedText(PROGRESS_CHARS, 1)), _shownCount(0), _libraryCount(0),
       _libraryChosen(false)
 {
@@ -146,6 +152,7 @@ IDEPlatformsDialog::IDEPlatformsDialog(IDETools *tools, AppLoop *loop)
     details->addRow(new UILabel("Works with:"), _works);
     details->addRow(new UILabel("State:"), _state);
     details->addRow(new UILabel("Where:"), _where);
+    details->addRow(new UILabel("Catalog:"), _catalog);
     details->setColumnStretch(1, 1);
     actions->add(_installButton);
     actions->add(_uninstall);
@@ -160,6 +167,7 @@ IDEPlatformsDialog::IDEPlatformsDialog(IDETools *tools, AppLoop *loop)
     add(lists, 1);
     add(details);
     add(work);
+    addLeftButton(_catalogProblems);
     addButton(new UIButton("Close", UI_COMMAND_CANCEL));
     for (i = 0; i < IDEToolchains::platformCount(); i++) {
         _platforms->addItem(IDEToolchains::platformName(IDEToolchains::platformId(i)));
@@ -167,6 +175,7 @@ IDEPlatformsDialog::IDEPlatformsDialog(IDETools *tools, AppLoop *loop)
     _platforms->setSelected(0);
     setInitialFocus(_toolList);
     fillTools();
+    showCatalog();
 }
 
 IDEPlatformsDialog::~IDEPlatformsDialog() {}
@@ -245,29 +254,32 @@ void IDEPlatformsDialog::fillTools()
 }
 
 /* What `tool` works with: a library's toolchains and the libraries it needs; a compiler's
- * libraries (those its profile's rows name). */
+ * libraries (those with a build for its profile). */
 void IDEPlatformsDialog::showWorks(const IDEToolInfo &tool)
 {
-    CoreStrBuf text;
+    const IDELibrary *library = tool.library ? IDELibraries::find(tool.id) : NULL;
+    CoreStrBuf        text;
     core_strbuf_init(&text);
-    if (tool.library) {
-        const IDEToolInfo *needs[MAX_TOOLS];
-        int n = IDEToolchains::libraryNeeds(tool, needs, MAX_TOOLS);
+    if (library != NULL) {
         for (int i = 0; i < IDEToolchains::count(); i++) {
-            if (IDEToolchains::usesLibrary(IDEToolchains::at(i), tool)) {
-                core_strbuf_append_fmt(&text, "%s%s", text.len > 0 ? ", " : "",
-                                       IDEToolchains::at(i).name);
+            const IDEToolchain &t = IDEToolchains::at(i);
+            if (IDELibraries::buildFor(*library, t.id) != NULL &&
+                IDEToolchains::inList(tool.platforms, t.platform) &&
+                strstr(core_strbuf_cstr(&text), t.name) == NULL) {
+                core_strbuf_append_fmt(&text, "%s%s", text.len > 0 ? ", " : "", t.name);
             }
         }
-        for (int i = 0; i < n; i++) {
-            core_strbuf_append_fmt(&text, "%s%s", i == 0 ? "; needs " : ", ", needs[i]->name);
+        for (const char *const *need = library->needs; need && *need; need++) {
+            const IDELibrary *needed = IDELibraries::find(*need);
+            core_strbuf_append_fmt(&text, "%s%s", need == library->needs ? "; needs " : ", ",
+                                   needed ? needed->name : *need);
         }
-    } else {
+    } else if (!tool.library) {
         const IDEToolchain *toolchain = IDEToolchains::ofTool(tool);
-        for (int i = 0; toolchain != NULL && i < IDETools::count(); i++) {
-            const IDEToolInfo &library = IDETools::at(i);
-            if (library.library && IDEToolchains::usesLibrary(*toolchain, library)) {
-                core_strbuf_append_fmt(&text, "%s%s", text.len > 0 ? ", " : "", library.name);
+        for (int i = 0; toolchain != NULL && i < IDELibraries::count(); i++) {
+            if (IDELibraries::buildFor(IDELibraries::at(i), toolchain->id) != NULL) {
+                core_strbuf_append_fmt(&text, "%s%s", text.len > 0 ? ", " : "",
+                                       IDELibraries::at(i).name);
             }
         }
     }
@@ -429,7 +441,8 @@ void IDEPlatformsDialog::useMine()
     if (!_tools->rootHolds(*tool, folder.cStr())) {
         snprintf(text, sizeof text,
                  "%s has no %s/%s%s. Choose the folder %s is installed in.", folder.cStr(),
-                 host ? host->bin : "?", tool->program, IDETools::suffix(*tool), tool->name);
+                 host ? host->bin : "?", IDETools::program(*tool), IDETools::suffix(*tool),
+                 tool->name);
         ask(title, text, UI_MESSAGE_OK);
         return;
     }
@@ -449,6 +462,36 @@ void IDEPlatformsDialog::forget()
     fillTools();
 }
 
+/* Whether every file of the catalog was read; else how many were left out and why the
+ * first was. */
+void IDEPlatformsDialog::showCatalog()
+{
+    const UIStringList &problems = IDECatalog::instance().problems();
+    char text[MESSAGE_MAX];
+    if (problems.count() == 0) {
+        snprintf(text, sizeof text, "Every file read");
+    } else {
+        snprintf(text, sizeof text, "%d %s left out: %s", problems.count(),
+                 problems.count() == 1 ? "file" : "files", problems.at(0).cStr());
+    }
+    _catalog->setText(text);
+    _catalogProblems->setEnabled(problems.count() > 0);
+}
+
+/* Every problem of the catalog, a line each. */
+void IDEPlatformsDialog::catalogProblems()
+{
+    const UIStringList &problems = IDECatalog::instance().problems();
+    CoreStrBuf text;
+    core_strbuf_init(&text);
+    core_strbuf_append_cstr(&text, "These files of the catalog were left out:\n");
+    for (int i = 0; i < problems.count(); i++) {
+        core_strbuf_append_fmt(&text, "\n%s", problems.at(i).cStr());
+    }
+    ask("Catalog problems", core_strbuf_cstr(&text), UI_MESSAGE_OK);
+    core_strbuf_fini(&text);
+}
+
 /* ---- Events ------------------------------------------------------------------------ */
 
 bool IDEPlatformsDialog::onNotify(const UINotification &n)
@@ -461,6 +504,7 @@ bool IDEPlatformsDialog::onNotify(const UINotification &n)
         { CMD_UNINSTALL, &IDEPlatformsDialog::uninstall },
         { CMD_MINE, &IDEPlatformsDialog::useMine },
         { CMD_FORGET, &IDEPlatformsDialog::forget },
+        { CMD_CATALOG, &IDEPlatformsDialog::catalogProblems },
     };
     size_t i;
     if (n.kind == UI_NOTIFY_CHANGED && n.source == _platforms) {
@@ -503,16 +547,16 @@ void IDEPlatformsDialog::installFinished(IDEToolInstall &installation, const Cor
 
 void IDEPlatformsDialog::offerNeeded(const IDEToolInfo &installed)
 {
-    const IDEToolInfo *needs[MAX_TOOLS];
+    const IDELibrary *library = installed.library ? IDELibraries::find(installed.id) : NULL;
     char why[MESSAGE_MAX];
-    int n = installed.library ? IDEToolchains::libraryNeeds(installed, needs, MAX_TOOLS) : 0;
-    for (int i = 0; i < n; i++) {
-        IDEToolLocation at;
-        if (!_tools->locate(*needs[i], &at, NULL)) {
+    for (const char *const *need = library ? library->needs : NULL; need && *need; need++) {
+        const IDELibrary *needed = IDELibraries::find(*need);
+        IDEToolLocation   at;
+        if (needed != NULL && !_tools->locate(*needed->tool, &at, NULL)) {
             snprintf(why, sizeof why, "%s needs %s, which is not installed.", installed.name,
-                     needs[i]->name);
-            select(*needs[i]);
-            install(*needs[i], why);
+                     needed->name);
+            select(*needed->tool);
+            install(*needed->tool, why);
             return;
         }
     }

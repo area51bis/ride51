@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 #
-# build.sh - Bootstrap build for Linux (D-002).
+# build.sh - Bootstrap build for Linux and macOS (D-002, D-113).
 #
 # Builds the project without make/CMake. Once the IDE exists it builds itself
 # from its own project file; this script remains the bootstrap for a fresh
 # machine and the CI entry point.
 #
-# Usage: ./build.sh [options] [command]
+# Usage: ./build.sh [options] [command] [program...]
 #   commands:  build (default) | test | clean
+#   programs:  only these of build.def's executables are built, and "test" runs
+#              only these of its tests (every library is built)
 #   options:   --config=debug|release   (default: debug)
 #              --cc=gcc|clang           (default: gcc)
 #              --sanitize               AddressSanitizer + UBSan (debug only)
@@ -16,6 +18,9 @@
 #              --stamp=dev|release      dev (default): the versions carry the
 #                                       commit ("0.1.0-dev+fcd4ed5"); release:
 #                                       bare (scripts/release.sh's)
+#
+# Runs on macOS's bash 3.2 and BSD tools too: no associative arrays, mapfile,
+# wait -n or GNU-only options.
 #
 # Output: build/<cc>-<config>[-san]/{obj,lib,bin}
 # Compilation is incremental: an object is rebuilt when its source or any
@@ -28,10 +33,14 @@ cd "$(dirname "$0")"
 CONFIG=debug
 CC_NAME=gcc
 SANITIZE=0
-JOBS=$(nproc)
+case "$(uname -s)" in
+    Darwin) HOST=macos; JOBS=$(sysctl -n hw.ncpu); CP_NEWER="" ;;   # BSD cp: no -u
+    *)      HOST=linux; JOBS=$(nproc);             CP_NEWER="-u" ;;
+esac
 VERBOSE=0
 COMMAND=build
 STAMP=dev
+PROGRAMS=()
 
 for arg in "$@"; do
     case "$arg" in
@@ -42,8 +51,9 @@ for arg in "$@"; do
         --verbose)   VERBOSE=1 ;;
         --stamp=*)   STAMP="${arg#*=}" ;;
         build|test|clean) COMMAND="$arg" ;;
-        -h|--help)   sed -n '3,20p' "$0"; exit 0 ;;
-        *) echo "build.sh: unknown argument '$arg'" >&2; exit 2 ;;
+        -h|--help)   sed -n '3,22p' "$0"; exit 0 ;;
+        -*) echo "build.sh: unknown argument '$arg'" >&2; exit 2 ;;
+        *)           PROGRAMS+=("$arg") ;;
     esac
 done
 
@@ -88,17 +98,35 @@ CXXFLAGS="$CXXFLAGS_COMMON $CFLAGS_CONFIG -I$GEN"
 
 # ---- Project definition ----------------------------------------------------
 # build.def (shared with build.bat) lists the libraries, executables, tests and
-# data; words prefixed "windows:" are left out here, "linux:" ones kept bare.
+# data; words prefixed with another host are left out, this host's ("linux:" or
+# "macos:", "posix:" for both) kept bare.
 
-declare -A LIBRARIES=() EXECUTABLES=() SYSTEM_LIBS=() DATA=()
 LIBRARY_ORDER=() EXECUTABLE_ORDER=() TESTS=() DATA_ORDER=()
+
+# Tables by name (bash 3.2 has no associative arrays): a variable a key,
+# <table>__<the name's bytes in hex>.
+table_var() {   # table key -> TABLE_VAR
+    local i hex=""
+    for (( i = 0; i < ${#2}; i++ )); do hex="$hex$(printf '%02x' "'${2:i:1}")"; done
+    TABLE_VAR="$1__$hex"
+}
+table_set() { table_var "$1" "$2"; printf -v "$TABLE_VAR" '%s' "$3"; }
+table_get() { table_var "$1" "$2"; printf '%s' "${!TABLE_VAR-}"; }
+table_has() { table_var "$1" "$2"; [[ -n ${!TABLE_VAR+set} ]]; }
+
+lines_into() {   # array name: its elements, the lines of stdin (mapfile -t)
+    local line items=()
+    while IFS= read -r line; do items+=("$line"); done
+    if (( ${#items[@]} )); then eval "$1=(\"\${items[@]}\")"; else eval "$1=()"; fi
+}
 
 host_words() {   # words... -> those for this host, prefix removed
     local w
     for w in "$@"; do
         case "$w" in
-            linux:*)   printf '%s ' "${w#linux:}" ;;
-            windows:*) ;;
+            "$HOST":*) printf '%s ' "${w#*:}" ;;
+            posix:*)   printf '%s ' "${w#posix:}" ;;   # every host but Windows
+            linux:*|macos:*|windows:*) ;;
             *)         printf '%s ' "$w" ;;
         esac
     done
@@ -112,20 +140,20 @@ read_project() {
         words=$(host_words $rest)
         case "$kind" in
             lib)
-                [[ -v LIBRARIES[$name] ]] || LIBRARY_ORDER+=("$name")
-                LIBRARIES[$name]="${LIBRARIES[$name]:-}$words" ;;
+                table_has LIBRARIES "$name" || LIBRARY_ORDER+=("$name")
+                table_set LIBRARIES "$name" "$(table_get LIBRARIES "$name")$words" ;;
             exe)
                 EXECUTABLE_ORDER+=("$name")
-                EXECUTABLES[$name]="$words" ;;
+                table_set EXECUTABLES "$name" "$words" ;;
             system)
-                SYSTEM_LIBS[$name]="${SYSTEM_LIBS[$name]:-}$words" ;;
+                table_set SYSTEM_LIBS "$name" "$(table_get SYSTEM_LIBS "$name")$words" ;;
             test)
                 TESTS+=("$name" $words) ;;
             windowed) ;;   # only Windows links them apart (build.bat)
             icon) ;;       # an executable's icon: only Windows has them (build.bat)
             data)
                 DATA_ORDER+=("$name")
-                DATA[$name]="$words" ;;
+                table_set DATA "$name" "$words" ;;
             *) echo "build.def:$line: unknown entry '$kind'" >&2; exit 2 ;;
         esac
     done < build.def
@@ -138,13 +166,28 @@ if [[ ! -d tests ]]; then
     only_programs() {   # names... -> those whose sources are not under tests/
         local name spec
         for name in "$@"; do
-            spec=${LIBRARIES[$name]:-${EXECUTABLES[$name]:-}}
+            spec="$(table_get LIBRARIES "$name")$(table_get EXECUTABLES "$name")"
             [[ $spec == *tests/* ]] || printf '%s\n' "$name"
         done
     }
-    mapfile -t LIBRARY_ORDER < <(only_programs "${LIBRARY_ORDER[@]}")
-    mapfile -t EXECUTABLE_ORDER < <(only_programs "${EXECUTABLE_ORDER[@]}")
+    lines_into LIBRARY_ORDER < <(only_programs "${LIBRARY_ORDER[@]}")
+    lines_into EXECUTABLE_ORDER < <(only_programs "${EXECUTABLE_ORDER[@]}")
     TESTS=()
+fi
+
+# The programs named on the command line: only those executables and tests.
+if (( ${#PROGRAMS[@]} )); then
+    named() {   # names... -> those named on the command line
+        local name p
+        for name in "$@"; do
+            for p in "${PROGRAMS[@]}"; do [[ $p == "$name" ]] && printf '%s\n' "$name"; done
+        done
+    }
+    for p in "${PROGRAMS[@]}"; do
+        table_has EXECUTABLES "$p" || { echo "build.sh: no program '$p' in build.def" >&2; exit 2; }
+    done
+    lines_into EXECUTABLE_ORDER < <(named "${EXECUTABLE_ORDER[@]}")
+    lines_into TESTS < <(named "${TESTS[@]}")
 fi
 
 # ---- Helpers ---------------------------------------------------------------
@@ -152,16 +195,17 @@ fi
 log()  { printf '%s\n' "$*"; }
 run()  { [[ $VERBOSE == 1 ]] && log "$*"; "$@"; }
 
-sources_of() {   # dirs... -> sorted *.c / *.cpp files
+sources_of() {   # dirs... -> sorted *.c / *.cpp / *.m files (Objective-C: macOS's backend)
     local d
     for d in "$@"; do
-        find "$d" -maxdepth 1 \( -name '*.c' -o -name '*.cpp' \) | sort
+        find "$d" -maxdepth 1 \( -name '*.c' -o -name '*.cpp' -o -name '*.m' \) | sort
     done
 }
 
 obj_of() { printf '%s/%s.o' "$OBJ" "${1%.*}"; }
 
-# Compiler and flags for a source file, by extension.
+# Compiler and flags for a source file, by extension (Objective-C's are C's: the C compiler
+# knows a .m).
 compiler_of() { [[ $1 == *.cpp ]] && printf '%s' "$CXX" || printf '%s' "$CC"; }
 flags_of()    { [[ $1 == *.cpp ]] && printf '%s' "$CXXFLAGS" || printf '%s' "$CFLAGS"; }
 
@@ -192,9 +236,10 @@ compile_one() {
     fi
 }
 
-# Compiles the given sources in parallel; fails if any compile fails.
+# Compiles the given sources in parallel; fails if any compile fails. At most
+# JOBS at once: when that many run, waits for the oldest (no wait -n in bash 3.2).
 compile_all() {
-    local src obj failed=0 pending=()
+    local src obj failed=0 pending=() pids=()
     for src in "$@"; do
         obj=$(obj_of "$src")
         needs_rebuild "$src" "$obj" && pending+=("$src")
@@ -202,20 +247,22 @@ compile_all() {
     (( ${#pending[@]} == 0 )) && return 0
     log "  compiling ${#pending[@]} file(s)"
     for src in "${pending[@]}"; do
-        while (( $(jobs -rp | wc -l) >= JOBS )); do
-            wait -n || failed=1
-        done
+        if (( ${#pids[@]} >= JOBS )); then
+            wait "${pids[0]}" || failed=1
+            pids=("${pids[@]:1}")
+        fi
         compile_one "$src" "$(obj_of "$src")" &
+        pids+=($!)
     done
-    while (( $(jobs -rp | wc -l) > 0 )); do
-        wait -n || failed=1
+    for src in "${pids[@]}"; do
+        wait "$src" || failed=1
     done
     return $failed
 }
 
 build_library() {
     local name=$1 srcs objs=() src out="$LIB/lib$1.a"
-    mapfile -t srcs < <(sources_of ${LIBRARIES[$name]})
+    lines_into srcs < <(sources_of $(table_get LIBRARIES "$name"))
     log "lib $name"
     compile_all "${srcs[@]}"
     for src in "${srcs[@]}"; do objs+=("$(obj_of "$src")"); done
@@ -228,15 +275,15 @@ build_library() {
 
 build_executable() {
     local name=$1 spec dirs libs groups group syslibs="" srcs objs=() src lib libfiles=() out="$BIN/$1"
-    spec=${EXECUTABLES[$name]}
+    spec=$(table_get EXECUTABLES "$name")
     IFS='|' read -r dirs libs groups <<< "$spec"
-    for group in $groups; do syslibs="$syslibs ${SYSTEM_LIBS[$group]:-}"; done
-    mapfile -t srcs < <(sources_of $dirs)
+    for group in $groups; do syslibs="$syslibs $(table_get SYSTEM_LIBS "$group")"; done
+    lines_into srcs < <(sources_of $dirs)
     log "bin $name"
     compile_all "${srcs[@]}"
     for src in "${srcs[@]}"; do objs+=("$(obj_of "$src")"); done
     for lib in $libs; do libfiles+=("$LIB/lib$lib.a"); done
-    mkdir -p "$BIN"
+    mkdir -p "$(dirname "$out")"
     if [[ ! -f $out ]] || [[ -n $(find "${objs[@]}" "${libfiles[@]}" -newer "$out" 2>/dev/null | head -1) ]]; then
         run $CC $LDFLAGS -o "$out" "${objs[@]}" "${libfiles[@]}" $syslibs
     fi
@@ -248,17 +295,18 @@ stage_data() {
     local entry src dst
     for entry in "${DATA_ORDER[@]}"; do
         src=${entry%\?}
-        dst="$BIN/data/${DATA[$entry]% }"
+        dst="$BIN/data/$(table_get DATA "$entry")"
+        dst=${dst% }
         if [[ ! -e $src && $src == "$entry" ]]; then
             echo "build.sh: $src is missing (build.def's data)" >&2
             exit 1
         fi
         if [[ -d $src ]]; then
             mkdir -p "$dst"
-            run cp -R -u "$src/." "$dst/"
+            run cp -R $CP_NEWER "$src/." "$dst/"
         elif [[ -f $src ]]; then
             mkdir -p "$(dirname "$dst")"
-            run cp -u "$src" "$dst"
+            run cp $CP_NEWER "$src" "$dst"
         fi
     done
 }
@@ -275,12 +323,12 @@ generate_versions() {
         [[ -n $commit ]] && suffix="$suffix+$commit"
     fi
     mkdir -p "$GEN"
-    tmp=$(mktemp -p "$GEN")
+    tmp=$(mktemp "$GEN/versions.XXXXXX")
     {
         printf '/* Generated by build.sh from VERSION: do not edit. */\n'
         while read -r program version; do
             [[ -z $program ]] && continue
-            printf '#define APP_VERSION_%s "%s%s"\n' "${program^^}" "$version" "$suffix"
+            printf '#define APP_VERSION_%s "%s%s"\n' "$(printf '%s' "$program" | tr '[:lower:]' '[:upper:]')" "$version" "$suffix"
         done < VERSION
     } > "$tmp"
     if cmp -s "$tmp" "$out"; then rm -f "$tmp"; else mv "$tmp" "$out"; fi
@@ -295,11 +343,14 @@ build_all() {
 }
 
 # Style check (12 §3): no source line longer than 100 columns, no tabs. Columns are
-# characters whatever the user's locale (a box-drawing one is one column).
+# characters whatever the user's locale and awk (a box-drawing one is one column):
+# bytes without UTF-8's continuation bytes, counted in the C locale.
 check_style() {
     local bad
-    bad=$(find src apps $([[ -d tests ]] && echo tests) -name '*.[ch]' -o -name '*.cpp' | sort |
-          LC_ALL=C.UTF-8 xargs awk 'length > 100 { print FILENAME ":" FNR ": line longer than 100 columns" }
+    bad=$(find src apps $([[ -d tests ]] && echo tests) -path tests/external/files -prune -o \
+               \( -name '*.[ch]' -o -name '*.cpp' -o -name '*.m' \) -print | sort |
+          LC_ALL=C xargs awk '{ s = $0; gsub(/[\200-\277]/, "", s) }
+                     length(s) > 100 { print FILENAME ":" FNR ": line longer than 100 columns" }
                      /\t/       { print FILENAME ":" FNR ": tab character" }')
     if [[ -n $bad ]]; then
         printf '%s\n' "$bad" >&2

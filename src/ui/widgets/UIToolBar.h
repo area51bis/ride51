@@ -8,7 +8,10 @@
  * shows its label and shortcut as a tooltip ("Run (F9)").
  *
  * An item may hold several commands, one shown at a time (Build, and
- * Cancel build while it builds: addAlternative).
+ * Cancel build while it builds: addAlternative), or be a widget (a
+ * drop-down list: addWidget), placed in its room at its preferred size,
+ * centered; one that does not fit is hidden, and the "»" menu leaves it out.
+ * A widget whose preferred size changes lays the bar out again (layout).
  *
  * When the items do not all fit, the bar ends in a "»" mark; pressing it
  * opens a popup menu (UIPopupMenu) with the commands that are not shown.
@@ -33,6 +36,8 @@ public:
     void addAlternative(UICommandId id, const UICommandChooser *chooser = NULL,
                         const char *text = NULL);
     void addSeparator();
+    /* `widget` as an item (the bar owns it, as its child). */
+    void addWidget(UIWidget *widget) { UICommandStrip::addWidget(widget); }
 
     /* Whether some items do not fit (the more mark is shown). */
     bool hasMore() const { return shownCount() < itemCount(); }
@@ -40,6 +45,7 @@ public:
     bool openMore();
 
     virtual void paint(UIPaintContext &ctx);
+    virtual void layout();
     virtual bool tooltipAt(int x, int y, UIString *out, UIRect *area) const;
 
 protected:

@@ -28,7 +28,7 @@ over the IDE's.
 The panels can be moved to another side, floated, put in a window of
 their own, hidden and maximized; the Window menu and each panel's menu
 (≡) have it. The layout is kept; Window ▸ Layouts saves others and goes
-back to the default.
+back to the default. **Window ▸ Toolbar** shows or hides the toolbar.
 
 ## Where settings are kept
 
@@ -36,9 +36,11 @@ In `config/` inside RIDE51's folder:
 
 | File | What it keeps |
 |------|---------------|
-| `config/ride51/settings.json` | The IDE's settings, the layout |
+| `config/ride51/settings.json` | The IDE's settings, the layout, whether the toolbar shows |
+| `config/ride51/projects.json` | The recent projects (File ▸ Recent projects) |
 | `config/ride51/platforms/` | Each platform's settings (Tools ▸ Platform settings) |
 | `config/ride51/tools.json` | Where your own tools are (Locate...) |
+| `config/ride51/catalog/` | Your own compilers, tools and libraries ([the catalog](06-catalog.md)) |
 | `config/ride51/workspace.json` | Breakpoints, watches and recent files of files without a project |
 | `config/zx51/`, `config/cpc51/`, `config/dos51/` | The emulators' |
 | `config/themes/` | Your own color themes, for RIDE51 and the emulators |

@@ -16,7 +16,7 @@
 enum {
     PORT_NONE, PORT_PIC0, PORT_PIC1, PORT_PIT, PORT_KBC, PORT_SYSTEM_B, PORT_RTC,
     PORT_SYSTEM_A, PORT_POST, PORT_VGA, PORT_DMA, PORT_DMA_PAGE, PORT_SOUND,
-    PORT_FPU, PORT_CGA, PORT_DEVICE_COUNT
+    PORT_FPU, PORT_CGA, PORT_GAME, PORT_DEVICE_COUNT
 };
 
 typedef struct PortRange {
@@ -30,6 +30,7 @@ static const PortRange PORT_RANGES[] = {
     { 0x080, 0x080, PORT_POST },  { 0x092, 0x092, PORT_SYSTEM_A }, { 0x0A0, 0x0A1, PORT_PIC1 },
     { 0x000, 0x00F, PORT_DMA },   { 0x0C0, 0x0DF, PORT_DMA },   { 0x081, 0x08F, PORT_DMA_PAGE },
     { 0x220, 0x22F, PORT_SOUND }, { 0x388, 0x38B, PORT_SOUND }, { 0x0F0, 0x0F1, PORT_FPU },
+    { 0x201, 0x201, PORT_GAME },
 };
 
 /* The video adapters' ports, by PcVideoAdapter. */
@@ -133,6 +134,7 @@ static uint8_t port_read8(PcMachine *m, uint16_t port, bool take)
     case PORT_DMA_PAGE: return pc_dma_page_read(&m->dma, port);
     case PORT_SOUND:    return pc_sound_read(m, port, take);
     case PORT_CGA:      return pc_cga_read(&m->cga, port, take);
+    case PORT_GAME:     return pc_gameport_read(&m->gameport, pc_machine_now(m));
     default:            return 0xFF;
     }
 }
@@ -156,6 +158,7 @@ static void port_write8(PcMachine *m, uint16_t port, uint8_t v)
     case PORT_SOUND:    pc_sound_write(m, port, v); break;
     case PORT_FPU:      pc_pic_set_irq(&m->pic, 13, false); break;   /* the error latch */
     case PORT_CGA:      pc_cga_write(&m->cga, port, v); break;
+    case PORT_GAME:     pc_gameport_write(&m->gameport, pc_machine_now(m)); break;
     default:            break;   /* POST codes, absent devices */
     }
 }
@@ -368,6 +371,7 @@ PcMachine *pc_machine_create(const PcConfig *config)
     pc_cga_init(&m->cga, &m->sched, config->cpu_hz);
     emu_sound_init(&m->sound, &m->sched, config->cpu_hz);
     pc_speaker_init(&m->speaker, &m->pit, &m->sound);
+    pc_gameport_init(&m->gameport, config->cpu_hz);
     pc_opl_init(&m->opl, &m->sound, &m->sched, config->cpu_hz);
     pc_opl_init(&m->opl_right, &m->sound, &m->sched, config->cpu_hz);
     pc_dma_init(&m->dma, &m->memory);
@@ -426,6 +430,7 @@ void pc_machine_power_on(PcMachine *m)
     x86_cpu_reset(m->cpu);
     pc_pic_reset(&m->pic);
     pc_speaker_reset(&m->speaker);   /* before the PIT it sounds from */
+    pc_gameport_reset(&m->gameport);
     pc_pit_reset(&m->pit);
     pc_kbc_reset(&m->kbc);
     pc_rtc_reset(&m->rtc, base_kb, ext_kb);

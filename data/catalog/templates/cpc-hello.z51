@@ -1,0 +1,12 @@
+// A Z51 program for the Amstrad CPC (14-z51-language.md, D-085): it starts in mode 1
+// (cpc.mode), the firmware's colors; halt() waits for the next frame.
+
+import "cpc/screen"
+import "cpc/text"
+
+fn main() {
+    cpc_clear_screen()
+    cpc_set_cursor_pos((CPC_COLUMNS - 13) / 2, CPC_ROWS / 2)
+    cpc_print("Hello, world!\0")
+    loop { halt() }
+}

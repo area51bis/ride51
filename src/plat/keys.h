@@ -54,6 +54,13 @@ typedef enum PlatScancode {
 /* Name of a scancode ("A", "F1", "KP_ENTER"…), or "UNKNOWN". */
 const char *plat_scancode_name(PlatScancode sc);
 
+/* The scancode of a name plat_scancode_name gives; PLAT_SCANCODE_UNKNOWN if none. */
+PlatScancode plat_scancode_from_name(const char *name);
+
+/* A scancode as the user reads it, the key of a US keyboard there ("A", "Up", "Keypad 8",
+ * "Left Alt", "Enter"), or "Unknown". */
+const char *plat_scancode_label(PlatScancode sc);
+
 typedef uint32_t PlatKey;
 
 #define PLAT_KEY_NONE                0u

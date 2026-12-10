@@ -1,6 +1,7 @@
 #include "ide/workspace/IDEWorkspace.h"
 
 #include "app/config_store.h"
+#include "core/alloc.h"
 #include "core/path.h"
 #include "ide/build/IDEToolchains.h"
 #include "plat/fs.h"
@@ -13,141 +14,6 @@ static const int  STATE_FORMAT = 1;
 /* The state file's members naming the active entries, by IDEProjectList. */
 static const char *const STATE_KEYS[IDE_LIST_COUNT] = { "config", "target", "run" };
 static const char LOOSE_PLATFORM[] = "msdos";   /* the global selector, for now */
-
-/* A first source a new project may have: per toolchain, the file, the
- * project's settings it needs (JSON) and its text; it is the project's
- * main when the toolchain uses one (IDEToolchains::usesMain). */
-struct IDEWorkspace::Starter {
-    const char *platform;
-    const char *toolchain;
-    const char *file;
-    const char *settings;
-    const char *text;
-};
-
-/* The C programs' start: the same on every platform. */
-#define HELLO_C                                                                          \
-    "#include <stdio.h>\n"                                                               \
-    "\n"                                                                                 \
-    "int main(void)\n"                                                                   \
-    "{\n"                                                                                \
-    "    printf(\"Hello, world!\\n\");\n"                                                \
-    "    return 0;\n"                                                                    \
-    "}\n"
-
-const IDEWorkspace::Starter IDEWorkspace::STARTERS[] = {
-    { "msdos", "openwatcom", "src/main.c", "{}", HELLO_C },
-    { "msdos", "djgpp", "src/main.c", "{\"cpu\": \"386\"}", HELLO_C },
-    { "msdos", "nasm", "src/main.asm", "{\"dos.format\": \"com\"}",
-      "; A .COM program: DOS loads it at offset 100h of its segment.\n"
-      "        org     100h\n"
-      "\n"
-      "        mov     dx, message\n"
-      "        mov     ah, 09h         ; DOS: write the string up to '$'\n"
-      "        int     21h\n"
-      "        mov     ax, 4C00h       ; DOS: end the program, exit code 0\n"
-      "        int     21h\n"
-      "\n"
-      "message db      \"Hello, world!\", 13, 10, \"$\"\n" },
-    { "zxspectrum", "z51", "src/main.z51", "{}",
-      "// A Z51 program for the Spectrum (14-z51-language.md).\n"
-      "\n"
-      "import \"screen\"\n"
-      "import \"text\"\n"
-      "\n"
-      "fn main() {\n"
-      "    clear_screen()\n"
-      "    set_cursor_pos((COLUMNS - 13) / 2, ROWS / 2)\n"
-      "    print(\"Hello, world!\\0\")\n"
-      "    loop { halt() }\n"
-      "}\n" },
-    { "zxspectrum", "sjasmplus", "src/main.asm", "{}",
-      "; A Spectrum program in SjASMPlus. It saves itself where RIDE51 says and as\n"
-      "; the settings say (D-064): RIDE51_OUTPUT, RIDE51_SNA, RIDE51_TAP, or\n"
-      "; RIDE51_DISK (a TR-DOS or +3DOS disk: the code alone, RIDE51 makes the disk),\n"
-      "; RIDE51_ZX48 or RIDE51_ZX128, RIDE51_ORG.\n"
-      "        IFDEF RIDE51_ZX128\n"
-      "            DEVICE ZXSPECTRUM128\n"
-      "        ELSE\n"
-      "            DEVICE ZXSPECTRUM48\n"
-      "        ENDIF\n"
-      "        IFDEF RIDE51_ORG\n"
-      "            ORG RIDE51_ORG\n"
-      "        ELSE\n"
-      "            ORG 8000h\n"
-      "        ENDIF\n"
-      "\n"
-      "main:   ld a,2                  ; the upper screen's stream\n"
-      "        call 1601h              ; ROM: CHAN-OPEN\n"
-      "        ld hl,message\n"
-      ".next:  ld a,(hl)\n"
-      "        or a\n"
-      "        jr z,.done\n"
-      "        rst 10h                 ; ROM: PRINT-A\n"
-      "        inc hl\n"
-      "        jr .next\n"
-      ".done:  jr .done\n"
-      "\n"
-      "message db \"Hello, world!\", 0\n"
-      "\n"
-      "        IFDEF RIDE51_SNA\n"
-      "            SAVESNA RIDE51_OUTPUT, main\n"
-      "        ENDIF\n"
-      "        IFDEF RIDE51_TAP\n"
-      "            SAVETAP RIDE51_OUTPUT, main\n"
-      "        ENDIF\n"
-      "        IFDEF RIDE51_DISK\n"
-      "            SAVETAP RIDE51_OUTPUT, CODE, \"main\", main, $ - main\n"
-      "        ENDIF\n" },
-    { "zxspectrum", "z88dk", "src/main.c", "{}", HELLO_C },
-    { "amstradcpc", "z51", "src/main.z51", "{}",
-      "// A Z51 program for the Amstrad CPC (14-z51-language.md, D-085): it starts in mode 1\n"
-      "// (cpc.mode), the firmware's colors; halt() waits for the next frame.\n"
-      "\n"
-      "import \"screen\"\n"
-      "import \"text\"\n"
-      "\n"
-      "fn main() {\n"
-      "    clear_screen()\n"
-      "    set_cursor_pos((COLUMNS - 13) / 2, ROWS / 2)\n"
-      "    print(\"Hello, world!\\0\")\n"
-      "    loop { halt() }\n"
-      "}\n" },
-    { "amstradcpc", "sjasmplus", "src/main.asm", "{}",
-      "; A CPC program in SjASMPlus. It saves itself where RIDE51 says and as the\n"
-      "; settings say: RIDE51_OUTPUT, RIDE51_CDT (a tape RUN\" loads) or RIDE51_SNA (a\n"
-      "; snapshot: the firmware is not set up in it, so it calls none), RIDE51_CPC464\n"
-      "; or RIDE51_CPC6128, RIDE51_ORG.\n"
-      "        IFDEF RIDE51_CPC464\n"
-      "            DEVICE AMSTRADCPC464\n"
-      "        ELSE\n"
-      "            DEVICE AMSTRADCPC6128\n"
-      "        ENDIF\n"
-      "        IFDEF RIDE51_ORG\n"
-      "            ORG RIDE51_ORG\n"
-      "        ELSE\n"
-      "            ORG 4000h\n"
-      "        ENDIF\n"
-      "\n"
-      "main:   ld hl,message\n"
-      ".next:  ld a,(hl)\n"
-      "        or a\n"
-      "        jr z,.done\n"
-      "        call 0BB5Ah             ; firmware: TXT OUTPUT\n"
-      "        inc hl\n"
-      "        jr .next\n"
-      ".done:  jr .done\n"
-      "\n"
-      "message db \"Hello, world!\", 0\n"
-      "\n"
-      "        IFDEF RIDE51_CDT\n"
-      "            SAVECDT FULL RIDE51_OUTPUT, main\n"
-      "        ENDIF\n"
-      "        IFDEF RIDE51_SNA\n"
-      "            SAVECPCSNA RIDE51_OUTPUT, main\n"
-      "        ENDIF\n" },
-    { "amstradcpc", "z88dk", "src/main.c", "{\"cpc.output\": \"dsk\"}", HELLO_C },
-};
 
 IDEWorkspaceListener::~IDEWorkspaceListener() {}
 
@@ -469,22 +335,18 @@ bool IDEWorkspace::hasToolchains(const char *platformId)
     return IDEToolchains::platformToolchains(platformId, toolchains, 1) > 0;
 }
 
-const IDEWorkspace::Starter *IDEWorkspace::starterOf(const char *platform, const char *toolchain)
+/* The first source of a new project of `toolchain` on `platform` (its profile's starter), or
+ * NULL. */
+static const IDEToolchainStarter *starterOf(const char *platform, const char *toolchain)
 {
-    size_t i;
-    for (i = 0; i < CORE_ARRAY_COUNT(STARTERS); i++) {
-        if (strcmp(STARTERS[i].platform, platform) == 0 &&
-            strcmp(STARTERS[i].toolchain, toolchain) == 0) {
-            return &STARTERS[i];
-        }
-    }
-    return NULL;
+    const IDEToolchain *t = IDEToolchains::find(platform, toolchain);
+    return t != NULL && t->starter.main != NULL ? &t->starter : NULL;
 }
 
 const char *IDEWorkspace::starterFile(const char *platform, const char *toolchain)
 {
-    const Starter *starter = starterOf(platform, toolchain);
-    return starter ? starter->file : NULL;
+    const IDEToolchainStarter *starter = starterOf(platform, toolchain);
+    return starter ? starter->main : NULL;
 }
 
 /* Whether `dir` is missing or empty. */
@@ -506,43 +368,52 @@ static bool usable(const char *dir)
     return info.is_dir && plat_dir_list(dir, listOne, &any, NULL) == CORE_STATUS_OK && !any;
 }
 
-/* Writes the starter's file into the project and sets what it needs. */
-bool IDEWorkspace::writeStarter(const Starter &starter, UIString *path, CoreError *err)
+/* Writes the first source of `toolchain` (its profile's starter) into the project and sets
+ * what it needs. */
+bool IDEWorkspace::writeStarter(const IDEToolchain &toolchain, UIString *path, CoreError *err)
 {
-    CoreArena            arena;
-    const CoreJsonValue *settings;
-    CoreStrBuf           relative;
-    size_t               i;
+    const IDEToolchainStarter &starter = toolchain.starter;
+    CoreArena                  arena;
+    const CoreJsonValue       *settings;
+    CoreStrBuf                 relative;
+    char                      *text = NULL;
+    size_t                     size = 0, i;
+    bool                       ok;
 
+    if (plat_file_read_all(starter.templateFile, &text, &size, err) != CORE_STATUS_OK) {
+        return false;
+    }
     core_arena_init(&arena, 0);
     settings = core_json_parse(&arena, starter.settings, strlen(starter.settings), NULL, NULL);
-    CORE_ASSERT(settings != NULL && settings->type == CORE_JSON_OBJECT);
+    CORE_ASSERT(settings != NULL && settings->type == CORE_JSON_OBJECT);   /* the catalog's */
     for (i = 0; i < settings->as.object.count; i++) {
         _project.settings().set(settings->as.object.members[i].key.ptr,
                                 *settings->as.object.members[i].value);
     }
     core_arena_fini(&arena);
     core_strbuf_init(&relative);
-    core_strbuf_append_fmt(&relative, "./%s", starter.file);
-    const IDEToolchain *toolchain = IDEToolchains::find(starter.platform, starter.toolchain);
-    if (toolchain && IDEToolchains::usesMain(*toolchain, NULL)) {
+    core_strbuf_append_fmt(&relative, "./%s", starter.main);
+    if (IDEToolchains::usesMain(toolchain, NULL)) {
         _project.setMain(core_strbuf_cstr(&relative));
     }
     _project.absolute(core_strbuf_cstr(&relative), path);
     core_strbuf_fini(&relative);
-    return plat_file_write_atomic(path->cStr(), starter.text, strlen(starter.text), err) ==
-           CORE_STATUS_OK;
+    ok = plat_file_write_atomic(path->cStr(), text, size, err) == CORE_STATUS_OK;
+    core_free(text);
+    return ok;
 }
 
 bool IDEWorkspace::create(const IDENewProjectSpec &spec, UIString *starter, CoreError *err)
 {
     static const char *const DIRS[] = { "src", "res" };
-    const Starter *first =
-        spec.starter ? starterOf(spec.platform.cStr(), spec.toolchain.cStr()) : NULL;
-    CoreStrBuf     dir, sub;
-    UIString       file;
-    bool           ok = true;
-    size_t         i;
+    const IDEToolchain *first =
+        spec.starter && starterOf(spec.platform.cStr(), spec.toolchain.cStr())
+            ? IDEToolchains::find(spec.platform.cStr(), spec.toolchain.cStr())
+            : NULL;
+    CoreStrBuf          dir, sub;
+    UIString            file;
+    bool                ok = true;
+    size_t              i;
 
     starter->set("");
     if (!IDEProject::validName(spec.name.cStr(), err)) {

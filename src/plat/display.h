@@ -171,7 +171,7 @@ typedef struct PlatEvent {
         /* clicks: 1, 2, 3…; MOVE: dx, dy since the last move in this
          * window (0 on the first after the pointer came in) */
         struct { int x, y; PlatMouseButton button; int clicks; int dx, dy; } mouse;
-        struct { int x, y; float dx, dy; } wheel;   /* dy > 0: away from the user */
+        struct { int x, y; float dx, dy; } wheel;   /* dy > 0: away from the user; dx > 0: right */
     } as;
 } PlatEvent;
 

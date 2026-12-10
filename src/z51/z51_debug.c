@@ -236,7 +236,14 @@ void z51_build_debug(Z51 *r)
             vs[n].type = dtype_of(r, vs[n].type);
             n++;
         }
+        int32_t far = -1, far_end = -1;
+        const char *entry = z51_strf(r, "@far.%s", f->s->label);
+        if (!f->far || !z51_asm_symbol(r->as, entry, &far) ||
+            !z51_asm_symbol(r->as, z51_strf(r, "%s.@end", entry), &far_end)) {
+            far = far_end = -1;
+        }
         *d = (Z51DebugFunc){ f->s->name, (uint16_t)lo, (uint16_t)hi,   vs,          n,
-                             p.file,     p.line,       z51_fn_bank(f), f->interrupt };
+                             p.file,     p.line,       z51_fn_bank(f), f->interrupt, far,
+                             far_end };
     }
 }

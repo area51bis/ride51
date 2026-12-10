@@ -8,6 +8,17 @@
 /* The brackets in pairs: an opener at an even index, its closer after it. */
 static const char BRACKETS[] = "()[]{}";
 
+/* The directives of a conditional ("#if" ... "#endif"; C's and Z51's) */
+enum Directive { DIRECTIVE_NONE, DIRECTIVE_OPEN, DIRECTIVE_BRANCH, DIRECTIVE_CLOSE };
+static const struct {
+    const char *name;
+    Directive   kind;
+} DIRECTIVES[] = {
+    { "if", DIRECTIVE_OPEN },       { "ifdef", DIRECTIVE_OPEN },   { "ifndef", DIRECTIVE_OPEN },
+    { "elif", DIRECTIVE_BRANCH },   { "elifdef", DIRECTIVE_BRANCH },
+    { "elifndef", DIRECTIVE_BRANCH }, { "else", DIRECTIVE_BRANCH }, { "endif", DIRECTIVE_CLOSE },
+};
+
 UICodeKinds::~UICodeKinds() {}
 
 UICodeScan::UICodeScan(UICodeKinds &code)
@@ -320,6 +331,81 @@ void UICodeScan::statement(UITextPos from, UITextPos to, const Range &within)
     consider(from, to, trimmed(r, true));
 }
 
+/* "#", blanks, a name of DIRECTIVES, as the line's first code */
+int UICodeScan::directive(int line)
+{
+    CoreStr text = _text.line(line);
+    size_t  a = 0, b;
+    while (a < text.len && (text.ptr[a] == ' ' || text.ptr[a] == '\t')) {
+        a++;
+    }
+    if (a == text.len || text.ptr[a] != '#' || !isCode(uiTextPos(line, (int)a))) {
+        return DIRECTIVE_NONE;
+    }
+    for (a++; a < text.len && (text.ptr[a] == ' ' || text.ptr[a] == '\t'); a++) {
+    }
+    for (b = a; b < text.len && UINameMatch::isNameByte(text.ptr[b]); b++) {
+    }
+    for (size_t k = 0; k < CORE_ARRAY_COUNT(DIRECTIVES); k++) {
+        if (strlen(DIRECTIVES[k].name) == b - a &&
+            memcmp(DIRECTIVES[k].name, text.ptr + a, b - a) == 0) {
+            return DIRECTIVES[k].kind;
+        }
+    }
+    return DIRECTIVE_NONE;
+}
+
+/* The conditional around the range's lines: the branch it is in (between the directives
+ * before and after it), then the whole #if ... #endif. */
+void UICodeScan::conditional(UITextPos from, UITextPos to, bool ends)
+{
+    int first = from.line, last = to.line, open = -1, close = -1, top = -1, bottom = -1;
+    int depth = 0, line, d;
+    if (last > first && to.column == 0) {
+        last--;
+    }
+    if (ends) {
+        d = directive(first);
+        first += d == DIRECTIVE_OPEN || d == DIRECTIVE_BRANCH ? 1 : 0;
+        d = directive(last);
+        last -= d == DIRECTIVE_CLOSE || d == DIRECTIVE_BRANCH ? 1 : 0;
+    }
+    for (line = first - 1; line >= 0 && first - line <= MAX_LINES && open < 0; line--) {
+        d = directive(line);
+        if (d == DIRECTIVE_CLOSE) {
+            depth++;
+        } else if (depth > 0 && d == DIRECTIVE_OPEN) {
+            depth--;
+        } else if (depth == 0 && d != DIRECTIVE_NONE) {
+            top = top < 0 ? line : top;   /* the branch's directive */
+            open = d == DIRECTIVE_OPEN ? line : -1;
+        }
+    }
+    depth = 0;
+    for (line = last + 1; line < _text.lineCount() && line - last <= MAX_LINES && close < 0;
+         line++) {
+        d = directive(line);
+        if (d == DIRECTIVE_OPEN) {
+            depth++;
+        } else if (depth > 0 && d == DIRECTIVE_CLOSE) {
+            depth--;
+        } else if (depth == 0 && d != DIRECTIVE_NONE) {
+            bottom = bottom < 0 ? line : bottom;
+            close = d == DIRECTIVE_CLOSE ? line : -1;
+        }
+    }
+    if (open < 0 || close < 0) {
+        return;
+    }
+    if (bottom - top > 1) {
+        Range branch = { uiTextPos(top + 1, 0),
+                         uiTextPos(bottom - 1, _text.lineLength(bottom - 1)) };
+        consider(from, to, trimmed(branch, false));
+    }
+    Range whole = { uiTextPos(open, 0), uiTextPos(close, _text.lineLength(close)) };
+    consider(from, to, trimmed(whole, false));
+}
+
 bool UICodeScan::extend(UITextPos from, UITextPos to, UITextSelection *out)
 {
     Range     all, within;
@@ -341,6 +427,8 @@ bool UICodeScan::extend(UITextPos from, UITextPos to, UITextSelection *out)
         within = inner;
     }
     statement(from, to, within);
+    conditional(from, to, false);
+    conditional(from, to, true);
     consider(from, to, all);
     if (!_found) {
         return false;

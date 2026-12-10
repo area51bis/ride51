@@ -29,8 +29,8 @@ struct UIMouseEvent {
     int             x, y;        /* local units */
     PlatMouseButton button;      /* DOWN / UP */
     int             clicks;      /* DOWN: 1, 2, 3… */
-    float           wheelDx;    /* WHEEL */
-    float           wheelDy;
+    float           wheelDx;    /* WHEEL: > 0 right */
+    float           wheelDy;    /* > 0 away from the user */
     uint32_t        modifiers;
     /* The pointer in physical pixels of the window (finer than units,
      * for pictures, UIPictureView); 0 for ENTER and LEAVE. */

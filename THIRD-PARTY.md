@@ -122,6 +122,88 @@ emulators; nobody may be charged for them; whoever redistributes
 RIDE51's package must keep them with their copyright messages and this
 notice.
 
+## C-BIOS (the MSX's BIOS)
+
+The source and the binary packages ship C-BIOS 0.29a's MSX1 and MSX2
+ROMs in `data/msx/`, for msx51 to boot cartridges without a real
+machine's BIOS (16 §8, D-098, D-100), and its MSX-MUSIC ROM (D-105). From https://cbios.sourceforge.net/ (cbios-0.29a.zip),
+unaltered.
+
+| File | What |
+|------|------|
+| `cbios_main_msx1.rom` | The BIOS, international, 60 Hz |
+| `cbios_main_msx1_eu.rom` | The BIOS, international, 50 Hz |
+| `cbios_main_msx1_br.rom` | The BIOS, Brazilian |
+| `cbios_main_msx1_jp.rom` | The BIOS, Japanese |
+| `cbios_logo_msx1.rom` | The boot logo |
+| `cbios_main_msx2.rom` | The MSX2 BIOS, international, 60 Hz |
+| `cbios_main_msx2_eu.rom` | The MSX2 BIOS, international, 50 Hz |
+| `cbios_main_msx2_br.rom` | The MSX2 BIOS, Brazilian |
+| `cbios_main_msx2_jp.rom` | The MSX2 BIOS, Japanese |
+| `cbios_sub.rom` | The MSX2 sub-ROM |
+| `cbios_logo_msx2.rom` | The MSX2 boot logo |
+| `cbios_music.rom` | MSX-MUSIC's ROM (msx51's MSX-MUSIC cartridge) |
+
+Its licence (2-clause BSD), from C-BIOS's `doc/cbios.txt`:
+
+> Copyright (c) 2002-2005 BouKiCHi.  All rights reserved.
+> Copyright (c) 2003 Reikan.  All rights reserved.
+> Copyright (c) 2004-2006,2008-2010 Maarten ter Huurne.  All rights reserved.
+> Copyright (c) 2004-2006,2008-2011 Albert Beevendorp.  All rights reserved.
+> Copyright (c) 2004-2005 Patrick van Arkel.  All rights reserved.
+> Copyright (c) 2004,2010-2011 Manuel Bilderbeek.  All rights reserved.
+> Copyright (c) 2004-2006 Joost Yervante Damad.  All rights reserved.
+> Copyright (c) 2004-2006 Jussi Pitkänen.  All rights reserved.
+> Copyright (c) 2004-2007 Eric Boon.  All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions
+> are met:
+> 1. Redistributions of source code must retain the above copyright
+>    notice, this list of conditions and the following disclaimer.
+> 2. Redistributions in binary form must reproduce the above copyright
+>    notice, this list of conditions and the following disclaimer in the
+>    documentation and/or other materials provided with the distribution.
+>
+> THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+> IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+> OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+> IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+> INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+> NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+> DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+> THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+> THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## TriCNES (the NES PPU's exact path)
+
+`src/emu/nes/nes_ppu_exact.c`, the PPU by the half dot (18 §3, §4), is
+ported from TriCNES's PPU (https://github.com/100thCoin/TriCNES, the
+emulator of AccuracyCoin's author), rewritten in C. Its license:
+
+> MIT License
+>
+> Copyright (c) 2025 Chris Siebert
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
 ## Tools the IDE downloads
 
 RIDE51 does not include any compiler, assembler or library. Its tools

@@ -97,12 +97,9 @@ void UIAppRoot::layout()
         top = l->menuBarHeight();
         _menuBar->setRect(UIRect(0, 0, rect().w, top));
     }
-    if (_toolBar) {
-        _toolBar->setVisible(l->hasToolBar());   /* a look without icons has none */
-        if (l->hasToolBar()) {
-            _toolBar->setRect(UIRect(0, top, rect().w, l->toolBarHeight()));
-            top += l->toolBarHeight();
-        }
+    if (_toolBar && _toolBar->visible()) {
+        _toolBar->setRect(UIRect(0, top, rect().w, l->toolBarHeight()));
+        top += l->toolBarHeight();
     }
     if (_statusBar) {
         bottom = rect().h - l->statusBarHeight();

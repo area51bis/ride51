@@ -1,0 +1,45 @@
+// JGMOD 0.99, a library of RIDE51's catalog (D-065, D-067, D-097; the format: docs/05 §8):
+// built by us on our Allegro (scripts/ride51-tools/jgmod.sh), with DJGPP and Open Watcom, each
+// with its debugging build. It plays through Allegro's sound: it needs Allegro.
+{
+    "format": 1,
+    "order": 50,
+    "id": "jgmod",
+    "name": "JGMOD",
+    "platforms": ["msdos"],
+    "version": "0.99 (for Allegro 4; DJGPP and Open Watcom)",
+    "description": "Module music for Allegro's programs: MOD, S3M, XM, IT and UMX through Allegro's sound",
+    "license": "JGMOD's (guestware: free to use, change and give away)",
+    "licenseUrl": "https://github.com/ArtificialRaccoon/JGMOD/blob/main/readme.txt",
+    "homeUrl": "https://github.com/ArtificialRaccoon/JGMOD",
+    "program": "libjgmod.a",
+    "downloads": {
+        "dos": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/jgmod-0.99-dos.tar.xz",
+            "sha256": "d005b9afc85ae326fede59a4e8c65ee2c4671e5d2b16083751293d40e3694ec6",
+            "size": 191612,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": { "*": { "bin": "lib", "download": "dos" } },
+    "includes": ["${root}/include"],
+    "sources": "/ride51-tools/jgmod",
+    "needs": ["allegro"],
+    "builds": {
+        "djgpp": {
+            "compile": "-I${root}/include",
+            "link": "-L${root}/lib -ljgmod",
+            "debug": { "link": "-L${root}/lib -ljgmodd" }
+        },
+        "openwatcom": {
+            "compile": "-i=${root}/include",
+            "link": "libpath ${root}/lib library jgmod",
+            "debug": { "link": "libpath ${root}/lib library jgmodd" },
+            "requires": [
+                { "when": "dos.mode=protected",
+                  "why": "JGMOD is built for 32-bit programs: choose protected mode" }
+            ],
+            "traits": ["stack-calls"]
+        }
+    }
+}

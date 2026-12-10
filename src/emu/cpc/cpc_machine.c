@@ -66,7 +66,7 @@ static void remap(CpcMachine *m)
         z80_map(&m->z, page, read, ram, true);
         ram_at[page] = m->bank_at[page] * CPC_PAGE_SIZE;
     }
-    z80_watches_map(&m->watch, ram_at);
+    emu_watches_map(&m->watch, ram_at);
 }
 
 /* ---- Video -------------------------------------------------------------------- */
@@ -253,9 +253,9 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
     if (kind == Z80_ACCESS_FETCH && m->ssm.fn != NULL) {
         ssm_fetch(m, z->page[address >> Z80_PAGE_SHIFT].read[address & Z80_PAGE_MASK]);
     }
-    if (CORE_UNLIKELY(z80_watches_page(&m->watch, address)) && kind != Z80_ACCESS_FETCH) {
+    if (CORE_UNLIKELY(emu_watches_page(&m->watch, address)) && kind != Z80_ACCESS_FETCH) {
         bool read = kind == Z80_ACCESS_READ;
-        z80_watches_memory(&m->watch, z, address, read ? Z80_WATCH_READ : Z80_WATCH_WRITE,
+        emu_watches_memory(&m->watch, address, read ? EMU_WATCH_READ : EMU_WATCH_WRITE,
                            read && cpc_machine_page_rom(m, address >> Z80_PAGE_SHIFT));
     }
     wait_for_bus(z, MEMORY_SAMPLE);
@@ -272,7 +272,7 @@ static uint8_t on_int_ack(void *user, Z80 *z)
     cpc_ga_acknowledge(&m->ga);
     z80_set_int(z, false);
     if (CORE_UNLIKELY(m->watch.interrupts)) {
-        z80_watches_vector(&m->watch, z, z->r.im == 2 ? Z80_VECTOR_IM2 + 0xFFu : 0x38u);
+        emu_watches_vector(&m->watch, z80_watches_int_vector(z));
     }
     return 0xFF;
 }
@@ -280,7 +280,8 @@ static uint8_t on_int_ack(void *user, Z80 *z)
 /* RST n: a software interrupt watched by its address. */
 static void on_rst(void *user, Z80 *z, uint8_t address)
 {
-    z80_watches_vector(&((CpcMachine *)user)->watch, z, address);
+    CORE_UNUSED(z);
+    emu_watches_vector(&((CpcMachine *)user)->watch, address);
 }
 
 /* CAS READ's routine with fast load: the next record on the tape of the sync byte in A
@@ -407,8 +408,8 @@ static bool tape_signal(CpcMachine *m)
  * register, write it, or nothing (a read is done when port A is read). */
 static void ay_bus(CpcMachine *m)
 {
-    uint8_t function = (uint8_t)(cpc_ppi_output(&m->ppi, 2) >> 6);
-    uint8_t data = cpc_ppi_output(&m->ppi, 0);
+    uint8_t function = (uint8_t)(ppi_output(&m->ppi, 2) >> 6);
+    uint8_t data = ppi_output(&m->ppi, 0);
     if (function == 3) {
         ay_select(&m->ay, data);
     } else if (function == 2) {
@@ -420,7 +421,7 @@ static void ay_bus(CpcMachine *m)
  * register 14 is port A, which reads the keyboard's row. */
 static uint8_t ay_data(const CpcMachine *m)
 {
-    uint8_t c = cpc_ppi_output(&m->ppi, 2);
+    uint8_t c = ppi_output(&m->ppi, 2);
     if ((c >> 6) != 1) {
         return 0xFF;
     }
@@ -475,13 +476,13 @@ static uint8_t read_ppi(CpcMachine *m, uint16_t port)
     unsigned which = (port >> 8) & 3u;
     switch (which) {
     case 0:
-        return cpc_ppi_read(&m->ppi, 0, ay_data(m));
+        return ppi_read(&m->ppi, 0, ay_data(m));
     case 1:
-        return cpc_ppi_read(&m->ppi, 1,
+        return ppi_read(&m->ppi, 1,
                             (uint8_t)(PORT_B_FIXED | (m->crtc.vsync ? PORT_B_VSYNC : 0u) |
                                       (tape_signal(m) ? PORT_B_TAPE : 0u)));
     case 2:
-        return cpc_ppi_read(&m->ppi, 2, 0xFF);
+        return ppi_read(&m->ppi, 2, 0xFF);
     default:
         return 0xFF;
     }
@@ -489,9 +490,9 @@ static uint8_t read_ppi(CpcMachine *m, uint16_t port)
 
 static void write_ppi(CpcMachine *m, uint16_t port, uint8_t value)
 {
-    cpc_ppi_write(&m->ppi, (port >> 8) & 3u, value);
+    ppi_write(&m->ppi, (port >> 8) & 3u, value);
     ay_bus(m);
-    m->tape_motor = (cpc_ppi_output(&m->ppi, 2) & PORT_C_MOTOR) != 0;
+    m->tape_motor = (ppi_output(&m->ppi, 2) & PORT_C_MOTOR) != 0;
     tape_turn(m);
 }
 
@@ -602,7 +603,7 @@ static uint8_t on_in(void *user, Z80 *z, uint16_t port)
     }
     video_to(m, z->t + IO_SAMPLE);
     if (CORE_UNLIKELY(m->watch.ports)) {
-        z80_watches_port(&m->watch, z, port, Z80_WATCH_READ);
+        emu_watches_port(&m->watch, port, EMU_WATCH_READ);
     }
     return value;
 }
@@ -621,7 +622,7 @@ static void on_out(void *user, Z80 *z, uint16_t port, uint8_t value)
     }
     video_to(m, z->t + IO_SAMPLE);
     if (CORE_UNLIKELY(m->watch.ports)) {
-        z80_watches_port(&m->watch, z, port, Z80_WATCH_WRITE);
+        emu_watches_port(&m->watch, port, EMU_WATCH_WRITE);
     }
 }
 
@@ -652,14 +653,16 @@ static void sched_sooner(void *user, EmuTime when)
 #define TYPE_REPEAT  8uLL
 #define TYPE_ENTER   40uLL
 
-static bool keys_of(char c, int keys[2])
+static bool keys_of(void *machine, char c, int keys[EMU_TYPING_KEYS])
 {
     CpcKey first, second;
+    CORE_UNUSED(machine);
     if (!cpc_keys_of_char(c, &first, &second)) {
         return false;
     }
     keys[0] = (int)first;
     keys[1] = second != CPC_KEY_COUNT ? (int)second : EMU_TYPING_NO_KEY;
+    keys[2] = EMU_TYPING_NO_KEY;
     return true;
 }
 
@@ -718,7 +721,7 @@ CpcMachine *cpc_machine_create(const CpcModel *model, unsigned crtc_type)
     Z80Bus bus;
     CORE_ASSERT(model->bank_count <= CPC_MAX_BANKS);
     m->model = model;
-    z80_watches_init(&m->watch);
+    z80_watches_init(&m->watch, &m->z);
     m->rom = (uint8_t *)core_alloc_zero((size_t)CPC_ROMS * CPC_PAGE_SIZE);
     m->ram = (uint8_t *)core_alloc_zero((size_t)CPC_MAX_BANKS * CPC_PAGE_SIZE);
     memset(&bus, 0, sizeof bus);
@@ -757,7 +760,7 @@ void cpc_machine_destroy(CpcMachine *m)
     tape_close(&m->tape);
     disk_upd_fini(&m->upd);
     emu_sound_fini(&m->sound);
-    z80_watches_fini(&m->watch);
+    emu_watches_fini(&m->watch);
     core_free(m->rom);
     core_free(m->ram);
     core_free(m);
@@ -795,7 +798,7 @@ void cpc_machine_reset(CpcMachine *m)
     z80_reset(&m->z);
     cpc_ga_reset(&m->ga);
     cpc_crtc_reset(&m->crtc);
-    cpc_ppi_reset(&m->ppi, m->crtc.type == 3);
+    ppi_reset(&m->ppi, m->crtc.type == 3);
     ay_reset(&m->ay, cpc_machine_now(m));
     disk_upd_reset(&m->upd, cpc_machine_now(m));
     m->upper_rom = 0;
@@ -808,7 +811,7 @@ void cpc_machine_reset(CpcMachine *m)
 void cpc_machine_state_changed(CpcMachine *m)
 {
     remap(m);
-    m->tape_motor = (cpc_ppi_output(&m->ppi, 2) & PORT_C_MOTOR) != 0;
+    m->tape_motor = (ppi_output(&m->ppi, 2) & PORT_C_MOTOR) != 0;
     tape_turn(m);
 }
 
@@ -842,7 +845,7 @@ static void rebase(CpcMachine *m)
 CpcStop cpc_machine_run(CpcMachine *m, EmuTime until)
 {
     CpcStop stop = CPC_STOP_TIME;
-    z80_watches_rearm(&m->watch);
+    emu_watches_rearm(&m->watch);
     while (cpc_machine_now(m) < until) {
         EmuTime end;
         uint32_t limit;
@@ -1011,17 +1014,17 @@ bool cpc_machine_breakpoint(const CpcMachine *m, uint16_t address)
     return (m->breaks[address >> 3] >> (address & 7u)) & 1u;
 }
 
-void cpc_machine_set_watches(CpcMachine *m, const Z80Watch *watches, unsigned count)
+void cpc_machine_set_watches(CpcMachine *m, const EmuWatch *watches, unsigned count)
 {
     Z80Bus bus = m->z.bus;
-    z80_watches_set(&m->watch, watches, count);
+    emu_watches_set(&m->watch, watches, count);
     bus.rst = m->watch.interrupts ? on_rst : NULL;    /* nothing per RST without them */
     m->z.bus = bus;
 }
 
 bool cpc_machine_watch_hit(const CpcMachine *m, unsigned *index)
 {
-    return z80_watches_hit(&m->watch, index);
+    return emu_watches_hit(&m->watch, index);
 }
 
 void cpc_machine_poke(CpcMachine *m, uint16_t address, uint8_t value)

@@ -3,23 +3,25 @@
 # package.sh - Builds the programs of RIDE51 from this source tree and makes the
 # package of one system (D-074, D-082).
 #
-# Usage: scripts/package.sh linux|windows OUT
+# Usage: scripts/package.sh linux|windows|macos OUT
 #
 # Run from a clean source tree (the public repository's, or release.sh's
 # build/release/), by the release workflow (.github/workflows/release.yml) on
 # each system's runner, and by release.sh --draft here. In order:
 #   1. the programs built here (build/), release configuration, bare versions:
 #      linux in a container of AlmaLinux 8 (podman or docker), so they need
-#      glibc 2.28 at most; windows with build.bat (MSVC);
+#      glibc 2.28 at most; windows with build.bat (MSVC); macos with clang for
+#      the runner's processor, from macOS 10.13 (Intel) or 11 (Apple silicon);
 #   2. each program's --version, and on Linux the newest glibc it needs;
 #   3. OUT/ride51-<version>/: the programs, data/ (the ROMs too, from the
 #      source's data/zx), examples/, manual/ and the files below;
-#   4. the archive (linux: .tar.xz; windows: .zip) and its .sha256, their names
+#   4. the archive (linux, macos: .tar.xz; windows: .zip) and its .sha256, their names
 #      written to OUT/assets, one per line.
 # The tests are not run (D-074: they are passed while working).
 #
 # Needs: linux: podman or docker, objdump, xz, sha256sum, libX11/libXext (to run
-# --version); windows: Git's bash, Visual Studio's Build Tools.
+# --version); windows: Git's bash, Visual Studio's Build Tools; macos: Xcode's
+# command line tools.
 
 set -euo pipefail
 
@@ -39,8 +41,12 @@ mkdir -p "$2"
 OUT=$(cd "$2" && pwd)    # as given, before going to the source tree
 cd "$(dirname "$0")/.."
 
-mapfile -t PROGRAMS < <(awk 'NF == 2 { print $1 }' VERSION)
+PROGRAMS=($(awk 'NF == 2 { print $1 }' VERSION))   # no mapfile: macOS's bash is 3.2
 version_of() { awk -v p="$1" '$1 == p { print $2 }' VERSION; }
+# Where a program goes, in the build's bin and in the package: RIDE51's tools of
+# the programs' commands (D-102) in tools/, the others beside the IDE.
+place_of() { [[ $1 == imgconv ]] && echo "tools/" || true; }
+path_of() { echo "$BIN/$(place_of "$1")$1$EXE"; }
 VERSION=$(version_of ride51)
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION: ride51's '$VERSION' is not x.y.z"
 NAME="ride51-$VERSION"
@@ -62,7 +68,7 @@ build_linux() {
     mkdir -p build
     "$engine" run --rm -v "$PWD:/src:Z" -w /src "$image" bash -c \
         "./build.sh --config=release --stamp=release build > build/build.log 2>&1 &&
-         strip ${PROGRAMS[*]/#/build/gcc-release/bin/}" ||
+         strip $(for p in "${PROGRAMS[@]}"; do printf '%s ' "build/gcc-release/bin/$(place_of "$p")$p"; done)" ||
         { tail -n 40 build/build.log >&2; fail "the build failed: build/build.log"; }
     BIN=build/gcc-release/bin
     EXE=""
@@ -79,24 +85,42 @@ build_windows() {
     ARCHIVE="$NAME-windows-x64.zip"
 }
 
+build_macos() {
+    local arch
+    case "$(uname -m)" in
+        x86_64) arch=x64;   export MACOSX_DEPLOYMENT_TARGET=10.13 ;;
+        arm64)  arch=arm64; export MACOSX_DEPLOYMENT_TARGET=11.0 ;;
+        *)      fail "unknown processor $(uname -m)" ;;
+    esac
+    log "building with clang, from macOS $MACOSX_DEPLOYMENT_TARGET"
+    mkdir -p build
+    ./build.sh --cc=clang --config=release --stamp=release build > build/build.log 2>&1 ||
+        { tail -n 40 build/build.log >&2; fail "the build failed: build/build.log"; }
+    BIN=build/clang-release/bin
+    EXE=""
+    for program in "${PROGRAMS[@]}"; do strip "$(path_of "$program")"; done
+    ARCHIVE="$NAME-macos-$arch.tar.xz"
+}
+
 case "$HOST" in
     linux)   build_linux ;;
     windows) build_windows ;;
-    *)       fail "unknown system '$HOST' (linux or windows)" ;;
+    macos)   build_macos ;;
+    *)       fail "unknown system '$HOST' (linux, windows or macos)" ;;
 esac
 
 # ---- 2. Checks ---------------------------------------------------------------
 
 for program in "${PROGRAMS[@]}"; do
     if [[ $HOST == linux ]]; then
-        newest=$(objdump -T "$BIN/$program" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
+        newest=$(objdump -T "$(path_of "$program")" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
                  sort -uV | tail -1)
         [[ $(printf '%s\n%s\n' "$newest" "$GLIBC_MAX" | sort -V | tail -1) == "$GLIBC_MAX" ]] ||
             fail "$program needs glibc $newest (at most $GLIBC_MAX)"
     fi
     expected="$program $(version_of "$program") (RIDE51 $VERSION)"
     [[ $program == ride51 ]] && expected="RIDE51 $VERSION"
-    answer=$("$BIN/$program$EXE" --version | tr -d '\r')
+    answer=$("$(path_of "$program")" --version | tr -d '\r')
     [[ $answer == "$expected" ]] || fail "$program --version is '$answer', not '$expected'"
 done
 
@@ -106,7 +130,10 @@ log "the package"
 PKG="$OUT/$NAME"
 rm -rf "$PKG"
 mkdir -p "$PKG"
-for program in "${PROGRAMS[@]}"; do cp "$BIN/$program$EXE" "$PKG/"; done
+for program in "${PROGRAMS[@]}"; do
+    mkdir -p "$PKG/$(place_of "$program")"
+    cp "$(path_of "$program")" "$PKG/$(place_of "$program")"
+done
 cp -R "$BIN/data" examples manual "$PKG/"
 for f in "${PACKAGE_FILES[@]}"; do
     if [[ -f ${f%\?} ]]; then cp "${f%\?}" "$PKG/"
@@ -116,13 +143,14 @@ done
 # ---- 4. The archive ----------------------------------------------------------
 
 rm -f "$OUT/$ARCHIVE" "$OUT/$ARCHIVE.sha256"
-if [[ $HOST == linux ]]; then
+if [[ $HOST != windows ]]; then
     tar -C "$OUT" -cJf "$OUT/$ARCHIVE" "$NAME"
 else
     # Windows' own tar makes the zip (by its name): standard '/' paths.
     "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -c -f "$(cygpath -w "$OUT/$ARCHIVE")" \
         -C "$(cygpath -w "$OUT")" "$NAME"
 fi
-(cd "$OUT" && sha256sum "$ARCHIVE" > "$ARCHIVE.sha256")
+(cd "$OUT" && { command -v sha256sum > /dev/null && sha256sum "$ARCHIVE" ||
+                shasum -a 256 "$ARCHIVE"; } > "$ARCHIVE.sha256")
 printf '%s\n' "$OUT/$ARCHIVE" "$OUT/$ARCHIVE.sha256" > "$OUT/assets"
 log "$OUT/$ARCHIVE ($(du -h "$OUT/$ARCHIVE" | cut -f1))"

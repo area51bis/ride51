@@ -1,22 +1,26 @@
 /// text.z51 — text on the CPC's screen: at the cursor in the cells (print, numbers), at any pixel,
 /// and twice as tall. The cells are 8 x 8 pixels: 20, 40 or 80 columns by the mode, 25 rows. The
 /// characters are the ROM's (its firmware's, copied from it the first time one is printed, the
-/// ROMs being out) unless set_font gives others: 96 of 8 bytes, from the space. They are drawn
-/// in screen.z51's pen on its background's (set_pen, set_background_pen).
-import "screen"
-import "graphics"
+/// ROMs being out) unless cpc_set_font gives others: 96 of 8 bytes, from the space. They are drawn
+/// in screen.z51's pen on its background's (cpc_set_pen, cpc_set_background_pen).
+import "cpc/screen"
+import "cpc/graphics"
 import "strings"
 
 #include "_mode.inc"
 
-const COLUMNS = 80 / _CELL_BYTES  // 20, 40, 80 by the mode
-const ROWS = 25
+#if CPC_MODES == 1
+const CPC_COLUMNS = 80 / _CELL_BYTES  // 20, 40, 80 by the mode (with more modes: screen.z51's)
+#endif
+const CPC_ROWS = 25
 
-/// a glyph's pixels (a nibble, mode 1; two bits, mode 0) as a byte's mask
-#if CPC_MODE == 0
-const _EXPAND: byte[4] = [0x00, 0x55, 0xAA, 0xFF]
-#elif CPC_MODE == 1
-const _EXPAND: byte[16] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
+/// a glyph's pixels (two bits, mode 0; a nibble, mode 1) as a byte's mask
+#if defined(CPC_MODE_0)
+const _EXPAND0: byte[4] = [0x00, 0x55, 0xAA, 0xFF]
+#endif
+#if defined(CPC_MODE_1)
+const _EXPAND1: byte[16] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA,
+                            0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
 #endif
 
 var _font: byte[768]         // the ROM's characters, once copied
@@ -26,12 +30,12 @@ var _row: byte
 var _scroll: bool
 
 /// another font: 96 characters of 8 bytes, from the space (32)
-fn set_font(f: *byte) {
+fn cpc_set_font(f: *byte) {
     _glyphs = f - 256
 }
 
 /// the 8 bytes of a character in the font (from its top line)
-fn get_char_gfx(c: byte): *byte {
+fn cpc_get_char_gfx(c: byte): *byte {
     if _glyphs == (*byte)0 {
         _rom_font(&_font[0])
         _glyphs = &_font[0] - 256
@@ -64,7 +68,14 @@ code:
     ld l,a
     push hl             ; popped as AF: F either's
     di
-#if CPC_MODE == 0
+#if CPC_MODES > 1
+    ld a,(cpc_current_screen_mode)  ; (read before the ROM hides the program's memory under it)
+    or 0x8C             ; both ROMs out: kept for after
+    push af
+    and 0xFB            ; RMR: the lower ROM in, the mode
+    ld c,a
+    ld b,0x7F
+#elif CPC_MODE == 0
     ld bc,0x7F88        ; RMR: the lower ROM in, the mode
 #elif CPC_MODE == 1
     ld bc,0x7F89
@@ -75,7 +86,11 @@ code:
     ld hl,0x3900
     ld bc,768
     ldir
-#if CPC_MODE == 0
+#if CPC_MODES > 1
+    pop af              ; both ROMs out again
+    ld c,a
+    ld b,0x7F
+#elif CPC_MODE == 0
     ld bc,0x7F8C        ; both ROMs out again
 #elif CPC_MODE == 1
     ld bc,0x7F8D
@@ -91,28 +106,67 @@ code_end:
 }
 
 /// where the next character goes: column x, row y (0-24) from the top left
-fn set_cursor_pos(x: byte, y: byte) {
+fn cpc_set_cursor_pos(x: byte, y: byte) {
     _col = x
     _row = y
 }
 
-#if CPC_MODE != 2
-/// the bytes of the glyph's pixels (by _EXPAND's index) in the ink on the paper, for the ink and
-/// paper they were made for (at first those that make zeros)
-var _cell_bits: byte[len(_EXPAND)] align 16
+#if defined(CPC_MODE_0) || defined(CPC_MODE_1)
+/// the bytes of the glyph's pixels (by _EXPAND0's or _EXPAND1's index) in the ink on the paper,
+/// for the ink, paper (and mode) they were made for (at first those that make zeros)
+#if defined(CPC_MODE_1)
+var _cell_bits: byte[16] align 16
+#else
+var _cell_bits: byte[4] align 16
+#endif
 var _ink_was: byte
 var _paper_was: byte
+#if CPC_MODES > 1
+var _mode_was: byte
 #endif
 
-/// _cell_bits for the ink and paper now
+#endif
+#if defined(CPC_MODE_0)
+inline fn _make_cells0() {
+    for n in 0..<len(_EXPAND0) {
+        _cell_bits[n] = ((cpc_ink_bits ^ cpc_paper_bits) & _EXPAND0[n]) ^ cpc_paper_bits
+    }
+}
+#endif
+#if defined(CPC_MODE_1)
+inline fn _make_cells1() {
+    for n in 0..<len(_EXPAND1) {
+        _cell_bits[n] = ((cpc_ink_bits ^ cpc_paper_bits) & _EXPAND1[n]) ^ cpc_paper_bits
+    }
+}
+#endif
+
+/// _cell_bits for the ink and paper (and mode) now
 inline fn _colors() {
-#if CPC_MODE != 2
-    if ink_bits != _ink_was || paper_bits != _paper_was {
-        _ink_was = ink_bits
-        _paper_was = paper_bits
-        for n in 0..<len(_EXPAND) {
-            _cell_bits[n] = ((ink_bits ^ paper_bits) & _EXPAND[n]) ^ paper_bits
+#if CPC_MODES > 1
+    if cpc_ink_bits != _ink_was || cpc_paper_bits != _paper_was ||
+       cpc_current_screen_mode != _mode_was {
+        _ink_was = cpc_ink_bits
+        _paper_was = cpc_paper_bits
+        _mode_was = cpc_current_screen_mode
+        when cpc_current_screen_mode {
+#if defined(CPC_MODE_0)
+            0: _make_cells0()
+#endif
+#if defined(CPC_MODE_1)
+            1: _make_cells1()
+#endif
         }
+    }
+#elif CPC_MODE != 2
+    if cpc_ink_bits != _ink_was || cpc_paper_bits != _paper_was {
+        _ink_was = cpc_ink_bits
+        _paper_was = cpc_paper_bits
+#if CPC_MODE == 0
+        _make_cells0()
+#else
+        _make_cells1()
+#endif
     }
 #endif
 }
@@ -128,22 +182,40 @@ asm fn _glyph(g: *byte in DE, p: *byte in HL, times: byte in C) {
     ld a,c
     dec a
     ld (each+1),a
-#if CPC_MODE == 2
-    ld a,(paper_bits)   ; C: the paper's bits, B: the ink's XORed with them
+#if CPC_MODES > 1
+    ld a,(cpc_current_screen_mode)
+tuned:
+    cp 255              ; (the mode `start` and `again` are set for: `tune`)
+    call nz,tune
+start:
+    jp 0                ; (the mode's setup)
+#endif
+#if defined(CPC_MODE_2)
+setup2:
+    ld a,(cpc_paper_bits)   ; C: the paper's bits, B: the ink's XORed with them
     ld c,a
-    ld a,(ink_bits)
+    ld a,(cpc_ink_bits)
     xor c
     ld b,a
-#else
-    ld b,_cell_bits >> 8
-#endif
+#if CPC_MODES == 1
 line:
-#if CPC_MODE == 2
+#endif
+line2:
     ld a,(de)
     and b
     xor c
     ld (hl),a
-#elif CPC_MODE == 1
+#if CPC_MODES > 1 && (defined(CPC_MODE_0) || defined(CPC_MODE_1))
+    jp down
+#endif
+#endif
+#if defined(CPC_MODE_1)
+setup1:
+    ld b,_cell_bits >> 8
+#if CPC_MODES == 1
+line:
+#endif
+line1:
     ld a,(de)           ; the left 4 pixels, then the right 4
     rrca
     rrca
@@ -162,7 +234,17 @@ line:
     ld a,(bc)
     ld (hl),a
     dec hl
-#else
+#if CPC_MODES > 1 && defined(CPC_MODE_0)
+    jp down
+#endif
+#endif
+#if defined(CPC_MODE_0)
+setup0:
+    ld b,_cell_bits >> 8
+#if CPC_MODES == 1
+line:
+#endif
+line0:
     ld a,(de)           ; 2 pixels a byte, from the left
     rlca
     rlca
@@ -202,6 +284,7 @@ line:
     dec hl
     dec hl
 #endif
+down:
     ld a,h              ; the line under
     add a,8
     ld h,a
@@ -220,42 +303,85 @@ lines:
     ld (lines+1),a
 each:
     and 0               ; (times - 1: the lines left a multiple of times)
+#if CPC_MODES > 1
+again_nz:
+    jp nz,0             ; (the mode's line)
+    inc de
+again:
+    jp 0
+tune:                   ; A the mode now: `start` to its setup, `again` to its line
+    ld (tuned+1),a
+    push hl
+#if defined(CPC_MODE_0)
+    or a
+    jr nz,not0
+    ld hl,setup0
+    ld (start+1),hl
+    ld hl,line0
+    jr tuned_to
+not0:
+#endif
+#if defined(CPC_MODE_1)
+#if defined(CPC_MODE_2)
+    cp 1
+    jr nz,not1
+#endif
+    ld hl,setup1
+    ld (start+1),hl
+    ld hl,line1
+#if defined(CPC_MODE_2)
+    jr tuned_to
+not1:
+#endif
+#endif
+#if defined(CPC_MODE_2)
+    ld hl,setup2
+    ld (start+1),hl
+    ld hl,line2
+#endif
+tuned_to:
+    ld (again+1),hl
+    ld (again_nz+1),hl
+    pop hl
+    ret
+#else
     jr nz,line
     inc de
     jr line
+#endif
 }
 
 /// a character in the cell (col, row)
 fn _put_char(col: byte, row: byte, c: byte) {
     _colors()
-    _glyph(get_char_gfx(c), _cell_at(col, row), 1)
+    _glyph(cpc_get_char_gfx(c), _cell_at(col, row), 1)
 }
 
 /// the first byte of the cell (col, row)
 inline fn _cell_at(col: byte, row: byte): *byte {
-    return (*byte)(_LINE[row * 8] + (word)col * _CELL_BYTES)
+    return (*byte)(_LINE[row * 8] + _cells_bytes(col))
 }
 
 /// a character at the cursor, which moves on: the next row after the last column, the top
-/// after the last row (or a scroll, with set_scroll); \n goes to the next row
-fn print_char(c: byte) {
+/// after the last row (or a scroll, with cpc_set_scroll); \n goes to the next row
+fn cpc_print_char(c: byte) {
     if c == 13 {
         _new_line()
         return
     }
     _put_char(_col, _row, c)
     _col += 1
-    if _col == COLUMNS { _new_line() }
+    if _col == CPC_COLUMNS { _new_line() }
 }
 
-/// the start of the next row: under the last, the top (or the screen scrolls, with set_scroll)
+/// the start of the next row: under the last, the top (or the screen scrolls, with cpc_set_scroll)
 fn _new_line() {
     _col = 0
     _row += 1
-    if _row < ROWS { return }
+    if _row < CPC_ROWS { return }
     if _scroll {
-        scroll_up()
-        _row = ROWS - 1
+        cpc_scroll_up()
+        _row = CPC_ROWS - 1
     } else {
         _row = 0
     }
@@ -263,46 +389,74 @@ fn _new_line() {
 
 /// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
 /// default)
-fn set_scroll(on: bool) {
+fn cpc_set_scroll(on: bool) {
     _scroll = on
 }
 
+type _TextX = CpcScreenX
+#define _PX_TEXT
 #include "text_common.inc"
+
+/// (text_common.inc's: a character at the cursor)
+inline fn _print_char(c: byte) {
+    cpc_print_char(c)
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn cpc_print(s: *byte, n: byte = LEN_Z) {
+    _print(s, n)
+}
+
+/// a number in decimal
+inline fn cpc_print_num(n: word) {
+    _print_num(n)
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: cpc_print_digits(120, 5) is 00120
+inline fn cpc_print_digits(n: word, count: byte) {
+    _print_digits(n, count)
+}
+
+/// a byte in hexadecimal, two digits
+inline fn cpc_print_hex(b: byte) {
+    _print_hex(b)
+}
+
+/// a word in hexadecimal, four digits
+inline fn cpc_print_hex_word(w: word) {
+    _print_hex_word(w)
+}
 
 /// a text at any pixel (x, y: the character's top left), its 1s in the ink over the screen (OR),
 /// its 0s untouched. n characters, or (LEN_Z) up to its 0, as print
-fn print_px(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
-    _print_px(x, y, s, n, false)
+inline fn cpc_print_px(x: CpcScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px_or(x, y, s, n)
 }
 
 /// the same with XOR: printed again at the same place, it is gone
-fn print_px_xor(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
-    _print_px(x, y, s, n, true)
-}
-
-/// the characters' 1s in the pen (with XOR, `xor`), over the screen
-fn _print_px(x: ScreenX, y: byte, s: *byte, n: byte, xor: bool) {
-    if n == LEN_Z {
-        for c in s while c != 0 { x = _px_char(x, y, c, xor) }
-    } else {
-        for c in s[0..<n] { x = _px_char(x, y, c, xor) }
-    }
+inline fn cpc_print_px_xor(x: CpcScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_px_xor(x, y, s, n)
 }
 
 var _px_bytes: byte         // _px_line's bytes a line on the screen
 var _px_lines: byte         // its lines on the screen
 
-/// a character's 1s at pixel (x, y), what is on the screen of it; the x of the next
-fn _px_char(x: ScreenX, y: byte, c: byte, xor: bool): ScreenX {
-    if x < SCREEN_W && y < SCREEN_H {
-        var shift: byte = (byte)x & (_PER_BYTE - 1)
-        var first: byte = (byte)(x >> _SHIFT)
+/// (text_common.inc's) a character's 1s at pixel (x, y) in the pen (with XOR, `xor`), what is on
+/// the screen of it; the x of the next
+fn _px_char(x: CpcScreenX, y: byte, c: byte, xor: bool): CpcScreenX {
+    if x < CPC_SCREEN_W && y < CPC_SCREEN_H {
+        var shift: byte = _place_in_byte(x)
+        var first: byte = _byte_in_line(x)
+#if CPC_MODES == 1
         _px_bytes = _CELL_BYTES
+#else
+        _px_bytes = 1 << cpc_screen_cell_shift
+#endif
         if shift != 0 { _px_bytes += 1 }
         if _px_bytes > 80 - first { _px_bytes = 80 - first }
         _px_lines = 8
-        if _px_lines > SCREEN_H - y { _px_lines = SCREEN_H - y }
-        _px_line((*byte)(_LINE[y] + (word)first), get_char_gfx(c), shift, xor)
+        if _px_lines > CPC_SCREEN_H - y { _px_lines = CPC_SCREEN_H - y }
+        _px_line((*byte)(_LINE[y] + (word)first), cpc_get_char_gfx(c), shift, xor)
     }
     return x + 8
 }
@@ -312,48 +466,89 @@ fn _px_char(x: ScreenX, y: byte, c: byte, xor: bool): ScreenX {
 /// 1, 2 ab000000 -> abababab in mode 0) and put in the pen (with XOR: XORed), _px_bytes a line;
 /// a line without pixels skipped
 asm fn _px_line(p: *byte in HL, g: *byte in DE, shift: byte in C, xor: bool in B) {
-    ld a,(ink_bits)
-#if CPC_MODE == 2
-    ld (pen0+1),a
-    ld (pen1+1),a
-#elif CPC_MODE == 1
-    ld (pen0+1),a
-    ld (pen1+1),a
-    ld (pen2+1),a
-#else
-    ld (pen0+1),a
-    ld (pen1+1),a
-    ld (pen2+1),a
-    ld (pen3+1),a
-    ld (pen4+1),a
-#endif
     ld a,b
     or a
     ld a,0xAE           ; XOR (HL): the pen's bits where the mask's are
     jr z,op_set
     xor a               ; NOP: the pen's bits XORed
 op_set:
-#if CPC_MODE == 2
-    ld (op0),a
-    ld (op1),a
-#elif CPC_MODE == 1
-    ld (op0),a
-    ld (op1),a
-    ld (op2),a
-#else
-    ld (op0),a
-    ld (op1),a
-    ld (op2),a
-    ld (op3),a
-    ld (op4),a
+#if CPC_MODES > 1
+    ld b,a
+    ld a,(cpc_current_screen_mode)
+tuned:
+    cp 255              ; (the mode `start` and `mode` are set for: `tune`)
+    call nz,tune
+start:
+    jp 0                ; (the mode's own: its instructions, pens, shift)
 #endif
-    ld a,_PER_BYTE - 1  ; the shift: a jump over the turns not done
+#if defined(CPC_MODE_2)
+pro2:
+#if CPC_MODES > 1
+    ld a,b              ; (the instruction, worked out before)
+#endif
+    ld (op2a),a
+    ld (op2b),a
+    ld a,(cpc_ink_bits)
+    ld (pen2a+1),a
+    ld (pen2b+1),a
+    ld a,7              ; the shift: a jump over the turns not done
     sub c
     add a,a
     add a,a
-    ld (turn+1),a
+    ld (turn2+1),a
     ld a,(_px_bytes)
-    ld (bytes+1),a
+    ld (bytes2+1),a
+#if CPC_MODES > 1 && (defined(CPC_MODE_0) || defined(CPC_MODE_1))
+    jp line
+#endif
+#endif
+#if defined(CPC_MODE_1)
+pro1:
+#if CPC_MODES > 1
+    ld a,b              ; (the instruction, worked out before)
+#endif
+    ld (op1a),a
+    ld (op1b),a
+    ld (op1c),a
+    ld a,(cpc_ink_bits)
+    ld (pen1a+1),a
+    ld (pen1b+1),a
+    ld (pen1c+1),a
+    ld a,3              ; the shift: a jump over the turns not done
+    sub c
+    add a,a
+    add a,a
+    ld (turn1+1),a
+    ld a,(_px_bytes)
+    ld (bytes1+1),a
+#if CPC_MODES > 1 && (defined(CPC_MODE_0))
+    jp line
+#endif
+#endif
+#if defined(CPC_MODE_0)
+pro0:
+#if CPC_MODES > 1
+    ld a,b              ; (the instruction, worked out before)
+#endif
+    ld (op0a),a
+    ld (op0b),a
+    ld (op0c),a
+    ld (op0d),a
+    ld (op0e),a
+    ld a,(cpc_ink_bits)
+    ld (pen0a+1),a
+    ld (pen0b+1),a
+    ld (pen0c+1),a
+    ld (pen0d+1),a
+    ld (pen0e+1),a
+    ld a,1              ; the shift: a jump over the turns not done
+    sub c
+    add a,a
+    add a,a
+    ld (turn0+1),a
+    ld a,(_px_bytes)
+    ld (bytes0+1),a
+#endif
 line:
     ld a,(de)
     inc de
@@ -363,42 +558,34 @@ line:
     push de
     ld d,a              ; DE: the line's pixels from the left, turned
     ld e,0
-turn:
-    jr turns
-turns:
-#if CPC_MODE == 2
-    srl d
-    rr e
-    srl d
-    rr e
-    srl d
-    rr e
-    srl d
-    rr e
-    srl d
-    rr e
-    srl d
-    rr e
-    srl d
-    rr e
-#elif CPC_MODE == 1
-    srl d
-    rr e
-    srl d
-    rr e
-    srl d
-    rr e
-#else
-    srl d
-    rr e
+#if CPC_MODES > 1
+mode:
+    jp 0                ; (the mode's turn)
 #endif
-bytes:
+#if defined(CPC_MODE_2)
+turn2:
+    jr turns2
+turns2:
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+bytes2:
     ld b,0
-#if CPC_MODE == 2
     ld c,d
-pen0:
+pen2a:
     ld a,0
-op0:
+op2a:
     xor (hl)
     and c
     xor (hl)
@@ -407,14 +594,29 @@ op0:
     jp z,down
     inc hl
     ld c,e
-pen1:
+pen2b:
     ld a,0
-op1:
+op2b:
     xor (hl)
     and c
     xor (hl)
     ld (hl),a
-#elif CPC_MODE == 1
+#if CPC_MODES > 1 && (defined(CPC_MODE_0) || defined(CPC_MODE_1))
+    jp down
+#endif
+#endif
+#if defined(CPC_MODE_1)
+turn1:
+    jr turns1
+turns1:
+    srl d
+    rr e
+    srl d
+    rr e
+    srl d
+    rr e
+bytes1:
+    ld b,0
     ld a,d
     and 0xF0
     ld c,a
@@ -424,9 +626,9 @@ op1:
     rrca
     or c
     ld c,a
-pen0:
+pen1a:
     ld a,0
-op0:
+op1a:
     xor (hl)
     and c
     xor (hl)
@@ -443,9 +645,9 @@ op0:
     rlca
     or c
     ld c,a
-pen1:
+pen1b:
     ld a,0
-op1:
+op1b:
     xor (hl)
     and c
     xor (hl)
@@ -462,14 +664,25 @@ op1:
     rrca
     or c
     ld c,a
-pen2:
+pen1c:
     ld a,0
-op2:
+op1c:
     xor (hl)
     and c
     xor (hl)
     ld (hl),a
-#else
+#if CPC_MODES > 1 && defined(CPC_MODE_0)
+    jp down
+#endif
+#endif
+#if defined(CPC_MODE_0)
+turn0:
+    jr turns0
+turns0:
+    srl d
+    rr e
+bytes0:
+    ld b,0
     ld a,d
     and 0xC0
     ld c,a
@@ -483,9 +696,9 @@ op2:
     rrca
     or c
     ld c,a
-pen0:
+pen0a:
     ld a,0
-op0:
+op0a:
     xor (hl)
     and c
     xor (hl)
@@ -508,9 +721,9 @@ op0:
     rrca
     or c
     ld c,a
-pen1:
+pen0b:
     ld a,0
-op1:
+op0b:
     xor (hl)
     and c
     xor (hl)
@@ -535,9 +748,9 @@ op1:
     rrca
     or c
     ld c,a
-pen2:
+pen0c:
     ld a,0
-op2:
+op0c:
     xor (hl)
     and c
     xor (hl)
@@ -564,9 +777,9 @@ op2:
     rrca
     or c
     ld c,a
-pen3:
+pen0d:
     ld a,0
-op3:
+op0d:
     xor (hl)
     and c
     xor (hl)
@@ -587,9 +800,9 @@ op3:
     rrca
     or c
     ld c,a
-pen4:
+pen0e:
     ld a,0
-op4:
+op0e:
     xor (hl)
     and c
     xor (hl)
@@ -615,43 +828,87 @@ count:
     ld (_px_lines),a
     jp nz,line
     ret
+#if CPC_MODES > 1
+tune:                   ; A the mode now: `start` to its own, `mode` to its turn
+    ld (tuned+1),a
+    push hl
+#if defined(CPC_MODE_0)
+    or a
+    jr nz,not0
+    ld hl,pro0
+    ld (start+1),hl
+    ld hl,turn0
+    jr tuned_to
+not0:
+#endif
+#if defined(CPC_MODE_1)
+#if defined(CPC_MODE_2)
+    cp 1
+    jr nz,not1
+#endif
+    ld hl,pro1
+    ld (start+1),hl
+    ld hl,turn1
+#if defined(CPC_MODE_2)
+    jr tuned_to
+not1:
+#endif
+#endif
+#if defined(CPC_MODE_2)
+    ld hl,pro2
+    ld (start+1),hl
+    ld hl,turn2
+#endif
+tuned_to:
+    ld (mode+1),hl
+    pop hl
+    ret
+#endif
 }
+
 
 /// a text twice as tall, at the cell (x, y): it takes rows y and y + 1
-fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
-    if n == LEN_Z {
-        for c in s while c != 0 { _tall_char(x, y, c); x += 1 }
-    } else {
-        for c in s[0..<n] { _tall_char(x, y, c); x += 1 }
-    }
-}
-
-/// a character twice as tall in the cells (col, row) and (col, row + 1)
-fn _tall_char(col: byte, row: byte, c: byte) {
-    _colors()
-    _glyph(get_char_gfx(c), _cell_at(col, row), 2)
+inline fn cpc_print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_tall(x, y, s, n)
 }
 
 /// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
-fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
-    if n == LEN_Z {
-        for c in s while c != 0 { _big_char(x, y, c); x += 2 }
-    } else {
-        for c in s[0..<n] { _big_char(x, y, c); x += 2 }
-    }
+inline fn cpc_print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_big(x, y, s, n)
 }
 
-var _left: byte[8]           // print_big: a character's left half, each pixel twice
+var _big_col: byte           // the next tall or big character's cell
+var _big_row: byte
+
+/// (text_common.inc's) where cpc_print_tall and cpc_print_big begin
+fn _big_start(x: byte, y: byte) {
+    _big_col = x
+    _big_row = y
+}
+
+/// (text_common.inc's) a character twice as tall in the cells (col, row) and (col, row + 1),
+/// which moves on one
+fn _tall_char(c: byte) {
+    var col: byte = _big_col
+    _big_col = col + 1
+    _colors()
+    _glyph(cpc_get_char_gfx(c), _cell_at(col, _big_row), 2)
+}
+
+var _left: byte[8]           // cpc_print_big: a character's left half, each pixel twice
 var _right: byte[8]
 
-/// a character twice as wide and tall in the cells (col, row) to (col + 1, row + 1)
-fn _big_char(col: byte, row: byte, c: byte) {
-    var g: *byte = get_char_gfx(c)
+/// (text_common.inc's) a character twice as wide and tall in the cells (col, row) to (col + 1,
+/// row + 1), which moves on two
+fn _big_char(c: byte) {
+    var g: *byte = cpc_get_char_gfx(c)
     for line in 0..7 {
         _left[line] = _DOUBLE[g[line] >> 4]
         _right[line] = _DOUBLE[g[line] & 15]
     }
+    var col: byte = _big_col
+    _big_col = col + 2
     _colors()
-    _glyph(&_left[0], _cell_at(col, row), 2)
-    _glyph(&_right[0], _cell_at(col + 1, row), 2)
+    _glyph(&_left[0], _cell_at(col, _big_row), 2)
+    _glyph(&_right[0], _cell_at(col + 1, _big_row), 2)
 }

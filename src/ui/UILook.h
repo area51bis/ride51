@@ -337,11 +337,12 @@ struct UISectionHeaderView {
 
 /* One item of a toolbar. */
 struct UIToolItemView {
-    const char *text;        /* UTF-8; unused for a separator */
+    const char *text;        /* UTF-8; unused for a separator or a widget */
     size_t      len;
     UIIcon      icon;        /* the command's; a look may show it instead */
     bool        separator;
     bool        enabled;
+    int         widget;      /* a widget item's width (the widget paints itself); 0: none */
 };
 
 /* One part of a path bar ("/", "home", "user"), laid out by the widget. */
@@ -540,18 +541,15 @@ public:
      * dock panels) can take none: the frames of the panels are then the
      * handles that move it (UIDockGroup). */
     virtual int    splitterThickness(bool quiet) const = 0;
-    /* Toolbar: only looks that draw icons have one (hasToolBar; the
-     * retro look has none, so an application's toolbar is hidden there and
-     * the toolbar members are never called). Items are laid out left to
-     * right from toolBarStart(), each toolItemWidth() wide; when they do
-     * not all fit, the last part of the bar, toolBarMoreWidth() wide,
-     * holds a mark that lists the others. The defaults are for looks
-     * without a toolbar. */
-    virtual bool   hasToolBar() const;
-    virtual int    toolBarHeight() const;
-    virtual int    toolBarStart() const;
-    virtual int    toolItemWidth(const UIToolItemView &item) const;
-    virtual int    toolBarMoreWidth() const;
+    /* Toolbar: items are laid out left to right from toolBarStart(), each
+     * toolItemWidth() wide (a widget item's room, around its width); when
+     * they do not all fit, the last part of the bar, toolBarMoreWidth()
+     * wide, holds a mark that lists the others. A command shows its icon
+     * (the retro look: its own, a cell, UIRetroIcons). */
+    virtual int    toolBarHeight() const = 0;
+    virtual int    toolBarStart() const = 0;
+    virtual int    toolItemWidth(const UIToolItemView &item) const = 0;
+    virtual int    toolBarMoreWidth() const = 0;
     /* Path bar: each part as wide as pathSegmentWidth(), a separator of
      * pathSeparatorWidth() between the parts after the root, and a mark of
      * pathElisionWidth() first when leading parts do not fit. */
@@ -668,7 +666,7 @@ public:
                               const UIPathBarView &view) const = 0;
     virtual void paintToolBar(UIPaintContext &ctx, const UIRect &bar,
                               const UIToolItemView *items, int count, int pressed,
-                              bool more) const;
+                              bool more) const = 0;
     /* A dock group (frame, tabs and buttons); `r` is the whole group. */
     virtual void paintDockGroup(UIPaintContext &ctx, const UIRect &r,
                                 const UIDockGroupView &view) const = 0;

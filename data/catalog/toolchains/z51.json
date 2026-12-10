@@ -1,0 +1,136 @@
+// Z51 with z51c (14 §F step 5, D-085, D-097; the format: docs/05 §8): the whole program from its
+// main file and what it imports; the debugger's names, lines and variables in its JSON
+// (z51c --debug). The program starts in the source with fn main().
+{
+    "format": 1,
+    "order": 10,
+    "id": "z51",
+    "name": "Z51",
+    "options": {
+        "common": [
+            ["build.optimize", "none", "-O balanced"], ["build.optimize", "speed", "-O speed"],
+            ["build.optimize", "size", "-O size"],
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "--debug ${symbols}"],
+            ["build.debugInfo", "full", "--debug ${symbols}"],
+            ["build.defines", null, "-D ${item}"],
+            ["build.includeDirs", null, "-I ${item}"],
+            ["tool.z51.flags", null, "${item}"]
+        ]
+    },
+    "symbols": "${build}/${name}.json",
+    "symbolFormat": "z51-debug",
+    "entry": "^\\s*fn\\s+main\\s*\\(",
+    "entryName": "fn main()",
+    "profiles": [
+        {
+            "platform": "zxspectrum",
+            "output": "${build}/${name}.${zx.output}",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "zx-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["zx.machine", "48k", "--machine zx48"],
+                      ["zx.machine", "128k", "--machine zx128"],
+                      // the +2A's, the +3's and the Pentagon's memory is the 128K's; the Inves'
+                      // the 48K's
+                      ["zx.machine", "plus2a", "--machine zx128"],
+                      ["zx.machine", "plus3", "--machine zx128"],
+                      ["zx.machine", "pentagon", "--machine zx128"],
+                      ["zx.machine", "inves", "--machine zx48"],
+                      // a disk is a .tap, the IDE's disk of it
+                      ["zx.output", "sna", ""], ["zx.output", "tap", ""],
+                      ["zx.output", "trd", ""], ["zx.output", "dsk", ""],
+                      ["zx.org", null, "--org ${item}"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The CPC's (D-085): its model, the mode the library is compiled for, its file
+            // (z51c makes the .cdt, .dsk and .sna itself).
+            "platform": "amstradcpc",
+            "output": "${build}/${name}.${cpc.output}",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "cpc-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["cpc.machine", "464", "--machine cpc464"],
+                      ["cpc.machine", "6128", "--machine cpc6128"],
+                      ["cpc.mode", "0", "-D CPC_MODE=0"], ["cpc.mode", "1", "-D CPC_MODE=1"],
+                      ["cpc.mode", "2", "-D CPC_MODE=2"],
+                      // the modes it may change to as it runs (cpc_/msx_set_screen_mode)
+                      ["cpc.mode0", "true", "-D CPC_MODE_0"], ["cpc.mode0", "false", ""],
+                      ["cpc.mode1", "true", "-D CPC_MODE_1"], ["cpc.mode1", "false", ""],
+                      ["cpc.mode2", "true", "-D CPC_MODE_2"], ["cpc.mode2", "false", ""],
+                      ["cpc.output", "cdt", ""], ["cpc.output", "dsk", ""], ["cpc.output", "sna", ""],
+                      ["cpc.org", null, "--org ${item}"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The MSX's (D-098): an MSX1 of 64 KB, SCREEN 2, or an MSX2 (D-100: msx.machine's
+            // MSX2s), SCREEN 5 too; its file (z51c makes the .rom, a cartridge that copies the
+            // program to the RAM, and the .cas itself).
+            "platform": "msx",
+            "output": "${build}/${name}.${msx.output}",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "msx-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["msx.machine", "cbios", "--machine msx1"],
+                      ["msx.machine", "cbios-eu", "--machine msx1"],
+                      ["msx.machine", "cbios-br", "--machine msx1"],
+                      ["msx.machine", "cbios-jp", "--machine msx1"],
+                      ["msx.machine", "cbios-msx2", "--machine msx2"],
+                      ["msx.machine", "cbios-msx2-eu", "--machine msx2"],
+                      ["msx.machine", "cbios-msx2-br", "--machine msx2"],
+                      ["msx.machine", "cbios-msx2-jp", "--machine msx2"],
+                      ["msx.machine", "vg8020", "--machine msx1"],
+                      ["msx.machine", "nms8245", "--machine msx2"],
+                      ["msx.machine", "svi728-es", "--machine msx1"],
+                      ["msx.machine", "v20-fr", "--machine msx1"],
+                      ["msx.machine", "cf2700-de", "--machine msx1"],
+                      ["msx.machine", "cf2700-gb", "--machine msx1"],
+                      ["msx.output", "rom", ""], ["msx.output", "cas", ""],
+                      // the screen mode it starts in, and those it may change to as it runs
+                      ["msx.screen", "0", "-D MSX_SCREEN=0"], ["msx.screen", "1", "-D MSX_SCREEN=1"],
+                      ["msx.screen", "2", "-D MSX_SCREEN=2"], ["msx.screen", "3", "-D MSX_SCREEN=3"],
+                      ["msx.screen", "5", "-D MSX_SCREEN=5"],
+                      ["msx.screen0", "true", "-D MSX_SCREEN_0"], ["msx.screen0", "false", ""],
+                      ["msx.screen1", "true", "-D MSX_SCREEN_1"], ["msx.screen1", "false", ""],
+                      ["msx.screen2", "true", "-D MSX_SCREEN_2"], ["msx.screen2", "false", ""],
+                      ["msx.screen3", "true", "-D MSX_SCREEN_3"], ["msx.screen3", "false", ""],
+                      ["msx.screen5", "true", "-D MSX_SCREEN_5"], ["msx.screen5", "false", ""]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The Master System's (D-099): a 32 KB cartridge, its code in the ROM or copied to
+            // the RAM (sms.code). Every model (sms.machine) runs the same program.
+            "platform": "sms",
+            "output": "${build}/${name}.sms",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "sms-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine sms --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["sms.code", "rom", "--code rom"], ["sms.code", "ram", "--code ram"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        }
+    ]
+}

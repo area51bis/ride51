@@ -230,6 +230,47 @@ void UICommandTable::formatShortcut(UIShortcut shortcut, CoreStrBuf *out)
     }
 }
 
+/* macOS's modifier symbols in its order (Control, Option, Shift, Command), each ours: Ctrl is
+ * Command, Super Control (plat's keys on macOS). */
+static const struct { uint32_t mod; const char *text; } MAC_MOD_SYMBOLS[] = {
+    { PLAT_MOD_SUPER, "\xE2\x8C\x83" }, { PLAT_MOD_ALT, "\xE2\x8C\xA5" },
+    { PLAT_MOD_SHIFT, "\xE2\x87\xA7" }, { PLAT_MOD_CTRL, "\xE2\x8C\x98" },
+};
+
+/* The keys macOS's programs show as arrows. */
+static const struct { PlatScancode sc; const char *text; } MAC_KEY_SYMBOLS[] = {
+    { PLAT_SCANCODE_LEFT, "\xE2\x86\x90" }, { PLAT_SCANCODE_RIGHT, "\xE2\x86\x92" },
+    { PLAT_SCANCODE_UP, "\xE2\x86\x91" },   { PLAT_SCANCODE_DOWN, "\xE2\x86\x93" },
+};
+
+void UICommandTable::shortcutLabel(UIShortcut shortcut, CoreStrBuf *out, bool mac)
+{
+    size_t i;
+
+    if (!mac) {
+        formatShortcut(shortcut, out);
+        return;
+    }
+    if (shortcut.empty()) {
+        return;
+    }
+    for (i = 0; i < CORE_ARRAY_COUNT(MAC_MOD_SYMBOLS); i++) {
+        if (shortcut.modifiers & MAC_MOD_SYMBOLS[i].mod) {
+            core_strbuf_append_cstr(out, MAC_MOD_SYMBOLS[i].text);
+        }
+    }
+    if (!PLAT_KEY_IS_CHAR(shortcut.key)) {
+        PlatScancode sc = static_cast<PlatScancode>(shortcut.key & ~PLAT_KEY_SPECIAL);
+        for (i = 0; i < CORE_ARRAY_COUNT(MAC_KEY_SYMBOLS); i++) {
+            if (MAC_KEY_SYMBOLS[i].sc == sc) {
+                core_strbuf_append_cstr(out, MAC_KEY_SYMBOLS[i].text);
+                return;
+            }
+        }
+    }
+    formatShortcut(UIShortcut(shortcut.key, 0), out);   /* the key, as files name it */
+}
+
 bool UICommandTable::parseShortcut(const char *text, UIShortcut *out)
 {
     uint32_t mods = 0;

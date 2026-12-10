@@ -29,9 +29,27 @@ UIToolItemView UIToolBar::view(int i) const
     v.text = itemText(i).cStr();
     v.len = itemText(i).length();
     v.separator = isSeparator(i);
-    v.icon = v.separator ? UI_ICON_NONE : commands()->icon(itemCommand(i));
-    v.enabled = v.separator || commands()->enabled(itemCommand(i));
+    v.widget = itemWidget(i) != NULL ? itemWidget(i)->preferredSize().w : 0;
+    v.icon = v.separator || v.widget ? UI_ICON_NONE : commands()->icon(itemCommand(i));
+    v.enabled = v.separator || v.widget || commands()->enabled(itemCommand(i));
     return v;
+}
+
+/* Each widget shown in its item's room, centered; those past the shown items hidden. */
+void UIToolBar::layout()
+{
+    const UILook *l = look();
+    int           shown = shownCount();
+    for (int i = 0; l != NULL && i < itemCount(); i++) {
+        UIWidget *w = itemWidget(i);
+        if (w == NULL) {
+            continue;
+        }
+        UISize want = w->preferredSize();
+        w->setVisible(i < shown);
+        w->setRect(UIRect(itemX(i) + (itemWidth(*l, i) - want.w) / 2, (rect().h - want.h) / 2,
+                          want.w, want.h));
+    }
 }
 
 int UIToolBar::itemWidth(const UILook &look, int i) const
@@ -87,6 +105,9 @@ bool UIToolBar::openMore()
     UIMenu *menu = new UIMenu("");
     int i, shown = shownCount();
     for (i = shown; i < itemCount(); i++) {
+        if (itemWidget(i) != NULL) {
+            continue;   /* no menu item */
+        }
         if (!isSeparator(i)) {
             menu->addCommand(itemCommand(i));
         } else if (menu->count() > 0 && i + 1 < itemCount()) {
@@ -122,7 +143,7 @@ bool UIToolBar::tooltipAt(int x, int y, UIString *out, UIRect *area) const
     core_strbuf_append_cstr(&text, commands()->label(id).text().cStr());
     if (!commands()->shortcut(id).empty()) {
         core_strbuf_append_cstr(&text, " (");
-        UICommandTable::formatShortcut(commands()->shortcut(id), &text);
+        UICommandTable::shortcutLabel(commands()->shortcut(id), &text);
         core_strbuf_append_cstr(&text, ")");
     }
     out->set(core_strbuf_cstr(&text), text.len);

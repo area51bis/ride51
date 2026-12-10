@@ -22,7 +22,7 @@ static bool ownGlobals(const IDEDebugSession &session)
 bool IDEVariablesPanel::hasVariables(const IDEDebugSession &session) const
 {
     return ownGlobals(session) ||
-           session.symbols().variables().scopeAt(session.position()) >= 0;
+           session.symbols().variables().scopeAt(session.symbols().own(session.position())) >= 0;
 }
 
 void IDEVariablesPanel::addRoots()

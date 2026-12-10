@@ -4,6 +4,7 @@
 book PC hardware
 shelf MS-DOS
 place 44
+platforms msdos
 languages x86asm c cpp
 ignorecase
 text

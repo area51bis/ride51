@@ -146,6 +146,7 @@ typedef struct ChildSetup {
     char *const       *argv;
     char *const       *envp;
     const char        *working_dir;
+    const char        *stdin_path;   /* NULL: /dev/null */
     int                out_write;
     int                err_write;      /* == out_write when merged */
     int                status_write;   /* reports exec failure (errno) */
@@ -168,7 +169,7 @@ CORE_NORETURN static void run_child(const ChildSetup *c)
     if (c->working_dir && chdir(c->working_dir) != 0) {
         child_fail(c->status_write, errno);
     }
-    null_fd = open("/dev/null", O_RDONLY);
+    null_fd = open(c->stdin_path ? c->stdin_path : "/dev/null", O_RDONLY);
     if (null_fd < 0 || dup2(null_fd, STDIN_FILENO) < 0 ||
         dup2(c->out_write, STDOUT_FILENO) < 0 || dup2(c->err_write, STDERR_FILENO) < 0) {
         child_fail(c->status_write, errno);
@@ -215,6 +216,7 @@ PlatProcess *plat_process_spawn(const PlatProcessDesc *desc, CoreError *err)
     child.argv = (char *const *)desc->argv;
     child.envp = (char *const *)envp.data;
     child.working_dir = desc->working_dir;
+    child.stdin_path = desc->stdin_path;
     child.out_write = out_pipe[1];
     child.err_write = desc->merge_stderr ? out_pipe[1] : err_pipe[1];
     child.status_write = status_pipe[1];

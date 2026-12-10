@@ -1,0 +1,342 @@
+/// sprites.z51 — the Master System's hardware sprites, its sprite planes (the functions on one of
+/// them are named by it, as the MSX's): 64 of them over the screen, each a tile
+/// of 8 x 8 pixels (or two, 8 x 16) of the sprites' palette (its color 0 shows what is behind),
+/// at any pixel; the lower number in front. At most eight on a line: the VDP leaves out the
+/// ninth and those after it on that line. Their tiles are 256-447 (tiles.z51's), sprite tile n
+/// tile 256 + n: sms_set_sprite_tiles. Magnified, each pixel is 2 x 2.
+///
+/// x 0-255 and y 0-191 are the sprite's top left corner; a sprite past the right edge or the
+/// bottom is cut there. Whether two sprites met is the VDP's status the last interrupt read.
+import "sms/screen"
+
+const SMS_SPRITE_COUNT = 64
+/// the sizes
+const SMS_SPRITE_8X8 = 0
+const SMS_SPRITE_8X16 = 2
+
+/// a y that hides its sprite (below the screen); D0h would end the list there
+const _HIDDEN = 0xE0
+const _END = 0xD0
+
+/// a piece's pixels across and down on the screen (the size, magnified), and the tiles from one
+/// piece to the next (8 x 16: 2)
+var _sx: byte = 8
+var _sy: byte = 8
+var _tinc: byte = 1
+
+/// the sprites the VDP looks at: those before _ends (the one at it ends the list); 0 at the start,
+/// where every sprite is at the top (the cleared VRAM) with a blank tile
+var _ends: byte
+
+/// n sprite tiles from `first` (0-191), 32 bytes each (tiles.z51's), from `data`
+fn sms_set_sprite_tiles(first: byte, data: *byte, n: byte) {
+    sms_copy_to_vram(SMS_VRAM_SPRITE_TILES + ((word)first << 5), data, (word)n << 5)
+}
+
+/// the sprites' size, SMS_SPRITE_8X8 (the start's) or SMS_SPRITE_8X16 (tile n above n + 1: n even),
+/// and whether they are magnified
+fn sms_set_sprite_size(size: byte, magnified: bool = false) {
+    sms_sprite_bits = size & SMS_SPRITE_8X16
+    _sx = 8
+    _sy = 8
+    _tinc = 1
+    if sms_sprite_bits != 0 {
+        _sy = 16
+        _tinc = 2
+    }
+    if magnified {
+        sms_sprite_bits |= 1
+        _sx += _sx
+        _sy += _sy
+    }
+    sms_set_vdp_register(1, 0xE0 | sms_sprite_bits)   // (shown, its interrupt on: screen.z51)
+}
+
+/// sprite s (0-63) shown at (x, y) with sprite tile n
+fn sms_put_sprite_plane(s: byte, x: byte, y: byte, n: byte) {
+    _reach(s)
+    sms_write_vram(SMS_VRAM_SPRITES + (word)s, _y(y))
+    _write_xn(s, x, n)
+}
+
+/// sprite s moved to (x, y), its tile kept
+fn sms_move_sprite_plane(s: byte, x: byte, y: byte) {
+    _reach(s)
+    sms_write_vram(SMS_VRAM_SPRITES + (word)s, _y(y))
+    sms_write_vram(SMS_VRAM_SPRITES + 0x80 + ((word)s << 1), x)
+}
+
+/// sprite s's tile
+fn sms_set_sprite_plane_tile(s: byte, n: byte) {
+    sms_write_vram(SMS_VRAM_SPRITES + 0x81 + ((word)s << 1), n)
+}
+
+/// sprite s hidden (sms_put_sprite_plane or sms_move_sprite_plane shows it again)
+fn sms_hide_sprite_plane(s: byte) {
+    if s < _ends { sms_write_vram(SMS_VRAM_SPRITES + (word)s, _HIDDEN) }
+}
+
+/// every sprite hidden
+fn sms_hide_all_sprite_planes() {
+    sms_write_vram(SMS_VRAM_SPRITES, _END)
+    _ends = 0
+}
+
+/// whether two sprites' pixels met in the last frame drawn (the VDP's collision flag, as the last
+/// interrupt read it)
+asm fn sms_is_sprite_collision(): bool in A {
+    ld a,(@vdp.status)
+    rlca
+    rlca
+    rlca                ; (bit 5 in 0)
+    and 1
+    ret
+}
+
+/// x and the tile of sprite s, its second table's two bytes
+asm fn _write_xn(s: byte in L, x: byte in E, n: byte in D) {
+    call sms_hold_interrupts
+    ld a,l
+    add a,a
+    add a,0x80
+    out (SMS_VDP_CONTROL),a
+    ld a,0x7F             ; (SMS_VRAM_SPRITES's high byte, to write)
+    out (SMS_VDP_CONTROL),a
+    ld a,e
+    out (SMS_VDP_DATA),a
+    ld a,d
+    jr next
+next:
+    out (SMS_VDP_DATA),a
+    jp sms_release_interrupts
+}
+
+/// the VDP's y for y: a line above (the VDP shows a sprite a line below it); never the list's end
+/// (y 209, off the screen: hidden)
+fn _y(y: byte): byte {
+    if y == _END + 1 { return _HIDDEN }
+    return y - 1
+}
+
+/// the sprites up to s in the list: those before s not yet in it hidden, the list ended after s
+fn _reach(s: byte) {
+    if s < _ends { return }
+    for k in _ends..<s { sms_write_vram(SMS_VRAM_SPRITES + (word)k, _HIDDEN) }
+    _ends = s + 1
+    if _ends < SMS_SPRITE_COUNT { sms_write_vram(SMS_VRAM_SPRITES + (word)_ends, _END) }
+}
+
+// ---- The sprites (D-102): images made of the planes
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+const _PLANES = SMS_SPRITE_COUNT
+#define _VDP_STATUS
+
+/// an image made of the planes' tiles (the size sms_set_sprite_size set: pieces of 8 x 8 or 8 x 16,
+/// each pixel one of the sprites' palette's colors, 0 what is behind): `w` by `h` pieces, its sprite
+/// tiles from `tile` on (by rows; 8 x 16: two a piece), their bytes at `data`, set there by
+/// sms_load_image
+struct SmsImage {
+    w: byte
+    h: byte
+    tile: byte
+    data: *byte
+}
+
+/// a sprite: what the program set (_gather and _planes read it by its offsets)
+struct _Sprite {
+    shown: bool
+    image: *SmsImage
+    x: byte
+    y: byte
+}
+const _SIZE = sizeof(_Sprite)
+
+var _spr: _Sprite[SPRITES]
+#include "sprite_planes.inc"
+
+/// the planes' y, and their x and tile, as sms_update_sprites makes them, for the VRAM at once
+var _ys: byte[SMS_SPRITE_COUNT]
+var _xn: byte[SMS_SPRITE_COUNT * 2]
+
+/// image img's tiles into the VRAM (sms_set_sprite_tiles's, from its `tile` on), at the size set
+/// now
+fn sms_load_image(img: *SmsImage) {
+    sms_set_sprite_tiles(img->tile, img->data, img->w * img->h * _tinc)
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn sms_set_sprite_image(s: byte, img: *SmsImage) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y); its pieces past the right edge are not shown
+fn sms_set_sprite_pos(s: byte, x: byte, y: byte) {
+    _spr[s].x = x
+    _spr[s].y = y
+}
+
+/// sprite s shown (its image set, and loaded, first)
+fn sms_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn sms_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites' planes always in their order: more than the VDP shows on a line, those after
+/// are left out there (the default: they take turns, a frame each)
+fn sms_set_sprites_no_turns() {
+    _turns = false
+    _first = 0
+}
+
+/// the sprites on the screen as the program left them: their planes from plane 0, sprite 0's
+/// first (in front), the list ended after them; with turns, while the VDP left planes out, the
+/// first sprite moves on a frame each. The planes are the sprites': sms_put_sprite_plane on one of
+/// them lasts until the next update.
+fn sms_update_sprites() {
+    var k = _gather()
+    var n = k
+    if k < SMS_SPRITE_COUNT {
+        _ys[k] = _END
+        n += 1
+    }
+    sms_copy_to_vram(SMS_VRAM_SPRITES, &_ys[0], (word)n)
+    sms_copy_to_vram(SMS_VRAM_SPRITES + 0x80, &_xn[0], (word)k << 1)
+    _ends = k
+}
+
+/// _planes's, for the row it puts (the code is in the ROM): the sprite's x and the row's y (255:
+/// past the lines), the pieces a row, the rows left, the row's first tile and the tiles a row, the
+/// planes left as it started, where its planes' y go
+var _px: byte
+var _py: byte
+var _pw: byte
+var _prows: byte
+var _ptile: byte
+var _pstep: byte
+var _pbefore: byte
+var _pyat: *byte
+
+/// sprite p's planes from plane k (below SMS_SPRITE_COUNT), those on the screen, while there are
+/// planes; the plane after them (a row's pieces from its x, those past the right edge left out; a
+/// row at or past the screen's lines, and those after it, left out)
+asm fn _planes(p: *_Sprite in HL, k: byte in A): byte in A {
+    inc hl              ; past shown
+    ld b,a
+    ld a,SMS_SPRITE_COUNT
+    sub b
+    ld ixh,a            ; the planes left
+    ld e,(hl)           ; its image
+    inc hl
+    ld d,(hl)
+    inc hl
+    ld a,(hl)
+    ld (_px),a
+    inc hl
+    ld a,(hl)
+    ld (_py),a
+    ld a,(de)           ; w
+    ld (_pw),a
+    ld c,a
+    inc de
+    ld a,(de)           ; h
+    ld (_prows),a
+    inc de
+    ld a,(de)           ; the first tile
+    ld (_ptile),a
+    ld a,(_tinc)
+    ld ixl,a
+    dec a
+    ld a,c
+    jr z,single
+    add a,a             ; 8 x 16: two tiles a piece
+single:
+    ld (_pstep),a
+    ld l,b
+    ld h,0
+    ld de,_ys
+    add hl,de
+    ld (_pyat),hl
+    ld l,b
+    ld h,0
+    add hl,hl
+    ld de,_xn
+    add hl,de           ; HL: plane k's x and tile
+    ld a,(_sx)
+    ld e,a
+row:
+    ld a,(_py)
+    cp 192
+    jr nc,done
+    ld a,ixh
+    ld (_pbefore),a
+    ld a,(_px)
+    ld d,a
+    ld a,(_ptile)
+    ld c,a
+    ld a,(_pw)
+    ld b,a
+col:
+    ld (hl),d
+    inc hl
+    ld (hl),c
+    inc hl
+    dec ixh
+    jr z,full
+    ld a,c
+    add a,ixl
+    ld c,a
+    ld a,d
+    add a,e
+    ld d,a
+    jr c,ended          ; the rest past the right edge
+    djnz col
+ended:
+    ld a,(_pbefore)
+    sub ixh
+    call fill
+    ld a,(_pstep)
+    ld b,a
+    ld a,(_ptile)
+    add a,b
+    ld (_ptile),a
+    ld a,(_sy)
+    ld b,a
+    ld a,(_py)
+    add a,b
+    jr nc,below
+    ld a,255
+below:
+    ld (_py),a
+    ld a,(_prows)
+    dec a
+    ld (_prows),a
+    jr nz,row
+done:
+    ld a,SMS_SPRITE_COUNT
+    sub ixh
+    ret
+full:
+    ld a,(_pbefore)
+    call fill
+    ld a,SMS_SPRITE_COUNT
+    ret
+fill:                   ; A (not 0) planes' y the row's, a line above (the VDP shows a plane a
+    push hl             ; line below its y)
+    ld b,a
+    ld a,(_py)
+    dec a
+    ld hl,(_pyat)
+filled:
+    ld (hl),a
+    inc hl
+    djnz filled
+    ld (_pyat),hl
+    pop hl
+    ret
+}

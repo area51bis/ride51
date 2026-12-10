@@ -3,7 +3,7 @@
  *
  * Arguments are passed as an array and never through a shell, so there is
  * no quoting or injection problem (05 §6). stdin is connected to the null
- * device. stdout and stderr are captured through pipes and delivered in
+ * device, or to a file (stdin_path). stdout and stderr are captured through pipes and delivered in
  * chunks by plat_process_pump. Cancellation kills the whole process tree
  * (process group on POSIX, job object on Windows).
  *
@@ -32,6 +32,8 @@ typedef struct PlatProcessDesc {
     const char *const *argv;
     /* NULL = inherit the current directory. */
     const char *working_dir;
+    /* A file the child reads as its stdin; NULL = the null device. */
+    const char *stdin_path;
     /* "NAME=value" entries added to (or replacing in) the inherited
      * environment. NULL-terminated; NULL = inherit unchanged. */
     const char *const *env;
@@ -74,8 +76,9 @@ void plat_process_destroy(PlatProcess *process);
  * the IDE inherit this environment (PATH, a toolchain's own variables). */
 bool plat_env_get(const char *name, CoreStrBuf *out);
 
-/* Makes this process's stdout and stderr carry the bytes written, as UTF-8:
- * on Windows the C runtime adds no CR before each LF (it does in text mode),
+/* Makes this process's stdout and stderr carry the bytes written, as UTF-8,
+ * and its stdin the bytes as they come (a tool's binary input):
+ * on Windows the C runtime adds or takes no CR before each LF (it does in text mode),
  * a console shows UTF-8 (its code page restored when the program ends), and
  * a windowed program (build.def's "windowed") started from a console writes
  * to it where its output goes nowhere else; the console does not wait for

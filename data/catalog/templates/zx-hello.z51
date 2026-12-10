@@ -1,0 +1,11 @@
+// A Z51 program for the Spectrum (14-z51-language.md).
+
+import "zx/screen"
+import "zx/text"
+
+fn main() {
+    zx_clear_screen()
+    zx_set_cursor_pos((ZX_COLUMNS - 13) / 2, ZX_ROWS / 2)
+    zx_print("Hello, world!\0")
+    loop { halt() }
+}

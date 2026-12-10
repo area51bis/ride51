@@ -16,7 +16,7 @@
 #define CMD_REMOVE "settings.keymap.remove"
 #define CMD_RESET  "settings.keymap.reset"
 
-enum { LIST_LINES = 14, DESCRIPTION_CHARS = 72 };
+enum { LIST_LINES = 11, DESCRIPTION_CHARS = 56 };
 
 /* ---- The key asked for ---------------------------------------------------------- */
 
@@ -48,7 +48,7 @@ public:
         shortcut = UIShortcut(PLAT_KEY_IS_CHAR(e.key) ? e.key : PLAT_KEY_FROM_SCANCODE(e.scancode),
                               mods);
         core_strbuf_init(&text);
-        UICommandTable::formatShortcut(shortcut, &text);
+        UICommandTable::shortcutLabel(shortcut, &text);
         setText(core_strbuf_cstr(&text));
         core_strbuf_fini(&text);
         return true;
@@ -233,7 +233,7 @@ void IDESettingsDialog::fillList()
             core_strbuf_append_char(&row, ' ');
         }
         core_strbuf_append_char(&row, ' ');
-        UICommandTable::formatShortcut(_table->shortcut(id), &row);
+        UICommandTable::shortcutLabel(_table->shortcut(id), &row);
         _list->addItem(core_strbuf_cstr(&row));
         _ids.add(id.text());
         core_strbuf_fini(&row);

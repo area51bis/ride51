@@ -5,9 +5,11 @@
 #include "ide/build/IDEBuildPlan.h"
 #include "ide/build/IDEToolchains.h"
 #include "ide/config/IDESettings.h"
+#include "ide/help/IDEHelp6502.h"
 #include "ide/help/IDEHelpX86.h"
 #include "ide/help/IDEHelpZ80.h"
 #include "ide/lang/IDEAssist.h"
+#include "ide/lang/IDELanguages.h"
 #include "ui/UIScreen.h"
 #include "ui/text/UINameMatch.h"
 #include "ui/widgets/UIMessageBox.h"
@@ -89,35 +91,55 @@ void IDEHelp::commandExecute(UICommandId id)
 
 /* ---- The books ------------------------------------------------------------------- */
 
-/* The words of the arguments of `row`, unless they depend on the build ("${...}"). */
-static void fixedWords(const char *arguments, UIStringList *out)
+/* The words of the arguments of `row`, unless they depend on the build ("${...}"); eachWord:
+ * each word that does not (a command's). */
+static void fixedWords(const char *arguments, UIStringList *out, bool eachWord = false)
 {
-    if (strstr(arguments, "${") != NULL) {
+    if (!eachWord && strstr(arguments, "${") != NULL) {
         return;
     }
     for (const char *p = arguments; *p;) {
         size_t n = strcspn(p, " ");
-        if (n > 0) {
-            UIString word(p, n);
+        UIString word(p, n);
+        if (n > 0 && strstr(word.cStr(), "${") == NULL) {
             out->add(word.cStr());
         }
         p += n + (p[n] == ' ');
     }
 }
 
-/* The machines of the z51 toolchain profiles: each platform's name, where its library is (the
- * profile's includes), the arguments its default configuration gives z51 (the rows that apply,
- * as far as they do not depend on the build). */
+/* Whether a pattern of `a` is one of `b` (';' between, without case: "*.z51"). */
+static bool patternsMeet(const char *a, const char *b)
+{
+    for (const char *p = a; p && *p;) {
+        size_t n = strcspn(p, ";");
+        for (const char *q = b; q && *q;) {
+            size_t m = strcspn(q, ";");
+            if (n == m && core_str_eq_nocase(core_str_make(p, n), core_str_make(q, m))) {
+                return true;
+            }
+            q += m + (q[m] == ';');
+        }
+        p += n + (p[n] == ';');
+    }
+    return false;
+}
+
+/* The machines of the profiles that build Z51's files: each platform's name, where its library
+ * is (the profile's includes), the arguments its default configuration gives z51c (the rows
+ * that apply, as far as they do not depend on the build). */
 int IDEHelp::z51Machines(IDEHelpZ51Machine *out, int max) const
 {
+    const IDELanguageService *z51 = IDELanguages::byId("z51");
     int n = 0;
-    for (int i = 0; i < IDEToolchains::count() && n < max; i++) {
+    for (int i = 0; z51 != NULL && i < IDEToolchains::count() && n < max; i++) {
         const IDEToolchain &tc = IDEToolchains::at(i);
         const IDEToolInfo  *tool = IDETools::find(tc.steps[0].tool);
         IDEToolLocation     location;
         IDEResolvedConfig   config;
         const IDESettingsLayer *layers[IDE_ORIGIN_COUNT] = { NULL };
-        if (strcmp(tc.id, "z51") != 0 || tool == NULL || !_tools.locate(*tool, &location, NULL)) {
+        if (tc.steps[0].sources == NULL || !patternsMeet(tc.steps[0].sources, z51->patterns()) ||
+            tool == NULL || !_tools.locate(*tool, &location, NULL)) {
             continue;
         }
         IDEHelpZ51Machine &m = out[n++];
@@ -125,6 +147,7 @@ int IDEHelp::z51Machines(IDEHelpZ51Machine *out, int max) const
         IDEBuildPlan::includeDirs(tc, location, &m.dirs);
         config.resolve(tc.platform, layers);
         m.arguments.add("z51c");
+        fixedWords(tc.steps[0].command, &m.arguments, true);   /* its own words */
         for (const IDEToolchainOption *row = tc.steps[0].options; row && row->setting; row++) {
             if (IDEToolchains::applies(*row, config)) {
                 fixedWords(row->arguments, &m.arguments);
@@ -141,6 +164,7 @@ static const struct {
 } FORMS[] = {
     { "z80", IDEHelpZ80::addForms },
     { "x86", IDEHelpX86::addForms },
+    { "6502", IDEHelp6502::addForms },
 };
 
 void IDEHelp::load()
@@ -262,42 +286,65 @@ void IDEHelp::openIndex(const char *word)
 
 /* ---- Topic search (F1) ------------------------------------------------------------ */
 
-bool IDEHelp::topicFor(CoreStr word, const char *language, const char *tool, IDEHelpRef *out)
+bool IDEHelp::topicFor(CoreStr word, const char *language, const char *tool,
+                       const char *platform, IDEHelpRef *out, int *score)
 {
     const IDEHelpLibrary &lib = library();
     CoreArray             found;   /* IDEHelpRef */
     int                   best = -1, bestScore = -1, ties = 0;
     core_array_init(&found, sizeof(IDEHelpRef));
     lib.named(word, language, &found);
-    for (size_t i = 0; i < found.count; i++) {   /* the tool's book, then the language's own */
+    for (size_t i = 0; i < found.count; i++) {   /* the platform's, the tool's, the language's */
         const IDEHelpBook &book = lib.book(CORE_ARRAY_AT(&found, IDEHelpRef, i)->book);
-        int score = (book.forTool(tool) ? 2 : 0) +
-                    (language != NULL && book.firstLanguage(language) ? 1 : 0);
-        if (score > bestScore) {
-            best = (int)i, bestScore = score, ties = 0;
-        } else if (score == bestScore) {
+        if (!book.fits(tool, platform)) {
+            continue;   /* another tool's or machine's */
+        }
+        int points = (book.forPlatform(platform) ? 4 : 0) + (book.forTool(tool) ? 2 : 0) +
+                     (language != NULL && book.firstLanguage(language) ? 1 : 0);
+        if (points > bestScore) {
+            best = (int)i, bestScore = points, ties = 0;
+        } else if (points == bestScore) {
             ties++;
         }
     }
     if (best >= 0 && ties == 0) {
         *out = *CORE_ARRAY_AT(&found, IDEHelpRef, (size_t)best);
+        if (score != NULL) {
+            *score = bestScore;
+        }
     }
     core_array_fini(&found);
     return best >= 0 && ties == 0;
 }
 
-/* The topic of `word` in `page` (a name of its text; "#if" with its '#', tried without it
- * too), by the books (topicFor) with the file's language and tool. */
-bool IDEHelp::wordTopic(IDEEditorPage *page, CoreStr word, IDEHelpRef *out)
+/* What a word may be written after, its topic's name with it or without: a directive's '#'
+ * ("#if") or '.' (ca65's ".byte", asm6f's ".db" for db), a number's '$' ("$2002", a
+ * register's address). */
+static const char WORD_PREFIXES[] = "#$.";
+
+bool IDEHelp::wordTopic(IDEEditorPage *page, CoreStr word, char before, IDEHelpRef *out)
 {
-    UIString tool;   /* what builds it */
+    UIString   tool, platform;   /* what builds it, for what */
+    IDEHelpRef prefixed;
+    int        bare = -1, with = -1;
     _documents->headers().compileTool(page->path().cStr(), &tool);
-    if (topicFor(word, page->language().id(), tool.cStr(), out)) {
-        return true;
+    _documents->headers().compilePlatform(page->path().cStr(), &platform);
+    bool found = topicFor(word, page->language().id(), tool.cStr(), platform.cStr(), out, &bare);
+    if (before != 0 && strchr(WORD_PREFIXES, before) != NULL) {
+        CoreStrBuf name;
+        core_strbuf_init(&name);
+        core_strbuf_append_fmt(&name, "%c%.*s", before, (int)word.len, word.ptr);
+        /* with it, unless the word alone is the topic of a closer book (".byte" in asm6f's
+         * source: its byte, not ca65's .byte) */
+        if (topicFor(core_str_make(core_strbuf_cstr(&name), name.len), page->language().id(),
+                     tool.cStr(), platform.cStr(), &prefixed, &with) &&
+            with >= bare) {
+            *out = prefixed;
+            found = true;
+        }
+        core_strbuf_fini(&name);
     }
-    return word.len > 1 && word.ptr[0] == '#' &&
-           topicFor(core_str_make(word.ptr + 1, word.len - 1), page->language().id(),
-                    tool.cStr(), out);
+    return found;
 }
 
 /* The characters operators are made of. */
@@ -333,7 +380,7 @@ bool IDEHelp::operatorTopic(IDEEditorPage *page, CoreStr line, int column, int b
     for (int length = end - begin; length > 0; length--) {
         for (int start = CORE_MAX(begin, at - length + 1); start <= at && start + length <= end;
              start++) {
-            if (wordTopic(page, core_str_make(line.ptr + start, (size_t)length), out)) {
+            if (wordTopic(page, core_str_make(line.ptr + start, (size_t)length), 0, out)) {
                 return true;
             }
         }
@@ -396,14 +443,11 @@ void IDEHelp::runTopicSearch()
             q--;
         }
         if (q < p && p < a) {
-            found = wordTopic(page, core_str_make(line.ptr + q, (size_t)(b - q)), &ref);
+            found = wordTopic(page, core_str_make(line.ptr + q, (size_t)(b - q)), 0, &ref);
         }
     }
-    if (!found) {   /* a directive with its '#': "#if" */
-        found = wordTopic(page, a > 0 && line.ptr[a - 1] == '#'
-                                    ? core_str_make(line.ptr + a - 1, word.len + 1)
-                                    : word,
-                          &ref);
+    if (!found) {
+        found = wordTopic(page, word, a > 0 ? line.ptr[a - 1] : 0, &ref);
     }
     if (found) {
         show(IDEHelpPlace::ofTopic(ref));
@@ -437,11 +481,12 @@ static void plainText(const char *text, size_t length, CoreStrBuf *out)
 /* A topic as a tooltip: its syntax's first line (or its name) unless the analysis gave the
  * declaration, its text's first paragraph or item, not a figure's line (or what it gives),
  * where it is told. */
-bool IDEHelp::describeWord(IDEEditorPage *page, CoreStr word, UITooltipContent *out)
+bool IDEHelp::describeWord(IDEEditorPage *page, CoreStr word, char before,
+                           UITooltipContent *out)
 {
     IDEHelpRef ref;
     CoreStrBuf b;
-    if (!wordTopic(page, word, &ref)) {
+    if (!wordTopic(page, word, before, &ref)) {
         return false;
     }
     const IDEHelpTopic &t = library().topic(ref);
@@ -472,7 +517,7 @@ bool IDEHelp::describeWord(IDEEditorPage *page, CoreStr word, UITooltipContent *
 bool IDEHelp::signatureOf(IDEEditorPage *page, CoreStr name, int commas, UITooltipContent *out)
 {
     IDEHelpRef ref;
-    if (!wordTopic(page, name, &ref)) {
+    if (!wordTopic(page, name, 0, &ref)) {
         return false;
     }
     for (const char *line = library().topic(ref).syntax; *line;) {   /* the line of the call */

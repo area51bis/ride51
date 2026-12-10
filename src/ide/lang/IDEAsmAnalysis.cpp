@@ -1,6 +1,7 @@
 #include "ide/lang/IDEAsmAnalysis.h"
 
 #include "core/alloc.h"
+#include "core/str.h"
 #include "ide/lang/IDEHeaders.h"
 #include "plat/fs.h"
 
@@ -17,12 +18,19 @@ struct IDEAsmAnalysis::File {
 /* ---- What declares a name (the header's table) ---------------------------------- */
 
 static const char *const CONSTANT_AFTER[] = { "equ", "=", "defl", NULL };   /* name equ v */
-static const char *const DEFINES[] = { "%define", "%xdefine", "%assign", "define", "defc",
-                                       NULL };                                /* %define n v */
-static const char *const MACROS[] = { "%macro", "macro", NULL };             /* macro name */
+static const char *const DEFINES[] = { "%define", "%xdefine", "%assign", "define", ".define",
+                                       "defc", NULL };                       /* %define n v */
+static const char *const MACROS[] = { "%macro", "macro", ".macro", ".mac", NULL };   /* macro n */
 static const char *const MACRO_AFTER[] = { "macro", NULL };                  /* name macro */
 static const char *const PROCS[] = { "proc", NULL };                         /* name proc */
-static const char *const STRUCTS[] = { "struc", "struct", NULL };            /* struc name */
+static const char *const STRUCTS[] = { "struc", "struct", ".struct", ".union", NULL };
+
+static const char *const NO_WORDS[] = { NULL };
+static const char *const CA65_OPEN[] = { ".proc", ".scope", NULL };
+static const char *const CA65_CLOSE[] = { ".endproc", ".endscope", NULL };
+
+const IDEAsmScopes IDE_ASM_DOT_LOCALS = { '.', NO_WORDS, NO_WORDS };
+const IDEAsmScopes IDE_ASM_6502 = { '@', CA65_OPEN, CA65_CLOSE };
 static const char *const ENDS[] = { "endp", "ends", "endm", NULL };          /* name endp */
 
 static bool inList(const char *const *words, CoreStr word)
@@ -33,17 +41,6 @@ static bool inList(const char *const *words, CoreStr word)
         }
     }
     return false;
-}
-
-static CoreStr trimmed(CoreStr s)
-{
-    while (s.len > 0 && (s.ptr[0] == ' ' || s.ptr[0] == '\t')) {
-        s = core_str_make(s.ptr + 1, s.len - 1);
-    }
-    while (s.len > 0 && (s.ptr[s.len - 1] == ' ' || s.ptr[s.len - 1] == '\t')) {
-        s.len--;
-    }
-    return s;
 }
 
 /* A token that may be a name being declared (not an instruction, a register, a number...). */
@@ -59,12 +56,13 @@ static CoreStr commentText(CoreStr c)
     while (c.len > 0 && c.ptr[0] == ';') {
         c = core_str_make(c.ptr + 1, c.len - 1);
     }
-    return trimmed(c);
+    return core_str_trim(c);
 }
 
 /* ---- The analysis ---------------------------------------------------------------- */
 
-IDEAsmAnalysis::IDEAsmAnalysis(const IDESpecLexer &lexer) : _lexer(lexer)
+IDEAsmAnalysis::IDEAsmAnalysis(const IDESpecLexer &lexer, const IDEAsmScopes &scopes)
+    : _lexer(lexer), _scopes(scopes)
 {
     core_array_init(&_files, sizeof(File *));
     core_array_init(&_included, sizeof(const IDEFileIndex *));
@@ -91,14 +89,46 @@ const IDEFileIndex &IDEAsmAnalysis::included(int i) const
     return **CORE_ARRAY_AT(&_included, const IDEFileIndex *, (size_t)i);
 }
 
+/* A name of a scope (.proc) and the scopes open around it: how many. */
+struct Scoped {
+    int def, depth;
+};
+
+/* The definitions `list` holds (int) end at `line`. */
+static void endAt(CoreArray *list, IDEFileIndex *index, int line)
+{
+    for (size_t i = 0; i < list->count; i++) {
+        index->at(*CORE_ARRAY_AT(list, int, i)).to = line;
+    }
+    core_array_clear(list);
+}
+
+/* The names of the scopes `depth` deep and deeper end at `line`. */
+static void endScope(CoreArray *scoped, IDEFileIndex *index, int depth, int line)
+{
+    size_t kept = 0;
+    for (size_t i = 0; i < scoped->count; i++) {
+        Scoped s = *CORE_ARRAY_AT(scoped, Scoped, i);
+        if (s.depth >= depth) {
+            index->at(s.def).to = line;
+        } else {
+            *CORE_ARRAY_AT(scoped, Scoped, kept++) = s;
+        }
+    }
+    scoped->count = kept;
+}
+
 void IDEAsmAnalysis::read(const CoreStr *lines, int count, IDEFileIndex *index,
                           UIStringList *includes) const
 {
     CoreArray  tokens, locals;   /* UIToken; int: the local labels of the label above */
+    CoreArray  open, scoped;     /* int: the scopes open, innermost last; Scoped: their names */
     CoreStrBuf doc;
     int        state = 0, owner = -1;
     core_array_init(&tokens, sizeof(UIToken));
     core_array_init(&locals, sizeof(int));
+    core_array_init(&open, sizeof(int));
+    core_array_init(&scoped, sizeof(Scoped));
     core_strbuf_init(&doc);
     for (int line = 0; line < count; line++) {
         CoreStr        text = lines[line];
@@ -140,8 +170,20 @@ void IDEAsmAnalysis::read(const CoreStr *lines, int count, IDEFileIndex *index,
                              : core_str_make("", 0);
         size_t  codeEnd = comment >= 0 ? (size_t)t[comment].start : text.len;
         int     nameToken = -1, restFrom = -1;
+        bool    opens = false;
         UITokenKind kind = UI_TOKEN_LABEL;
-        if (inList(DEFINES, w0) || inList(MACROS, w0) || inList(STRUCTS, w0)) {
+        if (inList(_scopes.close, w0) && open.count > 0) {   /* its names end here */
+            endScope(&scoped, index, (int)open.count, line);
+            endAt(&locals, index, line);
+            owner = -1;
+            open.count--;
+        } else if (inList(_scopes.open, w0)) {   /* .proc name: a label, then its scope */
+            if (k1 >= 0 && isNameToken(t[k1])) {
+                nameToken = k1;
+                opens = true;
+                restFrom = t[k1].start + t[k1].length;
+            }
+        } else if (inList(DEFINES, w0) || inList(MACROS, w0) || inList(STRUCTS, w0)) {
             if (k1 >= 0 && isNameToken(t[k1])) {   /* the directive, then the name */
                 nameToken = k1;
                 kind = inList(DEFINES, w0) ? UI_TOKEN_CONSTANT
@@ -167,14 +209,14 @@ void IDEAsmAnalysis::read(const CoreStr *lines, int count, IDEFileIndex *index,
             CoreStr name = core_str_make(text.ptr + t[nameToken].start,
                                          (size_t)t[nameToken].length);
             CoreStr rest = (size_t)restFrom < codeEnd
-                               ? trimmed(core_str_make(text.ptr + restFrom,
+                               ? core_str_trim(core_str_make(text.ptr + restFrom,
                                                        codeEnd - (size_t)restFrom))
                                : core_str_make("", 0);
             if (name.len > 0 && name.ptr[name.len - 1] == ':') {
                 name.len--;
             }
             if (kind == UI_TOKEN_CONSTANT && rest.len > 0 && rest.ptr[0] == '=') {
-                rest = trimmed(core_str_make(rest.ptr + 1, rest.len - 1));   /* defc n = v */
+                rest = core_str_trim(core_str_make(rest.ptr + 1, rest.len - 1));   /* defc n = v */
             }
             if (doc.len == 0 && comment >= 0) {   /* the comment after it on its line */
                 core_strbuf_append_str(&doc, commentText(core_str_make(
@@ -188,7 +230,7 @@ void IDEAsmAnalysis::read(const CoreStr *lines, int count, IDEFileIndex *index,
             d.kind = kind;
             d.line = line;
             d.column = t[nameToken].start;
-            d.signature = index->keep(trimmed(core_str_make(text.ptr, codeEnd)));
+            d.signature = index->keep(core_str_trim(core_str_make(text.ptr, codeEnd)));
             d.detail = index->keep(kind == UI_TOKEN_LABEL ? core_str_make("", 0) : rest);
             d.params = d.typeName = d.bases = "";
             d.scope = "";
@@ -196,29 +238,39 @@ void IDEAsmAnalysis::read(const CoreStr *lines, int count, IDEFileIndex *index,
             d.parent = d.function = -1;
             d.from = d.to = line;
             d.body = true;
-            bool local = kind == UI_TOKEN_LABEL && name.ptr[0] == '.';
+            bool local = kind == UI_TOKEN_LABEL && name.ptr[0] == _scopes.local;
+            bool inScope = !local && kind != UI_TOKEN_MACRO && open.count > 0;   /* macros: any */
             if (local && owner >= 0) {
                 d.scope = index->at(owner).name;
                 d.from = index->at(owner).line;
+            } else if (inScope) {
+                const IDEDefinition &s = index->at(*CORE_ARRAY_AT(&open, int, open.count - 1));
+                d.scope = s.name;
+                d.from = s.line;
+                d.to = count - 1;
             }
             int def = index->add(d);
+            if (inScope) {
+                Scoped s = { def, (int)open.count };
+                core_array_append(&scoped, &s);
+            }
             if (local) {
                 core_array_append(&locals, &def);
             } else if (kind == UI_TOKEN_LABEL) {   /* the locals above end before it */
-                for (size_t i = 0; i < locals.count; i++) {
-                    index->at(*CORE_ARRAY_AT(&locals, int, i)).to = line - 1;
-                }
-                core_array_clear(&locals);
+                endAt(&locals, index, line - 1);
                 owner = def;
+            }
+            if (opens) {
+                core_array_append(&open, &def);
             }
         }
         core_strbuf_clear(&doc);
     }
-    for (size_t i = 0; i < locals.count; i++) {
-        index->at(*CORE_ARRAY_AT(&locals, int, i)).to = count - 1;
-    }
+    endAt(&locals, index, count - 1);
     core_strbuf_fini(&doc);
     core_array_fini(&locals);
+    core_array_fini(&open);
+    core_array_fini(&scoped);
     core_array_fini(&tokens);
 }
 
@@ -324,7 +376,7 @@ UITokenKind IDEAsmAnalysis::nameKind(int line, CoreStr name, UITokenKind guess) 
     return guess;
 }
 
-/* No functions: a label's local labels are its "locals" (localsAt). */
+/* No functions: a label's local labels, and a scope's names, are its "locals" (localsAt). */
 int IDEAsmAnalysis::functionAt(int line) const
 {
     CORE_UNUSED(line);
@@ -341,7 +393,7 @@ void IDEAsmAnalysis::localsAt(int line, CoreArray *out) const
 {
     for (int i = 0; i < _index.count(); i++) {
         const IDEDefinition &d = _index.at(i);
-        if (d.kind == UI_TOKEN_LABEL && d.scope[0] && d.from <= line && line <= d.to) {
+        if (d.scope[0] && d.from <= line && line <= d.to) {
             core_array_append(out, &i);
         }
     }

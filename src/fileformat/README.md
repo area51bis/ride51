@@ -1,9 +1,9 @@
-# fileformat — ZX Spectrum and Amstrad CPC file formats, as bytes
+# fileformat — ZX Spectrum, Amstrad CPC, MSX and Master System file formats, as bytes
 
 A library of its own: the emulator (`emu/zx`, saving and loading a running
 machine) and the Z51 assembler and compiler (writing a program) share the
 formats, so each is written once. C99 (D-017). A folder for each machine
-(`zx/`, `cpc/`), what they share at the top. Prefix (D-030): `fmt_` /
+(`zx/`, `cpc/`, `msx/`, `sms/`), what they share at the top. Prefix (D-030): `fmt_` /
 `Fmt` / `FMT_`, then the machine (`fmt_zx_tap_`, `fmt_cpc_cdt_`; `fmt_cpm_`
 shared): distinct from the emulators' `zx_` and `cpc_`. Depends only on
 `core`.
@@ -20,6 +20,9 @@ shared): distinct from the emulators' `zx_` and `cpc_`. Depends only on
 | `cpc/fmt_cpc_sna.h/.c` | The CPC's SNA: the header's layout (the emulator's snapshots read and write it) and a snapshot written from a state (Z51's) |
 | `cpc/fmt_cpc_cdt.h/.c` | A CPC tape (CDT) with files as the firmware saves them (Z51's .cdt, the tests' tapes); its records and headers read back (cpc51 starting a tape's program at once) |
 | `cpc/fmt_cpc_amsdos.h/.c` | An AMSDOS data disk (the CPC's) with a binary program and its AMSDOS header (the IDE's `cpc.output` dsk) |
+| `msx/fmt_msx_cas.h/.c` | MSX tapes as CAS files: the blocks' mark, a binary file (BLOAD's), an ASCII file (Z51's .cas, the tests' tapes; msxcore reads them with it) |
+| `msx/fmt_msx_rom.h/.c` | A RAM program as a 16 KB MSX cartridge whose INIT copies it to the RAM (Z51's .rom) |
+| `sms/fmt_sms_rom.h/.c` | Master System cartridges (Z51's .sms): the export BIOS's header and checksum (sms51's too), a program in the ROM, a RAM program with the code that copies it |
 
 Design notes:
 - Only the formats: no machine. A caller fills the registers and the memory;
@@ -33,3 +36,6 @@ Limitations:
   tape's order are not followed; headerless blocks, arrays and DATA are
   refused.
 - The 128K SNA is written, not read (the emulator has no 128K model yet).
+- An MSX cartridge of a RAM program holds 16336 bytes and runs from
+  8000h or above; its INIT puts page 2 in page 3's primary slot (a RAM
+  in an expanded slot is not looked for).

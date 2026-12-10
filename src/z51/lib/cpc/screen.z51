@@ -1,62 +1,152 @@
 /// screen.z51 — the CPC's screen: its colors (the firmware's 27, by their numbers), its pens
-/// (each pixel keeps a pen; set_pen_color says the pen's color, and what was drawn with it
+/// (each pixel keeps a pen; cpc_set_pen_color says the pen's color, and what was drawn with it
 /// changes at once), the border, clearing it. Points and shapes are graphics.z51's, text
-/// text.z51's. They draw with the pen set_pen chose (pen 1 at the start) on the background's
-/// (set_background_pen: pen 0). The start-up gives the pens the firmware's colors (pen 0 BLUE,
-/// 1 BRIGHT_YELLOW, 2 BRIGHT_CYAN, 3 BRIGHT_RED...) and the border BLUE.
+/// text.z51's. They draw with the pen cpc_set_pen chose (pen 1 at the start) on the background's
+/// (cpc_set_background_pen: pen 0). The start-up gives the pens the firmware's colors (pen 0
+/// CPC_BLUE, 1 CPC_BRIGHT_YELLOW, 2 CPC_BRIGHT_CYAN, 3 CPC_BRIGHT_RED...) and the border CPC_BLUE.
+/// The mode is the program's (CPC_MODE); with others (CPC_MODE_n, or CPC_MODE=any: every one)
+/// cpc_set_screen_mode changes it.
 
 /// the colors, as BASIC's INK numbers them
-const BLACK = 0
-const BLUE = 1
-const BRIGHT_BLUE = 2
-const RED = 3
-const MAGENTA = 4
-const MAUVE = 5
-const BRIGHT_RED = 6
-const PURPLE = 7
-const BRIGHT_MAGENTA = 8
-const GREEN = 9
-const CYAN = 10
-const SKY_BLUE = 11
-const YELLOW = 12
-const WHITE = 13
-const PASTEL_BLUE = 14
-const ORANGE = 15
-const PINK = 16
-const PASTEL_MAGENTA = 17
-const BRIGHT_GREEN = 18
-const SEA_GREEN = 19
-const BRIGHT_CYAN = 20
-const LIME = 21
-const PASTEL_GREEN = 22
-const PASTEL_CYAN = 23
-const BRIGHT_YELLOW = 24
-const PASTEL_YELLOW = 25
-const BRIGHT_WHITE = 26
+const CPC_BLACK = 0
+const CPC_BLUE = 1
+const CPC_BRIGHT_BLUE = 2
+const CPC_RED = 3
+const CPC_MAGENTA = 4
+const CPC_MAUVE = 5
+const CPC_BRIGHT_RED = 6
+const CPC_PURPLE = 7
+const CPC_BRIGHT_MAGENTA = 8
+const CPC_GREEN = 9
+const CPC_CYAN = 10
+const CPC_SKY_BLUE = 11
+const CPC_YELLOW = 12
+const CPC_WHITE = 13
+const CPC_PASTEL_BLUE = 14
+const CPC_ORANGE = 15
+const CPC_PINK = 16
+const CPC_PASTEL_MAGENTA = 17
+const CPC_BRIGHT_GREEN = 18
+const CPC_SEA_GREEN = 19
+const CPC_BRIGHT_CYAN = 20
+const CPC_LIME = 21
+const CPC_PASTEL_GREEN = 22
+const CPC_PASTEL_CYAN = 23
+const CPC_BRIGHT_YELLOW = 24
+const CPC_PASTEL_YELLOW = 25
+const CPC_BRIGHT_WHITE = 26
 
 /// each color as the Gate Array takes it
 const _HARDWARE: byte[27] = [0x14, 0x04, 0x15, 0x1C, 0x18, 0x1D, 0x0C, 0x05, 0x0D, 0x16, 0x06, 0x17, 0x1E, 0x00, 0x1F, 0x0E, 0x07, 0x0F, 0x12, 0x02, 0x13, 0x1A, 0x19, 0x1B, 0x0A, 0x03, 0x0B]
+
+#if CPC_MODES > 1
+/// With more than one mode (CPC_MODE_n, or CPC_MODE=any): the mode now (cpc_set_screen_mode changes
+/// it), the pixels across (graphics.z51's) and the text's columns (text.z51's): 160 and 20 in
+/// mode 0, 320 and 40 in mode 1, 640 and 80 in mode 2
+var cpc_current_screen_mode: byte = CPC_MODE
+var CPC_SCREEN_W: word = (word)160 << CPC_MODE
+var CPC_COLUMNS: byte = 20 << CPC_MODE
+
+/// the mode's as the library draws by them (read only; cpc_set_screen_mode sets them): x >>
+/// cpc_screen_shift its byte in the line, x & cpc_screen_px_last its place in it, a cell's bytes in
+/// a line 1 << cpc_screen_cell_shift, a pen's number & cpc_screen_pens_last, each place's pixel
+/// bits (cpc_screen_masks) and each pen's in every pixel (cpc_screen_fills)
+var cpc_screen_shift: byte = CPC_MODE + 1
+var cpc_screen_px_last: byte = (2 << CPC_MODE) - 1
+var cpc_screen_cell_shift: byte = 2 - CPC_MODE
+var cpc_screen_pens_last: byte = (1 << (4 >> CPC_MODE)) - 1
+#if defined(CPC_MODE_0)
+const _MASK0: byte[2] = [0xAA, 0x55]
+const _FILL0: byte[16] = [0x00, 0xC0, 0x0C, 0xCC, 0x30, 0xF0, 0x3C, 0xFC, 0x03, 0xC3, 0x0F,
+                          0xCF, 0x33, 0xF3, 0x3F, 0xFF]
+#endif
+#if defined(CPC_MODE_1)
+const _MASK1: byte[4] = [0x88, 0x44, 0x22, 0x11]
+const _FILL1: byte[4] = [0x00, 0xF0, 0x0F, 0xFF]
+#endif
+#if defined(CPC_MODE_2)
+const _MASK2: byte[8] = [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01]
+const _FILL2: byte[2] = [0x00, 0xFF]
+#endif
+#if CPC_MODE == 0
+var cpc_screen_masks: *byte = &_MASK0[0]
+var cpc_screen_fills: *byte = &_FILL0[0]
+#elif CPC_MODE == 1
+var cpc_screen_masks: *byte = &_MASK1[0]
+var cpc_screen_fills: *byte = &_FILL1[0]
+#else
+var cpc_screen_masks: *byte = &_MASK2[0]
+var cpc_screen_fills: *byte = &_FILL2[0]
+#endif
+#endif
 
 #include "_mode.inc"
 
 /// the pen's in every pixel of a byte (graphics.z51 and text.z51 draw with it), and the
 /// background's
-var ink_bits: byte = _PEN1
-var paper_bits: byte = 0
+var cpc_ink_bits: byte = _PEN1
+var cpc_paper_bits: byte = 0
+#if CPC_MODES > 1
+var _ink_pen: byte = 1        // (cpc_set_screen_mode makes their bits again)
+var _paper_pen: byte = 0
+#endif
 
 /// the pen points, lines, shapes and text are drawn with (BASIC's PEN; pen 1 at the start)
-fn set_pen(pen: byte) {
-    ink_bits = _FILL[pen & (len(_FILL) - 1)]
+fn cpc_set_pen(pen: byte) {
+#if CPC_MODES > 1
+    _ink_pen = pen
+#endif
+    cpc_ink_bits = _pen_bits(pen)
 }
 
-/// the pen of the background: text's, DRAW_RESET's, what clear_screen, clear_rect and scroll_up
-/// leave (BASIC's PAPER; pen 0 at the start)
-fn set_background_pen(pen: byte) {
-    paper_bits = _FILL[pen & (len(_FILL) - 1)]
+/// the pen of the background: text's, CPC_DRAW_RESET's, what cpc_clear_screen, cpc_clear_rect and
+/// cpc_scroll_up leave (BASIC's PAPER; pen 0 at the start)
+fn cpc_set_background_pen(pen: byte) {
+#if CPC_MODES > 1
+    _paper_pen = pen
+#endif
+    cpc_paper_bits = _pen_bits(pen)
 }
+
+#if CPC_MODES > 1
+/// the screen in mode m (one of the program's: CPC_MODE, CPC_MODE_n), cleared to the
+/// background's pen, as BASIC's MODE; the pens keep their numbers (one past the mode's last
+/// taken by its low bits, as BASIC does)
+fn cpc_set_screen_mode(m: byte) {
+    cpc_current_screen_mode = m
+    CPC_SCREEN_W = (word)160 << m
+    CPC_COLUMNS = 20 << m
+    cpc_screen_shift = m + 1
+    cpc_screen_px_last = (2 << m) - 1
+    cpc_screen_cell_shift = 2 - m
+    cpc_screen_pens_last = (1 << (4 >> m)) - 1
+    when m {
+#if defined(CPC_MODE_0)
+        0: { cpc_screen_masks = &_MASK0[0]; cpc_screen_fills = &_FILL0[0] }
+#endif
+#if defined(CPC_MODE_1)
+        1: { cpc_screen_masks = &_MASK1[0]; cpc_screen_fills = &_FILL1[0] }
+#endif
+#if defined(CPC_MODE_2)
+        2: { cpc_screen_masks = &_MASK2[0]; cpc_screen_fills = &_FILL2[0] }
+#endif
+    }
+    _set_mode(0x8C | m)
+    cpc_ink_bits = _pen_bits(_ink_pen)
+    cpc_paper_bits = _pen_bits(_paper_pen)
+    cpc_clear_screen()
+}
+
+/// the Gate Array's RMR: both ROMs out, the mode
+asm fn _set_mode(rmr: byte in C) {
+    ld b,0x7F
+    out (c),c
+    ret
+}
+#endif
 
 /// pen `pen`'s color (0-15; 16 the border): what was drawn with it changes at once (BASIC's INK)
-asm fn set_pen_color(pen: byte in E, color: byte in A) {
+asm fn cpc_set_pen_color(pen: byte in E, color: byte in A) {
     ld hl,_HARDWARE
     add a,l
     ld l,a
@@ -71,14 +161,33 @@ near:
     ret
 }
 
+/// n pens' colors from pen `first`, from `colors` (a byte each, 0-26): what was drawn with them
+/// changes at once
+asm fn cpc_set_pen_colors(first: byte in E, colors: *byte in HL, n: byte in B) {
+    inc b
+    dec b
+    ret z
+pen:
+    ld a,(hl)
+    push hl
+    push bc
+    call cpc_set_pen_color
+    pop bc
+    pop hl
+    inc hl
+    inc e
+    djnz pen
+    ret
+}
+
 /// the border's color
-fn set_border(color: byte) {
-    set_pen_color(16, color)
+fn cpc_set_border(color: byte) {
+    cpc_set_pen_color(16, color)
 }
 
 /// every pixel in the background's pen
-fn clear_screen() {
-    _fill_screen(paper_bits)
+fn cpc_clear_screen() {
+    _fill_screen(cpc_paper_bits)
 }
 
 /// the screen's 16 KB filled with b: pushed, 2 KB at a time with the interrupts held (the stack
@@ -139,18 +248,29 @@ off:
     ret
 }
 
+/// the address of a cell's first line of pixels (x a column of the mode's text, y a row 0-24;
+/// the next lines: 800h further each, cpc_get_next_line); a cell's line is 4, 2 or 1 bytes in
+/// modes 0, 1, 2
+fn cpc_get_cell_addr(x: byte, y: byte): *byte {
+    return (*byte)(0xC000 + (word)y * 80 + _cells_bytes(x))
+}
+
 /// a rectangle of cells (x, y: its top left cell; w x h cells) in the background's pen
-fn clear_rect(x: byte, y: byte, w: byte, h: byte) {
+fn cpc_clear_rect(x: byte, y: byte, w: byte, h: byte) {
     for line in y * 8..<(y + h) * 8 {
-        fill((*byte)(_LINE[line] + (word)x * _CELL_BYTES), paper_bits, (word)w * _CELL_BYTES)
+        fill((*byte)(_LINE[line] + _cells_bytes(x)), cpc_paper_bits, _cells_bytes(w))
     }
 }
 
 /// the screen up a row of cells; the new last row in the background's pen
-fn scroll_up() {
+fn cpc_scroll_up() {
     for line in 0..7 {
         var base: *byte = (*byte)(0xC000 + (word)line * 0x800)
         copy(base, base + 80, 24 * 80)
     }
-    clear_rect(0, 24, 80 / _CELL_BYTES, 1)
+#if CPC_MODES == 1
+    cpc_clear_rect(0, 24, 80 / _CELL_BYTES, 1)
+#else
+    cpc_clear_rect(0, 24, CPC_COLUMNS, 1)
+#endif
 }

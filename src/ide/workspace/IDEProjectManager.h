@@ -1,13 +1,19 @@
 /*
- * ide/workspace/IDEProjectManager.h - Projects in the IDE (D-055): the
- * Project menu's commands and the Project panel.
+ * ide/workspace/IDEProjectManager.h - Projects in the IDE (D-055, D-105):
+ * their commands, the Project menu, File ▸ Recent projects, the toolbar's
+ * run configuration list, and the Project panel.
  *
  * Commands (one definition each, ui-map.md):
  *   project.new        New project...        IDENewProjectDialog, then
  *                                            IDEWorkspace::create; the
  *                                            first source opens
  *   project.open       Open project...       the file chooser on ride51.json
+ *                      (Ctrl+Shift+O, Visual Studio's and NetBeans')
  *   project.close      Close project
+ *   project.recent.<file>                    opens a recent project
+ *                                            (IDERecentProjects; one
+ *                                            command per file, made when
+ *                                            listed: "name (folder)")
  *   project.buildConfig.<name>               the active build configuration
  *   project.target.<name>                    the active target (D-093)
  *   project.runConfig.<name>                 the active run configuration
@@ -16,10 +22,14 @@
  *                                            project has it)
  *   project.settings   Project settings...   IDEProjectSettingsDialog; OK
  *                                            writes ride51.json
- * createMenu() makes the Project menu: New, Open, Close, Build
- * configuration ▸, Target ▸, Run configuration ▸, Project settings. The
- * submenus hold the open project's entries of their lists, filled again whenever
- * the project changes ("No project open" without one).
+ * createMenu() makes the Project menu: Build configuration ▸, Target ▸,
+ * Run configuration ▸, Project settings (Visual Studio's: what the open
+ * project is; New, Open and Close are File's). The submenus hold the open
+ * project's entries of their lists, filled again whenever the project
+ * changes ("No project open" without one). createRecentMenu() makes File ▸
+ * Recent projects, the projects there are of the list ("No recent
+ * projects" without one). createRunList() makes the toolbar's list of
+ * run configurations (IDEActiveList, IntelliJ's).
  *
  * Opening, making or closing a project closes the documents open first
  * (IntelliJ's: they are the project's), asking about their changes; Cancel
@@ -37,6 +47,7 @@
 #include "ide/workspace/IDENewProjectDialog.h"
 #include "ide/workspace/IDEProjectPanel.h"
 #include "ide/workspace/IDEProjectSettingsDialog.h"
+#include "ide/workspace/IDERecentProjects.h"
 #include "ui/dock/UIDockArea.h"
 
 class IDEProjectManager : public UICommandHandler, private IDEWorkspaceListener {
@@ -50,6 +61,14 @@ public:
     /* The Project menu (owned by the caller; the manager fills its
      * submenus while it lives). */
     UIMenu          *createMenu(const char *label);
+    /* File ▸ Recent projects (owned by the caller; filled while the manager lives). */
+    UIMenu          *createRecentMenu(const char *label);
+    /* The toolbar's run configuration list (owned by the caller, let go by the manager when
+     * it goes). */
+    UIWidget        *createRunList();
+    /* Where the recent projects are kept (IDERecentProjects::setFile). */
+    void             setRecentFile(const char *path);
+    const IDERecentProjects &recent() const { return _recent; }
 
     /* Opens the project of `file` (ride51.json), telling what is wrong. */
     bool openProject(const char *file);
@@ -81,10 +100,18 @@ private:
     UICommandTable  &_commands;
     IDEProjectPanel *_panel;
     UIMenu          *_listMenus[IDE_LIST_COUNT];   /* the menu's, while the menu lives */
+    UIMenu          *_recentMenu;                  /* File ▸ Recent projects, or NULL */
+    IDEActiveList   *_runList;                     /* the toolbar's, or NULL */
+    IDERecentProjects _recent;
     UIString         _lastLocation;
 
     static const Command *find(UICommandId id);
     void fillMenus();
+    /* The recent projects there are, as commands, into `menu` ("No recent projects": none). */
+    void addRecent(UIMenu *menu);
+    void fillRecent();
+    /* The recent project a "project.recent." command opens ("" for another command). */
+    static const char *recentFile(UICommandId id);
     /* The entry a "project.buildConfig."/"project.target."/"project.runConfig." command
      * names, its list in `list`; or -1. */
     int  entryOf(UICommandId id, IDEProjectList *list) const;

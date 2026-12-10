@@ -4,6 +4,7 @@
 book ZX Spectrum hardware
 shelf ZX Spectrum
 place 50
+platforms zxspectrum
 languages z80asm z51 c
 ignorecase
 text

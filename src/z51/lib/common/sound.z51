@@ -1,0 +1,179 @@
+/// sound.z51 — notes and tunes (notes.z51's) on the machine's sound chip, the same on every
+/// machine: SOUND_CHANNELS channels of tone, each with its volume. Made of the machine's module:
+/// the AY's (zx/ay on the 128K, cpc/ay, msx/ay), the Master System's PSG (sms/psg); what else
+/// the chip does (the AY's noise and envelope, the PSG's noise channel) is there. The 48K has no
+/// sound chip (zx/beeper plays its speaker, taking the processor).
+///
+/// The functions write what the chip is to get; update_sound() gives it to the chip and moves the
+/// tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in its
+/// loop. Tunes keep a tempo of 50 frames a second on every machine.
+#if ZX48
+#error "the ZX Spectrum 48K has no sound chip: zx/beeper plays its speaker"
+#elif ZX
+import "zx/ay"
+#elif CPC
+import "cpc/ay"
+#elif MSX
+import "msx/ay"
+#elif MASTER_SYSTEM
+import "sms/psg"
+#endif
+
+/// the channels of tone: 0 to SOUND_CHANNELS - 1
+const SOUND_CHANNELS = 3
+
+#if MASTER_SYSTEM
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    sms_psg_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    sms_psg_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    sms_psg_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return sms_psg_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    sms_psg_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    sms_psg_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    sms_psg_update()
+}
+
+#elif ZX
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24), its tone on and its noise
+/// off
+inline fn set_note(ch: byte, note: byte) {
+    zx_ay_set_note(ch, note)
+    zx_ay_set_mix(ch, true, false)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    zx_ay_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    zx_ay_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return zx_ay_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    zx_ay_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    zx_ay_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    zx_ay_update()
+}
+
+#elif CPC
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24), its tone on and its noise
+/// off
+inline fn set_note(ch: byte, note: byte) {
+    cpc_ay_set_note(ch, note)
+    cpc_ay_set_mix(ch, true, false)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    cpc_ay_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    cpc_ay_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return cpc_ay_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    cpc_ay_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    cpc_ay_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    cpc_ay_update()
+}
+
+#elif MSX
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24), its tone on and its noise
+/// off
+inline fn set_note(ch: byte, note: byte) {
+    msx_ay_set_note(ch, note)
+    msx_ay_set_mix(ch, true, false)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    msx_ay_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    msx_ay_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return msx_ay_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    msx_ay_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    msx_ay_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    msx_ay_update()
+}
+
+#endif

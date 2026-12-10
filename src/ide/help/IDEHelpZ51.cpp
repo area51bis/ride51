@@ -2,6 +2,7 @@
 
 #include "core/alloc.h"
 #include "core/path.h"
+#include "core/str.h"
 #include "ide/lang/IDEHeaders.h"
 #include "ide/lang/IDELanguages.h"
 #include "plat/fs.h"
@@ -123,10 +124,11 @@ static void addNames(IDEHelpBook *book, const IDEFileIndex &index, int topic, co
     core_strbuf_fini(&path);
 }
 
-/* The module `path` of `m`: its topic (one for every machine that reads the file) and those
- * of its names. */
+/* The module `path` of `m`, imported as `prefix` and its name ("zx/" for a machine's, D-101; ""
+ * for the common library's): its topic (one for every machine that reads the file) and those of
+ * its names. */
 static void addModuleTopic(IDEHelpBook *book, IDEIndexedAnalysis *analysis,
-                           const IDEHelpZ51Machine &m, const char *path)
+                           const IDEHelpZ51Machine &m, const char *path, const char *prefix)
 {
     char      *text = NULL;
     size_t     length = 0;
@@ -135,20 +137,17 @@ static void addModuleTopic(IDEHelpBook *book, IDEIndexedAnalysis *analysis,
     IDEHeaders headers;
     Z51LibraryContext context(m);
     CoreStr    base = core_path_filename(core_str_from_cstr(path));
-    CoreStr    module = core_str_make(base.ptr, base.len - 4);   /* without .z51 */
     char       name[64];
 
     if (plat_file_read_all(path, &text, &length, NULL) != CORE_STATUS_OK) {
         return;
     }
-    snprintf(name, sizeof(name), "%.*s", (int)module.len, module.ptr);
+    snprintf(name, sizeof(name), "%s%.*s", prefix, (int)base.len - 4, base.ptr);
+    CoreStr module = core_str_from_cstr(name);   /* without .z51 */
     core_array_init(&lines, sizeof(CoreStr));
-    for (size_t at = 0; at < length;) {
-        const char *e = (const char *)memchr(text + at, '\n', length - at);
-        size_t      n = e ? (size_t)(e - (text + at)) : length - at;
-        CoreStr     l = core_str_make(text + at, n);
+    CoreStr l;
+    for (size_t at = 0; core_str_next_line(text, length, &at, &l);) {
         core_array_append(&lines, &l);
-        at += n + 1;
     }
     headers.setProvider(&context);
     analysis->analyze(CORE_ARRAY_DATA(&lines, CoreStr), (int)lines.count, path, &headers);
@@ -178,6 +177,37 @@ static void addModuleTopic(IDEHelpBook *book, IDEIndexedAnalysis *analysis,
     core_free(text);
 }
 
+/* The modules in `dir` (none when it is not there), imported as `prefix` and their names. */
+static void addModules(IDEHelpBook *book, IDEIndexedAnalysis *analysis,
+                       const IDEHelpZ51Machine &m, const char *dir, const char *prefix)
+{
+    UIStringList names;
+    plat_dir_list(dir, addModule, &names, NULL);
+    for (int k = 0; k < names.count(); k++) {
+        CoreStrBuf path;
+        core_strbuf_init(&path);
+        core_strbuf_append_cstr(&path, dir);
+        core_path_append(&path, core_str_from_cstr(names.at(k).cStr()));
+        addModuleTopic(book, analysis, m, core_strbuf_cstr(&path), prefix);
+        core_strbuf_fini(&path);
+    }
+}
+
+/* The folder of `m`'s library: its machine's (--machine in its arguments) */
+static const char *libraryOf(const IDEHelpZ51Machine &m)
+{
+    Z51Options options;
+    char       err[160];
+    z51_options_init(&options);
+    for (int i = 1; i < m.arguments.count();) {   /* after the program */
+        const char *words[2] = { m.arguments.at(i).cStr(),
+                                 i + 1 < m.arguments.count() ? m.arguments.at(i + 1).cStr() : "" };
+        int took = z51_options_parse(&options, 2, words, 0, err, sizeof(err));
+        i += took > 0 ? took : 1;
+    }
+    return z51_profile(options.machine)->library;
+}
+
 void IDEHelpZ51::make(const IDEHelpZ51Machine *machines, int count, IDEHelpBook *out)
 {
     const IDELanguageService *z51 = IDELanguages::byId("z51");
@@ -186,21 +216,20 @@ void IDEHelpZ51::make(const IDEHelpZ51Machine *machines, int count, IDEHelpBook 
     out->setTitle("Z51 library");
     out->setLanguages("z51");
     out->setDescription("The modules of Z51's library, as each machine has them: a program "
-                        "brings one in with import \"name\" and calls its names.");
+                        "brings one in with import \"name\" (the common library's) or import "
+                        "\"zx/name\" (a machine's) and calls its names.");
     out->addSection("Modules");
     for (int i = 0; i < count; i++) {
+        char machine[16];   /* its library's folder in the library's ("zx/") */
+        snprintf(machine, sizeof(machine), "%s/", libraryOf(machines[i]));
         for (int d = 0; d < machines[i].dirs.count(); d++) {
-            UIStringList names;
-            const char  *dir = machines[i].dirs.at(d).cStr();
-            plat_dir_list(dir, addModule, &names, NULL);
-            for (int k = 0; k < names.count(); k++) {
-                CoreStrBuf path;
-                core_strbuf_init(&path);
-                core_strbuf_append_cstr(&path, dir);
-                core_path_append(&path, core_str_from_cstr(names.at(k).cStr()));
-                addModuleTopic(out, analysis, machines[i], core_strbuf_cstr(&path));
-                core_strbuf_fini(&path);
-            }
+            addModules(out, analysis, machines[i], machines[i].dirs.at(d).cStr(), "");
+            CoreStrBuf own;
+            core_strbuf_init(&own);
+            core_strbuf_append_cstr(&own, machines[i].dirs.at(d).cStr());
+            core_path_append(&own, core_str_make(machine, strlen(machine) - 1));
+            addModules(out, analysis, machines[i], core_strbuf_cstr(&own), machine);
+            core_strbuf_fini(&own);
         }
     }
     delete analysis;

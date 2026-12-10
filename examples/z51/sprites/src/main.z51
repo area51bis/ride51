@@ -1,0 +1,127 @@
+// sprites — the common sprites (D-102) on every machine: a ship moved by player 1's input (O P Q A
+// at the start) and balls bouncing, over a picture where the machine has a bitmap. Their images
+// are PNGs (res/sprites), made each machine's by imgconv as the program is built. update_sprites()
+// puts every change on the screen once a frame: the Spectrum and the CPC draw them in the bitmap,
+// what is under them kept; the MSX and the Master System make them of their sprite planes, which
+// take turns where more meet on a line than the hardware shows.
+
+import "sprites"
+import "screen"
+import "text"
+import "input"
+#if !MASTER_SYSTEM
+import "graphics"
+#endif
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#endif
+
+// res/sprites' images: BALL and SHIP (the MSX's patterns and the Master System's sprite tiles one
+// after another)
+#include "res/sprites" | "imgconv {machine} {file}"
+
+const BALLS = 6
+const SHIP_SIZE = 16
+const BALL_SIZE = 8
+const STEP = 2
+
+struct Ball {
+    x: ScreenX
+    y: byte
+    right: bool
+    down: bool
+}
+
+var balls: Ball[BALLS]
+var x: ScreenX = 100
+var y: byte = 150
+/// the frames moved (the examples' test reads it)
+var moves: word
+
+/// the balls at their starts, each its own way; they are sprites 1 to BALLS (the ship, sprite 0,
+/// in front)
+fn start_balls() {
+    for i in 0..<BALLS {
+        var b = &balls[i]
+        b->x = (ScreenX)(i * 37 + 10)
+        b->y = i * 23 + 20
+        b->right = i & 1 != 0
+        b->down = i & 2 != 0
+        set_sprite_image(i + 1, &BALL)
+        show_sprite(i + 1)
+    }
+}
+
+/// each ball a step on, turned back at the screen's edges
+fn move_balls() {
+    for i in 0..<BALLS {
+        var b = &balls[i]
+        if b->right {
+            b->x += 1
+            if b->x >= (ScreenX)(SCREEN_W - BALL_SIZE) { b->right = false }
+        } else {
+            b->x -= 1
+            if b->x == 0 { b->right = true }
+        }
+        if b->down {
+            b->y += 1
+            if b->y >= SCREEN_H - BALL_SIZE { b->down = false }
+        } else {
+            b->y -= 1
+            if b->y <= 8 { b->down = true }
+        }
+        set_sprite_pos(i + 1, b->x, b->y)
+    }
+}
+
+/// the ship moved by player 1's input, kept on the screen
+fn move_ship() {
+    var pad = get_input(1)
+    if pad & INPUT_LEFT != 0 && x >= (ScreenX)STEP { x -= (ScreenX)STEP }
+    if pad & INPUT_RIGHT != 0 && x <= (ScreenX)(SCREEN_W - SHIP_SIZE - STEP) { x += (ScreenX)STEP }
+    if pad & INPUT_UP != 0 && y >= 8 + STEP { y -= STEP }
+    if pad & INPUT_DOWN != 0 && y <= SCREEN_H - SHIP_SIZE - STEP { y += STEP }
+    set_sprite_pos(0, x, y)
+}
+
+/// what is under the sprites: circles and lines where there is a bitmap; the title
+fn picture() {
+#if !MASTER_SYSTEM
+    var r: byte = 10
+    while r < 90 {
+        draw_circle((ScreenX)(SCREEN_W / 2), 100, r)
+        r += 16
+    }
+    for i in 0..<8 {
+        var gx = (ScreenX)i * (ScreenX)(SCREEN_W / 8)
+        draw_line(gx, 20, gx, SCREEN_H - 1)
+    }
+#endif
+    set_cursor_pos(0, 0)
+    print("OPQA: move\0")
+}
+
+fn main() {
+#if ZX
+    zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLUE, bright: true })
+    zx_set_border(ZX_BLUE)
+#elif CPC
+    cpc_set_pen(2)                      // the picture in cyan (the ship's yellow and red: 1, 3)
+#endif
+    clear_screen()
+    picture()
+    load_image(&SHIP)
+    load_image(&BALL)
+    set_sprite_image(0, &SHIP)
+    show_sprite(0)
+    start_balls()
+    loop {
+        halt()
+        update_sprites()
+        move_ship()
+        move_balls()
+        moves += 1
+    }
+}

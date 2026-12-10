@@ -1,0 +1,109 @@
+/// screen.z51 — the screen, the same on every machine: its size, clearing it, scrolling it. Made
+/// of the machine's module (zx/screen, cpc/screen, msx/screen, sms/screen). It clears in the
+/// colors the machine's module set (zx_set_ink, cpc_set_pen...); colors, the border and the
+/// screen modes are each machine's, there.
+#if ZX
+import "zx/graphics"
+import "zx/screen"
+#elif CPC
+import "cpc/graphics"
+import "cpc/screen"
+#elif MSX
+import "msx/graphics"
+import "msx/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+#endif
+
+/// the screen's pixels across and down
+#if ZX
+const SCREEN_W = ZX_SCREEN_W
+#elif CPC
+const SCREEN_W = CPC_SCREEN_W
+#elif MSX
+const SCREEN_W = MSX_SCREEN_W
+#elif MASTER_SYSTEM
+const SCREEN_W = SMS_SCREEN_W
+#endif
+
+#if ZX
+const SCREEN_H = ZX_SCREEN_H
+#elif CPC
+const SCREEN_H = CPC_SCREEN_H
+#elif MSX
+const SCREEN_H = MSX_SCREEN_H
+#elif MASTER_SYSTEM
+const SCREEN_H = SMS_SCREEN_H
+#endif
+
+/// the screen: x a byte, 0-255 (the CPC's mode 2: a word); y 0-191
+#if ZX
+type ScreenX = ZxScreenX
+#elif CPC
+type ScreenX = CpcScreenX
+#elif MSX
+type ScreenX = MsxScreenX
+#elif MASTER_SYSTEM
+type ScreenX = byte
+#endif
+
+/// colors of the machine's palette, set by set_palette: n of them from color `first`, in the
+/// machine's own form (the CPC's colors 0-26 of its pens, the Master System's sms_get_rgb's, the
+/// MSX2's two bytes each); imgconv --palette makes them. The Spectrum and the MSX1 have no
+/// palette: n 0
+struct Palette {
+    first: byte
+    n: byte
+    colors: *byte
+}
+
+/// the palette's colors on the screen at once (nothing on the Spectrum and the MSX1)
+inline fn set_palette(p: *Palette) {
+#if CPC
+    cpc_set_pen_colors(p->first, p->colors, p->n)
+#elif MASTER_SYSTEM
+    sms_set_palette(p->first, p->colors, p->n)
+#elif MSX2
+    msx_set_palette(p->first, p->colors, p->n)
+#endif
+}
+
+/// every pixel off, every cell in the colors set (the text's cursor stays: text.z51)
+inline fn clear_screen() {
+#if ZX
+    zx_clear_screen()
+#elif CPC
+    cpc_clear_screen()
+#elif MSX
+    msx_clear_screen()
+#elif MASTER_SYSTEM
+    sms_clear_screen()
+#endif
+}
+
+/// the whole screen up a row of cells (pixels and attributes); the last row cleared
+inline fn scroll_up() {
+#if ZX
+    zx_scroll_up()
+#elif CPC
+    cpc_scroll_up()
+#elif MSX
+    msx_scroll_up()
+#elif MASTER_SYSTEM
+    sms_scroll_up()
+#endif
+}
+
+#if ZX || CPC || MSX
+/// a rectangle of cells cleared: every pixel off, the cells in the colors set
+inline fn clear_rect(x: byte, y: byte, w: byte, h: byte) {
+#if ZX
+    zx_clear_rect(x, y, w, h)
+#elif CPC
+    cpc_clear_rect(x, y, w, h)
+#elif MSX
+    msx_clear_rect(x, y, w, h)
+#endif
+}
+#endif
+

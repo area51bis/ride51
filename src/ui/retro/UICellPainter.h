@@ -23,6 +23,9 @@ public:
     /* Writes a character over what is already painted, keeping that cell's
      * background (e.g. a button shadow or a label on a dialog). */
     void putOver(int x, int y, uint32_t ch, UIColor fg);
+    /* The same with an icon in place of the character (a cell's: the look's, D-107). */
+    void putIcon(int x, int y, const UIMask &icon, UIColor fg, UIColor bg);
+    void putIconOver(int x, int y, const UIMask &icon, UIColor fg);
     /* Swaps the colors of an already painted cell (block text cursor). */
     void invert(int x, int y);
 

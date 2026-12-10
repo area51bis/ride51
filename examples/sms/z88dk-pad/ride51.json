@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z88dk-pad",
+  "settings": {
+    "toolchain": "z88dk"
+  },
+  "targets": {
+    "sms": {
+      "platform": "sms",
+      "settings": {}
+    }
+  }
+}

@@ -313,11 +313,12 @@ IDEDisassemblyPanel::~IDEDisassemblyPanel()
     core_array_fini(&_addresses);
 }
 
-static bool hasBreakpoint(const RdpBreakpoint *list, unsigned count, const RdpAddress &a)
+static bool hasBreakpoint(const IDESymbols &symbols, const RdpBreakpoint *list, unsigned count,
+                          const RdpAddress &a)
 {
     unsigned i;
     for (i = 0; i < count; i++) {
-        if (list[i].b.kind == RDP_BREAK_EXEC && rdp_address_same(list[i].b.at, a)) {
+        if (list[i].b.kind == RDP_BREAK_EXEC && symbols.isAt(list[i].b.at, a)) {
             return true;
         }
     }
@@ -380,7 +381,7 @@ void IDEDisassemblyPanel::update(IDEDebugSession &s, const RdpBreakpoint *breakp
         uint64_t distance = 0;
         const IDESymbol *sym = s.symbols().nearest(in.at, &distance);
         bool exec = rdp_address_same(in.at, pos);
-        bool brk = hasBreakpoint(breakpoints, count, in.at);
+        bool brk = hasBreakpoint(s.symbols(), breakpoints, count, in.at);
         UIString address;
         char bytes[40], text[192];
         unsigned b, n = 0;

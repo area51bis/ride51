@@ -155,11 +155,7 @@ static bool opt_seconds(void *o, const char *v)
 
 static bool opt_entry(void *o, const char *v)
 {
-    char *end;
-    long entry = strtol(v, &end, 16);
-    ((Options *)o)->entry = entry;
-    return *v != '\0' && (*end == '\0' || ((*end == 'h' || *end == 'H') && end[1] == '\0')) &&
-           entry >= 0 && entry <= 0xFFFF;
+    return emu_parse_address(v, &((Options *)o)->entry);
 }
 
 static bool opt_serial_out(void *o, const char *v)
@@ -219,31 +215,33 @@ static bool parse(int argc, char **argv, Options *o)
 
 /* ---- Running ------------------------------------------------------------------ */
 
-/* Runs the machine, or serves it to the debugger, headless or in the
- * window; the exit status. */
-static int run_front(Front *f)
+/* The front's ways of running, for emu_run. */
+static int headless(void *f)
 {
-    const EmuOptions *c = &f->o->common;
-    int result;
-    if (c->debug_port < 0) {
-        return c->headless ? run_headless(f) : window_run(f);
-    }
-    if (!debug_start(f)) {
-        debug_end(f);
-        return EMU_EXIT_FAILED;
-    }
-    if (c->screen != NULL) {
-        result = run_integrated(f) ? 0 : EMU_EXIT_FAILED;
-    } else if (c->headless) {
-        while (rdp_server_serve(f->server, 50)) {
-        }
-        result = 0;
-    } else {
-        result = window_run(f);
-    }
-    debug_end(f);
-    return result;
+    return run_headless((Front *)f);
 }
+
+static int window(void *f)
+{
+    return window_run((Front *)f);
+}
+
+static bool integrated(void *f)
+{
+    return run_integrated((Front *)f);
+}
+
+static RdpServer *debugging(void *f)
+{
+    return debug_start((Front *)f) ? ((Front *)f)->server : NULL;
+}
+
+static void debugged(void *f)
+{
+    debug_end((Front *)f);
+}
+
+static const EmuRunner RUNNER = { headless, window, integrated, debugging, debugged };
 
 static int run(const Options *o)
 {
@@ -251,8 +249,7 @@ static int run(const Options *o)
     CoreError err;
     const ZxModel *model = o->model != NULL ? o->model : &zx_model_48k;
     int result = EMU_EXIT_FAILED;
-    memset(&f, 0, sizeof f);
-    f.o = o;
+    front_init(&f, o);
     f.input = emu_input_unescape(o->common.input);
     f.issue2 = o->issue2;
     f.late = o->late;
@@ -276,7 +273,7 @@ static int run(const Options *o)
             if (!o->common.headless && !o->common.mute) {
                 f.audio = emu_audio_open(&f.m->sound, "zx51");
             }
-            result = run_front(&f);
+            result = emu_run(&o->common, &RUNNER, &f);
         }
         if (!front_flush_disks(&f, &err)) {
             fprintf(stderr, "zx51: %s\n", err.message);
@@ -285,11 +282,7 @@ static int run(const Options *o)
     }
     fflush(stdout);
     emu_audio_close(f.audio);
-    zx_machine_destroy(f.m);
-    front_close_serial(&f);
-    core_free(f.tape);
-    core_free(f.input);
-    front_close_disks(&f);
+    front_fini(&f);
     return result;
 }
 

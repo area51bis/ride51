@@ -212,7 +212,7 @@ static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
             return true; /* (written: the caller does not count on it after) */
         }
         if (!strcmp(mn, "call") || !strcmp(mn, "ret") || !strcmp(mn, "rst") ||
-            !strcmp(mn, "reti")) {
+            !strcmp(mn, "reti") || !strcmp(mn, "retn")) {
             return false;
         }
         if (!strcmp(mn, "jr") || !strcmp(mn, "jp") || !strcmp(mn, "djnz")) {
@@ -241,10 +241,9 @@ static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
             }
             continue;
         }
-        if (z51_ops_mention_hl(o) || !strcmp(mn, "ex") || !strcmp(mn, "ldir") ||
-            !strcmp(mn, "ldi") || !strcmp(mn, "lddr") || !strcmp(mn, "ldd") ||
-            !strcmp(mn, "cpir") || !strcmp(mn, "exx")) {
-            return false;
+        if (z51_ops_mention_hl(o) || !strcmp(mn, "ex") ||
+            (z51_line_regs(l, NULL, 0) & (Z51_RG_H | Z51_RG_L))) {
+            return false;   /* (the block instructions, OTIR's too, and EXX) */
         }
     }
     return false;
@@ -281,7 +280,7 @@ static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
         if (!l || z51_is_comment(l) || !z51_split_insn(l, mn, sizeof mn, &ops)) {
             continue; /* (labels too: the code goes on) */
         }
-        if (++steps > 40) {
+        if (++steps > 64) {
             return false; /* (instructions: comments and labels do not count) */
         }
         char o[96];
@@ -339,7 +338,8 @@ static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
             continue; /* RET cc: dead that way; on otherwise */
         }
         if (!strcmp(mn, "call") || !strcmp(mn, "ret") || !strcmp(mn, "rst") ||
-            !strcmp(mn, "reti") || (!strcmp(mn, "djnz") && (mask & Z51_RG_B))) {
+            !strcmp(mn, "reti") || !strcmp(mn, "retn") ||
+            (!strcmp(mn, "djnz") && (mask & Z51_RG_B))) {
             return false;
         }
         if (!strcmp(mn, "jr") || !strcmp(mn, "jp") || !strcmp(mn, "djnz")) {

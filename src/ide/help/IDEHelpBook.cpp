@@ -6,8 +6,8 @@
 /* ---- The book --------------------------------------------------------------------- */
 
 IDEHelpBook::IDEHelpBook()
-    : _title(""), _languages(""), _tools(""), _description(""), _forms(""), _shelf(""),
-      _place(PLACE_LAST), _ignoreCase(false)
+    : _title(""), _languages(""), _tools(""), _platforms(""), _description(""), _forms(""),
+      _shelf(""), _place(PLACE_LAST), _ignoreCase(false)
 {
     core_arena_init(&_strings, 16384);
     core_array_init(&_topics, sizeof(IDEHelpTopic));
@@ -56,6 +56,17 @@ bool IDEHelpBook::forLanguage(const char *id) const
 bool IDEHelpBook::forTool(const char *id) const
 {
     return id[0] && inWords(_tools, id);
+}
+
+bool IDEHelpBook::forPlatform(const char *id) const
+{
+    return id[0] && inWords(_platforms, id);
+}
+
+bool IDEHelpBook::fits(const char *tool, const char *platform) const
+{
+    return (!tool[0] || !_tools[0] || forTool(tool)) &&
+           (!platform[0] || !_platforms[0] || forPlatform(platform));
 }
 
 bool IDEHelpBook::firstLanguage(const char *id) const
@@ -197,6 +208,7 @@ enum HelpWord {
     WORD_FORMS,
     WORD_ALSO,
     WORD_TOOLS,
+    WORD_PLATFORMS,
     WORD_SHELF,
     WORD_PLACE
 };
@@ -231,6 +243,7 @@ static const struct {
     { "forms", WORD_FORMS, HELP_VALUE },
     { "also", WORD_ALSO, HELP_VALUE | HELP_TOPIC },
     { "tools", WORD_TOOLS, HELP_VALUE },
+    { "platforms", WORD_PLATFORMS, HELP_VALUE },
     { "shelf", WORD_SHELF, HELP_VALUE },
     { "place", WORD_PLACE, HELP_VALUE },
 };
@@ -385,6 +398,7 @@ struct IDEHelpBook::Reader {
         case WORD_FORMS: book._forms = book.keep(value); return true;
         case WORD_ALSO: return setOnce(&t->also, value, word);
         case WORD_TOOLS: book._tools = book.keep(value); return true;
+        case WORD_PLATFORMS: book._platforms = book.keep(value); return true;
         case WORD_SHELF: book._shelf = book.keep(value); return true;
         case WORD_PLACE: return number(value, &book._place);
         }

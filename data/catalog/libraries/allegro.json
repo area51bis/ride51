@@ -1,0 +1,56 @@
+// Allegro 4.2.2, a library of RIDE51's catalog (D-063, D-065, D-067, D-097; the format:
+// docs/05 §8): DOS code built by us with our DJGPP and with Open Watcom
+// (scripts/ride51-tools/allegro.sh), each with its debugging build; one archive for every host,
+// its libraries in lib/ (DJGPP's lib<name>.a, Open Watcom's <name>.lib).
+{
+    "format": 1,
+    "order": 40,
+    "id": "allegro",
+    "name": "Allegro",
+    "platforms": ["msdos"],
+    "version": "4.2.2 (allegro-4.2.2-xc; DJGPP and Open Watcom)",
+    "description": "Game programming library for 32-bit DOS programs: graphics (VGA, mode-X, VESA), sound (Sound Blaster, AdLib, MIDI), keyboard, mouse, joystick, timers, datafiles",
+    "license": "Giftware",
+    "licenseUrl": "https://liballeg.org/license.html",
+    "homeUrl": "https://liballeg.org",
+    "program": "liballeg.a",
+    "downloads": {
+        "dos": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/allegro-4.2.2-dos.tar.xz",
+            "sha256": "9dc8d68cf932d17c3c29016823a3af5bd9f23eb445e886c63223a5f23f8bcdd6",
+            "size": 2399652,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": { "*": { "bin": "lib", "download": "dos" } },
+    "includes": ["${root}/include"],
+    "sources": "/ride51-tools/allegro",
+    "builds": {
+        // Allegro 4.2's headers define their inline functions as GNU C89 did (extern inline:
+        // no copy in each object; the library has the one).
+        "djgpp": {
+            "compile": "-I${root}/include -fgnu89-inline",
+            "link": "-L${root}/lib -lalleg",
+            "debug": {
+                "compile": "-I${root}/include -fgnu89-inline -DDEBUGMODE=1",
+                "link": "-L${root}/lib -lalld"
+            }
+        },
+        // Its own Watcom port, for protected mode: the arguments on the stack (its headers
+        // refuse another convention, and the C library must be the same: clib3s), no stack
+        // checks (-s).
+        "openwatcom": {
+            "compile": "-i=${root}/include -s",
+            "link": "libpath ${root}/lib library alleg",
+            "debug": {
+                "compile": "-i=${root}/include -s -dDEBUGMODE=1",
+                "link": "libpath ${root}/lib library alld"
+            },
+            "requires": [
+                { "when": "dos.mode=protected",
+                  "why": "Allegro is built for 32-bit programs: choose protected mode" }
+            ],
+            "traits": ["stack-calls"]
+        }
+    }
+}

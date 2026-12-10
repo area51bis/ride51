@@ -50,6 +50,7 @@ public:
         memset(_picture, 0, sizeof _picture);
         setInitialSize(100, 40);
         setDebugServer(front->server);
+        setInput(front->controllers);
     }
 
     virtual bool commandChecked(UICommandId id)
@@ -203,7 +204,6 @@ private:
     unsigned _drive;      /* the drive Disk's commands act on */
     uint32_t _picture[CPC_PICTURE_WIDTH * FRONT_PICTURE_HEIGHT];
 
-    bool notDebugging() { return _f->server == NULL; }
     /* a disk on a 464 makes the 6128: not while debugging */
     bool canInsert() { return notDebugging() || cpc_machine_has_disks(_f->m); }
 
@@ -302,32 +302,14 @@ private:
 
     void fastLoad() { front_set_tape_traps(_f, !_f->tape_traps); }
 
-    /* The tape's blocks (the current one marked): the one picked is where
-     * it goes on from, PLAY up. */
+    /* The block picked is where the tape goes on from, PLAY up. */
     void browse()
     {
-        Tape *tape = &_f->m->tape;
-        UICompletions blocks;
-        CoreStrBuf label;
-        char text[TAPE_DESCRIPTION_SIZE];
-        size_t i;
-        core_strbuf_init(&label);
-        for (i = 0; i < tape->block_count; i++) {
-            tape_describe(tape, i, text, sizeof text);
-            core_strbuf_clear(&label);
-            core_strbuf_append_fmt(&label, "%3u  %s", (unsigned)(i + 1), text);
-            blocks.add(core_strbuf_view(&label), CORE_STR_LIT(""),
-                       i == tape->cursor.block ? CORE_STR_LIT("current") : CORE_STR_LIT(""),
-                       CORE_STR_LIT(""), -1, UI_TOKEN_TEXT, 0);
-        }
-        core_strbuf_fini(&label);
-        UIPickDialog pick("Browse tape", blocks);
-        hold(true);
-        if (pick.exec(root()) == UI_COMMAND_OK) {
+        size_t block;
+        if (pickTapeBlock(&_f->m->tape, &block)) {
             cpc_machine_press_play(_f->m, false);
-            tape_seek(tape, (size_t)pick.picked());
+            tape_seek(&_f->m->tape, block);
         }
-        hold(false);
     }
 
     /* ---- Disks ------------------------------------------------------------- */

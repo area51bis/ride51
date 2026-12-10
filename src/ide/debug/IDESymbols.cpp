@@ -1,5 +1,7 @@
 #include "ide/debug/IDESymbols.h"
 
+#include "ide/debug/IDEAsm6f.h"
+#include "ide/debug/IDECc65.h"
 #include "ide/debug/IDECoff.h"
 #include "ide/debug/IDEDwarf.h"
 #include "ide/debug/IDENasm.h"
@@ -197,7 +199,23 @@ static void readZ51Type(IDEVariables &v, const CoreJsonValue *t, int base)
     }
 }
 
-static IDEVariable readZ51Variable(IDEVariables &v, const CoreJsonValue *o, int base)
+enum { Z51_PAGE_BITS = 14 };   /* z51's banks: 16 KB, at C000h (the 128K), 4000h (the 6128) */
+
+/* z51's address of what is in bank `bank` (-1: none) as the target has it: in its banks
+ * (D-110), when it has them; else the CPU's. */
+static RdpAddress z51Place(const IDEBankSpace &banks, int64_t address, int64_t bank)
+{
+    RdpAddress at;
+    if (bank >= 0) {
+        return banks.place((uint32_t)bank, (uint64_t)address);
+    }
+    memset(&at, 0, sizeof(at));
+    at.offset = (uint64_t)address;
+    return at;
+}
+
+static IDEVariable readZ51Variable(IDEVariables &v, const CoreJsonValue *o, int base,
+                                   const IDEBankSpace &banks)
 {
     IDEVariable var;
     size_t      n, rn;
@@ -206,7 +224,7 @@ static IDEVariable readZ51Variable(IDEVariables &v, const CoreJsonValue *o, int 
     memset(&var, 0, sizeof(var));
     var.name = v.keep(name, n);
     var.type = base + (int)numberOf(o, "type");
-    var.at.offset = (uint64_t)numberOf(o, "address");
+    var.at = z51Place(banks, numberOf(o, "address"), numberOf(o, "bank"));
     var.reg = rn > 0 ? v.keep(reg, rn) : NULL;
     var.where = var.reg != NULL ? IDE_IN_REGISTER : IDE_IN_MEMORY;
     if (countOf(live) == 2 && live->as.array.items[0]->type == CORE_JSON_NUMBER &&
@@ -219,8 +237,10 @@ static IDEVariable readZ51Variable(IDEVariables &v, const CoreJsonValue *o, int 
     return var;
 }
 
-/* The types, the globals and each function's variables. */
-static void readZ51Variables(IDEVariables &v, const CoreJsonValue *root)
+/* The types, the globals and each function's variables (a register's live range: the CPU's
+ * addresses). */
+static void readZ51Variables(IDEVariables &v, const CoreJsonValue *root,
+                             const IDEBankSpace &banks)
 {
     const CoreJsonValue *types = member(root, "types"), *globals = member(root, "globals");
     const CoreJsonValue *fns = member(root, "functions");
@@ -230,23 +250,24 @@ static void readZ51Variables(IDEVariables &v, const CoreJsonValue *root)
         readZ51Type(v, types->as.array.items[i], base);
     }
     for (i = 0; i < countOf(globals); i++) {
-        v.addGlobal(readZ51Variable(v, globals->as.array.items[i], base));
+        v.addGlobal(readZ51Variable(v, globals->as.array.items[i], base, banks));
     }
     for (i = 0; i < countOf(fns); i++) {
         const CoreJsonValue *f = fns->as.array.items[i], *vars = member(f, "variables");
         const char          *name = textOf(f, "name", &n);
-        RdpAddress           low;
-        memset(&low, 0, sizeof(low));
-        low.offset = (uint64_t)numberOf(f, "low");
-        v.addScope(v.keep(name, n), low, (uint64_t)numberOf(f, "high"));
+        int64_t              lowest = numberOf(f, "low");
+        RdpAddress           low = z51Place(banks, lowest, numberOf(f, "bank"));
+        v.addScope(v.keep(name, n), low,
+                   low.offset + (uint64_t)(numberOf(f, "high") - lowest));
         for (k = 0; k < countOf(vars); k++) {
-            v.addLocal(readZ51Variable(v, vars->as.array.items[k], base));
+            v.addLocal(readZ51Variable(v, vars->as.array.items[k], base, banks));
         }
     }
 }
 
 /* Every address is the program's own (the Spectrum's memory, space 0: the emulator's MODULE is
- * at 0); functions and globals as names, the line table as lines, the types and variables. */
+ * at 0), or a bank's (what is in a bank { }, when the target has banks); functions and
+ * globals as names, the line table as lines, the types and variables. */
 static bool readZ51Debug(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
 {
     CoreArena            arena;
@@ -255,6 +276,7 @@ static bool readZ51Debug(IDESymbols &s, const uint8_t *data, size_t size, UIStri
     int                 *fileIndex = NULL;
     size_t               i, nfiles;
     bool                 ok = true;
+    IDEBankSpace         banks = s.bankSpace("bank", Z51_PAGE_BITS);
     core_arena_init(&arena, 0);
     root = core_json_parse(&arena, (const char *)data, size, NULL, &err);
     if (root == NULL || root->type != CORE_JSON_OBJECT) {
@@ -277,11 +299,18 @@ static bool readZ51Debug(IDESymbols &s, const uint8_t *data, size_t size, UIStri
         for (i = 0; i < countOf(a); i++) {
             const CoreJsonValue *name = member(a->as.array.items[i], "name");
             int64_t              at = numberOf(a->as.array.items[i], list == 0 ? "low" : "address");
+            int64_t              bank = numberOf(a->as.array.items[i], "bank");
+            int64_t              far = numberOf(a->as.array.items[i], "far_low");
+            int64_t              farEnd = numberOf(a->as.array.items[i], "far_high");
             if (name != NULL && name->type == CORE_JSON_STRING && at >= 0) {
-                RdpAddress where;
-                memset(&where, 0, sizeof(where));
-                where.offset = (uint64_t)at;
-                s.add(name->as.string.ptr, name->as.string.len, where);
+                s.add(name->as.string.ptr, name->as.string.len, z51Place(banks, at, bank));
+            }
+            if (list == 0 && far >= 0 && farEnd > far && at >= 0) {   /* into its bank */
+                IDETrampoline t;
+                t.at = z51Place(banks, far, -1);
+                t.end = (uint64_t)farEnd;
+                t.to = z51Place(banks, at, bank);
+                s.addTrampoline(t);
             }
         }
     }
@@ -295,12 +324,10 @@ static bool readZ51Debug(IDESymbols &s, const uint8_t *data, size_t size, UIStri
             ok = false;
             continue;
         }
-        RdpAddress where;
-        memset(&where, 0, sizeof(where));
-        where.offset = (uint64_t)at;
-        s.addLine(fileIndex[file], (int)line, where, (uint64_t)(at + length));
+        RdpAddress where = z51Place(banks, at, numberOf(l, "bank"));
+        s.addLine(fileIndex[file], (int)line, where, where.offset + (uint64_t)length);
     }
-    readZ51Variables(s.variables(), root);
+    readZ51Variables(s.variables(), root, banks);
     if (!ok) {
         why->set("z51's line table has an entry out of place");
     }
@@ -313,6 +340,8 @@ static const struct {
     const char  *format;
     SymbolReader read;
 } READERS[] = {
+    { "asm6f-listing", ideReadAsm6fListing },
+    { "cc65-debug", ideReadCc65Debug },
     { "coff-symbols", ideReadCoffSymbols },
     { "djgpp-dwarf", ideReadDjgppDwarf },
     { "nasm-listing", ideReadNasmListing },
@@ -325,13 +354,29 @@ static const struct {
     { "z88dk-map", ideReadZ88dkMap },
 };
 
+bool IDESymbols::knows(const char *format)
+{
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(READERS); i++) {
+        if (strcmp(READERS[i].format, format) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* ---- Table ----------------------------------------------------------------------- */
 
-IDESymbols::IDESymbols()
+IDEBankMap::~IDEBankMap()
 {
+}
+
+IDESymbols::IDESymbols() : _description(NULL), _banks(NULL), _bankedSpace(-1)
+{
+    core_array_init(&_bankedPages, 1);
     core_array_init(&_symbols, sizeof(IDESymbol *));
     core_array_init(&_lines, sizeof(IDESourceLine));
     core_array_init(&_sectionStarts, sizeof(RdpAddress));
+    core_array_init(&_trampolines, sizeof(IDETrampoline));
 }
 
 IDESymbols::~IDESymbols()
@@ -340,6 +385,8 @@ IDESymbols::~IDESymbols()
     core_array_fini(&_symbols);
     core_array_fini(&_lines);
     core_array_fini(&_sectionStarts);
+    core_array_fini(&_trampolines);
+    core_array_fini(&_bankedPages);
 }
 
 void IDESymbols::addSection(const char *name, const RdpAddress &start)
@@ -402,8 +449,89 @@ void IDESymbols::clear()
     _files.clear();
     _sectionNames.clear();
     core_array_clear(&_sectionStarts);
+    core_array_clear(&_trampolines);
     _mainSource.set("");
     _variables.clear();
+    _bankedSpace = -1;
+    core_array_clear(&_bankedPages);
+}
+
+void IDESymbols::setTarget(const RdpDescription *description, const IDEBankMap *map)
+{
+    _description = description;
+    _banks = map;
+}
+
+RdpAddress IDEBankSpace::place(uint32_t page, uint64_t address) const
+{
+    RdpAddress at;
+    uint64_t   flat = (uint64_t)page << pageBits | (address & ((1u << pageBits) - 1u));
+    memset(&at, 0, sizeof(at));
+    at.offset = address;
+    if (space >= 0) {
+        at.space = (uint8_t)space;
+        at.segment = offsetBits != 0 ? (uint32_t)(flat >> offsetBits) : 0u;
+        at.offset = offsetBits != 0 ? flat & ((1u << offsetBits) - 1u) : flat;
+    }
+    return at;
+}
+
+IDEBankSpace IDESymbols::bankSpace(const char *name, unsigned pageBits) const
+{
+    IDEBankSpace b;
+    unsigned     i;
+    b.space = -1;
+    b.pageBits = pageBits;
+    b.offsetBits = 0;
+    for (i = 0; _description != NULL && i < _description->space_count; i++) {
+        const RdpSpace &sp = _description->spaces[i];
+        if (sp.window_bits != 0 && sp.window_bits <= pageBits && strcmp(sp.name, name) == 0) {
+            b.space = (int)i;
+            b.offsetBits = sp.segment_bits != 0 ? sp.offset_bits : 0u;
+            break;
+        }
+    }
+    return b;
+}
+
+enum { MOST_PAGES = 4096 };   /* (a 64 MB cartridge in 16 KB pages) */
+
+uint32_t IDESymbols::pageOf(const RdpAddress &at) const
+{
+    const RdpSpace &sp = _description->spaces[at.space];
+    return sp.segment_bits != 0 ? at.segment : (uint32_t)(at.offset >> sp.window_bits);
+}
+
+/* An address added: in the space of banked code, the lookups translate to its page. */
+void IDESymbols::noteSpace(const RdpAddress &at)
+{
+    uint32_t page;
+    if (at.space == 0 || _description == NULL || at.space >= _description->space_count ||
+        _description->spaces[at.space].window_bits == 0) {
+        return;
+    }
+    page = pageOf(at);
+    if (page < MOST_PAGES) {
+        _bankedSpace = (int)at.space;
+        if (page >= _bankedPages.count) {
+            core_array_resize(&_bankedPages, page + 1u);
+        }
+        *CORE_ARRAY_AT(&_bankedPages, uint8_t, page) = 1;
+    }
+}
+
+RdpAddress IDESymbols::own(const RdpAddress &cpu) const
+{
+    RdpAddress in;
+    uint32_t   page;
+    if (_bankedSpace >= 0 && _banks != NULL && cpu.space == 0 &&
+        _banks->bankOf(cpu, (unsigned)_bankedSpace, &in) && in.space == _bankedSpace) {
+        page = pageOf(in);
+        if (page < _bankedPages.count && *CORE_ARRAY_AT(&_bankedPages, uint8_t, page) != 0) {
+            return in;
+        }
+    }
+    return cpu;
 }
 
 const IDESymbol &IDESymbols::at(int index) const
@@ -422,6 +550,7 @@ void IDESymbols::add(const char *name, size_t length, const RdpAddress &at)
     s->name.set(name, length);
     s->at = at;
     *(IDESymbol **)core_array_push(&_symbols) = s;
+    noteSpace(at);
 }
 
 int IDESymbols::addFile(const char *name, size_t length)
@@ -452,6 +581,7 @@ void IDESymbols::addLine(int file, int line, const RdpAddress &at, uint64_t end)
     l->line = line;
     l->at = at;
     l->end = end;
+    noteSpace(at);
 }
 
 static int compareAddresses(const RdpAddress &x, const RdpAddress &y)
@@ -537,8 +667,33 @@ void IDESymbols::relocate(const IDERelocation *rows, unsigned count)
         ideRelocate(&l->at, rows, count, &delta);
         l->end = (uint64_t)((int64_t)l->end + delta);
     }
+    for (i = 0; i < _trampolines.count; i++) {
+        IDETrampoline *t = CORE_ARRAY_AT(&_trampolines, IDETrampoline, i);
+        ideRelocate(&t->at, rows, count, &delta);
+        t->end = (uint64_t)((int64_t)t->end + delta);
+        ideRelocate(&t->to, rows, count, &delta);
+    }
     _variables.relocate(rows, count);
     sort();
+}
+
+void IDESymbols::addTrampoline(const IDETrampoline &t)
+{
+    core_array_append(&_trampolines, &t);
+    noteSpace(t.to);
+}
+
+const IDETrampoline *IDESymbols::trampolineAt(const RdpAddress &cpu) const
+{
+    const RdpAddress a = own(cpu);
+    for (size_t i = 0; i < _trampolines.count; i++) {
+        const IDETrampoline *t = CORE_ARRAY_AT(&_trampolines, IDETrampoline, i);
+        if (t->at.space == a.space && t->at.segment == a.segment && a.offset >= t->at.offset &&
+            a.offset < t->end) {
+            return t;
+        }
+    }
+    return NULL;
 }
 
 int IDESymbols::fileOf(const char *path) const
@@ -590,8 +745,9 @@ const IDESymbol *IDESymbols::find(const char *name) const
     return NULL;
 }
 
-const IDESymbol *IDESymbols::nearest(const RdpAddress &a, uint64_t *distance) const
+const IDESymbol *IDESymbols::nearest(const RdpAddress &cpu, uint64_t *distance) const
 {
+    const RdpAddress a = own(cpu);
     size_t lo = 0, hi = _symbols.count;
     const IDESymbol *best = NULL;
     while (lo < hi) {   /* the last one not after `a` */
@@ -628,8 +784,9 @@ void IDESymbols::describe(const RdpAddress &a, UIString *out, uint64_t within) c
     out->set(text);
 }
 
-const IDESourceLine *IDESymbols::lineAt(const RdpAddress &a) const
+const IDESourceLine *IDESymbols::lineAt(const RdpAddress &cpu) const
 {
+    const RdpAddress a = own(cpu);
     size_t lo = 0, hi = _lines.count;
     const IDESourceLine *best = NULL;
     while (lo < hi) {

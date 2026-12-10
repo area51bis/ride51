@@ -132,8 +132,8 @@ $CFlags = $Common + $CFlagsLang + $ConfigFlags
 $CxxFlags = $Common + $CxxFlagsLang + $ConfigFlags
 
 # ---- Project definition ----------------------------------------------------
-# build.def (shared with build.sh): words prefixed "linux:" are left out here,
-# "windows:" ones kept bare.
+# build.def (shared with build.sh): words prefixed "linux:", "macos:" or "posix:"
+# are left out here, "windows:" ones kept bare.
 
 $Libraries = [ordered]@{}
 $Executables = [ordered]@{}
@@ -146,7 +146,7 @@ $Icons = @{}
 function Host-Words([string[]]$words)
 {
     foreach ($w in $words) {
-        if ($w.StartsWith('linux:')) { continue }
+        if ($w -match '^(linux|macos|posix):') { continue }
         if ($w.StartsWith('windows:')) { $w.Substring(8) } else { $w }
     }
 }
@@ -331,7 +331,7 @@ function Build-Executable([string]$name)
     $libs = @($parts[1].Trim() -split '\s+' | Where-Object { $_ })
     $groups = @($parts[2].Trim() -split '\s+' | Where-Object { $_ })
     $sources = @(Sources-Of $dirs)
-    $out = "$Bin\$name.exe"
+    $out = "$Bin\$(Native $name).exe"
     Log "bin $name"
     Compile-All $sources
     $objs = @($sources | ForEach-Object { Obj-Of $_ })
@@ -357,8 +357,9 @@ function Build-Executable([string]$name)
     $subsystem = @('/SUBSYSTEM:CONSOLE')
     if ($Windowed.Contains($name)) { $subsystem = @('/SUBSYSTEM:WINDOWS', '/ENTRY:mainCRTStartup') }
     $arguments = @('/nologo', "/OUT:$out") + $subsystem + $LinkFlags + $objs + $libFiles + $system
-    $stamp = "$Obj\$name.link"   # the last link's arguments: relinked when they change
-    [void](New-Item -ItemType Directory -Force -Path $Bin)
+    # the last link's arguments: relinked when they change
+    $stamp = "$Obj\$($name -replace '/', '_').link"
+    [void](New-Item -ItemType Directory -Force -Path (Split-Path $out))
     if ((Newer-Than $out ($objs + $libFiles)) -or -not (Test-Path $stamp) -or
         [IO.File]::ReadAllText((Join-Path $Root $stamp)) -ne ($arguments -join ' ')) {
         Run-Tool 'link.exe' $arguments
@@ -412,13 +413,16 @@ function Generate-Versions
     }
 }
 
-# Style check (12 §3): no source line longer than 100 columns, no tabs.
+# Style check (12 §3): no source line longer than 100 columns, no tabs. The
+# external files (tests\external\files) are others' code, left out as build.sh does.
 function Check-Style
 {
     $dirs = @('src', 'apps')
     if (Test-Path 'tests') { $dirs += 'tests' }
+    $external = (Join-Path $Root 'tests\external\files') + '\'
     $bad = @()
-    $files = Get-ChildItem -Path $dirs -Recurse -File -Include '*.c', '*.h', '*.cpp'
+    $files = Get-ChildItem -Path $dirs -Recurse -File -Include '*.c', '*.h', '*.cpp' |
+        Where-Object { -not $_.FullName.StartsWith($external, [StringComparison]::OrdinalIgnoreCase) }
     foreach ($f in $files) {
         $n = 0
         foreach ($l in [IO.File]::ReadAllLines($f.FullName, [Text.Encoding]::UTF8)) {

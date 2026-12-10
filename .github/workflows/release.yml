@@ -26,6 +26,10 @@ jobs:
             runner: ubuntu-latest
           - host: windows
             runner: windows-latest
+          - host: macos
+            runner: macos-15-intel
+          - host: macos
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}

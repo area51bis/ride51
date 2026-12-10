@@ -1,6 +1,6 @@
 # cpc51 manual
 
-This manual describes cpc51 0.10.0, the Amstrad CPC emulator. RIDE51 runs
+This manual describes cpc51 0.11.0, the Amstrad CPC emulator. RIDE51 runs
 and debugs CPC programs in it; it also runs on its own.
 
 ## Starting cpc51
@@ -135,8 +135,21 @@ it.
 | Machine | Capture keyboard, Pause, Reset; Model; CRTC |
 | Tape | Play, Rewind, Browse..., Eject; Fast load |
 | Disk | Drive; Insert..., Eject, Save as...; Write protect |
-| Options | Sound, Full speed; Monitor |
+| Options | Sound, Full speed; Monitor; Input... |
 | View | Style (retro or modern), Theme, Zoom, Font and Font Size |
+
+**Joysticks**: joystick 1 in the CPC's joystick port, and joystick 2
+plugged through it (the keys 6, 5, R, T, F and G, as on the machine): up,
+down, left, right and fire 1 and 2. By default the first gamepad is
+joystick 1 and the second joystick 2.
+
+**Options ▸ Input...** chooses what moves each controller: a tab a
+controller, and each direction and button takes up to three of your keys
+or a gamepad's controls (its D-pad, sticks, buttons and triggers; up to
+four gamepads). Click a box and press the key or the control (Esc: none);
+Delete clears it; **Default** puts the controller's own back. A key
+given to a controller no longer reaches the CPC's keyboard. The choice is
+kept in `config/cpc51/input.json`.
 
 Choosing another model or CRTC type switches the machine on again with
 it. The window's style, theme and zoom are kept in

@@ -1,7 +1,7 @@
 /// ay.z51 — the AY-3-8912 sound chip of the 128K and the Pentagon: three channels (A, B, C) of
 /// tone, a noise, an envelope; tunes (notes.z51's) played on the channels.
 ///
-/// The functions write what the chip is to get; ay_update() gives it to the chip and moves the
+/// The functions write what the chip is to get; zx_ay_update() gives it to the chip and moves the
 /// tunes on. It is called 50 times a second: from the program's interrupt fn, or after halt() in
 /// its loop. Nothing else touches the chip's ports, so the interrupt and the program never meet
 /// halfway through one. On a 48K nothing sounds. Pitches are the 128K's (1.7734 MHz): the
@@ -12,9 +12,81 @@ import "notes"
 /// half
 const _PERIOD: word[12] = [3389, 3199, 3019, 2850, 2690, 2539, 2397, 2262, 2135, 2015, 1902, 1795]
 
+/// tunes move on every frame (50 a second): _is_tune_frame() is never asked
+const _EVERY_FRAME = true
+inline fn _is_tune_frame(): bool {
+    return true
+}
+
 #include "ay.inc"
 
-/// registers 0-12 to the chip, and 13 after ay_set_envelope
+/// the channels
+const ZX_AY_A = _AY_A
+const ZX_AY_B = _AY_B
+const ZX_AY_C = _AY_C
+
+/// a volume that follows the envelope (zx_ay_set_envelope)
+const ZX_AY_ENVELOPE = _AY_ENVELOPE
+
+/// a channel's tone: its period (0-4095: 1773400 / (16 * Hz); larger, lower)
+inline fn zx_ay_set_tone(ch: byte, period: word) {
+    _ay_set_tone(ch, period)
+}
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn zx_ay_set_note(ch: byte, note: byte) {
+    _ay_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15, or ZX_AY_ENVELOPE
+inline fn zx_ay_set_volume(ch: byte, v: byte) {
+    _ay_set_volume(ch, v)
+}
+
+/// what a channel plays: its tone, the noise, both or neither
+inline fn zx_ay_set_mix(ch: byte, tone: bool, noise: bool) {
+    _ay_set_mix(ch, tone, noise)
+}
+
+/// the noise's period: 0-31 (larger, lower)
+inline fn zx_ay_set_noise(period: byte) {
+    _ay_set_noise(period)
+}
+
+/// the envelope, started again: its period (a step every 256 * period T-states of the chip's
+/// clock: 1773400 / (256 * Hz)) and its shape (0-15: 0 falls once, 8 falls again and again,
+/// 10 falls and rises, 12 rises again and again, 14 rises and falls, 13 rises and stays)
+inline fn zx_ay_set_envelope(period: word, shape: byte) {
+    _ay_set_envelope(period, shape)
+}
+
+/// a tune on a channel, from its first note; its tone on
+inline fn zx_ay_play(ch: byte, tune: *byte) {
+    _ay_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn zx_ay_is_playing(ch: byte): bool {
+    return _ay_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn zx_ay_stop(ch: byte) {
+    _ay_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn zx_ay_stop_all() {
+    _ay_stop_all()
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the registers to the chip (register 13
+/// only after zx_ay_set_envelope). Once a frame
+inline fn zx_ay_update() {
+    _ay_update()
+}
+
+/// registers 0-12 to the chip, and 13 after zx_ay_set_envelope
 asm fn _out() {
     ld hl,_regs
     ld de,13            ; D: the register, E: those left

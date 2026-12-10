@@ -40,7 +40,7 @@ typedef enum CoreStatus {
     CORE_STATUS_COUNT
 } CoreStatus;
 
-#define CORE_ERROR_MESSAGE_MAX 256
+#define CORE_ERROR_MESSAGE_MAX 512
 
 typedef struct CoreError {
     CoreStatus  code;
@@ -53,7 +53,8 @@ typedef struct CoreError {
 const char *core_status_name(CoreStatus status);
 
 /* Fills `err` (if non-NULL) and returns `code`, so callers can write
- * `return core_error_set(err, CORE_STATUS_IO_ERROR, "cannot read %s", path);` */
+ * `return core_error_set(err, CORE_STATUS_IO_ERROR, "cannot read %s", path);`. The arguments
+ * may include err->message itself (a message wrapped in more words). */
 CoreStatus core_error_set_at(CoreError *err, CoreStatus code, const char *file, int line,
                              const char *fmt, ...) CORE_PRINTF_FMT(5, 6);
 

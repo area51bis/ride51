@@ -1,0 +1,12 @@
+// A Z51 program for the MSX (14-z51-language.md, D-098): it starts in SCREEN 2, white on dark
+// blue as MSX-BASIC's; halt() waits for the next frame.
+
+import "msx/screen"
+import "msx/text"
+
+fn main() {
+    msx_clear_screen()
+    msx_set_cursor_pos((MSX_COLUMNS - 13) / 2, MSX_ROWS / 2)
+    msx_print("Hello, world!\0")
+    loop { halt() }
+}

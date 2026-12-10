@@ -1,0 +1,723 @@
+# ca65's directives (cc65 2.19, the one RIDE51 installs). The format: ide/help/IDEHelpBook.h.
+book ca65 directives
+shelf 6502 assembly
+place 27
+languages 6502asm
+tools cc65
+ignorecase
+text
+    The directives of ca65, cc65's assembler. It assembles a cc65 project's .s files, and
+    what cc65's C compiler writes; ld65 links the objects, putting each [[.segment|segment]]
+    where the target's configuration says (cc65's nes.cfg for the NES).
+
+    - Its instructions are the [[lda|6502's]].
+    - Its directives start with '.' and may be written in capitals or not.
+    - A label ends with ':'. One starting with '@' is local: seen only between the labels
+      around it. A ':' alone is a label without a name: :+ is the next one, :- the last one
+      (:++ and :-- the ones after and before them).
+    - A name is seen in another module when it is [[.export|exported]] there and
+      [[.import|imported]] here.
+
+section Segments
+
+topic .segment
+syntax
+    .segment "name"
+    .segment "name": zeropage
+text
+    What follows goes into the segment of that name; ld65 puts each segment where the
+    target's configuration says. cc65's nes.cfg has ZEROPAGE, HEADER (the
+    [[iNES header]]), STARTUP, CODE, RODATA, DATA (in ROM, copied to RAM), BSS, VECTORS and
+    CHARS (the CHR ROM). zeropage: its labels are addressed with a byte.
+example
+        .segment "VECTORS"
+        .addr nmi, reset, irq
+see .code, .rodata, .data, .bss, .zeropage
+
+topic .code
+syntax
+    .code
+text
+    The segment CODE: [[.segment]] "CODE".
+see .segment
+
+topic .rodata
+syntax
+    .rodata
+text
+    The segment RODATA (data that is only read, the C compiler's strings): [[.segment]]
+    "RODATA".
+see .segment
+
+topic .data
+syntax
+    .data
+text
+    The segment DATA (variables with a first value): [[.segment]] "DATA".
+see .segment
+
+topic .bss
+syntax
+    .bss
+text
+    The segment BSS (variables without a first value, cleared at the start): [[.segment]]
+    "BSS".
+see .segment
+
+topic .zeropage
+syntax
+    .zeropage
+text
+    The segment ZEROPAGE, of page zero: [[.segment]] "ZEROPAGE": zeropage. Its labels are
+    addressed with a byte; the configuration must put it in 0000h-00FFh.
+example
+        .zeropage
+    pointer: .res 2
+see .segment, .importzp, .exportzp
+
+topic .org
+syntax
+    .org address
+text
+    The code that follows is assembled as if at address (code copied elsewhere before it
+    runs). Usually not needed: where code goes is the linker's.
+see .segment
+
+topic .align
+syntax
+    .align n
+    .align n, fill
+text
+    Fills up to the next address that is a multiple of n (1 to 65536): with fill, else with
+    the configuration's (0 by default). The segment must be aligned to n in the
+    configuration too.
+example
+        .align 256
+    table:
+see .res
+
+section Data
+
+topic .byte
+also .byt
+syntax
+    .byte value, ...
+text
+    Bytes: numbers, or strings (a byte a character).
+example
+        .byte "Hello ", $0D, $00
+see .word, .asciiz, .lobytes, .hibytes
+
+topic .word
+syntax
+    .word value, ...
+text
+    Words of 16 bits: the low byte first.
+example
+        .word $0D00, $AF13, table
+see .addr, .dbyt, .dword
+
+topic .addr
+syntax
+    .addr address, ...
+text
+    Words of 16 bits that are addresses: on the 6502 the same as [[.word]].
+example
+        .addr nmi, reset, irq
+see .word, .faraddr
+
+topic .dbyt
+syntax
+    .dbyt value, ...
+text
+    Words of 16 bits with the high byte first.
+example
+        .dbyt $1234             ; $12 $34
+see .word
+
+topic .dword
+syntax
+    .dword value, ...
+text
+    Values of 32 bits: the low byte first.
+see .word
+
+topic .faraddr
+syntax
+    .faraddr address, ...
+text
+    Addresses of 24 bits (the 65816's): the low byte first.
+see .addr
+
+topic .asciiz
+syntax
+    .asciiz "text", ...
+text
+    The strings' characters, and a 0 after the last.
+example
+    message: .asciiz "Hello"
+see .byte
+
+topic .lobytes
+syntax
+    .lobytes value, ...
+text
+    The low byte of each value (as [[.byte]] with < before each).
+example
+    lo: .lobytes handler1, handler2
+    hi: .hibytes handler1, handler2
+see .hibytes, .bankbytes, .lobyte
+
+topic .hibytes
+syntax
+    .hibytes value, ...
+text
+    The high byte (bits 8-15) of each value (as [[.byte]] with > before each).
+see .lobytes, .hibyte
+
+topic .bankbytes
+syntax
+    .bankbytes value, ...
+text
+    Bits 16-23 of each value (as [[.byte]] with ^ before each).
+see .lobytes
+
+topic .res
+syntax
+    .res count
+    .res count, fill
+text
+    count bytes: of fill, else of the configuration's fill (0 by default). In BSS, space for
+    variables.
+example
+        .bss
+    buffer: .res 64
+see .tag, .align
+
+topic .incbin
+syntax
+    .incbin "file"
+    .incbin "file", from
+    .incbin "file", from, size
+text
+    A file's bytes: all of them, from offset from to its end, or size of them.
+example
+        .segment "CHARS"
+        .incbin "tiles.chr"
+see .include
+
+topic .charmap
+syntax
+    .charmap character, code
+text
+    The byte character (0 to 255) is written as code in the strings and characters that
+    follow.
+example
+        .charmap $41, $61       ; 'A' written as 'a'
+
+section Names and scopes
+
+topic .export
+syntax
+    .export name, ...
+    .export name = value
+    .export name := value
+text
+    Makes the names seen by the other modules (they [[.import]] them). A value defines the
+    name there too; := makes it a label.
+example
+        .export reset, nmi
+see .import, .exportzp, .global
+
+topic .exportzp
+syntax
+    .exportzp name, ...
+text
+    As [[.export]], the names in page zero (addressed with a byte).
+see .export, .importzp
+
+topic .import
+syntax
+    .import name, ...
+    .import name: zeropage
+text
+    Names another module [[.export|exports]], used here.
+example
+        .import _main
+see .export, .importzp, .global
+
+topic .importzp
+syntax
+    .importzp name, ...
+text
+    As [[.import]], the names in page zero (addressed with a byte).
+example
+        .importzp sp, ptr1
+see .import, .exportzp
+
+topic .global
+syntax
+    .global name, ...
+text
+    Each name defined in this module is exported, each other imported: one line in a file
+    that every module includes.
+see .export, .import, .globalzp
+
+topic .globalzp
+syntax
+    .globalzp name, ...
+text
+    As [[.global]], the names in page zero.
+see .global
+
+topic .proc
+syntax
+    .proc name
+    ...
+    .endproc
+text
+    A label name, and a scope of its own for the names defined up to [[.endproc]]: they are
+    seen outside it only as name::inner.
+example
+    .proc clear
+        lda #0
+    loop:
+        sta buffer,x
+        dex
+        bne loop
+        rts
+    .endproc
+see .scope, .endproc
+
+topic .endproc
+syntax
+    .endproc
+text
+    Ends a [[.proc]].
+
+topic .scope
+syntax
+    .scope name
+    ...
+    .endscope
+text
+    A scope of its own for the names defined up to [[.endscope]], seen outside it as
+    name::inner; no label.
+example
+    .scope Error
+        None = 0
+        File = 1
+    .endscope
+        lda #Error::File
+see .proc, .endscope
+
+topic .endscope
+syntax
+    .endscope
+text
+    Ends a [[.scope]].
+
+topic .enum
+syntax
+    .enum name
+    ...
+    .endenum
+text
+    Names of consecutive values: the first 0, each the one before plus 1, unless given one
+    (name = value). With a name, in a scope of that name.
+example
+    .enum color
+        black
+        white
+        red = 5
+    .endenum
+        lda #color::white
+see .endenum, .scope
+
+topic .endenum
+syntax
+    .endenum
+text
+    Ends an [[.enum]].
+
+topic .struct
+syntax
+    .struct name
+        field .byte
+        field .res count
+        ...
+    .endstruct
+text
+    A struct: its fields' offsets as names (name::field), its size as [[.sizeof]](name). It
+    reserves nothing: [[.tag]] does.
+example
+    .struct Point
+        xcoord .word
+        ycoord .word
+    .endstruct
+        lda #Point::ycoord      ; 2
+see .union, .tag, .endstruct
+
+topic .endstruct
+syntax
+    .endstruct
+text
+    Ends a [[.struct]].
+
+topic .union
+syntax
+    .union name
+    ...
+    .endunion
+text
+    As [[.struct]], its fields all at offset 0; its size, its largest field's.
+see .struct, .endunion
+
+topic .endunion
+syntax
+    .endunion
+text
+    Ends a [[.union]].
+
+topic .tag
+syntax
+    .tag struct
+text
+    Reserves a [[.struct]]'s bytes.
+example
+        .bss
+    position: .tag Point
+see .struct, .res
+
+topic .sizeof
+syntax
+    .sizeof(name)
+text
+    The size of a [[.struct]] or [[.union]], of a field, of a [[.proc]] or [[.scope]], or of
+    what a label has up to the next one in its segment.
+example
+        ldx #.sizeof(Point)
+
+section Macros
+
+topic .macro
+also .mac
+syntax
+    .macro name parameter, ...
+    ...
+    .endmacro
+text
+    A macro: name, used as an instruction, assembles its lines with the values given for its
+    parameters.
+example
+    .macro ldax value
+        lda value
+        ldx value+1
+    .endmacro
+
+        ldax pointer
+see .endmacro, .local, .define, .ifblank
+
+topic .endmacro
+also .endmac
+syntax
+    .endmacro
+text
+    Ends a [[.macro]].
+
+topic .local
+syntax
+    .local name, ...
+text
+    In a [[.macro]]: names of its own each time it is used (its labels).
+example
+    .macro wait_vblank
+        .local loop
+    loop:
+        bit $2002
+        bpl loop
+    .endmacro
+
+topic .define
+syntax
+    .define name text
+    .define name(parameter, ...) text
+text
+    name stands for the text, as C's #define: it is replaced where it is used.
+example
+    .define PPUCTRL $2000
+        sta PPUCTRL
+see .undefine, .macro
+
+topic .undefine
+also .undef
+syntax
+    .undefine name
+text
+    name no longer stands for a [[.define]]'s text.
+
+topic .macpack
+syntax
+    .macpack package
+text
+    Macros of ca65's own: generic (add, sub, blt, bge ...), longbranch (jeq, jne ...: a
+    branch that reaches anywhere), cpu (the .CPU values' names).
+example
+        .macpack longbranch
+        cmp #$20
+        jne far_away
+
+section Conditions and repetition
+
+topic .if
+syntax
+    .if condition
+    ...
+    .elseif condition
+    ...
+    .else
+    ...
+    .endif
+text
+    Assembles the lines of the first branch whose condition is not 0, or else's. The
+    condition's names must be defined before it.
+see .ifdef, .ifndef, .ifblank, .elseif, .else, .endif
+
+topic .elseif
+syntax
+    .elseif condition
+text
+    Another branch of an [[.if]]: taken when the ones before were not and its condition is
+    not 0.
+see .if
+
+topic .else
+syntax
+    .else
+text
+    The branch of an [[.if]] taken when the others were not.
+see .if
+
+topic .endif
+syntax
+    .endif
+text
+    Ends an [[.if]] or one of the other .if directives.
+see .if
+
+topic .ifdef
+syntax
+    .ifdef name
+text
+    Assembles what follows up to [[.else]] or [[.endif]] when name is defined.
+see .ifndef, .if
+
+topic .ifndef
+syntax
+    .ifndef name
+text
+    Assembles what follows up to [[.else]] or [[.endif]] when name is not defined.
+see .ifdef, .if
+
+topic .ifblank
+syntax
+    .ifblank tokens
+text
+    Assembles what follows up to [[.else]] or [[.endif]] when nothing follows it on the
+    line: in a [[.macro]], whether a parameter was not given.
+example
+    .macro load value, other
+        .ifblank other
+            lda #value
+        .else
+            lda #other
+        .endif
+    .endmacro
+see .ifnblank
+
+topic .ifnblank
+syntax
+    .ifnblank tokens
+text
+    Assembles what follows up to [[.else]] or [[.endif]] when something follows it on the
+    line.
+see .ifblank
+
+topic .repeat
+syntax
+    .repeat count
+    .repeat count, counter
+    ...
+    .endrepeat
+text
+    Assembles its lines count times; counter, when named, is 0 the first time, then 1, ...
+example
+        .repeat 8, i
+            .byte 1 << i
+        .endrepeat
+see .endrepeat
+
+topic .endrepeat
+also .endrep
+syntax
+    .endrepeat
+text
+    Ends a [[.repeat]].
+
+section Files and checks
+
+topic .include
+syntax
+    .include "file"
+text
+    Assembles another file's text here (16 levels at most).
+example
+        .include "nes.inc"
+see .incbin
+
+topic .assert
+syntax
+    .assert condition, error
+    .assert condition, warning, "message"
+text
+    An error or a warning when the condition does not hold: checked by ca65 when it can and
+    by ld65 once the segments are placed (ldwarning, lderror: by ld65 only).
+example
+        .assert * = $C000, error, "Code not at $C000"
+
+topic .error
+syntax
+    .error "message"
+text
+    An error with the message; the assembly goes on, but writes no object.
+see .fatal, .warning, .out
+
+topic .fatal
+syntax
+    .fatal "message"
+text
+    An error with the message, and the assembly stops.
+see .error
+
+topic .warning
+syntax
+    .warning "message"
+text
+    A warning with the message (shown even when warnings are not).
+see .error
+
+topic .out
+syntax
+    .out "message"
+text
+    Writes the message while assembling: neither an error nor a warning.
+see .warning
+
+topic .setcpu
+syntax
+    .setcpu "cpu"
+text
+    The instructions that follow are those of cpu: 6502, 6502X (with the undocumented
+    ones), 65SC02, 65C02, 65816, 4510 or HuC6280.
+example
+        .setcpu "6502X"
+see .p02
+
+topic .p02
+syntax
+    .p02
+text
+    The 6502's instructions only (the default).
+see .setcpu
+
+topic .feature
+syntax
+    .feature name, ...
+text
+    Turns on features of other assemblers' syntax, until the end: labels_without_colons,
+    dollar_is_pc ($ as *), leading_dot_in_identifiers, c_comments, string_escapes, ...
+example
+        .feature labels_without_colons
+
+section Expressions
+
+topic Expressions
+text
+    What an expression takes:
+
+        numbers        12345  $ABCD  %0101  'A'
+        names          labels, and *: the address of the line
+        a byte         <word (bits 0-7)  >word (bits 8-15)  ^value (bits 16-23)
+        arithmetic     + - * /  .mod
+        shifts         << >>
+        bitwise        & | ^ ~
+        logical        ! && || .xor
+        comparisons    = <> < > <= >=
+
+    From the first to bind: unary ones, * / .mod & ^ << >>, + - |, comparisons, && .xor,
+    ||, !. Parentheses group.
+example
+        lda #<table
+        ldx #>table
+        .byte (1 << 3) | 2
+see *, <, >, ^, .lobyte, .hibyte
+
+topic *
+syntax
+    *
+    a * b
+text
+    Alone: the address of the line being assembled. Between two: the product.
+example
+        .assert * < $FFFA, error, "Code overlaps the vectors"
+see Expressions
+
+topic <
+syntax
+    <word
+    a < b
+text
+    Before a value: its low byte (bits 0-7), as [[.lobyte]]. Between two: 1 if a is less
+    than b, else 0.
+see >, Expressions
+
+topic >
+syntax
+    >word
+    a > b
+text
+    Before a value: its high byte (bits 8-15), as [[.hibyte]]. Between two: 1 if a is
+    greater than b, else 0.
+see <, Expressions
+
+topic ^
+syntax
+    ^value
+    a ^ b
+text
+    Before a value: bits 16-23. Between two: their bits' exclusive or.
+see Expressions
+
+topic .lobyte
+syntax
+    .lobyte(word)
+text
+    The low byte (bits 0-7): the same as < before it.
+see .hibyte, .lobytes
+
+topic .hibyte
+syntax
+    .hibyte(word)
+text
+    The high byte (bits 8-15): the same as > before it.
+see .lobyte, .hibytes
+
+topic =
+syntax
+    name = value
+    name := value
+text
+    Gives name the value. With := name is a label: an address.
+example
+    PPUCTRL = $2000
+see .define

@@ -38,7 +38,7 @@
  *
  * Settings: "<config dir>/<name>/settings.json" keeps the style, the
  * theme, the zoom, the modern style's font, the folder the file choosers
- * start in and the main window's
+ * start in, whether the toolbar shows (setToolBar) and the main window's
  * size and whether it is maximized (member "ui"; the size in pixels at
  * scale 1, so it means the same on another screen), loaded
  * when starting (a style or theme chosen before starting wins) and saved
@@ -116,8 +116,9 @@ public:
     virtual ~UIApplication();
 
     /* Initial size of the main window, in characters of the UI font
-     * (default 80 x 25), whatever the style, when the settings keep none. */
-    void setInitialSize(int columns, int rows);
+     * (default 80 x 25), whatever the style, when the settings keep none;
+     * maximized: it opens so (its size the restored one), as an IDE does. */
+    void setInitialSize(int columns, int rows, bool maximized = false);
     void setTitle(const char *title);
     /* Before start: the windows' icon, data/icons/apps/<name>.ico (D-078; a program's own
      * file: without it the program does not start). None by default. */
@@ -174,6 +175,13 @@ public:
     UIStyle style() const { return _style; }
     /* A menu with "style.retro" and "style.modern", owned by the caller. */
     UIMenu *createStyleMenu(const char *label);
+
+    /* ---- The toolbar ---------------------------------------------------- */
+
+    /* The main screen's toolbar (owned by the root), and the command "ui.toolBar" (Toolbar,
+     * checked while it shows: IntelliJ's View ▸ Appearance ▸ Toolbar) that shows or hides it,
+     * kept in settings.json; shown by default. */
+    void setToolBar(UIWidget *bar);
 
     /* ---- Zoom ---------------------------------------------------------- */
 
@@ -278,6 +286,7 @@ private:
     UIString         _name;
     UIString         _title;
     int              _columns, _rows;
+    bool             _maximized;   /* setInitialSize's */
     PlatWindow      *_window;
     UIFont          *_font;
     UIPixelFont     *_pixelFont;      /* the modern style's, at _scale */
@@ -321,6 +330,7 @@ private:
     size_t               _iconCount;
     UIString         _chooserFolder;  /* the screens' (UIScreen::chooserFolder) */
     PlatWindowPlacement _placement;   /* the main window's, at scale 1; width 0: none kept */
+    bool             _toolBarShown;   /* Window ▸ Toolbar */
     UIString         _startMessage;   /* told to the user once running */
 
     bool start(bool headless, int argc, char **argv);
@@ -334,7 +344,7 @@ private:
     /* The modern font made again (the scale or the font changed), and the style with it. */
     void remakeFont();
     enum Choice { CHOICE_NONE, CHOICE_THEME, CHOICE_STYLE, CHOICE_ZOOM, CHOICE_FONT,
-                  CHOICE_FONT_SIZE };
+                  CHOICE_FONT_SIZE, CHOICE_TOOLBAR };
     void addChoiceCommand(const char *id, const char *name, Choice choice, int value);
     int  choiceOf(const char *family);
     void addFontChoice(UIMenu *menu, int choice);

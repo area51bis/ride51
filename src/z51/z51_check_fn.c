@@ -33,9 +33,15 @@ void z51_place_params(Z51 *r, Z51Fn *f)
                        z51_atn(r, p->type));
             p->imm = false;
         }
-        f->imm_fn |= p->imm;
-        if (p->imm && r->imm_plain && !f->is_asm) {
-            p->imm = false; /* the program imm is weighed against */
+        if (p->imm && r->in_rom && f->is_asm) {
+            z51_err_at(r, p->line, p->col,
+                       "%s is imm, and the code is in the ROM: an asm fn's imm needs it in RAM "
+                       "(--code ram)", p->name);
+            p->imm = false;
+        }
+        f->imm_fn |= p->imm && !r->in_rom;
+        if (p->imm && (r->imm_plain || r->in_rom) && !f->is_asm) {
+            p->imm = false; /* the program imm is weighed against; the ROM's code is not written */
         }
         if (!p->reg || p->imm) {
             continue; /* (an imm parameter is in the code) */
@@ -298,9 +304,35 @@ bool z51_init_ok(Z51 *r, const Z51Node *e)
     return false;
 }
 
+/* whether every call to inline fn `f` that `x` makes hands its arguments on (z51_hands_on), and
+ * so do those of the inline fns x expands (`depth` against an inline fn that expands itself) */
+static bool hands_on_to(const Z51Fn *x, const Z51Fn *f, int depth)
+{
+    for (int i = 0; i < x->ninl_calls; i++) {
+        const Z51Node *e = x->inl_calls[i];
+        if (e->sym->f == f && !z51_hands_on(e)) {
+            return false;
+        }
+    }
+    for (int i = 0; i < x->ncalls; i++) {
+        const Z51Fn *h = x->calls[i];
+        if (h->is_inline && h != f && (depth > 8 || !hands_on_to(h, f, depth + 1))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* whether every expansion of inline fn `f` in `c`, itself or through the inline fns it expands,
+ * hands its arguments on: f then has no copies of its parameters in c */
+static bool handed_on_in(const Z51Fn *c, const Z51Fn *f)
+{
+    return f->nlocals <= f->nparams && hands_on_to(c, f, 0);
+}
+
 /* each function's own copies of the locals (parameters too) of the inline fns expanded in it,
  * through other inline fns: each expansion uses the caller's, which live (and may go to registers)
- * as its other locals do */
+ * as its other locals do; none for one whose every call hands its arguments on */
 static void inline_copies_of(Z51 *r, Z51Fn *c, Z51Fn *f)
 {
     for (int i = 0; i < c->ninl; i++) {
@@ -308,7 +340,7 @@ static void inline_copies_of(Z51 *r, Z51Fn *c, Z51Fn *f)
             return; /* done */
         }
     }
-    for (int k = 0; k < f->nlocals; k++) {
+    for (int k = 0; k < f->nlocals && !handed_on_in(c, f); k++) {
         Z51Sym *v = f->locals[k];
         const char *name = v->name[0] == '@' ? z51_strf(r, "@%s.%s", f->s->name, v->name + 1)
                                              : z51_strf(r, "%s.%s", f->s->name, v->name);
@@ -320,7 +352,7 @@ static void inline_copies_of(Z51 *r, Z51Fn *c, Z51Fn *f)
         c->inl_as = core_realloc(c->inl_as, sizeof(Z51Sym *) * (size_t)c->capinl);
         c->inl_of[c->ninl] = v, c->inl_as[c->ninl++] = x;
     }
-    if (!f->nlocals) { /* (marked done even without locals) */
+    if (!f->nlocals || handed_on_in(c, f)) { /* (marked done without copies too) */
         c->inl_of = z51_grow(c->inl_of, &c->capinl, c->ninl + 1, sizeof *c->inl_of);
         c->inl_as = core_realloc(c->inl_as, sizeof(Z51Sym *) * (size_t)c->capinl);
         Z51Sym *none = z51_new_var(r, "@none", 0, 0);

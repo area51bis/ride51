@@ -11,6 +11,7 @@ C99 (D-017). Prefix (D-030): `rdp_` / `Rdp` / `RDP_`. Depends on `core` and
 | `rdp_client.h/.c` | The debugger's side: requests that wait for their answers, events kept in order |
 | `rdp_cond.h/.c` | Conditions of breakpoints: a small stack machine over numbers, the target's registers and memory, that the debugger compiles its expressions into |
 | `rdp_screen.h/.c` | The emulator's screen in memory shared with the IDE: a header and three buffers of pixels, the newest swapped with the shown one by one atomic word (a triple buffer, no lock) |
+| `rdp_translate.h/.c` | A target's TRANSLATE from a table: each row where the CPU's address goes in one space as the machine is paged now; the way back the first of the CPU's windows that goes there (`msx_debug`, `sms_debug`, `nes_debug`) |
 | `rdp_goals.h/.c` | The stepping goals every target shares (into, over, out, source-line ranges; interrupts and halts during steps; temporary breakpoints at a stack depth), over a few CPU operations a target gives (`RdpGoalOps`): used by `pc_debug` and `zx_debug` |
 
 Design notes:
@@ -28,8 +29,9 @@ Design notes:
   IDE's screen panel, taken while the target runs too, handed to the
   emulator's front (`rdp_server_set_input`); FRAME, an event with each new
   picture of the shared screen; `rdp_server_wait` answers requests without
-  running (the emulator between frames), `rdp_client_wait` waits on the
-  connection from another thread (the IDE's waker).
+  running (the emulator between frames). The client is used by one thread
+  and no other waits on its connection (on Windows that held its requests
+  up for seconds): the IDE takes the events every few milliseconds.
 - Version 6: tracepoints, a breakpoint's trace (`rdp_cond.h`: what its
   message's expressions take) captured by `rdp_goals` instead of a stop,
   sent as a TRACE event while the goal goes on.

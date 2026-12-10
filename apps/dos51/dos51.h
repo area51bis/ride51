@@ -12,6 +12,7 @@
 #include "core/str.h"
 #include "emu/dos/dos.h"
 #include "emu/front/emu_front.h"
+#include "emu/front/emu_input.h"
 #include "emu/pc/pc_debug.h"
 #include "plat/net.h"
 #include "rdp/rdp_server.h"
@@ -33,6 +34,13 @@ typedef struct Options {
     char        program83[13];  /* PROGRAM's host file by its DOS name (host_program) */
 } Options;
 
+/* The game port's joysticks (Options ▸ Input..., config/dos51/input.json): A and B, each up,
+ * down, left, right, button 1 and button 2. By default the first gamepad joystick A (its
+ * D-pad and left stick, A button 1, B button 2), the second B, no key (the PC's keyboard
+ * has them); a joystick is connected while a gamepad it has is, or it has a key. */
+enum { DOS_JOYSTICK_A, DOS_JOYSTICK_B, DOS_CONTROLLER_COUNT };
+extern const EmuController DOS_CONTROLLERS[DOS_CONTROLLER_COUNT];
+
 /* The running emulator. */
 typedef struct Front {
     const Options *o;
@@ -52,9 +60,15 @@ typedef struct Front {
     uint64_t       picture_key;            /* ... and its key (0: draw it again) */
     int            rest_x, rest_y;         /* mouse movement short of a count */
     unsigned       buttons;
+    EmuInput      *controllers; /* the joysticks (D-112) */
 } Front;
 
 /* ---- run.c ----------------------------------------------------------------- */
+
+/* The joysticks: their mappings read (front_joysticks_fini at the end), and into the
+ * machine's game port. */
+void front_joysticks_init(Front *front);
+void front_joysticks_fini(Front *front);
 
 /* Types `text` after what is still to be typed ("\r" is Enter). */
 void front_type(Front *front, const char *text);

@@ -24,6 +24,7 @@
 #include "ide/editor/IDENavigator.h"
 #include "ide/editor/IDEStructurePanel.h"
 #include "ide/help/IDEHelp.h"
+#include "ide/tools/IDECatalog.h"
 #include "ide/tools/IDEPlatformsDialog.h"
 #include "ide/workspace/IDEProjectManager.h"
 #include "plat/fs.h"
@@ -45,6 +46,7 @@ public:
           _finder(NULL), _structure(NULL), _help(NULL), _status(NULL)
     {
         setIcon("ride51");   /* a monitor (D-078) */
+        setInitialSize(132, 44, true);   /* the first time, maximized: VS Code's, IntelliJ's */
     }
     virtual ~Ride51() { onStop(); }
 
@@ -52,6 +54,8 @@ protected:
     virtual bool onStart(int argc, char **argv)
     {
         int i;
+        _catalog.loadProgram();   /* before anything asks for the settings or the tools */
+        IDECatalog::setInstance(&_catalog);
         root()->setDocumentMode(UI_DOCUMENTS_TABS);
         _documents = new IDEDocuments(documentTabs(), commands(), dock());
         _navigator = new IDENavigator(_documents, commands(), dock());
@@ -77,6 +81,10 @@ protected:
             app_dir(APP_DIR_CONFIG, name(), &state, NULL);
             core_path_append(&state, CORE_STR_LIT("workspace.json"));
             _workspace->setLooseStateFile(core_strbuf_cstr(&state));
+            core_strbuf_clear(&state);   /* the recent projects: config/ride51/projects.json */
+            app_dir(APP_DIR_CONFIG, name(), &state, NULL);
+            core_path_append(&state, CORE_STR_LIT("projects.json"));
+            _projects->setRecentFile(core_strbuf_cstr(&state));
             core_strbuf_fini(&state);
         }
         addCommands();
@@ -131,6 +139,7 @@ protected:
     }
 
 private:
+    IDECatalog    _catalog;   /* the tools, toolchains and libraries (D-097): kept to the end */
     IDEDocuments *_documents;
     IDENavigator *_navigator;
     IDETools     *_tools;
@@ -167,29 +176,19 @@ private:
         _editor.write(w);
     }
 
-    /* Tools ▸ Platform settings: each platform's own, a loose file's (D-072); on the page of
-     * `category`. */
-    void openPlatformSettings() { platformSettings(IDE_CATEGORY_TOOLS); }
-
-    void platformSettings(IDESettingCategory category)
+    /* Tools ▸ Platform settings: each platform's own, what its projects inherit (D-072). */
+    void openPlatformSettings()
     {
         IDEPlatformSettingsDialog dialog(_globals, _workspace->platform());
-        dialog.showPage(category);
         if (dialog.exec(dock()) == UI_COMMAND_OK) {
-            _workspace->changed(IDE_WORKSPACE_CONTENTS);   /* the context may build otherwise */
+            _workspace->changed(IDE_WORKSPACE_CONTENTS);   /* the project may build otherwise */
         }
     }
 
     /* Run ▸ Edit configurations (IntelliJ's): how the program runs, the emulator's machine
-     * and screen: the project's Run settings, or a loose file's platform's Run page. */
-    void editRunConfigurations()
-    {
-        if (_workspace->project() != NULL) {
-            _projects->openSettings(IDEProjectSettingsDialog::TAB_RUN);
-        } else {
-            platformSettings(IDE_CATEGORY_RUN);
-        }
-    }
+     * and screen: the project's Run settings. */
+    void editRunConfigurations() { _projects->openSettings(IDEProjectSettingsDialog::TAB_RUN); }
+    bool hasProject() { return _workspace->project() != NULL; }
 
     /* File ▸ Settings (IntelliJ's): appearance (and the modern style's font), keymap, the
      * editor and its code style. */
@@ -286,7 +285,7 @@ private:
         addCommand("tools.platformSettings", "Platform &settings...", UIShortcut(),
                    UI_ACTION(Ride51, openPlatformSettings));
         addCommand("run.editConfigurations", "Edit con&figurations...", UIShortcut(),
-                   UI_ACTION(Ride51, editRunConfigurations));
+                   UI_ACTION(Ride51, editRunConfigurations), UI_CONDITION(Ride51, hasProject));
         addCommand("tools.platforms", "&Platforms and tools...", UIShortcut(),
                    UI_ACTION(Ride51, openPlatforms));
         addCommand("help.about", "&About RIDE51", UIShortcut(), UI_ACTION(Ride51, about));
@@ -307,14 +306,18 @@ private:
         UIMenu      *project = _projects->createMenu("&Project");
         UIMenu      *build = new UIMenu("&Build");
         UIMenu      *run = _debugger->createMenu("&Run");
-        run->addCommand("run.editConfigurations");   /* (the application's: also without a
-                                                      * project) */
+        run->addCommand("run.editConfigurations");   /* (the application's) */
         UIMenu      *toolsMenu = new UIMenu("&Tools");
         UIMenu      *window = dock()->createDockMenu("&Window");
         UIMenu      *help = new UIMenu("&Help");
         UIStatusBar *status = new UIStatusBar(&commands());
         UIToolBar   *tools = new UIToolBar(&commands());
 
+        file->addCommand("project.new");   /* the projects first, then the files (the user's) */
+        file->addCommand("project.open");
+        file->addSubmenu(_projects->createRecentMenu("Recent pro&jects"));
+        file->addCommand("project.close");
+        file->addSeparator();
         file->addCommand("file.new");
         file->addCommand("file.open");
         file->addSeparator();
@@ -391,6 +394,8 @@ private:
         toolsMenu->addCommand("tools.platforms");
         toolsMenu->addCommand("tools.platformSettings");
         window->addSeparator();
+        window->addCommand("ui.toolBar");
+        window->addSeparator();
         window->addCommand(UI_COMMAND_DOCUMENT_NEXT);
         window->addCommand(UI_COMMAND_DOCUMENT_PREVIOUS);
         help->addCommand("help.contents");
@@ -427,13 +432,13 @@ private:
         tools->addCommand("build.build", "Build");   /* Cancel build in its place while it builds */
         tools->addAlternative("build.cancel");
         tools->addSeparator();
-        tools->addCommand("run.run", "Run");   /* IntelliJ's: Rerun while the program runs */
-        tools->addAlternative("run.rerun");
+        tools->addWidget(_projects->createRunList());   /* IntelliJ's run configurations */
+        tools->addCommand("run.run", "Run");   /* IntelliJ's: Rerun's icon while it runs */
         tools->addCommand("run.debug", "Debug");   /* Pause while it runs, Resume when stopped */
         tools->addAlternative("run.pause");
         tools->addAlternative("run.resume", _debugger);
         tools->addCommand("run.stop", "Stop");
-        root()->setToolBar(tools);
+        setToolBar(tools);
 
         status->addCommand("menu.activate");
         status->addCommand("app.exit");

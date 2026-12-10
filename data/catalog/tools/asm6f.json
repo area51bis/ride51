@@ -1,0 +1,74 @@
+// asm6f: a tool of RIDE51's catalog (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 100,
+    "id": "asm6f",
+    "name": "asm6f",
+    "platforms": ["nes"],
+    "version": "1.6_f03",
+    "description": "6502 assembler that builds a whole NES program (.nes, its iNES header in the source) from one file",
+    "license": "Public domain (free to use, modify and redistribute)",
+    "licenseUrl": "https://github.com/freem/asm6f/blob/master/readme-original.txt",
+    "homeUrl": "https://github.com/freem/asm6f",
+    "program": "asm6f",
+    // Our Linux and macOS builds; its authors' Windows build has its 64-bit program at its
+    // root, named asm6f_64 (its 32-bit one is left out).
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/asm6f-1.6_f03-linux-x64.tar.xz",
+            "sha256": "90453052e13181d33cd62b32de7241fe0d72af182fed2444699408e0cc5e6939",
+            "size": 40680,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/freem/asm6f/releases/download/v1.6_f03/asm6f_v03_20250127.zip",
+            "sha256": "97564b6cb158a20b1aeaac1f185ddf76313c0626e94920e09faf6511c5d90739",
+            "size": 179742,
+            "archive": "zip",
+            "keep": ["asm6f_64.exe", "readme.txt", "readme-original.txt"]
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/asm6f-1.6_f03-macos-x64.tar.xz",
+            "sha256": "13ef2f81f628a9d9d7ce34a8b84f5af5e0a4503e4e57d9212b43e02eb9cd0164",
+            "size": 25312,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/asm6f-1.6_f03-macos-arm64.tar.xz",
+            "sha256": "1359590f818bd9c5d1f90bd18c51520408acc529a8434d2ae18c329037bcc78e",
+            "size": 23396,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "", "program": "asm6f_64", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    // Errors only, with the file as it was opened and the line; a fatal one without:
+    //   main.asm(12): Illegal instruction.
+    //   Error: unknown option: -x
+    //   Can't open file.                                        (the main source)
+    "diagnostics": [
+        { "pattern": "^(.+)\\((\\d+)\\): (.*)$", "file": 1, "line": 2, "message": 3,
+          "level": "error" },
+        { "pattern": "^Error: (.*)$", "message": 1, "level": "error" },
+        { "pattern": "^(Can't open file\\.)$", "message": 1, "level": "error" }
+    ],
+    // INCLUDE (INCSRC), and the binaries INCBIN (BIN), each with or without a '.'; a label
+    // may be before them (any word: asm6f's colon is optional), so the lines are read from
+    // their first word.
+    "includeDirectives": {
+        "words": [
+            { "word": "include", "nested": true }, { "word": ".include", "nested": true },
+            { "word": "incsrc", "nested": true }, { "word": ".incsrc", "nested": true },
+            { "word": "incbin" }, { "word": ".incbin" }, { "word": "bin" }, { "word": ".bin" }
+        ],
+        "labels": "none"
+    },
+    "settings": [
+        { "key": "tool.asm6f.flags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "asm6f", "description": "Options given to asm6f besides the settings' own" }
+    ]
+}

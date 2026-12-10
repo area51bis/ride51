@@ -1,0 +1,166 @@
+// The Open Watcom toolchain (D-043, D-057, D-097; the format: docs/05 §8): wcc and wpp (C and
+// C++), wasm or NASM, wlink; in real mode, or in protected mode with DOS/4GW or PMODE/W.
+{
+    "format": 1,
+    "order": 10,
+    "id": "openwatcom",
+    "name": "Open Watcom C/C++",
+    "settings": [
+        { "key": "dos.extender", "type": "choice", "default": "dos4gw", "page": "platform",
+          "label": "DOS extender",
+          "description": "What runs a protected-mode program on DOS: DOS/4GW, its DOS4GW.EXE beside the program, or PMODE/W, bound into it",
+          "values": [["dos4gw", "DOS/4GW"], ["pmodew", "PMODE/W"]] }
+    ],
+    "options": {
+        // The processor and the memory model, as the compilers and wasm take them.
+        "cpu": [
+            ["cpu", "8086", "-0"], ["cpu", "186", "-1"], ["cpu", "286", "-2"],
+            ["cpu", "386", "-3"], ["cpu", "486", "-4"]
+        ],
+        "model": [
+            ["dos.memoryModel", "small", "-ms"], ["dos.memoryModel", "medium", "-mm"],
+            ["dos.memoryModel", "compact", "-mc"], ["dos.memoryModel", "large", "-ml"],
+            ["dos.memoryModel", "huge", "-mh"]
+        ],
+        // wcc386 and wasm in protected mode: a 386 or a 486, the flat model; the arguments in
+        // registers, or on the stack when the program links a library built so (its trait).
+        "cpu32": [
+            ["cpu", "386", "-3r", "!trait:stack-calls"], ["cpu", "486", "-4r", "!trait:stack-calls"],
+            ["cpu", "386", "-3s", "trait:stack-calls"], ["cpu", "486", "-4s", "trait:stack-calls"]
+        ],
+        "real-only": [["dos.mode", "real", ""]],
+        "protected-only": [["dos.mode", "protected", ""]],
+        "warnings-as-errors": [["build.warningsAsErrors", "true", "-we"], ["build.warningsAsErrors", "false", ""]],
+        // Debugging information is DWARF (-hd), which wlink appends to the program and the
+        // debugger reads (D-048).
+        "compiler-common": [
+            ["build.optimize", "none", "-od"], ["build.optimize", "size", "-os"],
+            ["build.optimize", "speed", "-ox"],
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-d1 -hd"],
+            ["build.debugInfo", "full", "-d2 -hd"],
+            ["build.defines", null, "-d${item}"],
+            ["build.includeDirs", null, "-i=${item}"],
+            ["build.warnings", "none", "-w0"], ["build.warnings", "default", "-w1"],
+            ["build.warnings", "all", "-w4"],
+            "warnings-as-errors"
+        ],
+        "compiler": [
+            "compiler-common", "cpu", "real-only", "model", "$libraries.compile",
+            ["tool.openwatcom.cflags", null, "${item}"]
+        ],
+        "compiler32": [
+            "compiler-common", "cpu32", "protected-only", "$libraries.compile",
+            ["tool.openwatcom.cflags", null, "${item}"]
+        ],
+        // wasm: line numbers only; the flat model in protected mode.
+        "assembler-common": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-d1"],
+            ["build.debugInfo", "full", "-d1"],
+            ["build.defines", null, "-d${item}"],
+            ["build.includeDirs", null, "-i=${item}"],
+            ["build.warnings", "none", "-w0"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-w4"],
+            "warnings-as-errors"
+        ],
+        "assembler": [
+            "assembler-common", "cpu", "real-only", "model",
+            ["tool.openwatcom.asmflags", null, "${item}"]
+        ],
+        "assembler32": [
+            "assembler-common", "cpu32", ["dos.mode", "protected", "-mf"],
+            ["tool.openwatcom.asmflags", null, "${item}"]
+        ],
+        // NASM's objects (in either mode: the code chooses its processor and segments itself);
+        // its %include files found beside the source first. An object's lines are Borland's
+        // debugging records (-g), which wlink turns into DWARF.
+        "nasm-object": [
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}/"],
+            ["build.warnings", "none", "-w-all"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-w+all"],
+            ["build.warningsAsErrors", "true", "-Werror"], ["build.warningsAsErrors", "false", ""],
+            ["tool.nasm.flags", null, "${item}"],
+            ["dos.mode", "real", ""], ["dos.mode", "protected", ""],
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-g"],
+            ["build.debugInfo", "full", "-g"]
+        ],
+        "linker-common": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "debug dwarf lines"],
+            ["build.debugInfo", "full", "debug dwarf all"],
+            ["build.libraryDirs", null, "libpath ${item}"],
+            ["build.libraries", null, "library ${item}"]
+        ],
+        // wlink: the format, the debugging information, the libraries.
+        "linker": [
+            ["dos.format", "exe", "system dos"], ["dos.format", "com", "system com"],
+            "linker-common", "$libraries.link", "real-only",
+            ["tool.openwatcom.ldflags", null, "${item}"]
+        ],
+        // In protected mode: the extender's system (PMODE/W is bound into the program; DOS/4GW
+        // is a program of its own, the runtime); the catalog's libraries, their Open Watcom
+        // builds.
+        "linker32": [
+            ["dos.extender", "dos4gw", "system dos4g"], ["dos.extender", "pmodew", "system pmodew"],
+            "linker-common", "$libraries.link", "protected-only",
+            ["tool.openwatcom.ldflags", null, "${item}"]
+        ]
+    },
+    "profiles": [
+        {
+            "platform": "msdos",
+            "object": "${objectDir}/${stem}.obj",
+            "output": "${build}/${name}.${dos.format}",
+            "includes": ["${root}/h"],
+            "symbols": "${objects}/${name}.map",
+            "symbolFormat": "watcom-map",
+            "lines": "${output}",
+            "lineFormat": "watcom-dwarf",
+            "requirements": [
+                { "if": "dos.format=com", "needs": "dos.memoryModel=small",
+                  "why": "a .COM program needs the small memory model" },
+                { "if": "dos.mode=protected", "needs": "dos.format=exe",
+                  "why": "a protected-mode program is an .EXE" }
+            ],
+            "newProject": { "main": "src/main.c", "template": "hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "openwatcom",
+                  "command": "${bin}/wcc${exe} -q -bt=dos -fr -ad=${depfile} -fo=${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "dos.mode=real" },
+                { "kind": "compile", "sources": "*.cpp;*.cxx;*.cc", "tool": "openwatcom",
+                  "command": "${bin}/wpp${exe} -q -bt=dos -fr -ad=${depfile} -fo=${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "dos.mode=real" },
+                { "kind": "compile", "sources": "*.c", "tool": "openwatcom",
+                  "command": "${bin}/wcc386${exe} -q -bt=dos -fr -ad=${depfile} -fo=${object}",
+                  "options": ["compiler32"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "dos.mode=protected" },
+                { "kind": "compile", "sources": "*.cpp;*.cxx;*.cc", "tool": "openwatcom",
+                  "command": "${bin}/wpp386${exe} -q -bt=dos -fr -ad=${depfile} -fo=${object}",
+                  "options": ["compiler32"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "dos.mode=protected" },
+                { "kind": "compile", "sources": "*.asm", "assembler": "wasm", "tool": "openwatcom",
+                  "command": "${bin}/wasm${exe} -q -bt=dos -fr -fo=${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "scan",
+                  "verb": "Assembling", "when": "dos.mode=real" },
+                { "kind": "compile", "sources": "*.asm", "assembler": "wasm", "tool": "openwatcom",
+                  "command": "${bin}/wasm${exe} -q -bt=dos -fr -fo=${object}",
+                  "options": ["assembler32"], "inputs": "${source}", "dependencies": "scan",
+                  "verb": "Assembling", "when": "dos.mode=protected" },
+                { "kind": "compile", "sources": "*.asm", "assembler": "nasm", "tool": "nasm",
+                  "command": "${bin}/nasm${exe} -f obj -MD ${depfile} -I${sourceDir}/ -o ${object}",
+                  "options": ["nasm-object"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                { "kind": "link", "tool": "openwatcom",
+                  "command": "${bin}/wlink${exe} option quiet name ${output} option map=${symbols}",
+                  "options": ["linker"], "inputs": "file ${object}", "verb": "Linking",
+                  "when": "dos.mode=real" },
+                { "kind": "link", "tool": "openwatcom",
+                  "command": "${bin}/wlink${exe} option quiet name ${output} option map=${symbols}",
+                  "options": ["linker32"], "inputs": "file ${object}", "verb": "Linking",
+                  "when": "dos.mode=protected",
+                  "runtime": [["dos.extender", "dos4gw", "${root}/binw/dos4gw.exe"]] }
+            ]
+        }
+    ]
+}

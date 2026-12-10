@@ -1,0 +1,27 @@
+{
+  "format": 2,
+  "name": "sprites",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx48": {
+      "platform": "zxspectrum",
+      "settings": {}
+    },
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.output": "dsk"
+      }
+    },
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    },
+    "sms": {
+      "platform": "sms",
+      "settings": {}
+    }
+  }
+}

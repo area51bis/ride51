@@ -1,0 +1,76 @@
+// z51-tiles: Z51 on the Master System, a cartridge (its code in the ROM). A background of tiles
+// that scrolls on its own under two rows of text, a ball moved by pad 1 (button 1 makes it jump), a
+// tune on the PSG and the frames counted in text. Pause stops the tune.
+
+import "sms/screen"
+import "sms/tiles"
+import "sms/sprites"
+import "sms/text"
+import "sms/pads"
+import "sms/psg"
+import "notes"
+
+/// the background's two tiles (1 and 2), colors 2 and 12 (greens): 4 bytes a line, the bits 0-3
+/// of the 8 pixels' colors
+const GRASS: byte[64] = [
+    0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00,
+    0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00,
+    0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF,
+    0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF
+]
+
+/// a ball, sprite tile 0: color 11 (light yellow, planes 0, 1 and 3) on 0
+const BALL: byte[32] = [
+    0x3C, 0x3C, 0x00, 0x3C, 0x7E, 0x7E, 0x00, 0x7E, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xFF,
+    0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0x7E, 0x7E, 0x00, 0x7E, 0x3C, 0x3C, 0x00, 0x3C
+]
+
+const TUNE: byte[17] = [
+    NOTE_C4, 12, NOTE_E4, 12, NOTE_G4, 12, NOTE_C4 + OCTAVE, 24,
+    NOTE_G4, 12, NOTE_E4, 12, NOTE_C4, 24, REST, 24, TUNE_LOOP
+]
+
+const GROUND = 152          // the ball's y on the ground
+
+fn main() {
+    sms_set_screen_visible(false)                 // (the tiles written at any speed)
+    sms_set_tiles(1, &GRASS[0], 2)
+    for y in 2..<SMS_ROWS {                       // a checkerboard of the two under the text's rows
+        for x in 0..<SMS_COLUMNS { sms_put_tile(x, y, (word)(1 + ((x + y) & 1))) }
+    }
+    sms_set_top_rows_fixed(true)                  // (the text's rows do not scroll)
+    sms_set_sprite_tiles(0, &BALL[0], 1)
+    sms_set_cursor_pos(1, 1)
+    sms_print("Z51 on the Master System\0")
+    sms_set_screen_visible(true)
+    sms_psg_set_volume(SMS_PSG_0, 10)
+    sms_psg_play(SMS_PSG_0, &TUNE[0])
+    var x: byte = 124
+    var y: byte = GROUND
+    var jump: byte = 0          // the frames left of a jump
+    var frames: word = 0
+    loop {
+        halt()
+        sms_put_sprite_plane(0, x, y, 0)
+        sms_set_background_scroll((byte)frames, 0)
+        sms_psg_update()
+        var pad: byte = sms_get_pad(1)
+        if pad & SMS_PAD_LEFT != 0 { x -= 1 }
+        if pad & SMS_PAD_RIGHT != 0 { x += 1 }
+        if pad & SMS_PAD_BUTTON_1 != 0 && jump == 0 { jump = 32 }
+        if jump > 0 {
+            jump -= 1
+            if jump >= 16 { y -= 2 } else { y += 2 }
+        }
+        if sms_is_pause_pressed() {
+            if sms_psg_is_playing(SMS_PSG_0) {
+                sms_psg_stop(SMS_PSG_0)
+            } else {
+                sms_psg_play(SMS_PSG_0, &TUNE[0])
+            }
+        }
+        frames += 1
+        sms_set_cursor_pos(26, 1)
+        sms_print_digits(frames, 5)
+    }
+}

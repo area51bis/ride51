@@ -1,6 +1,6 @@
 # emu/tape — the tape player
 
-Part of `emuchips` (the chips Z80 machines share, 15 §6; D-011). C99 (D-017). Prefix (D-030): `tape_` / `Tape` / `TAPE_`.
+Part of `emuchips` (the chips machines share, 15 §6; D-011). C99 (D-017). Prefix (D-030): `tape_` / `Tape` / `TAPE_`.
 
 TAP and TZX files (the Amstrad CPC's CDT is a TZX) played as pulses on
 any machine's clock (06 §1, D-052 step 2b, D-083).

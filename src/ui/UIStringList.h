@@ -21,6 +21,9 @@ public:
     void insert(int index, const char *utf8);
     void set(int index, const char *utf8);
     void removeAt(int index);
+    /* `utf8` made the first item (moved there if it is in the list), the list cut to `max`
+     * items: a list of the most recent first. False if it was the first already. */
+    bool putFirst(const char *utf8, int max);
     void clear();
     /* Replaces the contents with a copy of `other`. */
     void assign(const UIStringList &other);

@@ -1,5 +1,6 @@
 #include "ide/lang/IDECAnalysis.h"
 
+#include "core/str.h"
 #include "ide/lang/IDEAssist.h"
 #include "ide/lang/IDEHeaders.h"
 
@@ -203,18 +204,6 @@ static bool startsWith(CoreStr s, const char *prefix)
     return core_str_starts_with(s, core_str_from_cstr(prefix));
 }
 
-static CoreStr trimmed(CoreStr s)
-{
-    while (s.len > 0 && (s.ptr[0] == ' ' || s.ptr[0] == '\t')) {
-        s.ptr++;
-        s.len--;
-    }
-    while (s.len > 0 && (s.ptr[s.len - 1] == ' ' || s.ptr[s.len - 1] == '\t')) {
-        s.len--;
-    }
-    return s;
-}
-
 /* Whether a comment documents a declaration (see the header). */
 static bool isDocComment(CoreStr c)
 {
@@ -237,7 +226,7 @@ void IDECAnalysis::comment(CoreStr c, int line, bool afterCode, bool continued)
         c.len -= 2;
     }
     if (continued) {
-        c = trimmed(c);
+        c = core_str_trim(c);
         if (c.len > 0 && c.ptr[0] == '*') {
             c.ptr++;
             c.len--;
@@ -251,7 +240,7 @@ void IDECAnalysis::comment(CoreStr c, int line, bool afterCode, bool continued)
             c.len--;
         }
     }
-    c = trimmed(c);
+    c = core_str_trim(c);
     if (startsWith(c, "@brief ") || startsWith(c, "\\brief ")) {
         c.ptr += 7;
         c.len -= 7;
@@ -302,12 +291,13 @@ void IDECAnalysis::directive(const CoreStr &line, int number, size_t count)
             close = paren ? (size_t)(paren - line.ptr) + 1 : line.len;
             d.params = _index.keep(core_str_make(line.ptr + after, close - after));
         }
-        value = trimmed(core_str_make(line.ptr + close, codeEnd > close ? codeEnd - close : 0));
+        value = core_str_trim(
+            core_str_make(line.ptr + close, codeEnd > close ? codeEnd - close : 0));
         if (value.len > 0 && value.ptr[value.len - 1] == '\\') {
-            value = trimmed(core_str_make(value.ptr, value.len - 1));
+            value = core_str_trim(core_str_make(value.ptr, value.len - 1));
         }
         d.detail = _index.keep(core_str_make(value.ptr, CORE_MIN(value.len, (size_t)MAX_TEXT)));
-        d.signature = _index.keep(trimmed(core_str_make(
+        d.signature = _index.keep(core_str_trim(core_str_make(
             line.ptr + t->start, CORE_MIN(codeEnd - (size_t)t->start, (size_t)MAX_TEXT))));
         d.doc = docFor(number, number);
         _index.add(d);
@@ -414,7 +404,7 @@ const char *IDECAnalysis::keepTokens(size_t from, size_t to, long skip, bool sto
 {
     core_strbuf_clear(&_text);
     appendTokens(from, to, skip, storage);
-    return _index.keep(trimmed(core_strbuf_view(&_text)));
+    return _index.keep(core_str_trim(core_strbuf_view(&_text)));
 }
 
 /* The documentation of a declaration that starts on line `first` and
@@ -488,11 +478,11 @@ int IDECAnalysis::define(const Declarator &d, const Specifiers &s, UITokenKind k
     core_strbuf_clear(&_text);
     appendTokens(s.first, s.end, -1, true);
     appendTokens(d.lead, d.end, -1, true);
-    def.signature = _index.keep(trimmed(core_strbuf_view(&_text)));
+    def.signature = _index.keep(core_str_trim(core_strbuf_view(&_text)));
     core_strbuf_clear(&_text);
     appendTokens(s.first, s.end, -1, false);
     appendTokens(d.lead, d.function ? name : d.end, (long)name, false);
-    def.detail = _index.keep(trimmed(core_strbuf_view(&_text)));
+    def.detail = _index.keep(core_str_trim(core_strbuf_view(&_text)));
     if (d.function) {
         def.params = keepTokens(d.open, d.close + 1, -1, true);
     }

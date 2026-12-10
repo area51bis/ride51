@@ -249,6 +249,31 @@ static BiosResult memory_e820(Bios *b, X86State *s)
     return BIOS_DONE;
 }
 
+/* AH=84h, the joysticks (D-112): DX=0 the buttons in AL's bits 4-7 (0 pressed, as port
+ * 201h); DX=1 the axes, A's X and Y in AX and BX, B's in CX and DX, each its one-shot's time
+ * in microseconds (24-1124; 0 not connected). */
+static BiosResult joystick(Bios *b, X86State *s)
+{
+    const PcGameport *port = &b->m->gameport;
+    static const unsigned REGS[2][2] = { { X86_EAX, X86_EBX }, { X86_ECX, X86_EDX } };
+    unsigned j;
+    switch (bios_r16(s, X86_EDX)) {
+    case 0:
+        bios_set_r8(s, X86_AL, pc_gameport_read(port, pc_machine_now(b->m)) & 0xF0u);
+        return ok(b, s, 0);
+    case 1:
+        for (j = 0; j < PC_GAMEPORT_STICKS; j++) {
+            const PcGameStick *stick = &port->stick[j];
+            bios_set_r16(s, REGS[j][0], stick->connected ? pc_gameport_axis_us(stick->x) : 0);
+            bios_set_r16(s, REGS[j][1], stick->connected ? pc_gameport_axis_us(stick->y) : 0);
+        }
+        bios_return_cf(b, s, false);
+        return BIOS_DONE;
+    default:
+        return unsupported(b, s);
+    }
+}
+
 BiosResult bios_int15(Bios *b, X86State *s, bool again)
 {
     unsigned ext_kb;
@@ -258,6 +283,7 @@ BiosResult bios_int15(Bios *b, X86State *s, bool again)
         return BIOS_DONE;
     case 0x24: return a20(b, s);
     case 0x83: return bios_event_wait(b, s, again);
+    case 0x84: return joystick(b, s);
     case 0x86: return bios_wait(b, s, again);
     case 0x87: return block_move(b, s);
     case 0x88:

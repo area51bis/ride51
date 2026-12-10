@@ -1,0 +1,41 @@
+// NASM alone (D-043, D-097; the format: docs/05 §8): a whole real-mode program from its main
+// file and what it includes (NASM -f bin).
+{
+    "format": 1,
+    "order": 20,
+    "id": "nasm",
+    "name": "NASM alone",
+    "profiles": [
+        {
+            "platform": "msdos",
+            "output": "${build}/${name}.${dos.format}",
+            "symbols": "${build}/${name}.map",
+            "symbolFormat": "nasm-map",
+            "lines": "${build}/${name}.lst",
+            "lineFormat": "nasm-listing",
+            "newProject": { "main": "src/main.asm", "template": "dos-com.asm",
+                            "settings": { "dos.format": "com" } },
+            "steps": [
+                // Its %include files found beside the source first (NASM alone looks only where
+                // it runs and in its -I directories). Its lines are its listing (-l), its names
+                // and sections its map (the [map] directive, put before the source).
+                { "kind": "program", "sources": "*.asm", "tool": "nasm",
+                  "command": "${bin}/nasm${exe} -f bin -MD ${depfile} -I${sourceDir}/ -o ${output}",
+                  "options": [
+                      ["build.defines", null, "-D${item}"],
+                      ["build.includeDirs", null, "-I${item}/"],
+                      ["build.warnings", "none", "-w-all"], ["build.warnings", "default", ""],
+                      ["build.warnings", "all", "-w+all"],
+                      ["build.warningsAsErrors", "true", "-Werror"],
+                      ["build.warningsAsErrors", "false", ""],
+                      ["tool.nasm.flags", null, "${item}"],
+                      ["dos.mode", "real", ""],
+                      ["build.debugInfo", "none", ""],
+                      ["build.debugInfo", "lines", "-l ${lines} --before \"[map all ${symbols}]\""],
+                      ["build.debugInfo", "full", "-l ${lines} --before \"[map all ${symbols}]\""]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Assembling" }
+            ]
+        }
+    ]
+}

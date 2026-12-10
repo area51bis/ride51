@@ -477,9 +477,14 @@ void z51_peephole(Z51 *r)
                     continue;
                 }
             }
-            /* LD r,x (r of B C D E) written again before it is read: it goes */
+            /* LD r,x (r of B C D E) written again before it is read: it goes (near, along
+             * straight code; or along every way, jumps followed) */
             if (!strncmp(a, "\tld ", 4) && strchr("bcde", a[4]) && a[4] && a[5] == ',' &&
-                written_first(&L, own, j, a[4])) {
+                (written_first(&L, own, j, a[4]) ||
+                 z51_regs_dead_from(&L, j, a[4] == 'b'   ? Z51_RG_B
+                                           : a[4] == 'c' ? Z51_RG_C
+                                           : a[4] == 'd' ? Z51_RG_D
+                                                         : Z51_RG_E))) {
                 z51_drop(&L, i), more = true;
                 continue;
             }
@@ -891,11 +896,34 @@ bool z51_relax(Z51 *r)
     return changed;
 }
 
+/* Whether the label at line `at` is named by another line (a jump to it, a word of it...) */
+static bool label_named(const Z51Lines *L, int at)
+{
+    const char *label = L->text[at];
+    size_t n = strcspn(label, ":");
+    for (int i = 0; i < L->n; i++) {
+        const char *l = L->text[i];
+        if (i == at || !l || z51_is_comment(l)) {
+            continue;
+        }
+        for (const char *p = strstr(l, label); p; p = strstr(p + 1, label)) {
+            char before = p > l ? p[-1] : ' ', after = p[n];
+            if (strncmp(p, label, n) == 0 && !isalnum((unsigned char)before) &&
+                before != '_' && before != '.' && before != '@' &&
+                !isalnum((unsigned char)after) && after != '_' && after != '.' && after != '@') {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* ---------------------------------------------------------------- calls last
  *
- * CALL f / RET: JP f (f's RET returns to our caller): 17 T-states and a byte less. Last of the
- * passes, which take a JP for a jump inside the function. Not through a bank's trampoline (it
- * reads its caller's return), nor a CALL whose address is written at run time (a pointer's). */
+ * CALL f / RET: JP f (f's RET returns to our caller): 17 T-states and a byte less, past labels
+ * nothing names (an inline fn's end); the RET kept for a label named. Last of the passes, which
+ * take a JP for a jump inside the function. Not through a bank's trampoline (it reads its
+ * caller's return), nor a CALL whose address is written at run time (a pointer's). */
 static void tail_calls(Z51 *r)
 {
     Z51Lines L = z51_split_out(r);
@@ -910,7 +938,7 @@ static void tail_calls(Z51 *r)
         int j = z51_next_line(&L, i);
         bool label = false;
         while (j >= 0 && z51_is_label(L.text[j])) {
-            label = true, j = z51_next_line(&L, j);
+            label |= label_named(&L, j), j = z51_next_line(&L, j);
         }
         if (j < 0 || own[j] || strcmp(L.text[j], "\tret")) {
             continue;
@@ -1012,6 +1040,13 @@ void z51_assemble(Z51 *r)
         return;
     }
     int32_t end;
+    if (r->in_rom && z51_asm_symbol(r->as, "@rom.end", &end) && end > r->profile->rom_end) {
+        z51_err_file(r, -1, 0, 0,
+                     "the code and the constants do not fit in the ROM: they reach %04Xh, past "
+                     "%04Xh (where the cartridge's header is)",
+                     (unsigned)end, (unsigned)r->profile->rom_end - 1u);
+        return;
+    }
     if (!r->banks && z51_asm_symbol(r->as, "@common.end",
                                     &end)) { /* the stack: what is left above the program */
         int32_t top = z51_memory_top(r), room = top - end;

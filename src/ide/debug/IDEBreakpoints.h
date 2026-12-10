@@ -98,15 +98,16 @@ public:
     int                  count() const { return (int)_list.count; }
     const IDEBreakpoint &at(int i) const;
     IDEBreakpoint       &edit(int i) { return **CORE_ARRAY_AT(&_list, IDEBreakpoint *, (size_t)i); }
-    /* By id, by line, by placed address; -1 for none. */
+    /* By id, by line, by placed address (the code the CPU runs at `cpu`); -1 for none. */
     int                  find(uint32_t id) const;
     int                  findLine(const char *file, int line) const;
-    int                  findAddress(const RdpAddress &at) const;
+    int                  findAddress(const RdpAddress &cpu, const IDESymbols &symbols) const;
 
     /* Sets one on the line, or clears the one there. */
     void toggleLine(const char *file, int line);
-    /* Sets one on the address (`symbol`: its symbol and offset, may be ""), or clears it. */
-    void toggleAddress(const RdpAddress &at, const char *symbol);
+    /* Sets one on the address (`symbol`: its symbol and offset, may be ""), or clears the one
+     * of its code (findAddress). */
+    void toggleAddress(const RdpAddress &at, const char *symbol, const IDESymbols &symbols);
     /* A new one of `kind` (DATA, PORT, INTERRUPT), its fields to be filled; its index. */
     int  add(IDEBreakpointKind kind);
     void remove(int i);

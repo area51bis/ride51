@@ -1,11 +1,24 @@
-// text — the library's text, the same calls on both machines: print at the cursor, print_tall
+// text — the library's text, the same calls on every machine: print at the cursor, print_tall
 // (twice as tall), print_big (twice as tall and wide), print_px_xor at any pixel (here a word
 // that moves on a sine wave, drawn again to rub it out), and a score of 6 digits in BCD (bcd_add,
 // bcd_to_text) that counts each frame. The CPC's text is in the pen on its background pen; the
-// Spectrum's in the attribute set.
+// Spectrum's in the attribute set; the MSX's in the ink on the paper. The Master System has no
+// bitmap: its text is tiles, in one ink at a time, and the wave's word is four sprites made of
+// the font's characters.
 
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif MSX
+import "msx/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+import "sms/text"
+import "sms/tiles"
+import "sms/sprites"
+#endif
 import "screen"
-import "graphics"
 import "text"
 import "math"
 import "bcd"
@@ -24,28 +37,55 @@ fn wave_y(t: byte): byte {
     return (byte)((sword)WAVE_Y + ((sword)int_sin(t * 4) * 24 >> 7))
 }
 
+#if MASTER_SYSTEM
+const WAVE = "wave\0"
+
+/// the wave's word, its four sprites, at step t
+fn show_wave(t: byte) {
+    for i in 0..3 {
+        sms_move_sprite_plane(i, wave_x(t) + i * 8, wave_y(t))
+    }
+}
+#endif
+
 fn main() {
 #if CPC
-    set_pen_color(0, BLUE)
-    set_pen_color(1, BRIGHT_YELLOW)
-    set_pen_color(2, BRIGHT_CYAN)
-    set_pen_color(3, BRIGHT_WHITE)
+    cpc_set_pen_color(0, CPC_BLUE)
+    cpc_set_pen_color(1, CPC_BRIGHT_YELLOW)
+    cpc_set_pen_color(2, CPC_BRIGHT_CYAN)
+    cpc_set_pen_color(3, CPC_BRIGHT_WHITE)
+    cpc_set_border(CPC_BLUE)
+#elif MSX
+    msx_set_ink(MSX_LIGHT_YELLOW)
+    msx_set_paper(MSX_DARK_BLUE)
+    msx_set_border(MSX_DARK_BLUE)
+#elif MASTER_SYSTEM
+    sms_set_ink(SMS_LIGHT_YELLOW)
+    sms_set_paper(SMS_DARK_BLUE)
+    sms_set_border(SMS_DARK_BLUE)
+    for i in 0..3 {                     // the wave's letters, sprite tiles 0-3
+        sms_set_mono_tiles(256 + (word)i, sms_get_char_gfx(WAVE[i]), 1, SMS_WHITE, 0)
+    }
 #else
-    set_attr(Attr { ink: YELLOW, paper: BLUE, bright: true })
+    zx_set_attr(ZxAttr { ink: ZX_YELLOW, paper: ZX_BLUE, bright: true })
+    zx_set_border(ZX_BLUE)
 #endif
-    set_border(BLUE)
     clear_screen()
     print_big(0, 0, "Z51\0")
 #if CPC
-    set_pen(2)
-#else
-    set_ink(CYAN)
+    cpc_set_pen(2)
+#elif MSX
+    msx_set_ink(MSX_CYAN)
+#elif ZX
+    zx_set_ink(ZX_CYAN)
 #endif
     print_tall(0, 3, "print_tall\0")
 #if CPC
-    set_pen(3)
-#else
-    set_ink(WHITE)
+    cpc_set_pen(3)
+#elif MSX
+    msx_set_ink(MSX_WHITE)
+#elif ZX
+    zx_set_ink(ZX_WHITE)
 #endif
     set_cursor_pos(0, 6)
     print("print_num: \0")
@@ -58,12 +98,21 @@ fn main() {
     set_cursor_pos(0, ROWS - 1)
     print("score \0")
     var t: byte = 0
+#if MASTER_SYSTEM
+    for i in 0..3 { sms_put_sprite_plane(i, wave_x(t) + i * 8, wave_y(t), i) }
+#else
     print_px_xor(wave_x(t), wave_y(t), "wave\0")
+#endif
     loop {
         halt()
+#if MASTER_SYSTEM
+        t++
+        show_wave(t)
+#else
         print_px_xor(wave_x(t), wave_y(t), "wave\0")      // gone
         t++
         print_px_xor(wave_x(t), wave_y(t), "wave\0")      // drawn where it is now
+#endif
         var turned = bcd_add(&score[0], 3, 0x0001)
         bcd_to_text(&score[0], 3, &digits[0])
         set_cursor_pos(6, ROWS - 1)

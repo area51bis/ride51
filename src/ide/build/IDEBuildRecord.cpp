@@ -3,6 +3,7 @@
 #include "app/config_store.h"
 #include "core/alloc.h"
 #include "core/path.h"
+#include "core/str.h"
 #include "plat/fs.h"
 
 #include <ctype.h>
@@ -256,43 +257,6 @@ bool IDEBuildRecord::readMakeDependencies(const char *depfile, const char *worki
     return afterTarget;
 }
 
-/* A directive that reads a file: its word and whether that file's own
- * lines are read too (a source; a binary's are not). */
-struct IncludeWord {
-    const char *word;
-    bool        nested;
-};
-
-static const IncludeWord MASM_WORDS[] = { { "include", true } };
-/* SjASMPlus: INCLUDE, and the binaries INCBIN (INSERT, BINARY), INCHOB, INCTRD. */
-static const IncludeWord SJASMPLUS_WORDS[] = {
-    { "include", true }, { "incbin", false }, { "insert", false }, { "binary", false },
-    { "inchob", false }, { "inctrd", false },
-};
-
-/* What starts an assembler's line before its directive: nothing (MASM), any word in the
- * first column (SjASMPlus), or a word marked as a label: "name:" or ".name" (z80asm, whose
- * directives may start in the first column). */
-enum IncludeLabels { LABELS_NONE, LABELS_FIRST_COLUMN, LABELS_MARKED };
-
-/* An assembler's lines: its directives that read files, and its labels. */
-struct IncludeSyntax {
-    const IncludeWord *words;
-    size_t             count;
-    IncludeLabels      labels;
-};
-
-/* z80asm: INCLUDE, and the binaries BINARY (INCBIN). */
-static const IncludeWord Z80ASM_WORDS[] = {
-    { "include", true }, { "binary", false }, { "incbin", false },
-};
-
-static const IncludeSyntax MASM = { MASM_WORDS, CORE_ARRAY_COUNT(MASM_WORDS), LABELS_NONE };
-static const IncludeSyntax SJASMPLUS = { SJASMPLUS_WORDS, CORE_ARRAY_COUNT(SJASMPLUS_WORDS),
-                                         LABELS_FIRST_COLUMN };
-static const IncludeSyntax Z80ASM = { Z80ASM_WORDS, CORE_ARRAY_COUNT(Z80ASM_WORDS),
-                                      LABELS_MARKED };
-
 static bool blank(char c)
 {
     return c == ' ' || c == '\t';
@@ -301,17 +265,17 @@ static bool blank(char c)
 /* The file a line's directive names, or an empty view; *nested: whether its lines are read
  * too. A name in quotes or <> is what they hold; else it ends at a comma (INCBIN's offset), a
  * comment or the line's end. */
-static CoreStr includeOf(const char *line, size_t len, const IncludeSyntax &syntax,
+static CoreStr includeOf(const char *line, size_t len, const IDEIncludeDirectives &syntax,
                          bool *nested)
 {
-    const IncludeWord *words = syntax.words;
-    size_t i = 0, start, end, w, n = 0, count = syntax.count;
-    if (syntax.labels != LABELS_NONE && len > 0 && !blank(line[0])) {
+    const IDEIncludeDirective *words = syntax.words;
+    size_t i = 0, start, end, w, n = 0, count = (size_t)syntax.count;
+    if (syntax.labels != IDE_LABELS_NONE && len > 0 && !blank(line[0])) {
         size_t word = 0;
         while (word < len && !blank(line[word])) {
             word++;
         }
-        if (syntax.labels == LABELS_FIRST_COLUMN || line[0] == '.' ||
+        if (syntax.labels == IDE_LABELS_FIRST_COLUMN || line[0] == '.' ||
             line[word - 1] == ':') {
             i = word;                                    /* the line's label */
         }
@@ -372,9 +336,8 @@ static bool findInclude(CoreStr name, const char *dir, const UIStringList &inclu
     return false;
 }
 
-/* The files `source` reads through `words`, recursively through the sources among them. */
-static void scanIncludes(const char *source, const UIStringList &includeDirs,
-                         const IncludeSyntax &syntax, UIStringList *out)
+void IDEBuildRecord::scanIncludes(const IDEIncludeDirectives &syntax, const char *source,
+                                  const UIStringList &includeDirs, UIStringList *out)
 {
     char      *text = NULL;
     size_t     size = 0, at = 0;
@@ -386,40 +349,19 @@ static void scanIncludes(const char *source, const UIStringList &includeDirs,
         return;
     }
     core_strbuf_init(&found);
-    while (at < size) {
-        const char *nl = (const char *)memchr(text + at, '\n', size - at);
-        size_t      len = nl ? (size_t)(nl - (text + at)) : size - at;
-        bool        nested = false;
-        CoreStr     name = includeOf(text + at, len, syntax, &nested);
+    CoreStr    line;
+    while (core_str_next_line(text, size, &at, &line)) {
+        bool    nested = false;
+        CoreStr name = includeOf(line.ptr, line.len, syntax, &nested);
         if (name.len > 0 && findInclude(name, dirText.cStr(), includeDirs, &found) &&
             out->find(core_strbuf_cstr(&found)) < 0) {
             UIString path(core_strbuf_cstr(&found));
             out->add(path.cStr());
             if (nested) {
-                scanIncludes(path.cStr(), includeDirs, syntax, out);   /* once each */
+                scanIncludes(syntax, path.cStr(), includeDirs, out);   /* once each */
             }
         }
-        at += len + 1;
     }
     core_strbuf_fini(&found);
     core_free(text);
-}
-
-void IDEBuildRecord::scanIncludes(IDEDependencies kind, const char *source,
-                                  const UIStringList &includeDirs, UIStringList *out)
-{
-    static const struct {
-        IDEDependencies      kind;
-        const IncludeSyntax *syntax;
-    } SYNTAXES[] = {
-        { IDE_DEPENDENCIES_MASM_INCLUDES, &MASM },
-        { IDE_DEPENDENCIES_SJASMPLUS_INCLUDES, &SJASMPLUS },
-        { IDE_DEPENDENCIES_Z80ASM_INCLUDES, &Z80ASM },
-    };
-    size_t i;
-    for (i = 0; i < CORE_ARRAY_COUNT(SYNTAXES); i++) {
-        if (SYNTAXES[i].kind == kind) {
-            ::scanIncludes(source, includeDirs, *SYNTAXES[i].syntax, out);
-        }
-    }
 }

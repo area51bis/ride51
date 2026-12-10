@@ -1,0 +1,34 @@
+// asm6f (D-097; the format: docs/05 §8): the whole program from its main file and what it
+// INCLUDEs, its iNES header in the source. It runs in the source's directory (it opens the
+// files it includes from where it runs). Its lines and labels are in its listing (-l: the
+// listing's name after the program's). It has no warnings, defines without values (-d) and
+// no include directories.
+{
+    "format": 1,
+    "order": 50,
+    "id": "asm6f",
+    "name": "asm6f",
+    "profiles": [
+        {
+            "platform": "nes",
+            "output": "${build}/${name}.nes",
+            "lineFormat": "asm6f-listing",
+            "newProject": { "main": "src/main.asm", "template": "nes-asm6f.asm" },
+            "steps": [
+                { "kind": "program", "sources": "*.asm", "tool": "asm6f",
+                  "command": "${bin}/${program}${exe} -q",
+                  "options": [
+                      ["build.defines", null, "-d${item}"],
+                      ["tool.asm6f.flags", null, "${item}"]
+                  ],
+                  "inputs": "${source} ${output}",
+                  "after": [
+                      ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "${lines}"],
+                      ["build.debugInfo", "full", "${lines}"]
+                  ],
+                  "dependencies": "scan", "verb": "Assembling", "workingDir": "${sourceDir}",
+                  "lines": "${build}/${name}.lst" }
+            ]
+        }
+    ]
+}

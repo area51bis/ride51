@@ -38,6 +38,22 @@ void UIStringList::removeAt(int index)
     core_array_remove(&_items, (size_t)index);
 }
 
+bool UIStringList::putFirst(const char *utf8, int max)
+{
+    int at = find(utf8);
+    if (at == 0) {
+        return false;
+    }
+    if (at > 0) {
+        removeAt(at);
+    }
+    insert(0, utf8);
+    while (count() > max) {
+        removeAt(count() - 1);
+    }
+    return true;
+}
+
 void UIStringList::clear()
 {
     size_t i;

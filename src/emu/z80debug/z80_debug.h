@@ -1,11 +1,11 @@
 /*
  * emu/z80debug/z80_debug.h - What every Z80 machine's debug target has
- * (D-050): the Z80's registers (main and alternate, I, R, IM, IFF1/2,
- * MEMPTR) and the T-state, its flags and halves, disassembly from the
- * memory the CPU sees, the goals' Z80 part (step over CALL, RST and the
- * repeating block instructions whole; a HALT stepped by the interrupt
- * that ends it), execution breakpoints as the machine's, and memory, port
- * and interrupt breakpoints as its watches (z80_watch.h).
+ * (D-050), on the part every CPU shares (cpu_debug.h): the Z80's registers
+ * (main and alternate, I, R, IM, IFF1/2, MEMPTR) and the T-state, its flags
+ * and halves, its disassembly, the goals' Z80 part (step over CALL, RST and
+ * the repeating block instructions whole; a HALT stepped by the interrupt
+ * that ends it), port breakpoints and interrupt ones by the Z80's vectors
+ * (z80_watch.h).
  *
  * A machine's target embeds a Z80Debug as its first member, gives it its
  * operations (Z80DebugOps) and fills the target's description, registers
@@ -16,10 +16,8 @@
 #ifndef EMU_Z80DEBUG_Z80_DEBUG_H
 #define EMU_Z80DEBUG_Z80_DEBUG_H
 
+#include "emu/cpudebug/cpu_debug.h"
 #include "emu/z80/z80.h"
-#include "emu/z80/z80_watch.h"
-#include "rdp/rdp.h"
-#include "rdp/rdp_goals.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -66,44 +64,24 @@ extern const RdpPointer z80_debug_pointers[6];
      RDP_CAN_STEP_OUT | RDP_CAN_STEP_RANGE | RDP_CAN_BREAK_EXEC | RDP_CAN_BREAK_MEMORY |    \
      RDP_CAN_BREAK_IO | RDP_CAN_BREAK_INTERRUPT)
 
-/* What the machine does for its target (`machine` its own pointer). */
+/* What the machine does for its target: the common operations and, for RST `address`,
+ * whether it comes back, and where (`length` past PC, 1 to begin with); NULL: every one does,
+ * as a call. */
 typedef struct Z80DebugOps {
-    /* A byte as the CPU reads it now, without effects. */
-    uint8_t (*peek)(void *machine, uint16_t address);
-    void    (*set_breakpoint)(void *machine, uint16_t address, bool on);
-    void    (*set_watches)(void *machine, const Z80Watch *list, unsigned count);
-    /* Runs one instruction or about a millisecond; RDP_STOP_BREAK with
-     * info->breakpoint the watch met (-1: an execution breakpoint). */
-    RdpStop (*execute)(void *machine, bool one, RdpStopInfo *info);
-    /* RST `address`: whether it comes back, and where (`length` past PC,
-     * 1 to begin with). NULL: every one does, as a call. */
-    bool    (*restart)(void *machine, uint8_t address, unsigned *length);
+    CpuDebugOps machine;
+    bool      (*restart)(void *machine, uint8_t address, unsigned *length);
 } Z80DebugOps;
 
-/* RAM breakpoints by a bank's bytes (space `space`, segment the bank). */
-typedef struct Z80DebugBanks {
-    unsigned space;              /* 0: none */
-    unsigned count;
-    uint32_t size;
-} Z80DebugBanks;
-
 typedef struct Z80Debug {
+    CpuDebug           base;         /* first: the target's user */
     Z80               *z;
     const Z80DebugOps *ops;
-    void              *machine;
-    Z80DebugBanks      banks;
-    RdpTarget          target;
-    RdpGoals           goals;
-    uint16_t          *breaks;       /* the machine's breakpoints this target set */
-    unsigned           break_count;
 } Z80Debug;
 
-/* The target (user: `d`, the machine's target that starts with it):
- * disassembly, position and the goals set; the machine sets describe,
- * the registers' and memory's functions, translate. */
+/* The target (user: `d`, the machine's target that starts with it): the common part
+ * (cpu_debug.h; cpu_debug_fini ends it) over the Z80; the machine sets describe, the
+ * registers' and memory's functions, translate, and the banks. */
 void z80_debug_init(Z80Debug *d, Z80 *z, const Z80DebugOps *ops, void *machine);
-/* Clears its breakpoints and watches. */
-void z80_debug_fini(Z80Debug *d);
 
 /* The Z80's registers (Z80_DEBUG_REG_COUNT values), one written (false if
  * it cannot be: the T-state is time, not a register). */

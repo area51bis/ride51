@@ -264,9 +264,16 @@ UITextPos UITextEditor::wordForward(UITextPos from) const
     return p;
 }
 
+/* Home (IntelliJ's, VS Code's): the line's first character past its indent, and from there the
+ * column 0 */
 UITextPos UITextEditor::lineStart(UITextPos from) const
 {
-    return uiTextPos(from.line, 0);
+    CoreStr line = _buffer.line(from.line);
+    int     indent = 0;
+    while ((size_t)indent < line.len && (line.ptr[indent] == ' ' || line.ptr[indent] == '\t')) {
+        ++indent;
+    }
+    return uiTextPos(from.line, from.column == indent ? 0 : indent);
 }
 
 UITextPos UITextEditor::lineEnd(UITextPos from) const
@@ -730,7 +737,9 @@ void UITextEditor::reindentLines(int levels, bool useTabs)
         if (levels < 0 && columns == 0) {
             continue;   /* nothing to take away */
         }
-        to = CORE_MAX(columns + levels * unit, 0);
+        /* to the next or the previous level (a column of a multiple of the unit) */
+        to = levels > 0 ? (columns / unit + levels) * unit
+                        : CORE_MAX(((columns - 1) / unit + 1 + levels) * unit, 0);
         e->at = _texts.len;
         appendBlanks(&_texts, 0, to, useTabs);
         e->added = (int)(_texts.len - e->at);

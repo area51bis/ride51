@@ -59,6 +59,29 @@ static bool carry_disks(Front *f, CpcMachine *m, CoreError *err)
     return true;
 }
 
+static void controller_set(void *user, int controller, uint32_t held);
+
+void front_init(Front *f, const Options *o)
+{
+    memset(f, 0, sizeof *f);
+    f->o = o;
+    f->disks.format_of = cpc_disk_format_of;
+    f->disks.formats = "(.dsk)";
+    f->controllers = emu_input_create("cpc51", CPC_CONTROLLERS, CPC_CONTROLLER_COUNT,
+                                      controller_set, f);
+}
+
+void front_fini(Front *f)
+{
+    cpc_machine_destroy(f->m);
+    f->m = NULL;
+    emu_input_destroy(f->controllers);
+    f->controllers = NULL;
+    front_close_disks(f);
+    core_free(f->input);
+    f->input = NULL;
+}
+
 bool front_make_machine(Front *f, const CpcModel *model, CoreError *err)
 {
     CpcMachine *m = cpc_machine_create(model, f->crtc);
@@ -92,6 +115,9 @@ bool front_make_machine(Front *f, const CpcModel *model, CoreError *err)
     f->ready = cpc_machine_now(m) + (EmuTime)model->boot_frames * CPC_FRAME_TSTATES;
     f->pictures = 0;
     memset(f->held, 0, sizeof f->held);
+    memset(f->joystick, 0, sizeof f->joystick);
+    controller_set(f, CPC_JOYSTICK_1, emu_input_held(f->controllers, CPC_JOYSTICK_1));
+    controller_set(f, CPC_JOYSTICK_2, emu_input_held(f->controllers, CPC_JOYSTICK_2));
     return true;
 }
 
@@ -247,43 +273,16 @@ bool front_open(Front *f, const char *path, const char *entry, bool auto_load, c
 
 /* ---- Disks ------------------------------------------------------------------------- */
 
-static void set_disk_path(Front *f, unsigned drive, const char *path)
+/* Drive `drive`'s disk, or NULL on a model without drives. */
+static Disk *drive_disk(Front *f, unsigned drive)
 {
-    core_free(f->disk_path[drive]);
-    f->disk_path[drive] = path != NULL ? core_str_dup(path) : NULL;
-}
-
-/* Drive `drive`'s disk as an image at `path`, of the format its extension gives. */
-static bool write_disk(Front *f, unsigned drive, const char *path, CoreError *err)
-{
-    const DiskFormat *format = cpc_disk_format_of(path);
-    bool ok;
-    if (format == NULL) {
-        core_error_set(err, CORE_STATUS_INVALID_ARGUMENT, "not a disk image (.dsk)");
-        ok = false;
-    } else {
-        ok = emu_disk_save(cpc_machine_disk(f->m, drive), format, path, err);
-    }
-    if (!ok) {
-        CoreError why = *err;
-        core_error_set(err, why.code, "drive %c's disk, %s: %s", 'A' + drive, path,
-                       why.message);
-    }
-    return ok;
+    return cpc_machine_has_disks(f->m) ? cpc_machine_disk(f->m, drive) : NULL;
 }
 
 /* Drive `drive`'s disk written back to its file if it changed. */
 static bool flush_disk(Front *f, unsigned drive, CoreError *err)
 {
-    const Disk *disk;
-    if (!cpc_machine_has_disks(f->m)) {
-        return true;
-    }
-    disk = cpc_machine_disk(f->m, drive);
-    if (!disk_present(disk) || !disk->modified || f->disk_path[drive] == NULL) {
-        return true;
-    }
-    return write_disk(f, drive, f->disk_path[drive], err);
+    return emu_disk_flush(&f->disks, drive, drive_disk(f, drive), err);
 }
 
 bool front_flush_disks(Front *f, CoreError *err)
@@ -302,10 +301,7 @@ bool front_flush_disks(Front *f, CoreError *err)
 
 void front_close_disks(Front *f)
 {
-    unsigned i;
-    for (i = 0; i < CPC_DRIVES; i++) {
-        set_disk_path(f, i, NULL);
-    }
+    emu_disk_files_close(&f->disks);
 }
 
 /* A disk image's bytes into drive `drive`; `path` its file (NULL: from an archive, not
@@ -329,7 +325,7 @@ static bool insert_disk(Front *f, unsigned drive, const char *name, const uint8_
         return false;
     }
     cpc_machine_insert_disk(f->m, drive, &disk);
-    set_disk_path(f, drive, path);
+    emu_disk_set_file(&f->disks, drive, path);
     return true;
 }
 
@@ -356,18 +352,14 @@ bool front_eject_disk(Front *f, unsigned drive, CoreError *err)
         return false;
     }
     cpc_machine_eject_disk(f->m, drive);
-    set_disk_path(f, drive, NULL);
+    emu_disk_set_file(&f->disks, drive, NULL);
     return true;
 }
 
 bool front_save_disk(Front *f, unsigned drive, const char *path, CoreError *err)
 {
     drive %= CPC_DRIVES;
-    if (!write_disk(f, drive, path, err)) {
-        return false;
-    }
-    set_disk_path(f, drive, path);
-    return true;
+    return emu_disk_save_as(&f->disks, drive, drive_disk(f, drive), path, err);
 }
 
 bool front_save(Front *f, const char *path, CoreError *err)
@@ -480,18 +472,72 @@ static const HostKey HOST_KEYS[] = {
 
 #undef K
 
+/* A CPC key held once more or once less (a host key, a joystick's button). */
+static void press(Front *f, CpcKey key, bool down)
+{
+    if (down) {
+        f->held[key]++;
+    } else if (f->held[key] > 0) {
+        f->held[key]--;
+    }
+    cpc_machine_set_key(f->m, key, f->held[key] > 0);
+}
+
+#define CPC_JOYSTICK_BUTTONS(gamepad)                                                          \
+    {                                                                                          \
+        { "up", "Up", { EMU_NONE, EMU_PAD(gamepad, DPAD_UP), EMU_PAD(gamepad, LEFT_UP) } },    \
+        { "down", "Down",                                                                      \
+          { EMU_NONE, EMU_PAD(gamepad, DPAD_DOWN), EMU_PAD(gamepad, LEFT_DOWN) } },            \
+        { "left", "Left",                                                                      \
+          { EMU_NONE, EMU_PAD(gamepad, DPAD_LEFT), EMU_PAD(gamepad, LEFT_LEFT) } },            \
+        { "right", "Right",                                                                    \
+          { EMU_NONE, EMU_PAD(gamepad, DPAD_RIGHT), EMU_PAD(gamepad, LEFT_RIGHT) } },          \
+        { "fire1", "Fire 1", { EMU_NONE, EMU_PAD(gamepad, SOUTH), EMU_NONE } },               \
+        { "fire2", "Fire 2", { EMU_NONE, EMU_PAD(gamepad, EAST), EMU_NONE } },                \
+    }
+
+static const EmuInputButton JOYSTICK_1[] = CPC_JOYSTICK_BUTTONS(0);
+static const EmuInputButton JOYSTICK_2[] = CPC_JOYSTICK_BUTTONS(1);
+
+const EmuController CPC_CONTROLLERS[CPC_CONTROLLER_COUNT] = {
+    { "joystick1", "Joystick 1", JOYSTICK_1, (int)CORE_ARRAY_COUNT(JOYSTICK_1) },
+    { "joystick2", "Joystick 2", JOYSTICK_2, (int)CORE_ARRAY_COUNT(JOYSTICK_2) },
+};
+
+/* Each joystick's buttons (up, down, left, right, fire 1, fire 2) as the matrix's keys. */
+static const CpcKey JOYSTICK_KEYS[CPC_CONTROLLER_COUNT][6] = {
+    { CPC_KEY_JOY_UP, CPC_KEY_JOY_DOWN, CPC_KEY_JOY_LEFT, CPC_KEY_JOY_RIGHT, CPC_KEY_JOY_FIRE1,
+      CPC_KEY_JOY_FIRE2 },
+    { CPC_KEY_6, CPC_KEY_5, CPC_KEY_R, CPC_KEY_T, CPC_KEY_F, CPC_KEY_G },
+};
+
+/* What a joystick holds (EmuInputSetFn): its keys pressed and released as it changes. */
+static void controller_set(void *user, int controller, uint32_t held)
+{
+    Front *f = (Front *)user;
+    uint32_t was = f->joystick[controller];
+    unsigned i;
+    if (f->m == NULL) {
+        return;   /* applied when the machine is made */
+    }
+    f->joystick[controller] = held;
+    for (i = 0; i < CORE_ARRAY_COUNT(JOYSTICK_KEYS[0]); i++) {
+        bool down = (held >> i) & 1u;
+        if (down != (((was >> i) & 1u) != 0)) {
+            press(f, JOYSTICK_KEYS[controller][i], down);
+        }
+    }
+}
+
 void front_key(Front *f, unsigned scancode, bool down)
 {
     size_t i;
+    if (emu_input_key(f->controllers, scancode, down)) {
+        return;
+    }
     for (i = 0; i < CORE_ARRAY_COUNT(HOST_KEYS); i++) {
         if ((unsigned)HOST_KEYS[i].scancode == scancode) {
-            CpcKey key = HOST_KEYS[i].key;
-            if (down) {
-                f->held[key]++;
-            } else if (f->held[key] > 0) {
-                f->held[key]--;
-            }
-            cpc_machine_set_key(f->m, key, f->held[key] > 0);
+            press(f, HOST_KEYS[i].key, down);
         }
     }
 }
@@ -526,41 +572,14 @@ void front_render(const Front *f, uint32_t *pixels, int stride)
 /* ---- Debugging ------------------------------------------------------------- */
 
 /* Frames allowed to reach --entry when debugging (a minute). */
-#define ENTRY_FRAMES (60u * 50u)
-
-/* Runs to --entry (a breakpoint there), where the debugger finds it. */
-static bool run_to_entry(Front *f)
-{
-    CpcMachine *m = f->m;
-    uint16_t entry = (uint16_t)f->o->entry;
-    bool was = cpc_machine_breakpoint(m, entry);
-    unsigned frames = 0;
-    CpcStop stop = CPC_STOP_TIME;
-    cpc_machine_set_breakpoint(m, entry, true);
-    while (stop != CPC_STOP_BREAK && frames++ < ENTRY_FRAMES) {
-        stop = cpc_machine_run_frame(m);
-    }
-    cpc_machine_set_breakpoint(m, entry, was);
-    if (stop != CPC_STOP_BREAK) {
-        fprintf(stderr, "cpc51: the program did not reach %04Xh\n", (unsigned)entry);
-    }
-    return stop == CPC_STOP_BREAK;
-}
 
 bool debug_start(Front *f)
 {
-    RdpAddress base;
     f->debug = cpc_debug_create(f->m);
-    f->server = emu_debug_listen(cpc_debug_target(f->debug), f->o->common.debug_port, "cpc51",
-                                 f->o->common.debug_token);
-    if (f->server == NULL || (f->o->entry >= 0 && !run_to_entry(f))) {
-        return false;
-    }
-    base.space = CPC_SPACE_MEMORY;   /* programs are at their own addresses */
-    base.segment = 0;
-    base.offset = 0;
-    rdp_server_module(f->server, f->name[0] != '\0' ? f->name : "BASIC", &base);
-    return true;
+    f->server = emu_debug_start(cpc_debug_target(f->debug), &f->o->common, "cpc51", f->o->entry,
+                                NULL, NULL,
+                                f->name[0] != '\0' ? f->name : "BASIC", CPC_SPACE_MEMORY);
+    return f->server != NULL;
 }
 
 void debug_end(Front *f)
@@ -621,6 +640,7 @@ bool run_integrated(Front *f)
     machine.now = machine_now;
     machine.draw = machine_draw;
     machine.picture_at = machine_picture_at;   /* its pictures end at the CRTC's VSYNC */
+    machine.input = f->controllers;
     rdp_server_set_input(f->server, front_input, f);
     emu_pace_init(&pace, CPC_CPU_HZ, CPC_FRAME_TSTATES, cpc_machine_now(f->m));
     emu_screen_run(screen, f->server, &pace, &machine, f->o->common.unlimited);

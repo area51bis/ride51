@@ -3,6 +3,7 @@
  * its running there (see emu_front.h).
  */
 #include "emu/front/emu_front.h"
+#include "emu/front/emu_input.h"
 
 #include "core/alloc.h"
 #include "plat/shared.h"
@@ -70,6 +71,9 @@ void emu_screen_run(EmuScreen *s, RdpServer *server, EmuPace *pace,
     rdp_server_set_on_stop(server, draw_stopped, &stop);
     for (;;) {
         bool waiting = !rdp_server_running(server);
+        if (machine->input != NULL) {
+            emu_input_poll(machine->input);
+        }
         if (!emu_debug_turn(server, pace, machine->now, machine->user, unlimited,
                             waiting ? STOPPED_WAIT_MS : 0)) {
             rdp_server_set_on_stop(server, NULL, NULL);

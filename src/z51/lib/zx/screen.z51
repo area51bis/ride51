@@ -2,39 +2,40 @@
 /// are, clearing and scrolling it, the border. Text is text.z51's.
 /// No system variables, IY free, any interrupt mode.
 ///
-/// One set of colors (set_ink, set_paper, set_bright, set_flash, or set_attr all at once): the
-/// cells text is printed in and those clear_screen, clear_rect and scroll_up clear get them whole
-/// (cell_attr: black ink on white paper at the start); points, lines and shapes give a cell only
-/// those set, the rest of its attribute kept (KEEP, the default: none set, the cells untouched).
+/// One set of colors (zx_set_ink, zx_set_paper, zx_set_bright, zx_set_flash, or zx_set_attr all at
+/// once): the cells text is printed in and those zx_clear_screen, zx_clear_rect and zx_scroll_up
+/// clear get them whole (zx_cell_attr: black ink on white paper at the start); points, lines and
+/// shapes give a cell only those set, the rest of its attribute kept (ZX_KEEP, the default: none
+/// set, the cells untouched).
 
 /// the colors
-const BLACK = 0
-const BLUE = 1
-const RED = 2
-const MAGENTA = 3
-const GREEN = 4
-const CYAN = 5
-const YELLOW = 6
-const WHITE = 7
+const ZX_BLACK = 0
+const ZX_BLUE = 1
+const ZX_RED = 2
+const ZX_MAGENTA = 3
+const ZX_GREEN = 4
+const ZX_CYAN = 5
+const ZX_YELLOW = 6
+const ZX_WHITE = 7
 
 /// a cell's attribute: ink, paper, bright, flash
-bits Attr { ink: 3, paper: 3, bright: 1, flash: 1 }
+bits ZxAttr { ink: 3, paper: 3, bright: 1, flash: 1 }
 
-/// set_ink, set_paper: the cells points, lines and shapes are drawn in keep theirs (BASIC's INK
-/// 8; the default); text and clearing keep the last color set
-const KEEP = 8
+/// zx_set_ink, zx_set_paper: the cells points, lines and shapes are drawn in keep theirs (BASIC's
+/// ZX_INK 8; the default); text and clearing keep the last color set
+const ZX_KEEP = 8
 
 /// the attribute text and clearing give a cell
-var cell_attr: byte = 0x38
+var zx_cell_attr: byte = 0x38
 
 /// the colors graphics.z51 gives the cells it draws in, in their places in an attribute, and the
 /// bits of a cell's attribute it keeps (all of them: the attributes untouched)
-var ink_paper: byte
-var keep_bits: byte = 0xFF
+var zx_ink_paper: byte
+var zx_keep_bits: byte = 0xFF
 
-/// the ink (KEEP: the cells drawn in keep theirs)
-asm fn set_ink(c: byte in A) {
-    cp 8                ; KEEP
+/// the ink (ZX_KEEP: the cells drawn in keep theirs)
+asm fn zx_set_ink(c: byte in A) {
+    cp 8                ; ZX_KEEP
     ld c,0xF8
     jp z,_keep
     and 7
@@ -42,9 +43,9 @@ asm fn set_ink(c: byte in A) {
     jp _set_bits
 }
 
-/// the paper (KEEP: the cells drawn in keep theirs)
-asm fn set_paper(c: byte in A) {
-    cp 8                ; KEEP
+/// the paper (ZX_KEEP: the cells drawn in keep theirs)
+asm fn zx_set_paper(c: byte in A) {
+    cp 8                ; ZX_KEEP
     ld c,0xC7
     jp z,_keep
     and 7
@@ -56,7 +57,7 @@ asm fn set_paper(c: byte in A) {
 }
 
 /// bright, or not
-asm fn set_bright(on: bool in A) {
+asm fn zx_set_bright(on: bool in A) {
     or a
     jr z,off
     ld a,0x40
@@ -67,7 +68,7 @@ off:
 }
 
 /// flashing, or not
-asm fn set_flash(on: bool in A) {
+asm fn zx_set_flash(on: bool in A) {
     or a
     jr z,off
     ld a,0x80
@@ -79,49 +80,49 @@ off:
 
 /// the colors' bits not in `others` to those of `value`, for text, clearing and graphics
 asm fn _set_bits(value: byte in B, others: byte in C) {
-    ld a,(cell_attr)
+    ld a,(zx_cell_attr)
     and c
     or b
-    ld (cell_attr),a
-    ld a,(ink_paper)
+    ld (zx_cell_attr),a
+    ld a,(zx_ink_paper)
     and c
     or b
-    ld (ink_paper),a
-    ld a,(keep_bits)
+    ld (zx_ink_paper),a
+    ld a,(zx_keep_bits)
     and c
-    ld (keep_bits),a
+    ld (zx_keep_bits),a
     ret
 }
 
 /// the colors' bits not in `others` kept by the cells graphics draws in
 asm fn _keep(others: byte in C) {
-    ld a,(ink_paper)
+    ld a,(zx_ink_paper)
     and c
-    ld (ink_paper),a
+    ld (zx_ink_paper),a
     ld a,c
     cpl
     ld c,a
-    ld a,(keep_bits)
+    ld a,(zx_keep_bits)
     or c
-    ld (keep_bits),a
+    ld (zx_keep_bits),a
     ret
 }
 
 /// all the colors at once: ink, paper, bright, flash
-fn set_attr(a: Attr) {
-    cell_attr = (byte)a
-    ink_paper = (byte)a
-    keep_bits = 0
+fn zx_set_attr(a: ZxAttr) {
+    zx_cell_attr = (byte)a
+    zx_ink_paper = (byte)a
+    zx_keep_bits = 0
 }
 
 /// the colors text and clearing give a cell
-fn get_attr(): Attr {
-    return (Attr)cell_attr
+fn zx_get_attr(): ZxAttr {
+    return (ZxAttr)zx_cell_attr
 }
 
-/// the attribute of the cell of the pixel byte p in set_ink's and set_paper's colors (keeps BC,
-/// DE, HL)
-asm fn set_cell_color(p: *byte in HL) {
+/// the attribute of the cell of the pixel byte p in zx_set_ink's and zx_set_paper's colors (keeps
+/// BC, DE, HL)
+asm fn zx_set_cell_color(p: *byte in HL) {
     push hl
     ld a,h              ; 5800h + the third * 256 + the cell's column and row in it (L)
     rrca
@@ -130,10 +131,10 @@ asm fn set_cell_color(p: *byte in HL) {
     and 3
     or 0x58
     ld h,a
-    ld a,(keep_bits)
+    ld a,(zx_keep_bits)
     and (hl)
     ld (hl),a
-    ld a,(ink_paper)
+    ld a,(zx_ink_paper)
     or (hl)
     ld (hl),a
     pop hl
@@ -141,16 +142,16 @@ asm fn set_cell_color(p: *byte in HL) {
 }
 
 /// the border's color (the beeper keeps it)
-var border_color: byte = WHITE
+var zx_border_color: byte = ZX_WHITE
 
 /// the border's color
-fn set_border(c: byte) {
-    border_color = c & 7
-    out(0xFE, border_color)
+fn zx_set_border(c: byte) {
+    zx_border_color = c & 7
+    out(0xFE, zx_border_color)
 }
 
 /// the address of a cell's attribute (x 0-31, y 0-23)
-asm fn get_attr_addr(x: byte in C, y: byte in B): *byte in HL {
+asm fn zx_get_attr_addr(x: byte in C, y: byte in B): *byte in HL {
     ld a,b              ; 5800h + y * 32 + x
     rrca
     rrca
@@ -167,7 +168,7 @@ asm fn get_attr_addr(x: byte in C, y: byte in B): *byte in HL {
 }
 
 /// the address of a cell's first row of pixels (the next rows: 256 bytes further each)
-asm fn get_cell_addr(x: byte in C, y: byte in B): *byte in HL {
+asm fn zx_get_cell_addr(x: byte in C, y: byte in B): *byte in HL {
     ld a,b              ; 010 y4 y3 000 / y2 y1 y0 x4 x3 x2 x1 x0
     and 0x18
     or 0x40
@@ -183,7 +184,7 @@ asm fn get_cell_addr(x: byte in C, y: byte in B): *byte in HL {
 }
 
 /// the address of a cell's first row of pixels from its attribute's (the same cell)
-asm fn get_cell_pixels(a: *byte in HL): *byte in HL {
+asm fn zx_get_cell_pixels(a: *byte in HL): *byte in HL {
     ld a,h              ; 58h + y / 8 -> 40h + (y / 8) * 8; the low byte is the same
     and 3
     rlca
@@ -195,14 +196,14 @@ asm fn get_cell_pixels(a: *byte in HL): *byte in HL {
 }
 
 /// every pixel off, every cell in the colors set (the text's cursor stays: text.z51)
-fn clear_screen() {
+fn zx_clear_screen() {
     fill(0x4000, 0, 6144)
-    fill(0x5800, cell_attr, 768)
+    fill(0x5800, zx_cell_attr, 768)
 }
 
 /// the attribute of a rectangle of cells: w x h from (x, y)
-fn fill_attr(x: byte, y: byte, w: byte, h: byte, a: Attr) {
-    var p: *byte = get_attr_addr(x, y)
+fn zx_fill_attr(x: byte, y: byte, w: byte, h: byte, a: ZxAttr) {
+    var p: *byte = zx_get_attr_addr(x, y)
     repeat h {
         fill(p, (byte)a, (word)w)
         p += 32
@@ -210,22 +211,22 @@ fn fill_attr(x: byte, y: byte, w: byte, h: byte, a: Attr) {
 }
 
 /// a rectangle of cells cleared: every pixel off, the cells in the colors set
-fn clear_rect(x: byte, y: byte, w: byte, h: byte) {
+fn zx_clear_rect(x: byte, y: byte, w: byte, h: byte) {
     for row in y..y + h - 1 {
-        var p: *byte = get_cell_addr(x, row)
+        var p: *byte = zx_get_cell_addr(x, row)
         repeat 8 {
             fill(p, 0, (word)w)
             p += 256
         }
     }
-    fill_attr(x, y, w, h, (Attr)cell_attr)
+    zx_fill_attr(x, y, w, h, (ZxAttr)zx_cell_attr)
 }
 
 /// the whole screen up a row of cells (pixels and attributes); the last row cleared
-fn scroll_up() {
+fn zx_scroll_up() {
     for row in 0..22 {
-        var dst: *byte = get_cell_addr(0, row)
-        var src: *byte = get_cell_addr(0, row + 1)
+        var dst: *byte = zx_get_cell_addr(0, row)
+        var src: *byte = zx_get_cell_addr(0, row + 1)
         repeat 8 {
             copy(dst, src, 32)
             dst += 256
@@ -233,5 +234,5 @@ fn scroll_up() {
         }
     }
     copy((*byte)0x5800, (*byte)0x5820, 736)
-    clear_rect(0, 23, 32, 1)
+    zx_clear_rect(0, 23, 32, 1)
 }

@@ -45,6 +45,11 @@ bool core_str_eq_nocase(CoreStr a, CoreStr b);
 int  core_str_cmp(CoreStr a, CoreStr b);
 bool core_str_starts_with(CoreStr s, CoreStr prefix);
 bool core_str_ends_with(CoreStr s, CoreStr suffix);
+/* Without the blanks (spaces, tabs) at both ends. */
+CoreStr core_str_trim(CoreStr s);
+/* The line of `text` (`size` bytes) at *at, without its end ("\n" or "\r\n"), *at moved past
+ * it; false when none is left. */
+bool core_str_next_line(const char *text, size_t size, size_t *at, CoreStr *line);
 
 /* ---- String builder ---------------------------------------------------- */
 

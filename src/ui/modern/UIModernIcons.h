@@ -5,10 +5,9 @@
  * pixel), at most ICON_SIZE units square, drawn centred in their box in a
  * color of the theme.
  *
- * They are files of the programs' own (D-078): data/icons/<name>.pbm,
- * binary PBM (P4: a bit a pixel, 1 = ink), the name the entry's in lower
- * case with '-' for '_' ("chevron-right.pbm"). All are read the first time
- * one is asked for, or by load(); a program that cannot read them stops.
+ * They are files of the programs' own (D-078, D-107): data/icons/modern/
+ * (UIMaskFile). All are read the first time one is asked for, or by
+ * load(); a program that cannot read them stops.
  *
  * Thread-safety: UI thread only; read-only once loaded.
  */
@@ -43,9 +42,6 @@ public:
     /* An icon's mask; NULL for UI_ICON_NONE. */
     static const UIMask *mask(UIIcon icon);
     static const UIMask &mark(UIModernMark mark);
-
-    /* Reads a binary PBM of at most ICON_SIZE x ICON_SIZE into `out` (its rows in `rows`). */
-    static bool parsePbm(const char *data, size_t size, UIMask *out, uint16_t *rows);
 };
 
 #endif /* UI_MODERN_ICONS_H */

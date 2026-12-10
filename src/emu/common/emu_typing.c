@@ -6,10 +6,18 @@
 #include "core/alloc.h"
 #include "core/str.h"
 
+static void no_keys(EmuTyping *t)
+{
+    unsigned i;
+    for (i = 0; i < EMU_TYPING_KEYS; i++) {
+        t->keys[i] = EMU_TYPING_NO_KEY;
+    }
+}
+
 static void release(EmuTyping *t)
 {
     unsigned i;
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < EMU_TYPING_KEYS; i++) {
         if (t->keys[i] != EMU_TYPING_NO_KEY) {
             t->press(t->machine, t->keys[i], false);
             t->keys[i] = EMU_TYPING_NO_KEY;
@@ -30,13 +38,13 @@ static bool repeats(const EmuTyping *t)
 {
     const char *text = t->text;
     size_t next = t->next;
-    int keys[2];
+    int keys[EMU_TYPING_KEYS];
     unsigned i, j;
-    while (text[next] != '\0' && !t->keys_of(text[next], keys)) {
+    while (text[next] != '\0' && !t->keys_of(t->machine, text[next], keys)) {
         next++;
     }
-    for (i = 0; text[next] != '\0' && i < 2; i++) {
-        for (j = 0; j < 2; j++) {
+    for (i = 0; text[next] != '\0' && i < EMU_TYPING_KEYS; i++) {
+        for (j = 0; j < EMU_TYPING_KEYS; j++) {
             if (keys[i] != EMU_TYPING_NO_KEY && keys[i] == t->keys[j]) {
                 return true;
             }
@@ -59,12 +67,12 @@ static void step(void *user, EmuTime when)
         emu_sched_at(t->sched, t->event, when + up);
         return;
     }
-    while (text[t->next] != '\0' && !t->keys_of(text[t->next], t->keys)) {
+    while (text[t->next] != '\0' && !t->keys_of(t->machine, text[t->next], t->keys)) {
         t->next++;
     }
     if (text[t->next] == '\0') {
         EmuTypedFn done = t->done;
-        t->keys[0] = t->keys[1] = EMU_TYPING_NO_KEY;
+        no_keys(t);
         stop(t);
         if (done != NULL) {
             done(t->user);
@@ -72,7 +80,7 @@ static void step(void *user, EmuTime when)
         return;
     }
     t->next++;
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < EMU_TYPING_KEYS; i++) {
         if (t->keys[i] != EMU_TYPING_NO_KEY) {
             t->press(t->machine, t->keys[i], true);
         }
@@ -91,7 +99,7 @@ void emu_typing_init(EmuTyping *t, EmuSched *sched, const EmuTypingTimes *times,
     t->machine = machine;
     t->text = NULL;
     t->next = 0;
-    t->keys[0] = t->keys[1] = EMU_TYPING_NO_KEY;
+    no_keys(t);
     t->done = NULL;
     t->user = NULL;
 }

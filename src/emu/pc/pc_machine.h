@@ -35,6 +35,7 @@
 #include "emu/common/emu_sched.h"
 #include "emu/pc/pc_cga.h"
 #include "emu/pc/pc_dma.h"
+#include "emu/pc/pc_gameport.h"
 #include "emu/pc/pc_kbc.h"
 #include "emu/pc/pc_opl.h"
 #include "emu/pc/pc_pic.h"
@@ -115,6 +116,7 @@ struct PcMachine {
     PcOpl       opl_right;    /* the SB Pro's right one */
     PcDma       dma;
     PcSb        sb;
+    PcGameport  gameport;     /* port 201h (the front end connects its joysticks) */
     uint8_t    *ram;
     uint32_t    ram_size;
     uint8_t    *rom;

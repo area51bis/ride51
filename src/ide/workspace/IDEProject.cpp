@@ -3,6 +3,7 @@
 #include "app/config_store.h"
 #include "core/path.h"
 #include "ide/build/IDEToolchains.h"
+#include "ide/config/IDESettingsMigration.h"
 #include "plat/fs.h"
 
 #include <ctype.h>
@@ -67,6 +68,16 @@ const IDEProject::Member IDEProject::MEMBERS[] = {
 };
 
 static const char FORMAT_KEY[] = "format";
+
+/* Format 1 to 2 (13 §4): the catalog's libraries are items of build.libraries (D-097). */
+static CoreJsonValue *migrate(CoreArena *arena, const CoreJsonValue *root, int64_t from,
+                              void *user, CoreError *err)
+{
+    CORE_UNUSED(from);
+    CORE_UNUSED(user);
+    CORE_UNUSED(err);
+    return IDESettingsMigration::librariesToList(arena, root);
+}
 
 /* ---- Life --------------------------------------------------------------------- */
 
@@ -214,6 +225,7 @@ bool IDEProject::load(const char *file, CoreError *err)
     memset(&spec, 0, sizeof spec);
     spec.path = file;
     spec.current_format = FORMAT;
+    spec.migrate = migrate;
     spec.keep_invalid = true;
     core_arena_init(&arena, 0);
     core_error_clear(&why);

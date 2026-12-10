@@ -1,0 +1,561 @@
+# The NES's hardware (D-091, D-109): its memory, the PPU's registers and memory, OAM DMA, the
+# APU, the pads, the cartridge's header and mappers, as programs use them; checked against
+# nes51 (src/emu/nes, src/emu/m6502). Register names as NESdev's.
+# The format: ide/help/IDEHelpBook.h.
+book NES hardware
+shelf NES
+place 70
+platforms nes
+languages 6502asm c
+ignorecase
+text
+    The NES's (and the Famicom's) hardware, for programs that talk to it straight:
+
+    - the CPU's memory: 2 KB of RAM, the PPU's and the APU's registers, the cartridge;
+    - the PPU: its registers 2000h-2007h, its memory (the tiles, the nametables, the
+      palettes), the sprites (OAM) and OAM DMA (4014h);
+    - the APU: two pulses, a triangle, a noise and the DMC (4000h-4017h);
+    - the pads (4016h, 4017h);
+    - the cartridge: the iNES header and the mappers.
+
+    Each topic is named as NESdev names the register, its address beside it.
+
+# ---------------------------------------------------------------------------------------
+section Memory and timing
+
+topic CPU memory map
+also memory map
+text
+    What the CPU sees:
+
+        0000h-07FFh  RAM, 2 KB (0000h-00FFh page zero, 0100h-01FFh the stack)
+        0800h-1FFFh  the RAM again, three times
+        2000h-2007h  the PPU's registers ([[PPUCTRL]] to [[PPUDATA]])
+        2008h-3FFFh  the PPU's registers again, every 8 bytes
+        4000h-4013h  the APU's channels
+        4014h        [[OAMDMA]]
+        4015h        the APU's status ([[APU status]])
+        4016h-4017h  the pads ([[JOY1]], [[JOY2]]); 4017h written: [[APU frame counter]]
+        4020h-5FFFh  the cartridge's, if anything
+        6000h-7FFFh  the cartridge's RAM (8 KB, often kept by a battery)
+        8000h-FFFFh  the cartridge's ROM (PRG), in banks a [[Mappers|mapper]] chooses
+        FFFAh-FFFFh  the vectors: NMI, RESET, IRQ
+
+    An address nothing answers reads as the last byte on the bus (open bus).
+see PPU memory map, Interrupts
+
+topic Models
+also NTSC, PAL, Dendy, Famicom
+text
+    The machines RIDE51 runs (nes.machine):
+
+        model        CPU          lines  frames  vertical blank
+        NES (NTSC)   1.789773 MHz  262   60.10   20 lines, 2273 CPU cycles
+        NES (PAL)    1.662607 MHz  312   50.01   70 lines, 7459 CPU cycles
+        Famicom      as NTSC                     pad 2: no Select or Start, a microphone
+        Dendy        1.773447 MHz  312   50.01   20 lines from line 291, 2273 CPU cycles
+
+    A line is 341 PPU dots: 3 a CPU cycle (NTSC, Dendy), 3.2 (PAL). The picture is lines 0-239
+    (256 x 240); NTSC televisions hide about 8 lines at the top and the bottom. The PAL PPU
+    swaps PPUMASK's red and green emphasis bits, as the Dendy's does.
+see Vertical blank, PPUMASK
+
+topic Vertical blank
+also vblank
+text
+    After line 239 the PPU draws nothing until the frame's last line: from line 241 (291 on
+    the Dendy) it sets PPUSTATUS's bit 7 and, with PPUCTRL's bit 7, makes the NMI. That time
+    is the only one in which a program may write the PPU's memory while the picture is shown:
+    20 lines on NTSC (about 2270 CPU cycles), less what OAM DMA takes (513).
+
+    Turn rendering off (PPUMASK = 0) to write more, with the screen blank.
+example
+    nmi:    pha
+            lda #>oam_buffer
+            sta $4014       ; the sprites first: 513 cycles
+            ; ... the nametables' changes, then the scroll
+            pla
+            rti
+see PPUSTATUS, PPUCTRL, Models
+
+topic Interrupts
+detail NES
+text
+    The NES's interrupts:
+
+    - NMI (FFFAh): the start of the vertical blank, when PPUCTRL's bit 7 is set.
+    - IRQ (FFFEh): the APU's frame counter (unless inhibited, [[APU frame counter]]), the
+      DMC at the end of a sample, and mappers (the MMC3's scanline counter).
+    - RESET (FFFCh): at power on and the reset button.
+see Vertical blank, MMC3
+
+# ---------------------------------------------------------------------------------------
+section PPU registers
+
+topic PPUCTRL
+also $2000, 2000h, 0x2000
+syntax
+    lda #%10010000
+    sta $2000
+text
+    The PPU's control. Write only.
+
+        bit 7    NMI at the start of the vertical blank
+        bit 6    0 (the PPU's master/slave select: leave it 0)
+        bit 5    sprites 8 x 16 (0: 8 x 8)
+        bit 4    the background's tiles at 1000h (0: 0000h)
+        bit 3    8 x 8 sprites' tiles at 1000h (0: 0000h)
+        bit 2    PPUDATA adds 32 to the address (a column; 0: 1, a row)
+        bits 1-0 the nametable the scroll starts in: 2000h, 2400h, 2800h, 2C00h
+
+    Setting bit 7 during the vertical blank makes an NMI at once.
+see PPUMASK, PPUSCROLL, Vertical blank
+
+topic PPUMASK
+also $2001, 2001h, 0x2001
+text
+    What the PPU draws. Write only.
+
+        bit 7    emphasize blue
+        bit 6    emphasize green (red on PAL and the Dendy)
+        bit 5    emphasize red (green on PAL and the Dendy)
+        bit 4    show the sprites
+        bit 3    show the background
+        bit 2    sprites in the leftmost 8 pixels
+        bit 1    the background in the leftmost 8 pixels
+        bit 0    greyscale
+
+    With bits 3 and 4 clear the PPU renders nothing: its memory can be written at any time.
+example
+    lda #%00011110
+    sta $2001       ; background and sprites, the left column too
+see PPUCTRL
+
+topic PPUSTATUS
+also $2002, 2002h, 0x2002
+syntax
+    bit $2002
+text
+    The PPU's status. Read only.
+
+        bit 7    the vertical blank: set at its start, cleared by this read and at the
+                 frame's last line
+        bit 6    sprite 0 hit ([[Sprite 0 hit]])
+        bit 5    sprite overflow: more than 8 sprites on a line (found as the chip does,
+                 not always right)
+        bits 4-0 the last byte written to the PPU
+
+    Reading it also resets the latch of PPUSCROLL's and PPUADDR's two writes. Read just as
+    the vertical blank starts, it can miss the flag and the frame's NMI: an NMI handler is
+    the reliable way to wait. After power on, wait for two vertical blanks before writing
+    to the PPU.
+example
+    vwait:  bit $2002
+            bpl vwait       ; until the vertical blank
+see Vertical blank, PPUSCROLL, PPUADDR
+
+topic OAMADDR
+also $2003, 2003h, 0x2003
+text
+    The OAM address [[OAMDATA]] reads and writes. Write 0 before [[OAMDMA]].
+see OAMDATA, OAM
+
+topic OAMDATA
+also $2004, 2004h, 0x2004
+text
+    A byte of OAM at OAMADDR, which a write moves on by one. Slow and fragile while the PPU
+    renders: use [[OAMDMA]].
+see OAMADDR, OAM
+
+topic PPUSCROLL
+also $2005, 2005h, 0x2005
+text
+    The scroll: two writes, X then Y (0-239), the pixel of the nametable chosen by PPUCTRL
+    bits 1-0 at the screen's top left. Write it last in the vertical blank: PPUADDR's writes
+    change the same counters.
+example
+    lda #0
+    sta $2005       ; X
+    sta $2005       ; Y
+see Scrolling, PPUCTRL
+
+topic PPUADDR
+also $2006, 2006h, 0x2006
+text
+    The address of the PPU's memory PPUDATA reads and writes: two writes, its high byte then
+    its low one (0000h-3FFFh). Read PPUSTATUS first so the first write is the high byte.
+example
+    bit $2002
+    lda #$3F
+    sta $2006
+    lda #$00
+    sta $2006       ; the palettes
+see PPUDATA, PPU memory map
+
+topic PPUDATA
+also $2007, 2007h, 0x2007
+text
+    A byte of the PPU's memory at PPUADDR's address, which moves on by 1 or 32 (PPUCTRL bit 2).
+
+    Reads are buffered: a read gives the byte of the read before and fetches this one, so
+    throw the first away; the palettes (3F00h-3FFFh) come at once. Write only during the
+    vertical blank or with rendering off.
+example
+    ldx #0
+    copy:   lda palette,x
+            sta $2007
+            inx
+            cpx #32
+            bne copy
+see PPUADDR, PPU memory map
+
+topic OAMDMA
+also $4014, 4014h, 0x4014
+syntax
+    lda #$02
+    sta $4014       ; OAM from 0200h-02FFh
+text
+    Copies a page of the CPU's memory (the byte written: its high byte) to OAM: 256 bytes in
+    513 or 514 CPU cycles, the CPU halted meanwhile. Do it at the start of the vertical
+    blank, every frame: OAM forgets when rendering is off too long.
+see OAM, OAMADDR, Vertical blank
+
+# ---------------------------------------------------------------------------------------
+section PPU memory
+
+topic PPU memory map
+text
+    The PPU's own 16 KB, through PPUADDR and PPUDATA:
+
+        0000h-0FFFh  pattern table 0 (256 tiles), the cartridge's CHR
+        1000h-1FFFh  pattern table 1
+        2000h-23FFh  nametable 0 (with its attribute table at 23C0h)
+        2400h-27FFh  nametable 1
+        2800h-2BFFh  nametable 2
+        2C00h-2FFFh  nametable 3
+        3000h-3EFFh  2000h-2EFFh again
+        3F00h-3F1Fh  the palettes; to 3FFFh again
+
+    The console has 2 KB for nametables: two of the four are copies of the others, as the
+    cartridge wires them ([[Mirroring]]).
+see Pattern tables, Nametables, Palettes
+
+topic Pattern tables
+also tiles, CHR
+text
+    The tiles: 8 x 8 pixels of 2 bits, 16 bytes each: 8 bytes of the pixels' low bits, a row
+    a byte (bit 7 the leftmost), then 8 of their high bits. A pixel's two bits choose the
+    color in its palette; 0 is transparent.
+
+    The cartridge's CHR ROM holds them (8 KB: two tables), or its CHR RAM, written through
+    PPUDATA. PPUCTRL says which table the background and the sprites use.
+example
+    ; a tile: an arrow (low plane, then high plane)
+    .byte %00011000, %00111100, %01111110, %00011000
+    .byte %00011000, %00011000, %00011000, %00000000
+    .byte 0, 0, 0, 0, 0, 0, 0, 0
+see PPUCTRL, Palettes
+
+topic Nametables
+text
+    A screen of tiles: 32 x 30 bytes, each the number of a tile, row by row from 2000h (2400h,
+    2800h, 2C00h), then the [[Attribute tables|attribute table]] (64 bytes). Four of them
+    make a plane of 512 x 480 pixels the scroll moves over; the console has room for two.
+see Attribute tables, Mirroring, Scrolling
+
+topic Attribute tables
+text
+    The palettes of the background: the 64 bytes after a nametable's tiles (23C0h). Each byte
+    covers 32 x 32 pixels, 2 bits for each 16 x 16 quarter:
+
+        bits 1-0  top left      bits 3-2  top right
+        bits 5-4  bottom left   bits 7-6  bottom right
+
+    The byte of tile column x, row y is at 23C0h + (y / 4) * 8 + x / 4.
+see Nametables, Palettes
+
+topic Palettes
+text
+    32 bytes at 3F00h, each a color of the NES's 64 (bits 5-0):
+
+        3F00h        the background color, behind everything
+        3F01h-3F03h  background palette 0 (3F05h, 3F09h, 3F0Dh: palettes 1-3)
+        3F11h-3F13h  sprite palette 0 (3F15h, 3F19h, 3F1Dh: palettes 1-3)
+
+    3F10h, 3F14h, 3F18h and 3F1Ch are 3F00h, 3F04h, 3F08h and 3F0Ch. Color 0Dh is darker
+    than black on some televisions: use 0Fh.
+see PPUDATA, Attribute tables, OAM
+
+topic Mirroring
+text
+    Which nametables are copies, as the cartridge wires them (the header's bit, or a
+    mapper's register):
+
+        horizontal   2000h = 2400h, 2800h = 2C00h: for scrolling up and down
+        vertical     2000h = 2800h, 2400h = 2C00h: for scrolling sideways
+        one screen   all four one (AxROM, MMC1)
+        four screens four of their own, with the cartridge's RAM
+see Nametables, iNES header
+
+topic OAM
+also sprites
+text
+    The sprites: 64 of them, 4 bytes each, in the PPU's 256 bytes of OAM:
+
+        byte 0   Y of the top, minus 1 (EFh-FFh: hidden)
+        byte 1   the tile; for 8 x 16 sprites bit 0 is the pattern table, bits 7-1 the
+                 top tile's number / 2
+        byte 2   bits 1-0 the palette (4-7), bit 5 behind the background, bit 6 flipped
+                 sideways, bit 7 flipped upside down
+        byte 3   X of the left side
+
+    At most 8 sprites show on a line: the first in OAM. Sprite 0 is the one in front. A
+    program keeps a copy in RAM (a page) and sends it with [[OAMDMA]] each frame.
+see OAMDMA, Sprite 0 hit, PPUCTRL
+
+topic Scrolling
+text
+    The screen shows 256 x 240 pixels of the four nametables' plane, from the pixel PPUSCROLL
+    and PPUCTRL bits 1-0 say. Set both at the end of the vertical blank, after every PPUADDR
+    write.
+
+    A split (a status bar that does not scroll) changes the scroll during the frame: at a line
+    found by [[Sprite 0 hit]] or a mapper's IRQ (the MMC3), write PPUSCROLL's X (and, for a
+    Y too, PPUADDR and PPUSCROLL in NESdev's order).
+see PPUSCROLL, PPUCTRL, Mirroring
+
+topic Sprite 0 hit
+text
+    PPUSTATUS bit 6 is set where sprite 0 first draws a pixel that is not transparent over
+    a background pixel that is not either; it stays until the frame's last line. Not at
+    x = 255, nor in a left column clipped by PPUMASK. A program waits for it to change the
+    scroll partway down the screen.
+example
+    wait0:  bit $2002
+            bvs wait0       ; the last frame's flag gone
+    wait1:  bit $2002
+            bvc wait1       ; the hit
+see PPUSTATUS, Scrolling
+
+# ---------------------------------------------------------------------------------------
+section APU
+
+topic Pulse channels
+also $4000, $4001, $4002, $4003, $4004, $4005, $4006, $4007, 4000h, 4004h
+text
+    Two square waves, pulse 1 at 4000h-4003h and pulse 2 at 4004h-4007h:
+
+        4000h   bits 7-6 the duty: 12.5, 25, 50, 75 %; bit 5 the length counter halted
+                (the envelope looping); bit 4 a constant volume; bits 3-0 the volume
+                (or the envelope's period)
+        4001h   the sweep: bit 7 on, bits 6-4 its period, bit 3 down, bits 2-0 the shift
+        4002h   the period's low 8 bits
+        4003h   bits 7-3 the length (an index), bits 2-0 the period's high 3 bits; it
+                restarts the envelope and the wave
+
+    The tone is CPU / (16 * (period + 1)): 253 (FDh) is about 440 Hz on NTSC. A period below
+    8 is silent.
+example
+    lda #%10111111  ; 50 %, constant volume 15
+    sta $4000
+    lda #$FD
+    sta $4002
+    lda #$00
+    sta $4003       ; 440 Hz
+see APU status, Triangle channel
+
+topic Triangle channel
+also $4008, $400A, $400B, 4008h
+text
+    A triangle wave, no volume:
+
+        4008h   bit 7 the counters halted (the tone held); bits 6-0 the linear counter's
+                reload
+        400Ah   the period's low 8 bits
+        400Bh   bits 7-3 the length, bits 2-0 the period's high 3 bits
+
+    The tone is CPU / (32 * (period + 1)), an octave below a pulse's.
+see Pulse channels, APU status
+
+topic Noise channel
+also $400C, $400E, $400F, 400Ch
+text
+    Noise:
+
+        400Ch   bit 5 the length counter halted; bit 4 a constant volume; bits 3-0 the
+                volume (or the envelope's period)
+        400Eh   bit 7 the short sequence (a metallic tone); bits 3-0 the period (an index)
+        400Fh   bits 7-3 the length
+see APU status
+
+topic DMC
+also $4010, $4011, $4012, $4013, 4010h
+text
+    The delta modulation channel: samples of 1-bit deltas from the cartridge's ROM.
+
+        4010h   bit 7 an IRQ at the end; bit 6 looped; bits 3-0 the rate (an index)
+        4011h   the level, 0-127, at once (a sample of 7-bit levels written in time)
+        4012h   the sample's address: C000h + value * 64
+        4013h   its length: value * 16 + 1 bytes
+
+    Its bytes are read by DMA, a few CPU cycles each: a pad read at that moment can be
+    wrong.
+see APU status, JOY1
+
+topic APU status
+also $4015, 4015h, 0x4015
+text
+    Written: the channels on (a 0 silences one and zeroes its length):
+
+        bit 4 DMC (1: start it if it ended), bit 3 noise, bit 2 triangle, bit 1 pulse 2,
+        bit 0 pulse 1
+
+    Read: bit 7 the DMC's IRQ, bit 6 the frame counter's IRQ (the read clears it), bit 4
+    the DMC still playing, bits 3-0 the length counters not 0.
+example
+    lda #%00001111
+    sta $4015       ; pulses, triangle and noise on
+see APU frame counter
+
+topic APU frame counter
+also $4017, 4017h, 0x4017
+text
+    Written: the frame counter, which steps the envelopes, sweeps and lengths 4 times a frame
+    (240 Hz):
+
+        bit 7    five steps (no IRQ; 0: four steps)
+        bit 6    no IRQ
+
+    In four steps it makes an IRQ each frame unless bit 6 is set: a program that takes no
+    IRQ writes 40h here at the start. Read, 4017h is [[JOY2]].
+example
+    lda #$40
+    sta $4017
+see APU status, Interrupts
+
+# ---------------------------------------------------------------------------------------
+section Pads
+
+topic JOY1
+also $4016, 4016h, 0x4016
+text
+    Written: bit 0 the strobe: 1 then 0 makes both pads take their buttons.
+
+    Read: bit 0 the first pad's next button, one a read, in this order: A, B, Select, Start,
+    Up, Down, Left, Right; then 1s. The bits above are the bus's (40h often): keep bit 0.
+    The Famicom's microphone is bit 2.
+example
+    read_pad:
+            lda #1
+            sta $4016
+            lda #0
+            sta $4016
+            ldx #8
+    next:   lda $4016
+            lsr a           ; bit 0 to C
+            rol buttons     ; A ends in bit 7, Right in bit 0
+            dex
+            bne next
+            rts
+see JOY2, DMC
+
+topic JOY2
+text
+    Read: the second pad's next button, as [[JOY1]] gives the first's (the strobe is 4016h's).
+    The Famicom's second pad has no Select or Start. Written, 4017h is the
+    [[APU frame counter]].
+see JOY1
+
+# ---------------------------------------------------------------------------------------
+section Cartridge
+
+topic iNES header
+also .nes
+text
+    A .nes file is a 16-byte header, the PRG ROM, then the CHR ROM:
+
+        bytes 0-3   "NES" and 1Ah
+        byte 4      the PRG ROM in 16 KB units
+        byte 5      the CHR ROM in 8 KB units (0: 8 KB of CHR RAM)
+        byte 6      bit 0 vertical mirroring (0: horizontal), bit 1 a battery, bit 2 a
+                    512-byte trainer at 7000h, bit 3 four screens, bits 7-4 the mapper's
+                    low 4 bits
+        byte 7      bits 7-4 the mapper's high 4 bits; bits 3-2 = 2: NES 2.0
+        bytes 8-15  0 in iNES; NES 2.0: the submapper, the RAM's sizes, the region
+
+    asm6f writes it with [[inesprg|INESPRG]], [[ineschr|INESCHR]], [[inesmir|INESMIR]] and
+    [[inesmap|INESMAP]]; ld65 with cc65's nes.cfg.
+example
+    inesprg 2       ; 32 KB of PRG
+    ineschr 1       ; 8 KB of CHR
+    inesmir 1       ; vertical mirroring
+    inesmap 0       ; NROM
+see Mappers, Mirroring
+
+topic Mappers
+text
+    The cartridge's chip that maps more ROM than the CPU sees (and the PPU), by writes to the
+    ROM's addresses. Those nes51 runs:
+
+        0  NROM     16 or 32 KB of PRG, 8 KB of CHR: no registers
+        1  MMC1     [[MMC1]]
+        2  UxROM    16 KB at 8000h (the last fixed at C000h): its number written there
+        3  CNROM    8 KB of CHR: its number written to 8000h-FFFFh
+        4  MMC3     [[MMC3]]
+        7  AxROM    32 KB at 8000h: bits 2-0 written to 8000h-FFFFh; bit 4 the screen
+
+    UxROM, CNROM and AxROM boards may have bus conflicts: the ROM's byte at the address
+    written is ANDed with the value, so write it where the ROM holds the same value (a
+    table of the bank numbers).
+example
+    ; UxROM: bank 3 at 8000h
+    ldx #3
+    lda banks,x
+    sta banks,x     ; banks: .byte 0, 1, 2, 3, ... in the fixed bank
+see iNES header, MMC1, MMC3
+
+topic MMC1
+text
+    Its registers take 5 writes of bit 0 (the low bit first) to 8000h-FFFFh; a write with
+    bit 7 set starts again. The fifth write's address chooses the register:
+
+        8000h  control: bits 1-0 the mirroring (one screen A, one screen B, vertical,
+               horizontal), bits 3-2 PRG (0-1: 32 KB, 2: the first 16 KB fixed, 3: the last
+               fixed), bit 4 CHR in 4 KB banks (0: 8 KB)
+        A000h  CHR bank 0 (0000h)
+        C000h  CHR bank 1 (1000h, in 4 KB mode)
+        E000h  bits 3-0 the PRG bank, bit 4 the PRG RAM off
+
+    A write in the cycle after another (the second of a read-modify-write such as INC) is
+    ignored.
+example
+    lda #bank       ; the PRG bank
+    sta $E000
+    lsr a
+    sta $E000
+    lsr a
+    sta $E000
+    lsr a
+    sta $E000
+    lsr a
+    sta $E000
+see Mappers
+
+topic MMC3
+text
+    Two registers a pair, even and odd addresses:
+
+        8000h  bits 2-0 the bank register 8001h writes; bit 6 the swappable 8 KB at
+               C000h (0: 8000h), the second last at the other; bit 7 the CHR's 2 KB
+               banks at 1000h (0: 0000h)
+        8001h  the bank: R0-R1 2 KB of CHR, R2-R5 1 KB of CHR, R6-R7 8 KB of PRG
+        A000h  bit 0 horizontal mirroring (0: vertical)
+        A001h  bit 7 the PRG RAM on, bit 6 its writes refused
+        C000h  the scanline counter's reload value
+        C001h  reload it at the next line
+        E000h  the IRQ off, and acknowledged
+        E001h  the IRQ on
+
+    The counter goes down at each line the PPU renders (sprites' tiles at 1000h, the
+    background's at 0000h); at 0 the IRQ comes, if on.
+see Mappers, Scrolling, Interrupts

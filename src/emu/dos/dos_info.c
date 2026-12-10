@@ -11,6 +11,7 @@
  * Limits: one country (United States, code page 437); INT 25h and 26h
  * (absolute disk access) report the drive not ready; no network.
  */
+#include "core/date.h"
 #include "emu/dos/dos_internal.h"
 
 #include "emu/pc/pc_rtc.h"
@@ -178,14 +179,14 @@ static void put_dpbs(Dos *d)
 
 void dos_info_init(Dos *d)
 {
-    PcDateTime now;
+    CoreDate now;
     put_tables(d);
     put_lol(d);
     put_dpbs(d);
     /* the date from the real-time clock */
-    pc_date_from_seconds(pc_rtc_seconds(&d->m->rtc), &now);
+    core_date_from_seconds(pc_rtc_seconds(&d->m->rtc), &now);
     now.hour = now.minute = now.second = 0;
-    d->days = (uint32_t)((pc_date_to_seconds(&now) - SECONDS_1980) / 86400);
+    d->days = (uint32_t)((core_date_to_seconds(&now) - SECONDS_1980) / 86400);
 }
 
 /* ---- Date and time --------------------------------------------------------- */
@@ -200,9 +201,9 @@ void dos_clock(Dos *d, uint32_t *ticks)
     *ticks = dos_peek32(d, BDA_TICKS);
 }
 
-static void date_of_days(uint32_t days, PcDateTime *out)
+static void date_of_days(uint32_t days, CoreDate *out)
 {
-    pc_date_from_seconds((int64_t)days * 86400 + SECONDS_1980, out);
+    core_date_from_seconds((int64_t)days * 86400 + SECONDS_1980, out);
 }
 
 static unsigned bcd(unsigned v)
@@ -212,7 +213,7 @@ static unsigned bcd(unsigned v)
 
 DosStatus dos_int21_get_date(Dos *d, DosFrame *f)
 {
-    PcDateTime t;
+    CoreDate t;
     uint32_t ticks;
     dos_clock(d, &ticks);
     date_of_days(d->days, &t);
@@ -236,7 +237,7 @@ static bool date_valid(unsigned year, unsigned month, unsigned day)
 DosStatus dos_int21_set_date(Dos *d, DosFrame *f)
 {
     unsigned year, month, day;
-    PcDateTime t;
+    CoreDate t;
     uint32_t ticks;
     DOS_CO_BEGIN(f, 0);
     year = dos_r16(f, X86_ECX);
@@ -251,7 +252,7 @@ DosStatus dos_int21_set_date(Dos *d, DosFrame *f)
     t.month = month;
     t.day = day;
     dos_clock(d, &ticks);
-    d->days = (uint32_t)((pc_date_to_seconds(&t) - SECONDS_1980) / 86400);
+    d->days = (uint32_t)((core_date_to_seconds(&t) - SECONDS_1980) / 86400);
     f->call_ax = 0x0500;   /* the clock's date too */
     f->call_cx = (uint16_t)(bcd(year / 100) << 8 | bcd(year % 100));
     f->call_dx = (uint16_t)(bcd(month) << 8 | bcd(day));

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700   /* realpath */
+#define _DARWIN_C_SOURCE    /* macOS: st_mtimespec */
 
 #include "plat/fs.h"
 
@@ -17,6 +18,19 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#  include <mach-o/dyld.h>   /* _NSGetExecutablePath */
+#endif
+
+/* The modification time in nanoseconds since the epoch (macOS names the field otherwise). */
+static int64_t mtime_ns(const struct stat *st)
+{
+#if defined(__APPLE__)
+    return (int64_t)st->st_mtimespec.tv_sec * 1000000000 + st->st_mtimespec.tv_nsec;
+#else
+    return (int64_t)st->st_mtim.tv_sec * 1000000000 + st->st_mtim.tv_nsec;
+#endif
+}
 
 CoreStatus plat_file_info(const char *path, PlatFileInfo *out, CoreError *err)
 {
@@ -28,7 +42,7 @@ CoreStatus plat_file_info(const char *path, PlatFileInfo *out, CoreError *err)
     out->is_dir = S_ISDIR(st.st_mode);
     out->read_only = (st.st_mode & S_IWUSR) == 0;
     out->size = out->is_dir ? 0 : (uint64_t)st.st_size;
-    out->mtime_ns = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    out->mtime_ns = mtime_ns(&st);
     return CORE_STATUS_OK;
 }
 
@@ -303,7 +317,7 @@ CoreStatus plat_file_stat(PlatFile *file, PlatFileInfo *out, CoreError *err)
     out->is_dir = false;
     out->read_only = (st.st_mode & S_IWUSR) == 0;
     out->size = (uint64_t)st.st_size;
-    out->mtime_ns = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    out->mtime_ns = mtime_ns(&st);
     return CORE_STATUS_OK;
 }
 
@@ -443,6 +457,20 @@ CoreStatus plat_dir_list(const char *path, PlatDirEntryFn fn, void *user, CoreEr
     return CORE_STATUS_OK;
 }
 
+#if defined(__APPLE__)
+CoreStatus plat_program_path(CoreStrBuf *out, CoreError *err)
+{
+    char     path[4096];
+    uint32_t size = sizeof path;
+
+    core_strbuf_clear(out);
+    if (_NSGetExecutablePath(path, &size) != 0) {
+        return core_error_set(err, CORE_STATUS_LIMIT_EXCEEDED,
+                              "the executable path is longer than %d bytes", (int)sizeof path - 1);
+    }
+    return plat_path_real(path, out, err);   /* the links resolved, as /proc/self/exe's */
+}
+#else
 CoreStatus plat_program_path(CoreStrBuf *out, CoreError *err)
 {
     char    buf[4096];
@@ -459,6 +487,7 @@ CoreStatus plat_program_path(CoreStrBuf *out, CoreError *err)
     core_strbuf_append(out, buf, (size_t)n);
     return CORE_STATUS_OK;
 }
+#endif
 
 CoreStatus plat_current_dir(CoreStrBuf *out, CoreError *err)
 {

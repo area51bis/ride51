@@ -40,6 +40,9 @@ public:
     virtual void pictureMotion(int dx, int dy, int width, int height) = 0;
     /* The buttons held: bit 0 left, 1 right, 2 middle. */
     virtual void pictureButtons(unsigned buttons) = 0;
+    /* The pointer is over the image's pixel (x, y), or off the image (-1, -1); by default
+     * nothing (a light gun aims with it). */
+    virtual void picturePoint(int x, int y);
 };
 
 class UIPictureView : public UIWidget {
@@ -90,6 +93,8 @@ private:
     bool               _pointerHidden;
     unsigned           _buttons;
     uint8_t            _held[(PLAT_SCANCODE_COUNT + 7) / 8];
+
+    void pointAt(int px, int py, int *x, int *y) const;
 
     bool held(PlatScancode sc) const { return (_held[sc / 8] >> (sc % 8)) & 1; }
     void setHeld(PlatScancode sc, bool on);

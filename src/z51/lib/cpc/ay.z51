@@ -2,7 +2,7 @@
 /// envelope; tunes (notes.z51's) played on the channels. Its registers are reached through the
 /// PPI (port A the data, port C's bits 6-7 the chip's function).
 ///
-/// The functions write what the chip is to get; ay_update() gives it to the chip and moves the
+/// The functions write what the chip is to get; cpc_ay_update() gives it to the chip and moves the
 /// tunes on. It is called 50 times a second: from the program's interrupt fn, or after halt() in
 /// its loop. keys.z51 holds the interrupts while it reads the keyboard through the chip, so the
 /// two never meet halfway. Pitches are the CPC's (a 1 MHz clock).
@@ -12,10 +12,82 @@ import "notes"
 /// half
 const _PERIOD: word[12] = [1911, 1804, 1703, 1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073, 1012]
 
+/// tunes move on every frame (50 a second): _is_tune_frame() is never asked
+const _EVERY_FRAME = true
+inline fn _is_tune_frame(): bool {
+    return true
+}
+
 #include "ay.inc"
 
-/// registers 0-12 to the chip, and 13 after ay_set_envelope: each its number on the PPI's port A
-/// (the chip selects it), then its value (the chip writes it)
+/// the channels
+const CPC_AY_A = _AY_A
+const CPC_AY_B = _AY_B
+const CPC_AY_C = _AY_C
+
+/// a volume that follows the envelope (cpc_ay_set_envelope)
+const CPC_AY_ENVELOPE = _AY_ENVELOPE
+
+/// a channel's tone: its period (0-4095: 1773400 / (16 * Hz); larger, lower)
+inline fn cpc_ay_set_tone(ch: byte, period: word) {
+    _ay_set_tone(ch, period)
+}
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn cpc_ay_set_note(ch: byte, note: byte) {
+    _ay_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15, or CPC_AY_ENVELOPE
+inline fn cpc_ay_set_volume(ch: byte, v: byte) {
+    _ay_set_volume(ch, v)
+}
+
+/// what a channel plays: its tone, the noise, both or neither
+inline fn cpc_ay_set_mix(ch: byte, tone: bool, noise: bool) {
+    _ay_set_mix(ch, tone, noise)
+}
+
+/// the noise's period: 0-31 (larger, lower)
+inline fn cpc_ay_set_noise(period: byte) {
+    _ay_set_noise(period)
+}
+
+/// the envelope, started again: its period (a step every 256 * period T-states of the chip's
+/// clock: 1773400 / (256 * Hz)) and its shape (0-15: 0 falls once, 8 falls again and again,
+/// 10 falls and rises, 12 rises again and again, 14 rises and falls, 13 rises and stays)
+inline fn cpc_ay_set_envelope(period: word, shape: byte) {
+    _ay_set_envelope(period, shape)
+}
+
+/// a tune on a channel, from its first note; its tone on
+inline fn cpc_ay_play(ch: byte, tune: *byte) {
+    _ay_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn cpc_ay_is_playing(ch: byte): bool {
+    return _ay_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn cpc_ay_stop(ch: byte) {
+    _ay_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn cpc_ay_stop_all() {
+    _ay_stop_all()
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the registers to the chip (register 13
+/// only after cpc_ay_set_envelope). Once a frame
+inline fn cpc_ay_update() {
+    _ay_update()
+}
+
+/// registers 0-12 to the chip, and 13 after cpc_ay_set_envelope: each its number on the PPI's port
+/// A (the chip selects it), then its value (the chip writes it)
 asm fn _out() {
     ld hl,_regs
     ld de,13            ; D: the register, E: those left

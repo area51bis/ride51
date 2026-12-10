@@ -1,4 +1,8 @@
-#define _GNU_SOURCE   /* pthread_setname_np */
+#if defined(__linux__)
+#  define _GNU_SOURCE        /* pthread_setname_np */
+#else
+#  define _DARWIN_C_SOURCE   /* pthread_setname_np, pthread_cond_timedwait_relative_np */
+#endif
 
 #include "plat/thread.h"
 
@@ -26,7 +30,11 @@ struct PlatCond  { pthread_cond_t c; };
 static void *thread_entry(void *arg)
 {
     PlatThread *t = (PlatThread *)arg;
+#if defined(__APPLE__)
+    pthread_setname_np(t->name);   /* macOS names only the calling thread */
+#else
     pthread_setname_np(pthread_self(), t->name);
+#endif
     t->result = t->fn(t->user);
     return NULL;
 }
@@ -86,9 +94,12 @@ PlatCond *plat_cond_create(void)
     PlatCond *c = CORE_NEW(PlatCond);
     pthread_condattr_t attr;
 
-    /* Timed waits use the monotonic clock, immune to wall-clock changes. */
+    /* Timed waits use the monotonic clock, immune to wall-clock changes (macOS waits for a
+     * relative time instead: plat_cond_wait_timeout). */
     CORE_VERIFY(pthread_condattr_init(&attr) == 0);
+#if !defined(__APPLE__)
     CORE_VERIFY(pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0);
+#endif
     CORE_VERIFY(pthread_cond_init(&c->c, &attr) == 0);
     pthread_condattr_destroy(&attr);
     return c;
@@ -109,6 +120,14 @@ void plat_cond_wait(PlatCond *cond, PlatMutex *mutex)
 
 bool plat_cond_wait_timeout(PlatCond *cond, PlatMutex *mutex, uint64_t timeout_ns)
 {
+#if defined(__APPLE__)
+    struct timespec wait;
+    int rc;
+
+    wait.tv_sec = (time_t)(timeout_ns / 1000000000u);
+    wait.tv_nsec = (long)(timeout_ns % 1000000000u);
+    rc = pthread_cond_timedwait_relative_np(&cond->c, &mutex->m, &wait);
+#else
     struct timespec deadline;
     uint64_t nsec;
     int rc;
@@ -118,6 +137,7 @@ bool plat_cond_wait_timeout(PlatCond *cond, PlatMutex *mutex, uint64_t timeout_n
     deadline.tv_sec += (time_t)(timeout_ns / 1000000000u + nsec / 1000000000u);
     deadline.tv_nsec = (long)(nsec % 1000000000u);
     rc = pthread_cond_timedwait(&cond->c, &mutex->m, &deadline);
+#endif
     CORE_VERIFY(rc == 0 || rc == ETIMEDOUT);
     return rc == 0;
 }

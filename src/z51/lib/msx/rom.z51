@@ -1,0 +1,187 @@
+/// rom.z51 — the MSX's BIOS routines (through their entries in page 0). A program that imports it
+/// keeps the BIOS's interrupt (no interrupt fn then): it reads the keyboard into its buffer and
+/// moves the BIOS's own state on. The screen is SCREEN 2 set through the BIOS (CHGMOD), COLOR
+/// 15,4,4: what the BIOS keeps (the colors, the graphics cursor) is set. Text, keys, joysticks
+/// and the tape as MSX-BASIC has them; screen.z51, graphics.z51 (its plot is PSET) and text.z51
+/// still work. On C-BIOS keys reach the BIOS's buffer only after some seconds (it leaves its
+/// keyboard scan's counter unset) and its tape routines work only with fast load.
+import "strings"
+
+#include "decimal.inc"
+
+/// the BIOS's work area: the colors (COLOR), the graphics cursor (where GRPPRT draws)
+const _FORCLR: word = 0xF3E9
+const _BAKCLR: word = 0xF3EA
+const _BDRCLR: word = 0xF3EB
+const _GRPACX: word = 0xFCB7
+const _GRPACY: word = 0xFCB9
+
+/// a character at the graphics cursor, in the foreground color, as PRINT #1 draws it (GRPPRT):
+/// the cursor moves 8 pixels right; 13 or 10 (as "\n") back to the left a line (8 pixels) down
+fn msx_rom_putc(c: byte) {
+    if c == 13 || c == 10 {
+        mem[_GRPACX] = 0
+        mem[_GRPACX + 1] = 0
+        mem[_GRPACY] += 8
+        return
+    }
+    _grpprt(c)
+}
+
+asm fn _grpprt(c: byte in A) {
+    jp 0x008D
+}
+
+/// a text: n characters, or (LEN_Z, the default) up to its 0
+fn msx_rom_print(s: *byte, n: byte = LEN_Z) {
+    if n == LEN_Z {
+        for c in s while c != 0 { msx_rom_putc(c) }
+    } else {
+        for c in s[0..<n] { msx_rom_putc(c) }
+    }
+}
+
+/// where the next character goes: column x (0-31), row y (0-23) from the top left
+fn msx_rom_set_cursor_pos(x: byte, y: byte) {
+    mem[_GRPACX] = x << 3
+    mem[_GRPACX + 1] = 0
+    mem[_GRPACY] = y << 3
+    mem[_GRPACY + 1] = 0
+}
+
+/// a number (0-65535) in decimal
+fn msx_rom_print_num(n: word) {
+    var digits: byte[5]
+    msx_rom_print(&digits[0], _decimal(n, &digits[0]))
+}
+
+/// the colors (0-15) of what is drawn and of the paper, as COLOR's first two (CHGCLR); the
+/// screen keeps its own until msx_rom_clear_screen
+fn msx_rom_set_colors(ink: byte, paper: byte) {
+    mem[_FORCLR] = ink
+    mem[_BAKCLR] = paper
+    _chgclr()
+}
+
+/// the border's color (0-15), as COLOR's third (CHGCLR)
+fn msx_rom_set_border(c: byte) {
+    mem[_BDRCLR] = c
+    _chgclr()
+}
+
+asm fn _chgclr() {
+    jp 0x0062
+}
+
+/// the screen cleared to the paper's color, the graphics cursor at the top left (CLS)
+asm fn msx_rom_clear_screen() {
+    xor a               ; Z: CLS's condition
+    call 0x00C3
+    ld hl,0
+    ld (0xFCB7),hl
+    ld (0xFCB9),hl
+    ret
+}
+
+/// the BIOS's beep (BEEP)
+asm fn msx_rom_beep() {
+    jp 0x00C0
+}
+
+/// the next key from the BIOS's buffer (its character, as INKEY$), or 0: each key once
+asm fn msx_rom_get_key(): byte in A {
+    call 0x009C         ; CHSNS: Z when nothing waits
+    ret z
+    jp 0x009F           ; CHGET
+}
+
+/// the next key, waited for (CHGET)
+asm fn msx_rom_wait_key(): byte in A {
+    jp 0x009F
+}
+
+/// a direction (STICK): 0 none, 1 up, 2 up right ... 8 up left, clockwise; `n` 0 the cursor
+/// keys, 1 and 2 the joysticks
+asm fn msx_rom_get_stick(n: byte in A): byte in A {
+    jp 0x00D5
+}
+
+/// whether a button is down (STRIG): `n` 0 SPACE, 1 and 2 the joysticks' first, 3 and 4 their
+/// second
+fn msx_rom_get_trigger(n: byte): bool {
+    return _gttrig(n) != 0
+}
+
+asm fn _gttrig(n: byte in A): byte in A {
+    jp 0x00D8
+}
+
+/// `len` bytes from the tape to `addr`: the next block (its header tone, then its bytes; TAPION,
+/// TAPIN, TAPIOF); false if it could not be read (STOP pressed, a bad signal)
+fn msx_rom_load(addr: *byte, len: word): bool {
+    if !_tapion() { return false }
+    for i in 0..<len {
+        var b: word = _tapin()
+        if b > 255 {
+            _tapiof()
+            return false
+        }
+        addr[i] = lo(b)
+    }
+    _tapiof()
+    return true
+}
+
+/// `len` bytes from `addr` to the tape as a block (a long header tone, then the bytes; TAPOON,
+/// TAPOUT, TAPOOF); false if STOP stopped it
+fn msx_rom_save(addr: *byte, len: word): bool {
+    if !_tapoon() { return false }
+    for i in 0..<len {
+        if !_tapout(addr[i]) {
+            _tapoof()
+            return false
+        }
+    }
+    _tapoof()
+    return true
+}
+
+/// TAPION: the motor on, the header tone read; false on an error (the BIOS's carry)
+asm fn _tapion(): bool in carry {
+    call 0x00E1
+    ccf
+    ret
+}
+
+/// TAPIN: a byte, or 256 on an error (carry)
+asm fn _tapin(): word in HL {
+    call 0x00E4
+    ld l,a
+    ld h,0
+    ret nc
+    inc h
+    ret
+}
+
+asm fn _tapiof() {
+    jp 0x00E7
+}
+
+/// TAPOON: the motor on, a long header tone written; false on an error
+asm fn _tapoon(): bool in carry {
+    ld a,1              ; a long header
+    call 0x00EA
+    ccf
+    ret
+}
+
+/// TAPOUT: a byte written; false on an error
+asm fn _tapout(b: byte in A): bool in carry {
+    call 0x00ED
+    ccf
+    ret
+}
+
+asm fn _tapoof() {
+    jp 0x00F0
+}

@@ -1,0 +1,1064 @@
+# The MSX1's and MSX2's hardware (D-091): their VDPs (the TMS9918A, the V9938), PPI, PSG,
+# slots, the memory mapper, the clock, cartridges, BIOS routines and system variables, as
+# programs use them; checked against msx51 (src/emu/msx, src/emu/tms9918) and the Z51 library
+# (src/z51/lib/msx). The format: ide/help/IDEHelpBook.h.
+book MSX hardware
+shelf MSX
+place 60
+platforms msx
+languages z80asm z51 c
+ignorecase
+text
+    The MSX's hardware, for programs that talk to it straight:
+
+    - the VDP (the MSX1's TMS9918A) through ports 98h and 99h: its registers, its screen
+      modes, its VRAM and its sprites;
+    - the MSX2's VDP, the V9938: 128 KB of VRAM, its palette (port 9Ah), its registers
+      (port 9Bh), its bitmap modes (SCREEN 5-8), sprites mode 2 and its commands;
+    - the PPI (ports A8h-ABh): the slots, the keyboard, the tape and the key click;
+    - the PSG (an AY-3-8910, ports A0h-A2h): sound and the joysticks;
+    - MSX-MUSIC (a YM2413, ports 7Ch-7Dh): FM sound;
+    - the memory: slots and pages, a cartridge's header; the MSX2's memory mapper and
+      its clock;
+    - the BIOS's routines and the system variables it keeps.
+
+    Each topic gives the port, the address or the routine's entry as programs use them.
+
+# ---------------------------------------------------------------------------------------
+section VDP
+
+topic Port 98h
+also 98h, 098h, 0x98, #98
+syntax
+    out (98h),a       ; a byte to the VRAM
+    in a,(98h)        ; a byte from the VRAM
+text
+    The VDP's data port. Each byte read or written moves the VRAM address on by one, so
+    after [[Port 99h]] has set an address, bytes follow one another without setting it again.
+
+    Reading gives the byte the VDP read ahead: after setting an address for reading, wait a
+    little (the Z51 library waits 38 T-states) before the first IN.
+
+    While the screen is shown, the VDP takes a byte from the CPU only at its access slots:
+    bytes sent too close together are lost. Leave about 29 T-states or more between them
+    (OUT, then a few instructions; OTIR is too fast). With the screen blanked (register 1,
+    bit 6, clear) they can come faster.
+example
+            ld hl,1800h       ; the names of SCREEN 2
+            call 0053h        ; SETWRT: the address for writing
+            ld a,65
+            out (98h),a       ; the first cell shows pattern 65
+see Port 99h, VRAM map, SETWRT (0053h), SETRD (0050h)
+
+topic Port 99h
+also 99h, 099h, 0x99, #99
+syntax
+    out (99h),a       ; twice: an address, or a value then a register
+    in a,(99h)        ; the status
+text
+    The VDP's control port. Two bytes written make one command:
+
+        first byte    second byte         what
+        A7-A0         01 A13-A8           the VRAM address, for writing
+        A7-A0         00 A13-A8           the VRAM address, for reading
+        value         1000 0 r r r        register rrr (0-7) gets the value
+        value         10 r r r r r r      the MSX2: register 0-46 (the V9938)
+
+    Read, it gives the [[VDP status]] and clears its flags; it also makes the next byte
+    written the first of a pair again.
+
+    The interrupt reads the status too, so a program that writes two bytes here while
+    interrupts are on can have them split: hold the interrupts (DI) across both.
+
+    On the MSX2 the address has 17 bits: register 14 holds A16-A14 ([[V9938 registers]]),
+    and register 15 chooses the status read ([[V9938 status]]).
+example
+            di
+            ld a,0E2h         ; register 1: 16 KB, shown, interrupt, 16 x 16 sprites
+            out (99h),a
+            ld a,81h
+            out (99h),a
+            ei
+see VDP registers, VDP status, Port 98h, WRTVDP (0047h)
+
+topic VDP status
+also STATFL
+text
+    What [[Port 99h]] reads:
+
+        bit   7    6    5    4  3  2  1  0
+              F    5S   C    fifth sprite's number
+
+    - F: a frame was drawn (set at the start of the bottom border; with register 1's IE set
+      it is the interrupt). Reading clears it.
+    - 5S: a fifth sprite fell on one line; bits 0-4 then say which.
+    - C: two sprites' pixels met. Reading clears it.
+
+    The BIOS's interrupt reads it and keeps it at STATFL (F3E7h).
+see Port 99h, Sprites
+
+topic VDP registers
+also RG0SAV, RG1SAV, RG7SAV
+text
+    Written through [[Port 99h]]; they cannot be read back (the BIOS keeps copies at
+    RG0SAV-RG7SAV, F3DFh-F3E6h).
+
+        reg  bits                                  what
+        0    bit 1 M3, bit 0 EV                    graphics II; external video
+        1    bit 7 16K, 6 BL, 5 IE, 4 M1, 3 M2,    16 KB of VRAM, the screen shown,
+             1 SI, 0 MAG                           the interrupt, text, multicolor,
+                                                   16 x 16 sprites, sprites magnified
+        2    name table at R2 x 400h
+        3    color table at R3 x 40h (graphics II: bit 7, 0000h or 2000h; the rest masks)
+        4    pattern table at R4 x 800h (graphics II: bit 2; the rest masks)
+        5    sprite attributes at R5 x 80h
+        6    sprite patterns at R6 x 800h
+        7    bits 7-4 text color (SCREEN 0), bits 3-0 the backdrop and border
+
+    The modes (M1, M2, M3): none graphics I (SCREEN 1), M3 graphics II (SCREEN 2), M2
+    multicolor (SCREEN 3), M1 text (SCREEN 0). See [[Screen modes]].
+see Screen modes, VRAM map
+
+topic Screen modes
+also SCREEN 0, SCREEN 1, SCREEN 2, SCREEN 3
+text
+    The VDP's four modes, as MSX-BASIC sets them (CHGMOD):
+
+        SCREEN  mode          size            R0  R1  R2  R3  R4  R5  R6
+        0       text          40 x 24 chars   00  F0  00  --  01  --  --
+        1       graphics I    32 x 24 chars   00  E0  06  80  00  36  07
+        2       graphics II   256 x 192 px    02  E0  06  FF  03  36  07
+        3       multicolor    64 x 48 blocks  00  E8  02  --  00  36  07
+
+    - Text: 6 x 8 characters in two colors (register 7), no sprites.
+    - Graphics I: 8 x 8 characters, each group of 8 characters its two colors.
+    - Graphics II: each third of the screen its own 256 patterns; each line of 8 pixels
+      its two colors (the color table, in the same places as the patterns). Z51's start-up
+      sets it, as SCREEN 2.
+    - Multicolor: each 4 x 4 block its own color.
+see VRAM map, VDP registers, CHGMOD (005Fh)
+
+topic VRAM map
+text
+    SCREEN 2 (graphics II), as MSX-BASIC and Z51 set it:
+
+        0000h-17FFh   patterns: three thirds of 256 cells, 8 bytes each (a line of 8
+                      pixels a byte, 1 the ink)
+        1800h-1AFFh   names: the cell each of the 32 x 24 places shows (0-255 in each third)
+        1B00h-1B7Fh   sprite attributes, 4 bytes each
+        2000h-37FFh   colors: as the patterns, a byte a line of 8 pixels: ink in bits 7-4,
+                      paper in bits 3-0
+        3800h-3FFFh   sprite patterns
+
+    Pixel (x, y)'s byte: (y / 8) x 256 + (x / 8) x 8 + y mod 8; its bit 7 - x mod 8. Its
+    colors are 2000h further.
+see Screen modes, Sprites, Colors
+
+topic Colors
+text
+    The TMS9918's 16 colors:
+
+        0  transparent    4  dark blue     8  medium red     12  dark green
+        1  black          5  light blue    9  light red      13  magenta
+        2  medium green   6  dark red      10 dark yellow    14  gray
+        3  light green    7  cyan          11 light yellow   15  white
+
+    Transparent shows the backdrop (register 7).
+see VDP registers, CHGCLR (0062h)
+
+topic Sprites
+also sprite attributes
+text
+    32 sprites, 8 x 8 or 16 x 16 pixels (register 1's SI), magnified or not (MAG). Each has
+    4 bytes in the attribute table (1B00h in SCREEN 2):
+
+        byte 0   y: the line above its first (255 is the top line); D0h ends the table
+                 (none from there shows)
+        byte 1   x
+        byte 2   its pattern (16 x 16: a multiple of 4)
+        byte 3   bits 3-0 its color, bit 7 EC (drawn 32 pixels to the left)
+
+    A 16 x 16 pattern is four 8 x 8 ones: top left, bottom left, top right, bottom right.
+    The lower number is in front; at most four show on a line (the fifth's line is left out
+    and the [[VDP status]] says so).
+see VRAM map, VDP status
+
+# ---------------------------------------------------------------------------------------
+section MSX2's VDP (V9938)
+
+topic Port 9Ah
+also 9Ah, 09Ah, 0x9A, #9A
+syntax
+    out (9Ah),a       ; twice: 0RRR0BBB, then 00000GGG
+text
+    The V9938's palette: register 16 says which of the 16 colors; two bytes here set it
+    (red and blue, then green, 0-7 each), and register 16 goes on to the next color.
+example
+            di
+            xor a             ; color 0
+            out (99h),a
+            ld a,90h          ; register 16
+            out (99h),a
+            ld a,70h          ; red 7, blue 0
+            out (9Ah),a
+            xor a             ; green 0
+            out (9Ah),a
+            ei
+see Palette, V9938 registers
+
+topic Port 9Bh
+also 9Bh, 09Bh, 0x9B, #9B
+syntax
+    out (9Bh),a       ; the register register 17 says
+text
+    The V9938's registers one after another: register 17 says which (bits 5-0); each byte
+    here writes it, and register 17 goes on to the next one unless its bit 7 is set. The
+    commands' fifteen registers (32-46) are written so in one OUTI run.
+example
+            di
+            ld a,36           ; from register 36 (DX), going on
+            out (99h),a
+            ld a,91h          ; register 17
+            out (99h),a
+            ei
+            ld hl,params      ; DX, DY, NX, NY, CLR, ARG, CMD: 11 bytes
+            ld bc,0B9Bh       ; 11 bytes to port 9Bh
+            otir
+see VDP commands, V9938 registers
+
+topic V9938 registers
+also R#8, R#9, R#14, R#15, R#16, R#17, R#19, R#23, R8, R9, R14
+text
+    The MSX2's registers beyond the MSX1's eight (written through [[Port 99h]] or
+    [[Port 9Bh]]; the BIOS keeps copies of 8-23 at RG8SAV, FFE7h):
+
+        reg  what
+        0    bit 4 IE1: the line interrupt; bits 3-1 M5 M4 M3 (the mode)
+        1    bit 6 BL, 5 IE0 (the frame's interrupt), 4 M1, 3 M2, 1 SI, 0 MAG
+        8    bit 5 TP: color 0 a color, not transparent; bit 1 SPD: no sprites;
+             bit 3 VR: set (the VRAM's chips)
+        9    bit 7 LN: 212 lines (else 192); bit 3 IL: interlaced; bit 2 EO: two
+             pages shown in turn; bit 1 NT: PAL (50 Hz)
+        10   the color table's A16-A14 (with register 3)
+        11   the sprite attributes' A16-A15 (with register 5)
+        12   text 2's blink: its ink and paper
+        13   the blink's on and off times, a sixth of a second each
+        14   A16-A14 of the address set through port 99h
+        15   the status register port 99h reads (0-9)
+        16   the palette's color [[Port 9Ah]] writes
+        17   the register [[Port 9Bh]] writes; bit 7: not going on
+        18   the picture's place: bits 7-4 vertical, 3-0 horizontal
+        19   the line of the line interrupt
+        23   the vertical scroll: the line shown at the top
+        32-46 the commands' ([[VDP commands]])
+
+    The modes by M5-M1 are in [[MSX2 screen modes]].
+see MSX2 screen modes, V9938 status, Line interrupt
+
+topic V9938 status
+also S#0, S#1, S#2, S#3, S#7, S#8, S#9, S#2 CE
+text
+    Register 15 chooses what [[Port 99h]] reads (0 the MSX1's [[VDP status]]); the BIOS's
+    interrupt reads status 0, so put 0 back in register 15 before interrupts are on again.
+
+        S#  what
+        0   the frame's flag, 5S, C, the fifth (ninth) sprite: as the MSX1's
+        1   bit 0 FH: the line interrupt (reading clears it); bits 5-1 the chip (0: V9938)
+        2   bit 7 TR: a byte can go to or come from a command; bit 6 VR: the vertical
+            border; bit 5 HR: the horizontal border; bit 4 BD: SRCH found it; bit 1 EO:
+            the page shown; bit 0 CE: a command runs
+        3-6 where two sprites met: x (3, 4), y (5, 6)
+        7   the color POINT and LMCM read
+        8-9 the x SRCH found it at
+example
+    wait:   ld a,2            ; status 2
+            di
+            out (99h),a
+            ld a,8Fh          ; register 15
+            out (99h),a
+            in a,(99h)
+            push af
+            xor a             ; back to status 0
+            out (99h),a
+            ld a,8Fh
+            out (99h),a
+            ei
+            pop af
+            rra               ; CE: still running?
+            jr c,wait
+see V9938 registers, VDP commands
+
+topic MSX2 screen modes
+also SCREEN 4, SCREEN 5, SCREEN 6, SCREEN 7, SCREEN 8, graphics 4, G4, G5, G6, G7, text 2
+text
+    The V9938's modes besides the MSX1's four, as MSX-BASIC numbers them:
+
+        SCREEN   mode        size           colors          M5 M4 M3 M2 M1
+        0 (80)   text 2      80 x 24 chars  2 and a blink    0  1  0  0  1
+        4        graphics 3  as SCREEN 2    sprites mode 2   0  1  0  0  0
+        5        graphics 4  256 x 212      16 of 512        0  1  1  0  0
+        6        graphics 5  512 x 212      4 of 512         1  0  0  0  0
+        7        graphics 6  512 x 212      16 of 512        1  0  1  0  0
+        8        graphics 7  256 x 212      256 fixed        1  1  1  0  0
+
+    - SCREEN 5 and 6: 32 KB a page, four pages in the 128 KB (register 2: which shown,
+      1Fh, 3Fh, 5Fh, 7Fh). SCREEN 7 and 8: 64 KB a page, two pages.
+    - A byte holds two pixels (SCREEN 5, 7: four bits each, the left one in the high
+      bits), four (SCREEN 6) or one (SCREEN 8: GGGRRRBB).
+    - From SCREEN 4 on, sprites are mode 2 ([[Sprites mode 2]]).
+    - Register 9's LN: 212 lines or 192.
+
+    Z51's `msx2` profile starts in SCREEN 5.
+see SCREEN 5 VRAM, V9938 registers, Palette
+
+topic SCREEN 5 VRAM
+text
+    SCREEN 5 (graphics 4), as MSX-BASIC and Z51 set it, page 0:
+
+        0000h-69FFh   the pixels: 128 bytes a line, two pixels a byte (the left in bits
+                      7-4), 212 lines
+        7400h-75FFh   the sprites' colors (16 bytes a sprite: a byte a line)
+        7600h-767Fh   the sprite attributes
+        7680h-76AFh   the palette, as MSX-BASIC keeps it
+        7800h-7FFFh   the sprite patterns
+
+    Pixel (x, y)'s byte: y x 128 + x / 2 (+ 8000h a page). The commands reach every page by
+    y: page n's lines are n x 256 to n x 256 + 255.
+see MSX2 screen modes, VDP commands, Sprites mode 2
+
+topic Palette
+also SETPLT, color palette
+text
+    The V9938 shows 16 colors (SCREEN 8: 256 fixed) each chosen from 512: red, green and
+    blue, 0-7 each, set through [[Port 9Ah]]. At power on they are the TMS9918's colors
+    (see [[Colors]]). Register 8's TP makes color 0 a color of its own instead of the
+    backdrop.
+
+    Z51's `msx_set_palette` (MSX2) writes several colors at once.
+see Port 9Ah, Colors
+
+topic Sprites mode 2
+also sprite colors
+text
+    SCREEN 4-8's sprites: 32, eight on a line (the ninth's line is left out). The attribute
+    table has 4 bytes a sprite (y, x, pattern, unused; y 216, D8h, ends it). 512 bytes before
+    it, the color table: 16 bytes a sprite, a byte for each of its lines:
+
+        bit   7     6     5     3-0
+              EC    CC    IC    the color
+
+    - EC: the line drawn 32 pixels to the left.
+    - CC: the line ORed with the sprite before it (a lower number), with no collision: two
+      sprites make three or more colors.
+    - IC: no collision for this line.
+see Sprites, SCREEN 5 VRAM, V9938 status
+
+topic VDP commands
+also HMMM, LMMM, HMMV, LMMV, HMMC, LMMC, LMCM, YMMM, LINE, PSET, POINT, SRCH, R#46, CMD
+text
+    The V9938 copies, fills and draws in the bitmap modes (SCREEN 5-8) by itself, the
+    CPU free meanwhile. Registers 32-46 hold what it needs; writing 46 starts it:
+
+        reg     what
+        32, 33  SX: the source's x (0-511)
+        34, 35  SY: the source's y (0-1023: every page)
+        36, 37  DX: the destination's x
+        38, 39  DY: the destination's y
+        40, 41  NX: the width (LINE: the longer side)
+        42, 43  NY: the height (LINE: the shorter side)
+        44      CLR: the color (or the byte of HMMC, LMMC)
+        45      ARG: bit 2 DIX (to the left), bit 3 DIY (up), bit 0 MAJ (LINE: y the
+                longer), bit 1 EQ (SRCH: while equal)
+        46      CMD: the command (bits 7-4), its logical operation (3-0)
+
+        command        what                                 by
+        HMMC  F0h      the CPU's bytes into a rectangle     bytes
+        YMMM  E0h      lines copied up or down              bytes
+        HMMM  D0h      a rectangle copied                   bytes
+        HMMV  C0h      a rectangle filled                   bytes
+        LMMC  B0h      the CPU's pixels into a rectangle    pixels, with a logical op
+        LMCM  A0h      a rectangle's pixels to the CPU      pixels
+        LMMM  90h      a rectangle copied                   pixels, with a logical op
+        LMMV  80h      a rectangle filled                   pixels, with a logical op
+        LINE  70h      a line                               pixels, with a logical op
+        SRCH  60h      a color looked for along a line      (S#2 BD, S#8-9)
+        PSET  50h      a pixel                              with a logical op
+        POINT 40h      a pixel's color read                 (S#7)
+        STOP  00h      the command stopped
+
+    The logical operations: 0 IMP (the color), 1 AND, 2 OR, 3 XOR, 4 NOT; 8-12 the same
+    with T: the source's color 0 leaves the destination (transparent). By bytes is faster
+    (whole bytes, x rounded to them); by pixels does any x and the logical operations.
+
+    S#2's CE says a command runs: wait for it before the next ([[V9938 status]]).
+example
+            ; HMMV: a 64 x 32 rectangle at (16, 16) filled with color 4 (SCREEN 5)
+            ld hl,fill
+            di
+            ld a,36           ; from register 36, going on
+            out (99h),a
+            ld a,91h
+            out (99h),a
+            ei
+            ld bc,0B9Bh
+            otir
+            ...
+    fill:   dw 16, 16         ; DX, DY
+            dw 64, 32         ; NX, NY
+            db 44h            ; CLR: two pixels of color 4
+            db 0              ; ARG
+            db 0C0h           ; HMMV
+see V9938 status, Port 9Bh, SCREEN 5 VRAM
+
+topic Line interrupt
+also IE1, FH
+text
+    The V9938 can interrupt at a line too: register 19 says which, register 0's IE1 (bit 4)
+    turns it on. The interrupt comes as the line begins; S#1's FH (bit 0) says it was the
+    line's, and reading it clears it. The BIOS's interrupt does not read S#1: a program
+    that uses it hooks H.KEYI (FD9Ah) and reads S#1 there.
+
+    Programs change the scroll, the palette or the mode at a line with it (a split
+    screen).
+see V9938 status, V9938 registers, H.TIMI
+
+# ---------------------------------------------------------------------------------------
+section PPI
+
+topic Port A8h
+also A8h, 0A8h, 0xA8, #A8
+syntax
+    in a,(0A8h)
+    out (0A8h),a
+text
+    The PPI's port A: which primary slot each page of 16 KB shows.
+
+        bit   7 6       5 4       3 2       1 0
+              page 3    page 2    page 1    page 0
+              C000h     8000h     4000h     0000h
+
+    Changing page 3 moves the stack and the system variables away: change it only from
+    code elsewhere, with the interrupts off.
+see Slots, ENASLT (0024h), RDSLT (000Ch)
+
+topic Port A9h
+also A9h, 0A9h, 0xA9, #A9
+syntax
+    in a,(0A9h)
+text
+    The PPI's port B: the eight keys of the keyboard row [[Port AAh]] chose, a bit each, 0
+    while pressed.
+see Keyboard matrix, Port AAh, SNSMAT (0141h)
+
+topic Port AAh
+also AAh, 0AAh, 0xAA, #AA
+syntax
+    out (0AAh),a
+text
+    The PPI's port C:
+
+        bit   7       6       5       4       3 2 1 0
+              click   CAPS    tape    motor   keyboard row
+                      lamp    out
+
+    - Bits 0-3: the row [[Port A9h]] reads.
+    - Bit 4: the tape's motor, 0 to run it.
+    - Bit 5: the tape's output signal.
+    - Bit 6: the CAPS lamp, 0 lit.
+    - Bit 7: the key click: toggling it clicks.
+
+    Set one bit without touching the others through [[Port ABh]].
+example
+            in a,(0AAh)
+            and 0F0h
+            or 8              ; row 8: SPACE and the cursor keys
+            out (0AAh),a
+            in a,(0A9h)
+            bit 0,a           ; SPACE
+            jr z,space
+see Port A9h, Port ABh, Keyboard matrix
+
+topic Port ABh
+also ABh, 0ABh, 0xAB, #AB
+syntax
+    out (0ABh),a
+text
+    The PPI's control. With bit 7 clear it sets or clears one bit of [[Port AAh]]: bits
+    3-1 the bit's number, bit 0 the value.
+
+        out value   what
+        08h, 09h    the motor on (0), off (1)
+        0Ah, 0Bh    the tape's output low, high
+        0Eh, 0Fh    the key click low, high
+
+    With bit 7 set it is the PPI's mode: the BIOS's 82h (A and C outputs, B an input).
+see Port AAh
+
+topic Keyboard matrix
+also NEWKEY
+text
+    The rows [[Port AAh]] chooses and the bits [[Port A9h]] reads (the international
+    keyboard; others print other symbols on rows 0-2):
+
+        row  bit 7   6       5       4      3      2      1      0
+        0    7       6       5       4      3      2      1      0
+        1    ;       ]       [       \      =      -      9      8
+        2    B       A       dead    /      .      ,      `      '
+        3    J       I       H       G      F      E      D      C
+        4    R       Q       P       O      N      M      L      K
+        5    Z       Y       X       W      V      U      T      S
+        6    F3      F2      F1      CODE   CAPS   GRAPH  CTRL   SHIFT
+        7    RETURN  SELECT  BS      STOP   TAB    ESC    F5     F4
+        8    RIGHT   DOWN    UP      LEFT   DEL    INS    HOME   SPACE
+
+    Rows 9 and 10 are the numeric keypad's. The BIOS's interrupt keeps the rows it read at
+    NEWKEY (FBE5h-FBEFh).
+see Port A9h, SNSMAT (0141h)
+
+# ---------------------------------------------------------------------------------------
+section PSG
+
+topic Port A0h
+also A0h, 0A0h, 0xA0, #A0, A1h, 0A1h, 0xA1, A2h, 0A2h, 0xA2
+syntax
+    out (0A0h),a      ; the register (0-15)
+    out (0A1h),a      ; its value
+    in a,(0A2h)       ; its value read
+text
+    The PSG, an AY-3-8910 at 1.7898 MHz: three channels of tone, a noise, an envelope, and
+    two ports for the joysticks.
+
+        reg     what
+        0, 1    channel A's tone period (12 bits): 111861 / Hz
+        2, 3    channel B's
+        4, 5    channel C's
+        6       the noise's period (5 bits)
+        7       the mixer: bits 0-2 tone off, 3-5 noise off (A, B, C); bit 6 must be 0
+                (port A an input), bit 7 1 (port B an output)
+        8-10    the volumes (0-15; 16: the envelope)
+        11, 12  the envelope's period
+        13      the envelope's shape
+        14      port A: the [[Joysticks]] and the tape's input
+        15      port B: which joystick port is read, and the Kana lamp
+
+    The BIOS's interrupt reads the joysticks through it: hold the interrupts while
+    selecting and writing a register.
+example
+            di
+            ld a,8
+            out (0A0h),a
+            ld a,15
+            out (0A1h),a      ; channel A at full volume
+            ei
+see Joysticks, WRTPSG (0093h), RDPSG (0096h)
+
+topic Joysticks
+also GTSTCK, GTTRIG, STICK, STRIG
+text
+    Read through the PSG: register 15's bit 6 chooses the port (0 the first, 1 the
+    second), register 14 reads it, a bit each, 0 while pressed:
+
+        bit   7      6    5     4     3      2     1     0
+              tape   -    B     A     right  left  down  up
+
+    Bit 7 is the tape's input signal. The BIOS's GTSTCK (00D5h) and GTTRIG (00D8h) read
+    them, and the cursor keys and SPACE as stick 0.
+see Port A0h, GTSTCK (00D5h), GTTRIG (00D8h)
+
+# ---------------------------------------------------------------------------------------
+section MSX-MUSIC
+
+topic Port 7Ch
+also 7Ch, 07Ch, 0x7C, #7C, 7Dh, 07Dh, 0x7D, #7D, MSX-MUSIC, OPLL
+syntax
+    out (7Ch),a       ; the YM2413's register
+    out (7Dh),a       ; a value into it
+text
+    MSX-MUSIC: a YM2413 (OPLL), the FM sound of the FM-PAC cartridge and of the machines
+    with it built in. Both ports are written only. A program finds it by "APRLOPLL" at
+    4018h of a slot (the built-in kind, ports always on) or "PAC2OPLL" at 401Ch (the
+    FM-PAC, its ports on when bit 0 of 7FF6h is set). The chip wants 12 cycles of its
+    clock after the register and 84 after the value: a few instructions between writes.
+example
+            ld a,30h          ; channel 0: piano, the loudest
+            out (7Ch),a
+            ld a,30h
+            out (7Dh),a
+            ld a,10h          ; F-number 288 (low 8 bits: 20h)
+            out (7Ch),a
+            ld a,20h
+            out (7Dh),a
+            ld a,20h          ; key on, block 4, F-number bit 8
+            out (7Ch),a
+            ld a,19h
+            out (7Dh),a
+see YM2413 registers
+
+topic YM2413 registers
+also YM2413, FM
+text
+    Nine channels of two operators (a modulator and a carrier), each one of 15 instruments
+    in the chip's ROM or the user's own; or six and five rhythm sounds:
+
+        reg       bits
+        00h-07h   the user's instrument (instrument 0): the modulator's and the carrier's
+                  AM, vibrato, held, KSR, multiplier; KSL and TL; waveforms, feedback;
+                  attack and decay; sustain level and release
+        0Eh       bit 5 the rhythm mode; keys: 4 bass drum, 3 snare, 2 tom, 1 cymbal,
+                  0 hi-hat
+        10h-18h   channel 0-8: the F-number's low 8 bits
+        20h-28h   bit 5 sustain, bit 4 key on, bits 3-1 the block (octave), bit 0 the
+                  F-number's bit 8
+        30h-38h   bits 7-4 the instrument (0 the user's, 1 violin, 2 guitar, 3 piano,
+                  4 flute, 5 clarinet, 6 oboe, 7 trumpet, 8 organ, 9 horn, 10 synthesizer,
+                  11 harpsichord, 12 vibraphone, 13 synth bass, 14 acoustic bass,
+                  15 electric guitar), bits 3-0 the volume (0 the loudest, 3 dB a step)
+
+    In the rhythm mode 36h's volume is the bass drum's, 37h's the hi-hat's (high) and the
+    snare's, 38h's the tom's (high) and the cymbal's; channels 6-8's F-numbers tune them.
+    A note's frequency: F-number x 3579545 / 72 x 2^(block - 1) / 2^18 (F-number 288 in
+    block 4: 437 Hz).
+see Port 7Ch
+
+# ---------------------------------------------------------------------------------------
+section Memory
+
+topic Slots
+also EXPTBL, SLTTBL, FFFFh, 0FFFFh
+text
+    The Z80 sees four pages of 16 KB; [[Port A8h]] gives each page one of four primary
+    slots. A slot can be expanded into four secondary slots: the byte at FFFFh of that slot
+    (page 3 showing it) chooses them, two bits a page as Port A8h, and reads back inverted.
+
+    A usual MSX1: the BIOS and BASIC (32 KB) in slot 0, pages 0 and 1; the cartridges in
+    slots 1 and 2; the RAM in slot 3 or in a secondary slot. EXPTBL (FCC1h) says which slots
+    are expanded (bit 7), SLTTBL (FCC5h) what each one's FFFFh holds.
+
+    The BIOS's slot routines take a slot as a byte: bit 7 expanded, bits 3-2 the secondary,
+    bits 1-0 the primary.
+see Port A8h, ENASLT (0024h), RDSLT (000Ch), Cartridge header, Memory map
+
+topic Memory map
+text
+    As the BIOS leaves it to a cartridge's INIT, and as Z51's start-up uses it:
+
+        0000h-3FFFh   the BIOS
+        4000h-7FFFh   BASIC, or the cartridge being started
+        8000h-BFFFh   RAM (Z51 puts it there) or the cartridge's second half
+        C000h-F37Fh   RAM
+        F380h-FFFFh   the system variables and the hooks (the stack under them)
+see Slots, System variables
+
+topic Cartridge header
+also AB, INIT
+text
+    A cartridge starts with 16 bytes at 4000h (or 8000h):
+
+        offset  what
+        0       "AB"
+        2       INIT: called when the machine starts (0: none)
+        4       STATEMENT: BASIC's CALL (0: none)
+        6       DEVICE (0: none)
+        8       TEXT: a BASIC program in the ROM (0: none)
+        10      reserved (0)
+
+    At INIT page 1 shows the cartridge and page 3 the RAM; a game takes the machine there
+    and never returns. A 32 KB cartridge at 4000h-BFFFh puts page 2 in its own slot itself.
+see Slots, Memory map
+
+topic Memory mapper
+also FCh, 0FCh, 0xFC, #FC, FDh, 0FDh, 0xFD, #FD, FEh, 0FEh, 0xFE, #FE, FFh, 0FFh, 0xFF, #FF
+syntax
+    out (0FCh),a      ; the segment page 0 shows (FDh page 1, FEh page 2, FFh page 3)
+text
+    The MSX2's RAM is behind a memory mapper, in its own slot: segments of 16 KB, each page
+    of the slot showing the segment its port says (64 KB: segments 0-3; 128 KB: 0-7; ...).
+    The BIOS leaves segments 3, 2, 1, 0 in pages 0, 1, 2, 3.
+
+    What the ports read back is not to be trusted on every machine: keep what was
+    written.
+example
+            ld a,4
+            out (0FEh),a      ; page 2 (8000h-BFFFh) shows segment 4
+see Slots, Memory map
+
+topic Port B4h
+also B4h, 0B4h, 0xB4, #B4, B5h, 0B5h, 0xB5, #B5, RP5C01, clock
+syntax
+    out (0B4h),a      ; the clock's register (0-15)
+    out (0B5h),a      ; its value (4 bits)
+    in a,(0B5h)
+text
+    The MSX2's clock, an RP5C01, kept by a battery. Register 13 chooses the block
+    registers 0-12 are (bits 1-0); block 0 is the time, a digit a register:
+
+        reg   0, 1     2, 3     4, 5    6             7, 8   9, 10   11, 12
+              seconds  minutes  hours   day of week   day    month   year (from 1980)
+
+    Each pair is its units, then its tens. Blocks 2 and 3 are memory the BIOS keeps its
+    settings in (the screen's, the beep's, the title).
+see Memory mapper
+
+topic EXTROM (015Fh)
+also 015Fh, 0x015F, #015F, EXTROM, sub-ROM, SUBROM
+syntax
+    ld ix,routine     ; in the sub-ROM
+    call 015Fh
+text
+    Calls a routine of the MSX2's sub-ROM, the second BIOS ROM in another slot (its slot
+    at EXBRSA, FAF8h): the MSX2's screen modes, the palette and the clock are its
+    (CHGMOD at 00D1h of the sub-ROM sets SCREEN 0-8).
+see CHGMOD (005Fh)
+
+# ---------------------------------------------------------------------------------------
+section BIOS
+
+topic RDSLT (000Ch)
+also 000Ch, 0x000C, #000C, RDSLT
+syntax
+    ld a,slot
+    ld hl,address
+    call 000Ch
+text
+    Reads a byte of another slot. Interrupts end up off.
+returns
+    A: the byte.
+see Slots, WRSLT (0014h)
+
+topic WRSLT (0014h)
+also 0014h, 0x0014, #0014, WRSLT
+syntax
+    ld a,slot
+    ld hl,address
+    ld e,value
+    call 0014h
+text
+    Writes a byte in another slot. Interrupts end up off.
+see RDSLT (000Ch)
+
+topic CALSLT (001Ch)
+also 001Ch, 0x001C, #001C, CALSLT
+syntax
+    ld iy,slot * 256
+    ld ix,address
+    call 001Ch
+text
+    Calls a routine in another slot (IYH the slot).
+see ENASLT (0024h)
+
+topic ENASLT (0024h)
+also 0024h, 0x0024, #0024, ENASLT
+syntax
+    ld a,slot
+    ld h,page * 40h
+    call 0024h
+text
+    Shows a slot in the page the address in H falls in. Interrupts end up off.
+see Slots, Port A8h
+
+topic WRTVDP (0047h)
+also 0047h, 0x0047, #0047, WRTVDP
+syntax
+    ld b,value
+    ld c,register
+    call 0047h
+text
+    Writes a VDP register and keeps it in RG0SAV-RG7SAV.
+see VDP registers
+
+topic RDVRM (004Ah)
+also 004Ah, 0x004A, #004A, RDVRM
+syntax
+    ld hl,address
+    call 004Ah
+returns
+    A: the VRAM byte.
+see WRTVRM (004Dh), SETRD (0050h)
+
+topic WRTVRM (004Dh)
+also 004Dh, 0x004D, #004D, WRTVRM
+syntax
+    ld hl,address
+    ld a,value
+    call 004Dh
+text
+    Writes a VRAM byte.
+see RDVRM (004Ah), SETWRT (0053h)
+
+topic SETRD (0050h)
+also 0050h, 0x0050, #0050, SETRD
+syntax
+    ld hl,address
+    call 0050h
+text
+    Sets the VRAM address for reading: then IN A,(98h) reads from there on.
+see Port 98h, SETWRT (0053h)
+
+topic SETWRT (0053h)
+also 0053h, 0x0053, #0053, SETWRT
+syntax
+    ld hl,address
+    call 0053h
+text
+    Sets the VRAM address for writing: then OUT (98h),A writes from there on.
+see Port 98h, SETRD (0050h)
+
+topic FILVRM (0056h)
+also 0056h, 0x0056, #0056, FILVRM
+syntax
+    ld hl,address
+    ld bc,length
+    ld a,value
+    call 0056h
+text
+    Fills VRAM with a byte.
+see LDIRVM (005Ch)
+
+topic LDIRMV (0059h)
+also 0059h, 0x0059, #0059, LDIRMV
+syntax
+    ld hl,vram
+    ld de,ram
+    ld bc,length
+    call 0059h
+text
+    Copies VRAM to RAM.
+see LDIRVM (005Ch)
+
+topic LDIRVM (005Ch)
+also 005Ch, 0x005C, #005C, LDIRVM
+syntax
+    ld hl,ram
+    ld de,vram
+    ld bc,length
+    call 005Ch
+text
+    Copies RAM to VRAM.
+see LDIRMV (0059h), FILVRM (0056h)
+
+topic CHGMOD (005Fh)
+also 005Fh, 0x005F, #005F, CHGMOD, SCRMOD
+syntax
+    ld a,mode
+    call 005Fh
+text
+    Sets a screen mode (0-3) as SCREEN does: the VDP's registers, the tables cleared, the
+    colors from FORCLR, BAKCLR and BDRCLR. SCRMOD (FCAFh) keeps the mode.
+see Screen modes, CHGCLR (0062h)
+
+topic CHGCLR (0062h)
+also 0062h, 0x0062, #0062, CHGCLR, FORCLR, BAKCLR, BDRCLR
+syntax
+    ld a,15
+    ld (0F3E9h),a     ; FORCLR
+    call 0062h
+text
+    Sets the colors as COLOR does, from FORCLR (F3E9h), BAKCLR (F3EAh) and BDRCLR (F3EBh).
+see Colors, CHGMOD (005Fh)
+
+topic GRPPRT (008Dh)
+also 008Dh, 0x008D, #008D, GRPPRT, GRPACX, GRPACY
+syntax
+    ld a,'A'
+    call 008Dh
+text
+    Draws a character in SCREEN 2 at GRPACX, GRPACY (FCB7h, FCB9h) in the color FORCLR,
+    as PRINT #1 does, and moves GRPACX on 8 pixels.
+see CHPUT (00A2h)
+
+topic WRTPSG (0093h)
+also 0093h, 0x0093, #0093, WRTPSG
+syntax
+    ld a,register
+    ld e,value
+    call 0093h
+text
+    Writes a PSG register.
+see Port A0h, RDPSG (0096h)
+
+topic RDPSG (0096h)
+also 0096h, 0x0096, #0096, RDPSG
+syntax
+    ld a,register
+    call 0096h
+returns
+    A: the register's value.
+see Port A0h
+
+topic CHSNS (009Ch)
+also 009Ch, 0x009C, #009C, CHSNS
+syntax
+    call 009Ch
+text
+    Whether a key waits in the keyboard's buffer; it does not take it.
+returns
+    Z set when none waits.
+see CHGET (009Fh)
+
+topic CHGET (009Fh)
+also 009Fh, 0x009F, #009F, CHGET
+syntax
+    call 009Fh
+text
+    Takes a key from the keyboard's buffer, waiting for one.
+returns
+    A: its character.
+see CHSNS (009Ch), KILBUF (0156h)
+
+topic CHPUT (00A2h)
+also 00A2h, 0x00A2, #00A2, CHPUT
+syntax
+    ld a,'A'
+    call 00A2h
+text
+    Prints a character at the cursor in SCREEN 0 or 1; control codes are obeyed. In the
+    graphics modes it prints nothing: use GRPPRT.
+see GRPPRT (008Dh), POSIT (00C6h)
+
+topic BEEP (00C0h)
+also 00C0h, 0x00C0, #00C0, BEEP
+syntax
+    call 00C0h
+text
+    The BIOS's beep, through the PSG.
+
+topic CLS (00C3h)
+also 00C3h, 0x00C3, #00C3, CLS
+syntax
+    xor a
+    call 00C3h
+text
+    Clears the screen to the background color. It does nothing unless the Z flag is set.
+see CHGMOD (005Fh)
+
+topic POSIT (00C6h)
+also 00C6h, 0x00C6, #00C6, POSIT
+syntax
+    ld h,column
+    ld l,row
+    call 00C6h
+text
+    Moves the text cursor (columns and rows from 1).
+see CHPUT (00A2h)
+
+topic GTSTCK (00D5h)
+also 00D5h, 0x00D5, #00D5
+syntax
+    ld a,stick
+    call 00D5h
+text
+    Reads a direction, as STICK: stick 0 the cursor keys, 1 and 2 the joysticks.
+returns
+    A: 0 none, 1 up, 2 up right, 3 right ... 8 up left (clockwise).
+see Joysticks, GTTRIG (00D8h)
+
+topic GTTRIG (00D8h)
+also 00D8h, 0x00D8, #00D8
+syntax
+    ld a,button
+    call 00D8h
+text
+    Reads a button, as STRIG: 0 SPACE, 1 and 2 the joysticks' first, 3 and 4 their second.
+returns
+    A: FFh pressed, 0 not.
+see Joysticks, GTSTCK (00D5h)
+
+topic TAPION (00E1h)
+also 00E1h, 0x00E1, #00E1, TAPION, TAPIN, TAPIOF, 00E4h, 00E7h
+syntax
+    call 00E1h        ; the motor on, a header read
+    call 00E4h        ; TAPIN: a byte in A
+    call 00E7h        ; TAPIOF: the motor off
+text
+    Reads a block from the tape: TAPION waits for its header tone, each TAPIN reads a
+    byte, TAPIOF ends. Carry set on an error (STOP pressed, a bad signal). Interrupts are
+    off while it reads.
+see TAPOON (00EAh)
+
+topic TAPOON (00EAh)
+also 00EAh, 0x00EA, #00EA, TAPOON, TAPOUT, TAPOOF, 00EDh, 00F0h
+syntax
+    ld a,1            ; a long header
+    call 00EAh
+    ld a,byte
+    call 00EDh        ; TAPOUT
+    call 00F0h        ; TAPOOF
+text
+    Writes a block to the tape: TAPOON starts the motor and writes the header tone (long
+    with A not 0), each TAPOUT writes a byte, TAPOOF ends. Carry set when STOP stopped it.
+see TAPION (00E1h)
+
+topic SNSMAT (0141h)
+also 0141h, 0x0141, #0141, SNSMAT
+syntax
+    ld a,row
+    call 0141h
+text
+    Reads a row of the keyboard straight (no buffer).
+returns
+    A: the row's keys, a bit each, 0 while pressed.
+see Keyboard matrix
+
+topic KILBUF (0156h)
+also 0156h, 0x0156, #0156, KILBUF
+syntax
+    call 0156h
+text
+    Empties the keyboard's buffer.
+see CHGET (009Fh)
+
+# ---------------------------------------------------------------------------------------
+section System variables
+
+topic JIFFY
+also FC9Eh, 0xFC9E, #FC9E, 0FC9Eh
+syntax
+    ld hl,(0FC9Eh)
+text
+    A word the BIOS's interrupt adds one to each frame (60 a second; 50 on a European MSX).
+see H.TIMI
+
+topic H.TIMI
+also FD9Fh, 0xFD9F, #FD9F, H.KEYI, FD9Ah, 0xFD9A, 0FD9Fh, 0FD9Ah
+text
+    Hooks the BIOS's interrupt calls: 5 bytes each, RET until a program puts a jump there.
+
+    - H.KEYI (FD9Ah): at every interrupt, first.
+    - H.TIMI (FD9Fh): at each frame's interrupt (the VDP's), with A its status.
+
+    A program puts a JP there (C3h and the address) to run something each frame and keep
+    the BIOS's work (the keyboard, JIFFY) going.
+example
+            di
+            ld a,0C3h
+            ld (0FD9Fh),a
+            ld hl,every_frame
+            ld (0FDA0h),hl
+            ei
+see JIFFY
+
+topic System variables
+also CLIKSW, F3DBh, PUTPNT, GETPNT, 0F3DBh
+text
+    The ones programs use most:
+
+        F3DBh  CLIKSW   the key click (0 off)
+        F3DFh  RG0SAV   copies of the VDP's registers 0-7 (to F3E6h)
+        F3E7h  STATFL   the VDP's status the interrupt read
+        F3E9h  FORCLR   COLOR's ink
+        F3EAh  BAKCLR   COLOR's background
+        F3EBh  BDRCLR   COLOR's border
+        F3F8h  PUTPNT   the keyboard's buffer: where the next key goes
+        F3FAh  GETPNT   where the next key is taken from
+        FBE5h  NEWKEY   the keyboard's rows as last read (11 bytes)
+        FC9Eh  JIFFY    the frames counted
+        FCAFh  SCRMOD   the screen mode
+        FCB7h  GRPACX   GRPPRT's x
+        FCB9h  GRPACY   GRPPRT's y
+        FCC1h  EXPTBL   which slots are expanded
+        FCC5h  SLTTBL   each slot's secondary slots
+        FD9Ah  H.KEYI   the interrupt's first hook
+        FD9Fh  H.TIMI   the frame's hook
+
+    In the BIOS, 002Bh bit 7: the frames a second (0: 60, 1: 50).
+see JIFFY, H.TIMI

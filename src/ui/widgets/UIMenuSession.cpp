@@ -20,7 +20,7 @@ public:
             if (e.kind == UIMenu::ENTRY_COMMAND) {
                 CoreStrBuf s;
                 core_strbuf_init(&s);
-                UICommandTable::formatShortcut(commands->shortcut(e.command), &s);
+                UICommandTable::shortcutLabel(commands->shortcut(e.command), &s);
                 _shortcuts[i].set(core_strbuf_cstr(&s), s.len);
                 core_strbuf_fini(&s);
             }

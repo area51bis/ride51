@@ -2,6 +2,7 @@
 
 #include "core/str.h"
 #include "ui/UIWrappedText.h"
+#include "ui/retro/UIRetroIcons.h"
 
 #include <limits.h>
 #include <string.h>
@@ -40,6 +41,16 @@ static void putInk(UICellPainter &p, int x, int y, uint32_t cp, UIColor fg, cons
         p.putOver(x, y, cp, fg);
     } else {
         p.put(x, y, cp, fg, ink.bg);
+    }
+}
+
+/* The same with an icon of the look's (UIRetroIcons). */
+static void putIconInk(UICellPainter &p, int x, int y, const UIMask &icon, const Ink &ink)
+{
+    if (ink.over) {
+        p.putIconOver(x, y, icon, ink.fg);
+    } else {
+        p.putIcon(x, y, icon, ink.fg, ink.bg);
     }
 }
 
@@ -394,29 +405,59 @@ UISize UIRetroLook::spacing(UISpacing kind) const
     return GAPS[kind];
 }
 
-/* The character an icon is drawn as (a tool button's); 0: none. */
-static uint32_t iconChar(UIIcon icon)
+/* ---- Toolbar: a row under the menu bar, each command its icon (a cell) ------------- */
+
+int UIRetroLook::toolItemWidth(const UIToolItemView &item) const
 {
-    switch (icon) {
-    case UI_ICON_RERUN:    return 0x21BB;   /* ↻ */
-    case UI_ICON_SETTINGS: return 0x263C;   /* ☼ */
-    case UI_ICON_RUN:      return 0x25BA;   /* ► */
-    case UI_ICON_RESUME:   return 0x25BA;   /* ► */
-    case UI_ICON_PAUSE:    return 0x2551;   /* ║ */
-    case UI_ICON_BUILD:    return 0x2692;   /* ⚒ (a hammer) */
-    case UI_ICON_STOP:     return 0x25A0;   /* ■ */
-    case UI_ICON_CPU:      return 0x25A3;   /* ▣ */
-    case UI_ICON_CLOCK:    return 0x23F1;   /* ⏱ */
-    case UI_ICON_MACHINE:  return 0x2328;   /* ⌨ */
-    case UI_ICON_ROM:      return 0x25A4;   /* ▤ */
-    case UI_ICON_PROJECT:  return 0x25D8;   /* ◘ */
-    default:               return 0;
+    return item.separator        ? 1                                       /* │ */
+         : item.widget > 0       ? item.widget + 2                         /* a blank each side */
+         : UIRetroIcons::mask(item.icon) ? 3                               /* " ► " */
+                                 : (int)core_utf8_count(item.text, item.len) + 2;
+}
+
+void UIRetroLook::paintToolBar(UIPaintContext &ctx, const UIRect &bar,
+                               const UIToolItemView *items, int count, int pressed,
+                               bool more) const
+{
+    UICellPainter &p = cells(ctx);
+    const UITheme &t = *ctx.theme;
+    UIColor        bg = t.color(UI_ROLE_MENU_BG);
+    int            x = bar.x + toolBarStart();
+
+    p.fillRect(bar, bg);
+    for (int i = 0; i < count; i++) {
+        const UIToolItemView &it = items[i];
+        int                   w = toolItemWidth(it);
+        bool                  sel = i == pressed;
+        UIColor fg = t.color(!it.enabled ? UI_ROLE_MENU_DISABLED
+                             : sel       ? UI_ROLE_MENU_SELECTED_FG
+                                         : UI_ROLE_MENU_FG);
+        UIColor ibg = t.color(sel ? UI_ROLE_MENU_SELECTED_BG : UI_ROLE_MENU_BG);
+        if (it.separator) {
+            p.put(x, bar.y, SINGLE.v, t.color(UI_ROLE_MENU_DISABLED), bg);
+        } else if (it.widget == 0) {
+            p.fillRect(UIRect(x, bar.y, w, 1), ibg);
+            if (const UIMask *icon = UIRetroIcons::mask(it.icon)) {
+                p.putIcon(x + 1, bar.y, *icon, fg, ibg);
+            } else {
+                p.drawText(x + 1, bar.y, it.text, it.len, fg, ibg);
+            }
+        }
+        x += w;
+    }
+    if (more) {
+        int  mx = bar.right() - toolBarMoreWidth();
+        bool sel = pressed == count;
+        UIColor fg = t.color(sel ? UI_ROLE_MENU_SELECTED_FG : UI_ROLE_MENU_FG);
+        UIColor mbg = t.color(sel ? UI_ROLE_MENU_SELECTED_BG : UI_ROLE_MENU_BG);
+        p.fillRect(UIRect(mx, bar.y, toolBarMoreWidth(), 1), mbg);
+        p.put(mx + 1, bar.y, 0x00BB, fg, mbg);   /* » */
     }
 }
 
 UISize UIRetroLook::buttonSize(const UIButtonView &view) const
 {
-    int chars = iconChar(view.icon) ? 1 : (int)view.label->text().charCount();
+    int chars = UIRetroIcons::mask(view.icon) ? 1 : (int)view.label->text().charCount();
     return view.kind == UI_BUTTON_PUSH ? UISize(chars + 5, 2)   /* "  OK  " + shadow */
                                        : UISize(chars + 2, 1);  /* " OK " */
 }
@@ -428,8 +469,8 @@ UISize UIRetroLook::checkSize(const UICheckView &view) const
 
 UISize UIRetroLook::labelSize(const UILabelView &view) const
 {
-    /* an icon: its character and a blank before what follows */
-    return UISize(iconChar(view.icon) ? 2 : (int)view.label->text().charCount(), 1);
+    /* an icon: its cell and a blank before what follows */
+    return UISize(UIRetroIcons::mask(view.icon) ? 2 : (int)view.label->text().charCount(), 1);
 }
 
 UIRect UIRetroLook::panelClientRect(const UIRect &panel) const
@@ -466,8 +507,8 @@ void UIRetroLook::paintButton(UIPaintContext &ctx, const UIRect &r,
         for (x = r.x; x < r.right(); x++) {
             putInk(p, x, r.y, ' ', ink.fg, ink);
         }
-        if (iconChar(view.icon)) {
-            putInk(p, r.x + (r.w - 1) / 2, r.y, iconChar(view.icon), ink.fg, ink);
+        if (const UIMask *icon = UIRetroIcons::mask(view.icon)) {
+            putIconInk(p, r.x + (r.w - 1) / 2, r.y, *icon, ink);
             return;
         }
         putLabel(p, r.x + (r.w - chars) / 2, r.y, *view.label, ink,
@@ -527,9 +568,8 @@ void UIRetroLook::paintLabel(UIPaintContext &ctx, const UIRect &r, const UILabel
     UIColor fg = t.color(!view.enabled   ? UI_ROLE_LABEL_DISABLED
                          : view.onDialog ? UI_ROLE_LABEL_FG
                                          : UI_ROLE_WINDOW_FG);
-    if (iconChar(view.icon)) {
-        Ink ink = Ink::onParent(fg);
-        putInk(cells(ctx), r.x, r.y, iconChar(view.icon), fg, ink);
+    if (const UIMask *icon = UIRetroIcons::mask(view.icon)) {
+        putIconInk(cells(ctx), r.x, r.y, *icon, Ink::onParent(fg));
         return;
     }
     putLabel(cells(ctx), r.x, r.y, *view.label, Ink::onParent(fg),
@@ -655,11 +695,11 @@ void UIRetroLook::paintListRow(UIPaintContext &ctx, const UIRect &r,
     UICellPainter &p = cells(ctx);
     Ink ink = listRowInk(*ctx.theme, view.selected, view.focused, view.enabled);
 
-    uint32_t mark = iconChar(view.icon);
+    const UIMask *mark = UIRetroIcons::mask(view.icon);
     p.fillRect(r, ink.bg);
     putText(p, r.x + 1, r.y, view.text, view.len, ink, r.w - (mark ? 4 : 1));
     if (mark && r.w > 4) {
-        putInk(p, r.right() - 2, r.y, mark, ink.fg, ink);
+        putIconInk(p, r.right() - 2, r.y, *mark, ink);
     }
 }
 

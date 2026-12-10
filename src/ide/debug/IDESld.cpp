@@ -16,14 +16,18 @@ enum { MOST_INSTRUCTION = 4 };   /* bytes */
 
 /* An instruction seen: its line, until the ends are known. */
 struct SldStep {
-    int      file, line;
-    uint64_t at;
+    int        file, line;
+    RdpAddress at;
 };
 
 static int compareSteps(const void *a, const void *b)
 {
-    const SldStep *x = (const SldStep *)a, *y = (const SldStep *)b;
-    return x->at < y->at ? -1 : x->at > y->at ? 1 : 0;
+    const RdpAddress &x = ((const SldStep *)a)->at, &y = ((const SldStep *)b)->at;
+    if (x.space != y.space || x.segment != y.segment) {
+        return x.space != y.space ? (x.space < y.space ? -1 : 1)
+                                  : (x.segment < y.segment ? -1 : 1);
+    }
+    return x.offset < y.offset ? -1 : x.offset > y.offset ? 1 : 0;
 }
 
 /* The fields of a line (the last one takes the rest); how many. */
@@ -51,6 +55,50 @@ static bool numberOf(CoreStr text, long *out)
     buf[text.len] = '\0';
     *out = strtol(buf, &end, 10);
     return *end == '\0';
+}
+
+/* The device's pages (the Z record's "pages.size:16384,pages.count:8,..."): the target's
+ * banks when the device has more memory than the CPU sees and the target banks that memory
+ * in pages of that size, else none (the CPU's addresses). */
+static long keyNumber(CoreStr data, const char *key)
+{
+    size_t n = strlen(key), i;
+    for (i = 0; i + n < data.len; i++) {
+        if (memcmp(data.ptr + i, key, n) == 0 && data.ptr[i + n] == ':') {
+            return strtol(data.ptr + i + n + 1, NULL, 10);   /* (ends at the ',') */
+        }
+    }
+    return 0;
+}
+
+static IDEBankSpace readPages(const IDESymbols &s, CoreStr data)
+{
+    long         size = keyNumber(data, "pages.size"), count = keyNumber(data, "pages.count");
+    unsigned     bits = 0;
+    IDEBankSpace none;
+    while (bits < 24 && (1L << bits) < size) {
+        bits++;
+    }
+    if (size > 0 && (1L << bits) == size && count * size > 0x10000L) {
+        return s.bankSpace("bank", bits);
+    }
+    none.space = -1;
+    none.pageBits = 16;
+    none.offsetBits = 0;
+    return none;
+}
+
+/* Where a record's value is: in its page, when the pages are the target's banks. */
+static RdpAddress placeOf(const IDEBankSpace &pages, CoreStr page, long value)
+{
+    RdpAddress where;
+    long       number;
+    if (pages.space >= 0 && numberOf(page, &number) && number >= 0) {
+        return pages.place((uint32_t)number, (uint64_t)value);
+    }
+    memset(&where, 0, sizeof(where));
+    where.offset = (uint64_t)value;
+    return where;
 }
 
 /* Whether `text` holds `word`. */
@@ -104,32 +152,32 @@ bool ideReadSld(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
     CoreArray    steps;
     UIStringList files;
     bool         versioned = false;
-
+    IDEBankSpace pages = readPages(s, core_str_make("", 0));
     core_array_init(&steps, sizeof(SldStep));
-    while (at < size) {
-        const char *nl = (const char *)memchr(text + at, '\n', size - at);
-        size_t      len = nl ? (size_t)(nl - (text + at)) : size - at;
-        CoreStr     line = core_str_make(text + at, len > 0 && text[at + len - 1] == '\r'
-                                                         ? len - 1 : len);
-        CoreStr     f[FIELD_COUNT];
-        long        number, value;
-        at += len + 1;
+    CoreStr      line;
+    while (core_str_next_line(text, size, &at, &line)) {
+        CoreStr f[FIELD_COUNT];
+        long    number, value;
         if (core_str_starts_with(line, CORE_STR_LIT("|SLD.data.version|"))) {
             versioned = true;
             continue;
         }
-        if (splitFields(line, f) < FIELD_COUNT || f[FIELD_KIND].len != 1 ||
-            !numberOf(f[FIELD_VALUE], &value) || value < 0 || value > 0xFFFF) {
+        if (splitFields(line, f) < FIELD_COUNT || f[FIELD_KIND].len != 1) {
             continue;
         }
-        RdpAddress where;
-        memset(&where, 0, sizeof(where));
-        where.offset = (uint64_t)value;
+        if (f[FIELD_KIND].ptr[0] == 'Z') {   /* the device */
+            pages = readPages(s, f[FIELD_DATA]);
+            continue;
+        }
+        if (!numberOf(f[FIELD_VALUE], &value) || value < 0 || value > 0xFFFF) {
+            continue;
+        }
+        RdpAddress where = placeOf(pages, f[FIELD_PAGE], value);
         if (f[FIELD_KIND].ptr[0] == 'T' && numberOf(f[FIELD_LINE], &number) && number > 0) {
             SldStep step;
             step.file = s.addFile(f[FIELD_FILE].ptr, f[FIELD_FILE].len);
             step.line = (int)number;
-            step.at = (uint64_t)value;
+            step.at = where;
             core_array_append(&steps, &step);
         } else if (f[FIELD_KIND].ptr[0] == 'L') {
             UIString name;
@@ -146,17 +194,16 @@ bool ideReadSld(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
     qsort(steps.data, steps.count, sizeof(SldStep), compareSteps);
     for (size_t i = 0; i < steps.count; i++) {
         const SldStep *step = CORE_ARRAY_AT(&steps, SldStep, i);
-        uint64_t       end = step->at + MOST_INSTRUCTION;
-        if (i + 1 < steps.count && CORE_ARRAY_AT(&steps, SldStep, i + 1)->at < end) {
-            end = CORE_ARRAY_AT(&steps, SldStep, i + 1)->at;
+        const SldStep *next = i + 1 < steps.count ? CORE_ARRAY_AT(&steps, SldStep, i + 1) : NULL;
+        uint64_t       end = step->at.offset + MOST_INSTRUCTION;
+        if (next != NULL && next->at.space == step->at.space &&
+            next->at.segment == step->at.segment && next->at.offset < end) {
+            end = next->at.offset;
         }
-        if (end == step->at) {
+        if (end == step->at.offset) {
             continue;                                   /* the same address twice */
         }
-        RdpAddress where;
-        memset(&where, 0, sizeof(where));
-        where.offset = step->at;
-        s.addLine(step->file, step->line, where, end);
+        s.addLine(step->file, step->line, step->at, end);
     }
     core_array_fini(&steps);
     return true;

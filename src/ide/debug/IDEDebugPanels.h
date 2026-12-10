@@ -127,6 +127,7 @@ public:
     }
     /* Runs it, if one can; false otherwise. */
     bool activate() const;
+    UICommandTable *table() const { return _table; }
 
 private:
     UICommandTable    *_table;

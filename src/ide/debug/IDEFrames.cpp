@@ -110,7 +110,7 @@ bool IDEFrames::stackPointer(RdpAddress *out) const
             out->segment = p.segment != RDP_NO_REGISTER && p.segment < _registerCount
                                ? (uint32_t)rdp_value_u64(&_registers[p.segment])
                                : 0;
-            out->offset = rdp_value_u64(&_registers[p.offset]) & offsetMask(d, p.space);
+            out->offset = (p.base + rdp_value_u64(&_registers[p.offset])) & offsetMask(d, p.space);
             return true;
         }
     }
@@ -122,7 +122,7 @@ bool IDEFrames::stackPointer(RdpAddress *out) const
 void IDEFrames::locate(IDEFrame *f, bool caller) const
 {
     const IDEVariables &v = _session->symbols().variables();
-    f->lookup = f->pc;
+    f->lookup = _session->symbols().own(f->pc);   /* (banked code: in its bank) */
     if (caller && f->lookup.offset > 0) {
         f->lookup.offset--;   /* the call: a call that ends a block is in it */
     }

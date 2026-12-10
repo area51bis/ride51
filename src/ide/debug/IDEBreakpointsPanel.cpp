@@ -141,7 +141,19 @@ void IDEBreakpointsPanel::update(const IDEBreakpoints &breakpoints,
     }
     _shown = breakpoints.count();
     if (_shown == 0) {
-        _list->addItem("No breakpoints. Ctrl+F8 or a click left of a line's number sets one.");
+        CoreStrBuf hint;   /* the toggle's key as the keymap has it */
+        core_strbuf_init(&hint);
+        core_strbuf_append_cstr(&hint, "No breakpoints. ");
+        if (_commands.table() && !_commands.table()->shortcut("run.toggleBreakpoint").empty()) {
+            UICommandTable::shortcutLabel(_commands.table()->shortcut("run.toggleBreakpoint"),
+                                          &hint);
+            core_strbuf_append_cstr(&hint, " or a click");
+        } else {
+            core_strbuf_append_cstr(&hint, "A click");
+        }
+        core_strbuf_append_cstr(&hint, " left of a line's number sets one.");
+        _list->addItem(core_strbuf_cstr(&hint));
+        core_strbuf_fini(&hint);
         return;
     }
     choose(chosen);

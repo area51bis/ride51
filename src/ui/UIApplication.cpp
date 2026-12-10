@@ -11,6 +11,7 @@
 #include "ui/UIFont.h"
 #include "ui/modern/UIModernLook.h"
 #include "ui/modern/UIModernIcons.h"
+#include "ui/retro/UIRetroIcons.h"
 #include "ui/modern/UIPixelFont.h"
 #include "ui/modern/UIPixelSurface.h"
 #include "ui/retro/UICellSurface.h"
@@ -60,7 +61,8 @@ struct UIApplication::TimerBinding {
 };
 
 UIApplication::UIApplication(const char *name, const char *title)
-    : _name(name), _title(title), _columns(80), _rows(25), _window(NULL), _font(NULL),
+    : _name(name), _title(title), _columns(80), _rows(25), _maximized(false), _window(NULL),
+      _font(NULL),
       _pixelFont(NULL), _fontFace(NULL), _fontSize(UIPixelFont::DEFAULT_SIZE), _fontIndex(0),
       _scale(1),
       _zoom(ZOOM_AUTO), _style(UI_STYLE_RETRO), _surface(NULL), _look(NULL), _screen(NULL),
@@ -68,7 +70,8 @@ UIApplication::UIApplication(const char *name, const char *title)
       _frames(0), _exitCode(0), _displayOpen(false), _cursor(PLAT_CURSOR_ARROW),
       _activeScreen(NULL),
       _captor(NULL), _captureWindow(NULL), _layoutLocked(false), _settingsLocked(false),
-      _styleChosen(false), _themeChosen(false), _settingsDoc(NULL), _icons(NULL), _iconCount(0)
+      _styleChosen(false), _themeChosen(false), _settingsDoc(NULL), _icons(NULL), _iconCount(0),
+      _toolBarShown(true)
 {
     memset(&_placement, 0, sizeof _placement);
     core_arena_init(&_settingsArena, 0);
@@ -86,10 +89,11 @@ UIApplication::~UIApplication()
     core_arena_fini(&_settingsArena);
 }
 
-void UIApplication::setInitialSize(int columns, int rows)
+void UIApplication::setInitialSize(int columns, int rows, bool maximized)
 {
     _columns = CORE_MAX(columns, 20);
     _rows = CORE_MAX(rows, 5);
+    _maximized = maximized;
 }
 
 void UIApplication::setTitle(const char *title)
@@ -129,6 +133,7 @@ bool UIApplication::start(bool headless, int argc, char **argv)
     _scale = 1;
     /* The programs' own files (D-078): without them nothing can be drawn. */
     if (app_fonts_load(&err) != CORE_STATUS_OK || !UIModernIcons::load(&err) ||
+        !UIRetroIcons::load(&err) ||
         !UIThemeRegistry::loadBuiltins(&err) || !loadIcon(&err)) {
         core_log_error("ui", "%s", err.message);
         return false;
@@ -167,7 +172,7 @@ bool UIApplication::start(bool headless, int argc, char **argv)
         desc.width = width;
         desc.height = height;
         desc.resizable = true;
-        desc.maximized = _placement.maximized;
+        desc.maximized = _placement.width > 0 ? _placement.maximized : _maximized;
         _window = plat_window_create(&desc, &err);
         if (!_window) {
             core_log_error("ui", "cannot create the window: %s", err.message);
@@ -778,6 +783,10 @@ void UIApplication::loadSettings()
         _chooserFolder.set(folder ? folder : "");
     }
     {
+        const CoreJsonValue *bar = core_json_object_get(ui, "toolBar");
+        _toolBarShown = !bar || bar->type != CORE_JSON_BOOL || bar->as.boolean;
+    }
+    {
         const CoreJsonValue *window = core_json_object_get(ui, "window");
         const CoreJsonValue *maximized = core_json_object_get(window, "maximized");
         _placement.width = memberSize(window, "width");
@@ -824,6 +833,8 @@ void UIApplication::writeSettingsFile(CoreJsonWriter *w, void *user)
         core_json_write_integer(w, (int64_t)app->_fontFace->index());
     }
     core_json_write_end_object(w);
+    core_json_write_key(w, CORE_STR_LIT("toolBar"));
+    core_json_write_bool(w, app->_toolBarShown);
     core_json_write_key(w, CORE_STR_LIT("chooserFolder"));
     core_json_write_string(w, core_str_make(app->_chooserFolder.cStr(),
                                             app->_chooserFolder.length()));
@@ -1019,6 +1030,7 @@ bool UIApplication::commandChecked(UICommandId id)
     case CHOICE_ZOOM:  return b->value == _zoom;
     case CHOICE_FONT:  return _fontFamily.equals(_fontChoices.at(b->value).cStr());
     case CHOICE_FONT_SIZE: return b->value == _fontSize;
+    case CHOICE_TOOLBAR: return _toolBarShown;
     default:           return false;
     }
 }
@@ -1035,6 +1047,11 @@ void UIApplication::commandExecute(UICommandId id)
     case CHOICE_ZOOM:  setZoom(b->value); break;
     case CHOICE_FONT:  setFont(_fontChoices.at(b->value).cStr(), _fontSize); break;
     case CHOICE_FONT_SIZE: setFont(_fontFamily.cStr(), b->value); break;
+    case CHOICE_TOOLBAR:
+        _toolBarShown = !_toolBarShown;
+        _root->toolBar()->setVisible(_toolBarShown);
+        _root->layout();
+        break;
     default:           (this->*b->action)(); break;
     }
 }
@@ -1266,10 +1283,7 @@ void UIApplication::addChoiceCommand(const char *id, const char *name, Choice ch
     }
     core_strbuf_init(&text);
     core_strbuf_append_cstr(&text, "&");
-    for (; *name; name++) {
-        CoreStr piece = *name == '&' ? CORE_STR_LIT("&&") : core_str_make(name, 1);
-        core_strbuf_append_str(&text, piece);
-    }
+    UIHotkeyLabel::appendEscaped(name, &text);
     b.id = _commands.add(id, core_strbuf_cstr(&text), UIShortcut(), this);
     b.action = NULL;
     b.enabled = NULL;
@@ -1293,6 +1307,13 @@ UIMenu *UIApplication::createThemeMenu(const char *label)
         core_strbuf_fini(&id);
     }
     return menu;
+}
+
+void UIApplication::setToolBar(UIWidget *bar)
+{
+    addChoiceCommand("ui.toolBar", "Toolbar", CHOICE_TOOLBAR, 0);
+    bar->setVisible(_toolBarShown);
+    _root->setToolBar(bar);
 }
 
 UIMenu *UIApplication::createStyleMenu(const char *label)

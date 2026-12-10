@@ -8,10 +8,10 @@
  * source directories, recursively, without its build and dist directories
  * nor hidden ones; its files under build/<target>/<config>, the program in
  * <dist>/<target>, D-053, D-093),
- * or a loose file (D-043: a project of
- * that one file in its own directory, built with the defaults and the
- * platform's globals: its objects in .obj/ beside it, the program beside
- * it as before).
+ * or a loose file, a file outside a project (D-043: a project of that one
+ * file in its own directory, with the defaults and the platform's globals:
+ * its objects in .obj/ beside it, the program beside it), which only the
+ * documents' analysis plans: it is never built (D-104).
  *
  * IDEBuildPlan::make() takes the toolchain the `toolchain` setting names
  * and plans, in order: a COMPILE step for each source a step of it takes
@@ -120,6 +120,10 @@ public:
      * appended to `out` (for the editor's analysis, D-046). */
     static void includeDirs(const IDEToolchain &toolchain, const IDEToolLocation &location,
                             UIStringList *out);
+    /* Where the headers of the libraries of the catalog `config` links are (those `tools`
+     * finds), appended to `out` once each (the editor's too). */
+    static void libraryIncludeDirs(const IDEResolvedConfig &config, const IDETools &tools,
+                                   UIStringList *out);
 
 private:
     const IDEToolchain *_toolchain;

@@ -2,9 +2,25 @@
 // The Spectrum: 8 colors, normal and bright (each cell has its own ink and paper). The CPC: the
 // mode's pens (16 in mode 0, 4 in mode 1, 2 in mode 2), each one of 27 colors; changing a pen's
 // color changes at once all that was drawn with it, so the bars change color with no drawing.
-// The project builds it for the Spectrum and for the CPC in each mode (Project ▸ Target): the
-// mode is the target's (Project settings ▸ Build ▸ Platform), CPC_MODE in the source.
+// The MSX: 15 colors and the transparent (0: the border's, which changes).
+// The Master System: 32 of its 64 colors, its two palettes of 16 (a tile shows either); twice a
+// second both take the other 32, and the bars (and the text, in the same palettes) change color
+// with no drawing.
+// The project builds it for the Spectrum, the MSX, the Master System and the CPC in each mode
+// (Project ▸ Target):
+// the mode is the target's (Project settings ▸ Build ▸ Platform), CPC_MODE in the source.
 
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif MSX
+import "msx/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+import "sms/text"
+import "sms/tiles"
+#endif
 import "screen"
 import "text"
 
@@ -14,33 +30,72 @@ const BARS = 16                         // pens
 const BARS = 4
 #elif CPC
 const BARS = 2
+#elif MASTER_SYSTEM
+const BARS = 32                         // the background's palette, then the sprites'
+const NO_PIXELS: byte[8] = [0, 0, 0, 0, 0, 0, 0, 0]   // a tile all paper
 #else
-const BARS = 16                         // 8 colors, normal and bright
+const BARS = 16                         // 8 colors, normal and bright; the MSX's 16
 #endif
 
-var shift: byte                         // the CPC's palette turned this far
+var shift: byte                         // the CPC's and Master System's palettes turned this far
 
+#if MASTER_SYSTEM
+/// the palettes: color p of 32 the 64's 2p + shift (shift 0 or 1: the even ones or the odd ones)
+fn turn_palettes() {
+    for p in 0..<BARS {
+        sms_set_palette_color(p, p * 2 + (shift & 1))
+    }
+}
+
+/// bar i (a column of cells, from the third row): tile 1 + i of color i, in the background's
+/// palette (0-15) or the sprites' (16-31)
+fn draw_bar(i: byte) {
+    var tile: word = 1 + (word)(i & 15)
+    if i >= 16 { tile |= SMS_TILE_SPRITE_PALETTE }
+    sms_fill_tiles(i, 2, 1, ROWS - 2, tile)
+}
+#else
 /// the color bar i is cleared in
 fn use_bar(i: byte) {
 #if CPC
-    set_background_pen(i)
+    cpc_set_background_pen(i)
+#elif MSX
+    msx_set_ink(MSX_WHITE)
+    msx_set_paper(i)
 #else
-    set_attr(Attr { ink: WHITE, paper: i & 7, bright: i >= 8 })
+    zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: i & 7, bright: i >= 8 })
 #endif
 }
+#endif
 
 /// the CPC's pens each a color, turned on by `shift` (5 apart: no two pens the same)
-fn set_palette() {
+fn turn_pens() {
 #if CPC
     for p in 0..<BARS {
-        set_pen_color(p, (p * 5 + shift) % 27)
+        cpc_set_pen_color(p, (p * 5 + shift) % 27)
     }
 #endif
 }
 
 fn main() {
-    set_palette()
-    set_border(BLACK)
+#if MASTER_SYSTEM
+    turn_palettes()
+    for i in 0..15 { sms_set_mono_tiles(1 + (word)i, &NO_PIXELS[0], 1, i, i) }
+    sms_set_ink(15)
+    sms_set_paper(0)
+    clear_screen()
+    set_cursor_pos(0, 0)
+    print("32 of 64 colors at once\0")
+    for i in 0..<BARS { draw_bar(i) }
+#else
+    turn_pens()
+#if CPC
+    cpc_set_border(CPC_BLACK)
+#elif MSX
+    msx_set_border(MSX_BLACK)
+#else
+    zx_set_border(ZX_BLACK)
+#endif
     use_bar(0)
     clear_screen()
     set_cursor_pos(0, 0)
@@ -50,8 +105,11 @@ fn main() {
     print(": \0")
     print_num(BARS)
     print(" pens\0")
+#elif MSX
+    use_bar(MSX_BLACK)
+    print("16 colors, 0 the border's\0")
 #else
-    set_attr(Attr { ink: WHITE, paper: BLACK })
+    zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: ZX_BLACK })
     print("8 colors, normal and bright\0")
 #endif
     var w = COLUMNS / BARS              // each bar's columns; the bars in the middle
@@ -60,6 +118,7 @@ fn main() {
         use_bar(i)
         clear_rect(left + i * w, 2, w, ROWS - 2)
     }
+#endif
     var wait: byte = 0
     loop {
         halt()
@@ -69,9 +128,13 @@ fn main() {
             shift++
             if shift == 27 { shift = 0 }
 #if CPC
-            set_palette()
+            turn_pens()
+#elif MASTER_SYSTEM
+            turn_palettes()
+#elif MSX
+            msx_set_border(shift & 15)
 #else
-            set_border(shift & 7)
+            zx_set_border(shift & 7)
 #endif
         }
     }

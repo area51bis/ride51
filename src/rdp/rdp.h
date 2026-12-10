@@ -16,6 +16,12 @@
  * number); I/O ports. TRANSLATE gives an address in another space (a
  * selector:offset as linear, a CPU address as the bank behind it).
  *
+ * Banked code: a space the CPU sees through windows (a bank's 16 KB, a
+ * cartridge ROM's pages) says their size (RdpSpace.window_bits). Its
+ * addresses are code too: an execution breakpoint there stops only where
+ * the CPU runs that byte through whichever window shows it, and a source
+ * line's ranges there are where it is shown when the goal starts (D-110).
+ *
  * Register values are bytes, little-endian, as wide as the register (up to
  * 128 bits: the 387's 80-bit registers fit).
  *
@@ -28,7 +34,7 @@
 
 CORE_EXTERN_C_BEGIN
 
-#define RDP_VERSION 6
+#define RDP_VERSION 7
 
 typedef struct RdpAddress {
     uint8_t  space;
@@ -98,8 +104,9 @@ typedef enum RdpPointerKind {
 #define RDP_NO_REGISTER 0xFFu
 
 /* An address made of registers, worth looking at when the machine stops:
- * CS:IP, SS:SP, DS:SI; a Z80's PC, SP, HL. The offset is the register's
- * low bits, as many as the space's offsets have. */
+ * CS:IP, SS:SP, DS:SI; a Z80's PC, SP, HL; a 6502's 0100h + S. The offset
+ * is `base` plus the register, its low bits as many as the space's offsets
+ * have. */
 typedef struct RdpPointer {
     const char *name;
     uint8_t     space;
@@ -107,6 +114,7 @@ typedef struct RdpPointer {
     uint8_t     offset;    /* a register */
     uint8_t     kind;      /* RdpPointerKind */
     uint8_t     views;     /* the views it is in: bit n for view n (RDP_ALWAYS: all) */
+    uint32_t    base;      /* added to the offset's register (a page's start) */
 } RdpPointer;
 
 #define RDP_VALUE_BYTES 16
@@ -155,6 +163,10 @@ typedef struct RdpSpace {
     uint8_t     offset_bits;
     uint8_t     flags;          /* RDP_SPACE_* */
     uint32_t    segments;       /* how many segments (banks); 0: any value that fits */
+    /* The CPU sees it through windows of 2^window_bits bytes (a ZX Spectrum 128's banks: 14):
+     * a byte at an offset runs at the CPU's addresses with the same low bits, when its window
+     * is there. 0: the CPU does not run it so (the CPU's own space, ports, video memory). */
+    uint8_t     window_bits;
 } RdpSpace;
 
 enum {

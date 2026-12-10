@@ -34,6 +34,35 @@ const Z51AsmLabel *z51_fn_label(const Z51Fn *f, const char *name)
     return NULL;
 }
 
+
+/* An inline fn that only hands its parameters on, as they are and in their order, to a function
+ * (a machine's name for a shared one: inline fn zx_ay_stop(ch: byte) { _ay_stop(ch) }): that
+ * function, which asm calls in its place (the inline fn has no code); else `s` itself. */
+static Z51Sym *forwarded(Z51 *r, Z51Sym *s)
+{
+    const Z51Fn *f = s && s->kind == Z51_S_FN ? s->f : NULL;
+    const Z51Stmt *b = f && f->is_inline && f->body && f->body->kind == Z51_ST_BLOCK
+                           ? f->body->first
+                           : NULL;
+    const Z51Node *e = b && !b->next && (b->kind == Z51_ST_EXPR || b->kind == Z51_ST_RETURN)
+                           ? b->e
+                           : NULL;
+    if (!e || e->kind != Z51_N_CALL || e->a || e->builtin || e->nargs != f->nparams) {
+        return s;
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        const Z51Node *a = e->args[i];
+        if (a->kind != Z51_N_NAME || strcmp(a->name, f->params[i].name)) {
+            return s;
+        }
+    }
+    int unit = r->unit;
+    r->unit = f->unit;
+    Z51Sym *t = e->sym ? e->sym : z51_lookup(r, e->name);
+    r->unit = unit;
+    return t && t->kind == Z51_S_FN && !t->f->is_inline ? t : s;
+}
+
 /* a label of the function: fn.name */
 static void put_label(char *out, size_t *k, size_t cap, const Z51Fn *f, const char *name, size_t n)
 {
@@ -142,7 +171,7 @@ static char *rewrite_asm_line(Z51 *r, const char *s, size_t n, int line)
                 continue;
             }
             if (!z51_reserved_by_asm(name)) {
-                Z51Sym *sy = z51_lookup(r, name);
+                Z51Sym *sy = forwarded(r, z51_lookup(r, name));
                 if (sy && sy->kind == Z51_S_FN) {
                     z51_add_call(r->cur, sy->f);
                     if (z51_has_imm(sy->f)) {

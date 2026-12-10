@@ -34,7 +34,7 @@ static const RdpField FIELDS[] = {
     {                                                                                     \
         { "memory", 0, 16, 0, 0 },                                                        \
         { "io", 0, 16, 0, 0 },                                                            \
-        { "bank", 3, 14, 0, 8 },                                                          \
+        { "bank", 3, 14, 0, 8, 14 },                                                        \
         { "ay", 0, ay_bits, 0, 0 },                                                       \
     }
 
@@ -291,7 +291,7 @@ static void op_set_breakpoint(void *machine, uint16_t address, bool on)
     zx_machine_set_breakpoint((ZxMachine *)machine, address, on);
 }
 
-static void op_set_watches(void *machine, const Z80Watch *list, unsigned count)
+static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
 {
     zx_machine_set_watches((ZxMachine *)machine, list, count);
 }
@@ -321,7 +321,7 @@ static bool op_restart(void *machine, uint8_t address, unsigned *length)
 }
 
 static const Z80DebugOps OPS = {
-    op_peek, op_set_breakpoint, op_set_watches, op_execute, op_restart
+    { op_peek, op_set_breakpoint, op_set_watches, op_execute }, op_restart
 };
 
 /* ---- Object ------------------------------------------------------------------- */
@@ -329,13 +329,13 @@ static const Z80DebugOps OPS = {
 ZxDebug *zx_debug_create(ZxMachine *m)
 {
     ZxDebug *d = CORE_NEW(ZxDebug);
-    RdpTarget *t = &d->z80.target;
+    RdpTarget *t = &d->z80.base.target;
     d->m = m;
     z80_debug_init(&d->z80, &m->z, &OPS, m);
     if (paged(d)) {
-        d->z80.banks.space = ZX_SPACE_BANK;
-        d->z80.banks.count = m->model->bank_count;
-        d->z80.banks.size = ZX_PAGE_SIZE;
+        d->z80.base.banks.space = ZX_SPACE_BANK;
+        d->z80.base.banks.count = m->model->bank_count;
+        d->z80.base.banks.size = ZX_PAGE_SIZE;
     }
     t->describe = describe;
     t->read_registers = read_registers;
@@ -351,11 +351,11 @@ void zx_debug_destroy(ZxDebug *d)
     if (d == NULL) {
         return;
     }
-    z80_debug_fini(&d->z80);
+    cpu_debug_fini(&d->z80.base);
     core_free(d);
 }
 
 const RdpTarget *zx_debug_target(ZxDebug *d)
 {
-    return &d->z80.target;
+    return &d->z80.base.target;
 }

@@ -556,6 +556,72 @@ static bool generalized_segment(Tape *t, const uint8_t *p, Segment *s)
     }
 }
 
+/* ---- 4Bh: Kansas City Standard (TZX 1.20; the MSX's TSX files) ------------------------ */
+
+#define KCS_DATA 0x10u
+
+/* The bit at `index` of a 4Bh block's stream, each byte framed by its
+ * leading and trailing bits. */
+static unsigned kcs_bit(const uint8_t *p, size_t index)
+{
+    unsigned frame = p[0x0F], lead = frame >> 6, trail = (frame >> 3) & 3u;
+    unsigned per_byte = lead + 8u + trail;
+    size_t byte = index / per_byte;
+    unsigned at = (unsigned)(index % per_byte);
+    if (at < lead) {
+        return (frame >> 5) & 1u;
+    }
+    if (at >= lead + 8u) {
+        return (frame >> 2) & 1u;
+    }
+    at -= lead;
+    return (p[KCS_DATA + byte] >> ((frame & 1u) ? 7u - at : at)) & 1u;
+}
+
+/* A pilot tone, then each bit as pulses of its length (a zero's and a
+ * one's counts in the high and low nibbles of 0Eh, 0: 16). Cursor: in
+ * DATA, `position` the bit, `count` its pulses played. */
+static bool kcs_segment(Tape *t, const uint8_t *p, size_t size, Segment *s)
+{
+    TapeCursor *c = &t->cursor;
+    unsigned frame = p[0x0F];
+    size_t bits = (size - KCS_DATA) * ((frame >> 6) + 8u + ((frame >> 3) & 3u));
+    for (;;) {
+        switch (c->stage) {
+        case STAGE_START:
+            c->stage = STAGE_PILOT;
+            c->count = u16(p + 8);
+            break;
+        case STAGE_PILOT:
+            if (c->count > 0) {
+                c->count--;
+                s->duration = u16(p + 6);
+                s->action = TOGGLE;
+                return true;
+            }
+            c->stage = STAGE_DATA;
+            c->position = 0;
+            break;
+        case STAGE_DATA:
+            if (c->position < bits) {
+                unsigned one = kcs_bit(p, c->position);
+                unsigned pulses = one ? p[0x0E] & 0x0Fu : p[0x0E] >> 4;
+                s->duration = one ? u16(p + 0x0C) : u16(p + 0x0A);
+                s->action = TOGGLE;
+                if (++c->count >= (pulses ? pulses : 16u)) {
+                    c->count = 0;
+                    c->position++;
+                }
+                return true;
+            }
+            c->stage = STAGE_PAUSE;
+            break;
+        default:
+            return pause_segment(t, u16(p + 4), s);
+        }
+    }
+}
+
 /* The tables and streams of blocks 18h and 19h fit in their bodies. */
 static bool tzx_body_valid(uint8_t id, const uint8_t *p, size_t size)
 {
@@ -564,6 +630,9 @@ static bool tzx_body_valid(uint8_t id, const uint8_t *p, size_t size)
     }
     if (id == 0x2B) {
         return size >= 5;
+    }
+    if (id == 0x4B) {
+        return size >= KCS_DATA;
     }
     if (id == 0x19) {
         uint64_t pilot_alphabet, data_alphabet, pilots, symbols, end;
@@ -676,6 +745,11 @@ static bool next_segment(Tape *t, Segment *s)
             break;
         case 0x19:
             if (generalized_segment(t, p, s)) {
+                return true;
+            }
+            break;
+        case 0x4B:
+            if (kcs_segment(t, p, b->size, s)) {
                 return true;
             }
             break;
@@ -851,6 +925,11 @@ bool tape_standard_block(const Tape *t, const uint8_t **bytes, size_t *length)
 bool tape_block_bytes(const Tape *t, size_t index, const uint8_t **bytes, size_t *length)
 {
     DataBlock d;
+    if (index < t->block_count && t->blocks[index].id == 0x4B) {
+        *bytes = t->data + t->blocks[index].offset + KCS_DATA;
+        *length = t->blocks[index].size - KCS_DATA;
+        return true;
+    }
     if (index >= t->block_count || !data_block(t, &t->blocks[index], &d)) {
         return false;
     }
@@ -929,6 +1008,7 @@ static const struct BlockName {
     { 0x34, "Emulation info", DETAIL_NONE, 0 },
     { 0x35, "Custom info", DETAIL_NONE, 0 },
     { 0x40, "Snapshot", DETAIL_NONE, 0 },
+    { 0x4B, "Kansas City Standard data", DETAIL_NONE, 0 },
     { 0x5A, "Glue", DETAIL_NONE, 0 },
 };
 

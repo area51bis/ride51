@@ -4,6 +4,157 @@ What changed in each release of RIDE51, for its users. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); each program has its
 own version ([Semantic Versioning](https://semver.org/)).
 
+## [0.13.0] - 2026-12-10
+
+ride51 0.13.0, z51c 0.9.0, msx51 0.1.0, sms51 0.1.0, nes51 0.1.0, imgconv 0.1.0,
+zx51 1.2.0, cpc51 0.11.0, dos51 0.11.0.
+
+**Now on macOS**: RIDE51 and all its programs on macOS 10.13 or later
+(Intel) and 11 or later (Apple silicon), the tools downloaded for it;
+shortcuts with ⌘.
+
+**Security**: a Z51 file's external commands (`embed "f" | "cmd"`,
+`#include "f" | "cmd"`) run when the file is opened and when it is
+built: open only projects you trust.
+
+### ride51
+
+#### Added
+- The MSX platform: cartridges with SjASMPlus and z88dk, tapes with
+  z88dk, Z51 projects; run and debugged in msx51.
+- The Master System platform: cartridges with SjASMPlus and z88dk, Z51
+  projects (the code in the ROM or the RAM); run and debugged in sms51.
+- The NES platform: cartridges with cc65 and asm6f; run and debugged in
+  nes51, banked code included.
+- The 6502's assembly in the editor; help on the 6502, the NES's
+  hardware, asm6f and ca65.
+- Examples for the MSX, the Master System and the NES.
+- File ▸ Recent projects.
+- Window ▸ Toolbar.
+- Help: the MSX's and MSX2's hardware and the Master System's.
+
+#### Changed
+- The Z51 examples build for every machine.
+- The debugger tells banked code apart: breakpoints and lines in the
+  bank they are in (the 128K's and CPC's banks, cartridges' ROM banks).
+- The toolbar in the retro style, with the run configuration list.
+- Copy and Cut without a selection take the current line.
+- Home alternates the line's first character and column 0; Shift+Tab
+  goes to the previous indent level; Extend selection knows `#if` blocks.
+- F1 prefers the project's machine.
+- Compilers, assemblers and libraries are described by files (the
+  catalog, `data/catalog/`); your own go in `config/ride51/catalog/`.
+- Libraries (Allegro, JGMOD, MikMod) are chosen in the project's
+  **Libraries**, with those they need.
+- Build, Run and Debug need a project; a file opened alone is only
+  edited.
+- New, Open and Close project are in the File menu; Open project is
+  Ctrl+Shift+O.
+- The Project panel keeps the build configuration and target lists.
+- Run and Debug start the program again while it runs; Rerun is gone.
+- The Open dialog's filter of the editor's files is "Supported files".
+- The IDE opens maximized the first time; the Settings dialog is smaller.
+
+#### Fixed
+- Scrolling sideways with the wheel or the touchpad went the other way.
+- The Breakpoints panel's hint names the key the keymap gives.
+- The editor finds z88dk's `<sms.h>` and `<zx.h>`; z88dk's help has the
+  Master System's functions.
+- F1 and tooltips no longer show another compiler's or machine's help.
+- The Open dialog's Sources lists Z51 sources and every other file the
+  editor knows.
+
+### msx51 (new)
+
+#### Added
+- The MSX1 and MSX2 emulator, with C-BIOS (MSX1 and MSX2) included; the
+  Philips VG 8020 and NMS 8245 with your own ROMs, recognized by their
+  SHA-1.
+- Cartridges with or without a mapper (ASCII8, ASCII16, ASCII16-X,
+  Konami, Konami SCC), guessed or chosen.
+- Tapes (CAS, TSX, TZX) with fast load, auto-load and saving; disks with
+  the Philips NMS 1200 interface.
+- MSX-MUSIC (Cartridge ▸ Slot 2).
+- The VDP's undocumented modes; the V9938's interlace and R18.
+- Joysticks 1 and 2 from gamepads or keys (Options ▸ Input...); Japanese,
+  Spanish, French, German and British keyboards.
+- Debugging from RIDE51.
+
+### sms51 (new)
+
+#### Added
+- The Master System emulator: cartridges (no mapper, Sega, Codemasters,
+  Korean; guessed or chosen) and cards, `.bin` ROMs with a Master System
+  header; booting through your own BIOS.
+- Cartridge saves, kept in `config/sms51/saves`.
+- The Japanese Master System's FM sound unit.
+- Pads 1 and 2 and pause from gamepads or keys (Options ▸ Input...); the
+  Light Phaser, aimed with the mouse.
+- Debugging from RIDE51.
+
+### nes51 (new)
+
+#### Added
+- The NES and Famicom emulator: NTSC, PAL, Famicom and Dendy; iNES and
+  NES 2.0 cartridges with the mappers NROM, MMC1-5, UxROM, CNROM, AxROM,
+  Konami's VRCs, Sunsoft's FME-7 and Namco's 163, and their sound chips.
+- The Famicom Disk System, with your own BIOS; disks kept as written.
+- Battery saves, kept in `config/nes51/saves`.
+- Pads 1 and 2 and the Famicom's microphone from gamepads or keys
+  (Options ▸ Input...).
+- Debugging from RIDE51.
+
+### zx51
+
+#### Added
+- Gamepads and keys of your choice as the Kempston, Sinclair and cursor
+  joysticks (Options ▸ Input...).
+
+### cpc51
+
+#### Added
+- Gamepads and keys of your choice as joysticks 1 and 2 (Options ▸
+  Input...).
+
+### dos51
+
+#### Added
+- The game port: two joysticks from gamepads or keys (Options ▸
+  Input...).
+
+### z51c
+
+#### Added
+- The MSX (`--machine msx1`, `msx2`): cartridges (up to 32 KB) or tapes;
+  SCREEN 0, 1, 2, 3 and 5, the BIOS's routines, sprites.
+- The Master System (`--machine sms`): cartridges, the code in the ROM
+  or the RAM; screen, tiles, sprites, text, pads and the PSG.
+- The common modules `screen`, `text`, `graphics`, `keys`, `sound`,
+  `sprites` and `input`, the same on every machine.
+- `print_tall` and `print_big` on the Master System.
+- The screen mode changed as the program runs (`set_screen_mode`), on
+  the CPC and the MSX.
+- The Spectrum's and the CPC's sprites.
+- Files through external commands: `embed "f" | "cmd"` and
+  `#include "f" | "cmd"`.
+- `imgconv`: PNG images made a machine's sprites, tiles and palette
+  (`set_palette`).
+- `cpc_get_cell_addr`; `RECT_BYTES`, the buffer `save_rect` needs.
+
+#### Changed
+- Struct literals without the type's name, typed by where they go.
+- Smaller and faster code; identical strings stored once.
+- 0.12.0's programs need changing: a machine's library module is
+  imported with its folder (`import "zx/screen"`), and its names have
+  the machine's prefix (`zx_print`, `cpc_set_pen`).
+- 0.12.0's programs need changing: the Spectrum's `sound` is `zx/beeper`.
+
+#### Fixed
+- A call through a pointer from code in the ROM.
+- A word expression computed twice in a row.
+- A value loaded into HL before a block output.
+- `--memory` with an interrupt fn on the MSX.
+
 ## [0.12.0] - 2026-12-04
 
 ride51 0.12.0, cpc51 0.10.0, z51c 0.8.0, zx51 1.1.0, dos51 0.10.0.

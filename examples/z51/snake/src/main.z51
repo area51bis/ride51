@@ -1,12 +1,27 @@
-// snake — a snake of colored cells: Q A O P steer it, each fruit makes it longer, and the edge or
-// its own body ends the game. The board is an array of the screen's cells (COLUMNS x ROWS); a
-// cell is drawn by clearing it in its color.
-// The same source for the ZX Spectrum and the Amstrad CPC: only the colors are behind #if CPC,
-// the Spectrum's papers, the CPC's pens.
+// snake — a snake of colored cells: player 1's input steers it (input: O P Q A at the start),
+// each fruit makes it longer, and the edge or its own body ends the game. The board is an array
+// of the screen's cells (COLUMNS x ROWS); a cell is drawn by clearing it in its color.
+// The same source for the ZX Spectrum, the Amstrad CPC, the MSX and the Master System: only the
+// imports and the colors are behind #if, the Spectrum's and the MSX's papers, the CPC's pens, the
+// Master System's tiles of one color (its cells show tiles: no keyboard, a button starts).
 
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif MSX
+import "msx/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+import "sms/text"
+import "sms/tiles"
+#endif
 import "screen"
 import "text"
+#if !MASTER_SYSTEM
 import "keys"
+#endif
+import "input"
 import "math"
 
 enum Dir { up, down, left, right }
@@ -16,14 +31,25 @@ enum Dir { up, down, left, right }
 const FLOOR = 0                         // pens: 0 black, 1 the text's, 2 green, 3 red
 const SNAKE = 2
 const FRUIT = 3
+#elif MSX
+const FLOOR = MSX_BLACK                     // papers
+const SNAKE = MSX_LIGHT_GREEN
+const FRUIT = MSX_MEDIUM_RED
+#elif MASTER_SYSTEM
+const FLOOR = 1                         // tiles, each of one color (main makes them)
+const SNAKE = 2
+const FRUIT = 3
 #else
-const FLOOR = BLACK                     // papers
-const SNAKE = GREEN
-const FRUIT = RED
+const FLOOR = ZX_BLACK                     // papers
+const SNAKE = ZX_GREEN
+const FRUIT = ZX_RED
 #endif
 const RING = 200                        // the most cells the snake can have
 
 var board: byte[COLUMNS * ROWS]         // FLOOR, SNAKE or FRUIT
+#if MASTER_SYSTEM
+const NO_PIXELS: byte[8] = [0, 0, 0, 0, 0, 0, 0, 0]   // a tile all paper
+#endif
 var body: word[RING]                    // its cells, a ring; body[head] is its head
 var head: byte
 var length: byte = 3
@@ -37,20 +63,35 @@ fn cell(cx: byte, cy: byte): word {
     return (word)cy * COLUMNS + (word)cx
 }
 
+#if MASTER_SYSTEM
+/// a rectangle of cells shows what (its tile)
+fn fill(x: byte, y: byte, w: byte, h: byte, what: byte) {
+    sms_fill_tiles(x, y, w, h, (word)what)
+}
+#else
 /// the colors a cell is cleared in, and the text's
 fn use_color(what: byte) {
 #if CPC
-    set_background_pen(what)
+    cpc_set_background_pen(what)
+#elif MSX
+    msx_set_ink(MSX_WHITE)
+    msx_set_paper(what)
 #else
-    set_attr(Attr { ink: WHITE, paper: what, bright: what != FLOOR })
+    zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: what, bright: what != FLOOR })
 #endif
 }
+
+/// a rectangle of cells cleared in what's color
+fn fill(x: byte, y: byte, w: byte, h: byte, what: byte) {
+    use_color(what)
+    clear_rect(x, y, w, h)
+}
+#endif
 
 /// cell c (its column and row) holds what, in its color
 fn put(c: word, what: byte) {
     board[c] = what
-    use_color(what)
-    clear_rect((byte)(c % COLUMNS), (byte)(c / COLUMNS), 1, 1)
+    fill((byte)(c % COLUMNS), (byte)(c / COLUMNS), 1, 1, what)
 }
 
 fn place_fruit() {
@@ -63,15 +104,16 @@ fn place_fruit() {
     }
 }
 
-/// a key turns it, never straight back
+/// a direction turns it, never straight back
 fn steer() {
-    if is_key_down(KEY_Q) && dir != Dir.down {
+    var pad = get_input(1)
+    if pad & INPUT_UP != 0 && dir != Dir.down {
         dir = Dir.up
-    } else if is_key_down(KEY_A) && dir != Dir.up {
+    } else if pad & INPUT_DOWN != 0 && dir != Dir.up {
         dir = Dir.down
-    } else if is_key_down(KEY_O) && dir != Dir.right {
+    } else if pad & INPUT_LEFT != 0 && dir != Dir.right {
         dir = Dir.left
-    } else if is_key_down(KEY_P) && dir != Dir.left {
+    } else if pad & INPUT_RIGHT != 0 && dir != Dir.left {
         dir = Dir.right
     }
 }
@@ -125,24 +167,41 @@ fn step(): bool {
 
 fn main() {
 #if CPC
-    set_pen_color(0, BLACK)
-    set_pen_color(1, BRIGHT_WHITE)
-    set_pen_color(2, BRIGHT_GREEN)
-    set_pen_color(3, BRIGHT_RED)
+    cpc_set_pen_color(0, CPC_BLACK)
+    cpc_set_pen_color(1, CPC_BRIGHT_WHITE)
+    cpc_set_pen_color(2, CPC_BRIGHT_GREEN)
+    cpc_set_pen_color(3, CPC_BRIGHT_RED)
+    cpc_set_border(CPC_BLACK)
+#elif MSX
+    msx_set_border(MSX_BLACK)
+#elif MASTER_SYSTEM
+    sms_set_border(SMS_BLACK)
+    sms_set_mono_tiles(FLOOR, &NO_PIXELS[0], 1, SMS_BLACK, SMS_BLACK)
+    sms_set_mono_tiles(SNAKE, &NO_PIXELS[0], 1, SMS_LIGHT_GREEN, SMS_LIGHT_GREEN)
+    sms_set_mono_tiles(FRUIT, &NO_PIXELS[0], 1, SMS_MEDIUM_RED, SMS_MEDIUM_RED)
+    sms_set_ink(SMS_WHITE)
+    sms_set_paper(SMS_BLACK)
+#else
+    zx_set_border(ZX_BLACK)
 #endif
-    use_color(FLOOR)
-    set_border(BLACK)
-    clear_screen()
+    fill(0, 0, COLUMNS, ROWS, FLOOR)
     for i in 0..<3 {                    // three cells, the head at x
         body[i] = cell(x - 2 + i, y)
         put(body[i], SNAKE)
     }
     head = 2
+#if MASTER_SYSTEM
+    set_cursor_pos((COLUMNS - 15) / 2, 0)
+    print("A button starts\0")
+    while get_input(1) != 0 { halt() }      // every button up, then one down
+    while get_input(1) & (INPUT_BUTTON_1 | INPUT_BUTTON_2) == 0 { halt() }
+#else
     use_color(FLOOR)
     set_cursor_pos((COLUMNS - 23) / 2, 0)
-    print("Q A O P: any key starts\0")
+    print("O P Q A: any key starts\0")
     wait_key()
-    clear_rect(0, 0, COLUMNS, 1)
+#endif
+    fill(0, 0, COLUMNS, 1, FLOOR)
     place_fruit()
     var wait = 0
     loop {
@@ -157,6 +216,14 @@ fn main() {
         }
     }
     over = true
-    set_border(RED)
+#if CPC
+    cpc_set_border(CPC_RED)
+#elif MSX
+    msx_set_border(MSX_MEDIUM_RED)
+#elif MASTER_SYSTEM
+    sms_set_border(SMS_MEDIUM_RED)
+#else
+    zx_set_border(ZX_RED)
+#endif
     loop { halt() }
 }

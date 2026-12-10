@@ -7,7 +7,8 @@
  * a program, and to run it for a debugger. Debugging, the emulator says on
  * its output "<name>: debug port N" and waits; the session connects with
  * the token it gave, learns the target's description and where the
- * program was loaded (MODULE: the symbols are moved there), and then
+ * program was loaded (MODULE: the symbols are moved there; their banked
+ * code is looked up through the target's TRANSLATE, D-110), and then
  * follows its events (STOPPED, ENDED, FRAME): a thread waits on the
  * connection and raises a signal of the app loop the moment something
  * comes (no wait for a timer: a picture shows at once), a timer looks too. The
@@ -41,12 +42,14 @@
 
 class IDEDebugSession;
 
-/* A file of the program's symbols, its reader (IDESymbols), and where the tool that wrote it
- * ran (its relative file names are from there; NULL: as they are). */
+/* A file of the program's symbols, its reader (IDESymbols), where the tool that wrote it
+ * ran (its relative file names are from there; NULL: as they are) and the source the tool
+ * built (for a file that does not name it: asm6f's listing; NULL: none). */
 struct IDESymbolSource {
     const char *path;
     const char *format;
     const char *dir;
+    const char *source;
 };
 
 enum IDEDebugState {
@@ -71,7 +74,7 @@ public:
     virtual void debugTrace(IDEDebugSession &session, const uint8_t *records, size_t size);
 };
 
-class IDEDebugSession : private IDEProcessRunListener {
+class IDEDebugSession : private IDEProcessRunListener, private IDEBankMap {
 public:
     enum { POLL_MS = 10 };
 
@@ -173,8 +176,8 @@ private:
     RdpClient            *_client;
     const RdpDescription *_description;
     IDESymbols            _symbols;
-    UIStringList          _symbolPaths, _symbolFormats, _symbolDirs, _programArguments,
-                          _settingArguments;
+    UIStringList          _symbolPaths, _symbolFormats, _symbolDirs, _symbolSources,
+                          _programArguments, _settingArguments;
     UIStringList          _objects, _sources;
     UIStringList          _sourcePrefixes, _sourceRoots;
     UIString              _token, _emulatorDir;
@@ -188,8 +191,6 @@ private:
     int                   _exitCode;
     unsigned              _stops;
     AppTimerId            _timer;
-    struct Waker;
-    Waker                *_waker;          /* the thread that wakes the loop for events */
     bool                  _headless;
     bool                  _relocating;
     bool                  _integrated;
@@ -206,11 +207,10 @@ private:
     void disconnect();
     void event(const RdpEvent &e);
     static void poll(void *user);
-    static void woken(void *user);
-    static int  wakerThread(void *waker);
     virtual void processOutput(IDEProcessRun &run, const char *data, size_t length);
     virtual void processFinished(IDEProcessRun &run, int exitCode, bool cancelled,
                                  const CoreError &error);
+    virtual bool bankOf(const RdpAddress &cpu, unsigned space, RdpAddress *out) const;
 
     IDEDebugSession(const IDEDebugSession &);
     IDEDebugSession &operator=(const IDEDebugSession &);

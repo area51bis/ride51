@@ -138,7 +138,7 @@ static uint32_t be32(const uint8_t *p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | (uint32_t)p[3];
 }
 
-static void compress(uint32_t state[8], const uint8_t *block)
+static void compress(uint32_t *state, const uint8_t *block)
 {
     uint32_t w[64];
     uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
@@ -175,6 +175,72 @@ static void compress(uint32_t state[8], const uint8_t *block)
     state[7] += h;
 }
 
+/* ---- The Merkle-Damgard frame SHA-1 and SHA-256 share ---------------------------- */
+
+typedef void (*CompressFn)(uint32_t *state, const uint8_t *block);
+
+/* `size` more bytes into a digest's 64-byte blocks. */
+static void md_update(uint32_t *state, uint64_t *length, uint8_t block[64], size_t *used,
+                      CompressFn compress_block, const void *data, size_t size)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    *length += size;
+    if (*used > 0) {
+        size_t take = 64 - *used < size ? 64 - *used : size;
+        memcpy(block + *used, p, take);
+        *used += take;
+        p += take;
+        size -= take;
+        if (*used < 64) {
+            return;
+        }
+        compress_block(state, block);
+        *used = 0;
+    }
+    for (; size >= 64; size -= 64, p += 64) {
+        compress_block(state, p);
+    }
+    memcpy(block, p, size);
+    *used = size;
+}
+
+/* The padding (80h, zeros, the length in bits, big-endian) and the state's `words` as the
+ * digest, big-endian. */
+static void md_final(uint32_t *state, uint64_t length, uint8_t block[64], size_t used,
+                     CompressFn compress_block, unsigned words, uint8_t *digest)
+{
+    uint64_t bits = length * 8u;
+    unsigned i;
+    block[used++] = 0x80;
+    if (used > 56) {
+        memset(block + used, 0, 64 - used);
+        compress_block(state, block);
+        used = 0;
+    }
+    memset(block + used, 0, 56 - used);
+    for (i = 0; i < 8; i++) {
+        block[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
+    }
+    compress_block(state, block);
+    for (i = 0; i < words; i++) {
+        digest[4 * i] = (uint8_t)(state[i] >> 24);
+        digest[4 * i + 1] = (uint8_t)(state[i] >> 16);
+        digest[4 * i + 2] = (uint8_t)(state[i] >> 8);
+        digest[4 * i + 3] = (uint8_t)state[i];
+    }
+}
+
+static void hex(const uint8_t *digest, size_t size, char *out)
+{
+    static const char DIGITS[] = "0123456789abcdef";
+    size_t i;
+    for (i = 0; i < size; i++) {
+        out[2 * i] = DIGITS[digest[i] >> 4];
+        out[2 * i + 1] = DIGITS[digest[i] & 15u];
+    }
+    out[2 * size] = 0;
+}
+
 void core_sha256_init(CoreSha256 *sha)
 {
     static const uint32_t INITIAL[8] = {
@@ -188,57 +254,95 @@ void core_sha256_init(CoreSha256 *sha)
 
 void core_sha256_update(CoreSha256 *sha, const void *data, size_t size)
 {
-    const uint8_t *p = (const uint8_t *)data;
-    sha->length += size;
-    if (sha->used > 0) {
-        size_t take = 64 - sha->used < size ? 64 - sha->used : size;
-        memcpy(sha->block + sha->used, p, take);
-        sha->used += take;
-        p += take;
-        size -= take;
-        if (sha->used < 64) {
-            return;
-        }
-        compress(sha->state, sha->block);
-        sha->used = 0;
-    }
-    for (; size >= 64; size -= 64, p += 64) {
-        compress(sha->state, p);
-    }
-    memcpy(sha->block, p, size);
-    sha->used = size;
+    md_update(sha->state, &sha->length, sha->block, &sha->used, compress, data, size);
 }
 
 void core_sha256_final(CoreSha256 *sha, uint8_t digest[CORE_SHA256_SIZE])
 {
-    uint64_t bits = sha->length * 8u;
-    unsigned i;
-    sha->block[sha->used++] = 0x80;
-    if (sha->used > 56) {
-        memset(sha->block + sha->used, 0, 64 - sha->used);
-        compress(sha->state, sha->block);
-        sha->used = 0;
-    }
-    memset(sha->block + sha->used, 0, 56 - sha->used);
-    for (i = 0; i < 8; i++) {
-        sha->block[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
-    }
-    compress(sha->state, sha->block);
-    for (i = 0; i < 8; i++) {
-        digest[4 * i] = (uint8_t)(sha->state[i] >> 24);
-        digest[4 * i + 1] = (uint8_t)(sha->state[i] >> 16);
-        digest[4 * i + 2] = (uint8_t)(sha->state[i] >> 8);
-        digest[4 * i + 3] = (uint8_t)sha->state[i];
-    }
+    md_final(sha->state, sha->length, sha->block, sha->used, compress, 8, digest);
 }
 
 void core_sha256_hex(const uint8_t digest[CORE_SHA256_SIZE], char out[2 * CORE_SHA256_SIZE + 1])
 {
-    static const char DIGITS[] = "0123456789abcdef";
+    hex(digest, CORE_SHA256_SIZE, out);
+}
+
+/* ---- SHA-1 (FIPS 180-4 §6.1) ------------------------------------------------------- */
+
+#define ROL(x, n) (((x) << (n)) | ((x) >> (32 - (n))))
+
+static void sha1_compress(uint32_t *state, const uint8_t *block)
+{
+    static const uint32_t K1[4] = { 0x5A827999u, 0x6ED9EBA1u, 0x8F1BBCDCu, 0xCA62C1D6u };
+    uint32_t w[80];
+    uint32_t a = state[0], b = state[1], c = state[2], d = state[3], e = state[4];
     unsigned i;
-    for (i = 0; i < CORE_SHA256_SIZE; i++) {
-        out[2 * i] = DIGITS[digest[i] >> 4];
-        out[2 * i + 1] = DIGITS[digest[i] & 15u];
+    for (i = 0; i < 16; i++) {
+        w[i] = be32(block + 4 * i);
     }
-    out[2 * CORE_SHA256_SIZE] = 0;
+    for (i = 16; i < 80; i++) {
+        w[i] = ROL(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    }
+    for (i = 0; i < 80; i++) {
+        uint32_t f = i < 20 ? (b & c) | (~b & d)
+                     : i < 40 || i >= 60 ? b ^ c ^ d
+                                         : (b & c) | (b & d) | (c & d);
+        uint32_t t = ROL(a, 5) + f + e + K1[i / 20] + w[i];
+        e = d;
+        d = c;
+        c = ROL(b, 30);
+        b = a;
+        a = t;
+    }
+    state[0] += a;
+    state[1] += b;
+    state[2] += c;
+    state[3] += d;
+    state[4] += e;
+}
+
+void core_sha1_init(CoreSha1 *sha)
+{
+    static const uint32_t INITIAL[5] = {
+        0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u,
+    };
+    memcpy(sha->state, INITIAL, sizeof INITIAL);
+    sha->length = 0;
+    sha->used = 0;
+}
+
+void core_sha1_update(CoreSha1 *sha, const void *data, size_t size)
+{
+    md_update(sha->state, &sha->length, sha->block, &sha->used, sha1_compress, data, size);
+}
+
+void core_sha1_final(CoreSha1 *sha, uint8_t digest[CORE_SHA1_SIZE])
+{
+    md_final(sha->state, sha->length, sha->block, sha->used, sha1_compress, 5, digest);
+}
+
+void core_sha1_hex(const void *data, size_t size, char out[2 * CORE_SHA1_SIZE + 1])
+{
+    CoreSha1 sha;
+    uint8_t digest[CORE_SHA1_SIZE];
+    core_sha1_init(&sha);
+    core_sha1_update(&sha, data, size);
+    core_sha1_final(&sha, digest);
+    hex(digest, CORE_SHA1_SIZE, out);
+}
+
+bool core_sha1_listed(const char *list, const char *sha1)
+{
+    const size_t n = 2 * CORE_SHA1_SIZE;
+    const char *at = list;
+    for (;;) {
+        if (strncmp(at, sha1, n) == 0 && (at[n] == ' ' || at[n] == '\0')) {
+            return true;
+        }
+        at = strchr(at, ' ');
+        if (at == NULL) {
+            return false;
+        }
+        at++;
+    }
 }

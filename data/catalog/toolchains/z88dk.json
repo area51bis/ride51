@@ -1,0 +1,286 @@
+// z88dk (D-066, D-097; the format: docs/05 §8): zcc compiles each C source (sccz80 or zsdcc,
+// tool.z88dk.compiler, with the classic or the new library, tool.z88dk.library) and assembles
+// each assembler source (z80asm's syntax) into an object, then links them with the library and
+// makes the program (appmake: a .tap with its BASIC loader, or a .sna). With debugging
+// information (-debug) the map holds every C and assembler line's address and SDCC's CDB
+// records of the types and variables; sccz80 then keeps a chain of frames in
+// __debug_framepointer. The compiler and the library must be the same for every step: each has
+// its own rows.
+{
+    "format": 1,
+    "order": 30,
+    "id": "z88dk",
+    "name": "z88dk",
+    "options": {
+        "debug": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-debug"],
+            ["build.debugInfo", "full", "-debug"]
+        ],
+        "compile-common": [
+            "debug",
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"],
+            "$libraries.compile",
+            ["tool.z88dk.cflags", null, "${item}"]
+        ],
+        "sccz80-library": [["tool.z88dk.library", "classic", ""], ["tool.z88dk.library", "new", "-clib=new"]],
+        "sdcc-library": [["tool.z88dk.library", "classic", ""], ["tool.z88dk.library", "new", "-clib=sdcc_iy"]],
+        // sccz80 warns of the classes it has on by default; none takes each away (it has no
+        // warnings as errors); copt's peephole levels.
+        "sccz80": [
+            "sccz80-library", "compile-common",
+            ["build.optimize", "none", "-O0"], ["build.optimize", "size", "-O2"],
+            ["build.optimize", "speed", "-O3 --opt-code-speed"],
+            ["build.warnings", "none", "-Cc-Wno-incompatible-function-types -Cc-Wno-incompatible-pointer-types -Cc-Wno-conversion -Cc-Wno-void -Cc-Wno-unreachable -Cc-Wno-parser -Cc-Wno-overlong-initialization -Cc-Wno-incorrect-function-declspec -Cc-Wno-invalid-value -Cc-Wno-invalid-function-definition -Cc-Wno-limited-range -Cc-Wno-implicit-function-definition -Cc-Wno-unsupported-feature -Cc-Wno-division-by-zero"],
+            ["build.warnings", "default", ""], ["build.warnings", "all", "-Cc-Wall"],
+            ["build.warningsAsErrors", "false", ""]
+        ],
+        // zsdcc warns of everything it can by default (it cannot be quieted as a whole); its
+        // peephole levels, and SDCC's own leaning to size or speed.
+        "sdcc": [
+            "sdcc-library", "compile-common",
+            ["build.optimize", "none", "-SO0"], ["build.optimize", "size", "-SO3 --opt-code-size"],
+            ["build.optimize", "speed", "-SO3 --opt-code-speed"],
+            ["build.warnings", "default", ""], ["build.warnings", "all", ""],
+            ["build.warningsAsErrors", "true", "-Cs--Werror"], ["build.warningsAsErrors", "false", ""]
+        ],
+        // z80asm alone for assembler sources, with what zcc gives it (the target's and the
+        // library's include directories, the compiler's define): zcc's own run keeps no
+        // listing, and -debug's map marks only the lines with labels. It runs in the source's
+        // directory, given the file's name, so -O puts the object and its listing (-l: every
+        // instruction's line, the debugger's) in the object's directory. It has no warnings to
+        // choose.
+        "assembler-common": [
+            "debug",
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"],
+            ["tool.z88dk.asmflags", null, "${item}"]
+        ],
+        // The link: the library, the program's kind, model and start.
+        "link-base": [
+            "debug",
+            ["build.libraryDirs", null, "-L${item}"],
+            ["tool.z88dk.ldflags", null, "${item}"]
+        ],
+        "zx-link": [
+            "link-base",
+            ["zx.output", "sna", "-subtype=sna"], ["zx.output", "tap", ""],
+            ["zx.output", "trd", ""], ["zx.output", "dsk", ""],
+            ["zx.machine", "48k", ""], ["zx.machine", "128k", "-Cz--128"],
+            ["zx.machine", "plus2a", "-Cz--128"], ["zx.machine", "plus3", "-Cz--128"],
+            ["zx.machine", "pentagon", "-Cz--128"], ["zx.machine", "inves", ""],
+            ["zx.org", null, "-zorg=${item}"]
+        ],
+        // The CPC's program: a binary the IDE puts on an AMSDOS disk (its conversion); the
+        // classic library (the new one has no CPC target).
+        "cpc-link": [
+            ["tool.z88dk.library", "classic", ""],
+            "link-base",
+            ["cpc.output", "dsk", ""],
+            ["cpc.org", null, "-zorg=${item}"]
+        ],
+        // The MSX's program: a cartridge (-subtype=rom) or a tape's binary program; the
+        // classic library (the new one has no MSX target).
+        "msx-link": [
+            ["tool.z88dk.library", "classic", ""],
+            "link-base",
+            ["msx.output", "rom", "-subtype=rom"], ["msx.output", "cas", ""]
+        ],
+        "libraries": [["build.libraries", null, "-l${item}"], "$libraries.link"]
+    },
+    "object": "${objectDir}/${stem}.o",
+    "includes": ["${root}/include"],
+    "symbols": "${build}/${name}.map",
+    "symbolFormat": "z88dk-map",
+    "lineFormat": "z80asm-listing",
+    // zcc's temporary files in the objects' directory, never the system's (D-029).
+    "environment": ["TMPDIR=${objects}"],
+    "profiles": [
+        {
+            "platform": "zxspectrum",
+            "output": "${build}/${name}.${zx.output}",
+            // the classic library's machine headers, as its configuration gives zcc (<zx.h>)
+            "includes": ["${root}/include/arch/zx", "${root}/include"],
+            "newProject": { "main": "src/main.c", "template": "hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +zx -vn -c -MD -o ${object}",
+                  "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +zx -vn -compiler=sdcc -c -MD -o ${object}",
+                  "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/zx/def -I${root}/lib -D__SCCZ80 -I${sourceDir} -O${objectDir}",
+                  "options": [
+                      "assembler-common",
+                      ["tool.z88dk.library", "classic", ""],
+                      ["tool.z88dk.library", "new", "-I${root}/libsrc/newlib/target/zx"]
+                  ],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sccz80", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/zx/def -I${root}/lib -D__SDCC -I${sourceDir} -O${objectDir}",
+                  "options": [
+                      "assembler-common",
+                      ["tool.z88dk.library", "classic", ""],
+                      ["tool.z88dk.library", "new", "-I${root}/libsrc/newlib/target/zx -D__SDCC_IX"]
+                  ],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +zx -vn -m -create-app -o ${build}/${name}.bin",
+                  "options": ["sccz80-library", "zx-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +zx -vn -compiler=sdcc -m -create-app -o ${build}/${name}.bin",
+                  "options": ["sdcc-library", "zx-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        },
+        {
+            // What it makes for the CPC: disks (appmake cannot make one of a program whose
+            // debugging records are long: it reads them from the map; the IDE puts the binary
+            // on an AMSDOS disk, started where it loads: z88dk's code starts at 1200h), with the
+            // classic library (the new one has no CPC target).
+            "platform": "amstradcpc",
+            "output": "${build}/${name}.${cpc.output}",
+            "newProject": { "main": "src/main.c", "template": "hello.c",
+                            "settings": { "cpc.output": "dsk" } },
+            "requirements": [
+                { "if": "cpc.output=cdt", "needs": "cpc.output=dsk",
+                  "why": "z88dk makes CPC disks: choose the disk" },
+                { "if": "cpc.output=sna", "needs": "cpc.output=dsk",
+                  "why": "z88dk makes CPC disks: choose the disk" },
+                { "if": "tool.z88dk.library=new", "needs": "tool.z88dk.library=classic",
+                  "why": "z88dk's new library has no CPC target: choose the classic library" }
+            ],
+            "conversions": [
+                { "setting": "cpc.output", "value": "dsk", "built": "bin", "engine": "amsdos-disk",
+                  "verb": "Making an AMSDOS disk", "address": "cpc.org", "defaultAddress": "0x1200" }
+            ],
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +cpc -vn -c -MD -o ${object}",
+                  "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +cpc -vn -compiler=sdcc -c -MD -o ${object}",
+                  "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/cpc/def -I${root}/lib -D__SCCZ80 -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sccz80", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/cpc/def -I${root}/lib -D__SDCC -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +cpc -vn -m -o ${build}/${name}.bin",
+                  "options": ["cpc-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +cpc -vn -compiler=sdcc -m -o ${build}/${name}.bin",
+                  "options": ["cpc-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        },
+        {
+            // What it makes for the MSX: a cartridge (appmake's .rom, 16 KB banks at 4000h) or
+            // a tape's binary program (.cas, at 9C40h by default), with the classic library.
+            "platform": "msx",
+            "output": "${build}/${name}.${msx.output}",
+            "newProject": { "main": "src/main.c", "template": "hello.c" },
+            "requirements": [
+                { "if": "tool.z88dk.library=new", "needs": "tool.z88dk.library=classic",
+                  "why": "z88dk's new library has no MSX target: choose the classic library" }
+            ],
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +msx -vn -c -MD -o ${object}",
+                  "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +msx -vn -compiler=sdcc -c -MD -o ${object}",
+                  "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/msx/def -I${root}/lib -D__SCCZ80 -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sccz80", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/msx/def -I${root}/lib -D__SDCC -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +msx -vn -m -create-app -o ${build}/${name}.bin",
+                  "options": ["msx-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +msx -vn -compiler=sdcc -m -create-app -o ${build}/${name}.bin",
+                  "options": ["msx-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        },
+        {
+            // What it makes for the Master System: a cartridge (appmake's .sms, its header and
+            // checksum written), with either library; the new project's main.c is the classic
+            // library's (its font and sms.h).
+            "platform": "sms",
+            "output": "${build}/${name}.sms",
+            // the classic library's machine headers, as its configuration gives zcc (<sms.h>)
+            "includes": ["${root}/include/arch/sms", "${root}/include"],
+            "newProject": { "main": "src/main.c", "template": "sms-hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +sms -vn -c -MD -o ${object}",
+                  "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +sms -vn -compiler=sdcc -c -MD -o ${object}",
+                  "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/sms/def -I${root}/lib -D__SCCZ80 -I${sourceDir} -O${objectDir}",
+                  "options": [
+                      "assembler-common",
+                      ["tool.z88dk.library", "classic", ""],
+                      ["tool.z88dk.library", "new", "-I${root}/libsrc/newlib/target/sms"]
+                  ],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sccz80", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib/target/sms/def -I${root}/lib -D__SDCC -I${sourceDir} -O${objectDir}",
+                  "options": [
+                      "assembler-common",
+                      ["tool.z88dk.library", "classic", ""],
+                      ["tool.z88dk.library", "new", "-I${root}/libsrc/newlib/target/sms -D__SDCC_IX"]
+                  ],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +sms -vn -m -create-app -o ${build}/${name}.bin",
+                  "options": ["sccz80-library", "link-base"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} +sms -vn -compiler=sdcc -m -create-app -o ${build}/${name}.bin",
+                  "options": ["sdcc-library", "link-base"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        }
+    ]
+}

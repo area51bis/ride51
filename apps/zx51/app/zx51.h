@@ -11,6 +11,7 @@
 #define APPS_ZX51_APP_ZX51_H
 
 #include "emu/front/emu_front.h"
+#include "emu/front/emu_input.h"
 #include "emu/zx/zx_debug.h"
 #include "emu/zx/zx_machine.h"
 #include "plat/fs.h"
@@ -38,6 +39,14 @@ typedef struct Options {
     uint32_t       serial_baud; /* --serial-baud (default 9600) */
 } Options;
 
+/* The joysticks (Options ▸ Input..., config/zx51/input.json): the Kempston (port 1Fh, with
+ * its interface), Sinclair 1 (keys 6-0), Sinclair 2 (keys 1-5) and the cursor joystick
+ * (keys 5-8 and 0), each up, down, left, right and fire. By default the arrows and Left Alt
+ * the Kempston's (without the interface they are the cursor keys), the first gamepad the
+ * Kempston (its D-pad and left stick, A fire), the second Sinclair 1. */
+enum { ZX_KEMPSTON, ZX_SINCLAIR_1, ZX_SINCLAIR_2, ZX_CURSOR, ZX_CONTROLLER_COUNT };
+extern const EmuController ZX_CONTROLLERS[ZX_CONTROLLER_COUNT];
+
 /* The running emulator. */
 typedef struct Front {
     const Options *o;
@@ -46,14 +55,15 @@ typedef struct Front {
     bool           late;
     bool           tape_traps;
     bool           no_detect_loaders;
-    bool           kempston;    /* a Kempston interface, the arrows and Left Alt its joystick */
+    bool           kempston;    /* a Kempston interface */
+    EmuInput      *controllers; /* the joysticks (D-112) */
+    uint32_t       joystick[ZX_CONTROLLER_COUNT];   /* what each holds, as last given */
     AyStereo       stereo;
     ZxRoms         roms;        /* the ROMs chosen: each model runs them if it has them, else
                                  * its own first */
     uint8_t       *tape;        /* the tape in the player (a copy), NULL: none */
     size_t         tape_size;
-    char          *disk_path[ZX_MAX_DRIVES];   /* the file each drive's disk is written back
-                                               * to (NULL: none, or from an archive) */
+    EmuDiskFiles   disks;        /* where each drive's disk is written back */
     EmuAudio      *audio;       /* NULL headless, muted, or without a device */
     RdpServer     *server;      /* NULL unless debugging */
     ZxDebug       *debug;
@@ -76,6 +86,9 @@ typedef struct Front {
 /* Makes the machine of `model` (powered on, its ROMs from --rom-dir or
  * data/zx/, the front's settings and tape), replacing the one there was.
  * False with why in `error` (a ROM missing: the old machine stays). */
+/* A front end of options `o`, empty: no machine yet (front_make_machine). */
+void front_init(Front *front, const Options *o);
+
 bool front_make_machine(Front *front, const ZxModel *model, CoreError *error);
 
 /* The serial device of --serial-out and --serial-in (a 128K's RS232/MIDI
@@ -154,13 +167,17 @@ bool front_flush_disks(Front *front, CoreError *error);
 /* Forgets the disks' files (zx51's end, after front_flush_disks). */
 void front_close_disks(Front *front);
 
+/* The front end's end (after front_flush_disks): the machine, the joysticks, the serial
+ * files, the tape, --input, the disks' files. */
+void front_fini(Front *front);
+
 /* ---- The screen's keyboard and picture (the window's and the IDE's) ---------------- */
 
 /* A host key by position (plat's scancode): letters, digits, Enter and Space are the
  * Spectrum's; Left Shift is CAPS SHIFT; Right Shift and Left Ctrl are SYMBOL SHIFT;
  * Backspace is DELETE (CAPS SHIFT + 0) and the arrows CAPS SHIFT + 5-8, as the Spectrum+ has
- * them; with a Kempston joystick the arrows move it and Left Alt fires. A Spectrum key is
- * down while any host key holds it. */
+ * them; a key mapped to an enabled joystick is the joystick's (ZX_CONTROLLERS). A Spectrum
+ * key is down while any host key or joystick holds it. */
 void front_key(Front *front, unsigned scancode, bool down);
 /* The IDE's keys (RdpInputFn; the Spectrum has no mouse). */
 void front_input(void *front, const RdpInput *input);

@@ -1,89 +1,90 @@
 /// keys.z51 — the CPC's keyboard read directly: its matrix of 10 rows (the joystick's the last),
 /// a row selected on the PPI's port C and read through the AY's port A. Several keys at once; the
 /// firmware not needed. The interrupts are held while a row is read (the AY is the sound's too:
-/// ay.z51's ay_update may run in the interrupt fn). A key is its row (high byte) and its bit (low
-/// byte). KEY_ENTER is the big RETURN key, as the Spectrum's ENTER; KEY_SMALL_ENTER the keypad's.
+/// ay.z51's cpc_ay_update may run in the interrupt fn). A key is its row (high byte) and its bit
+/// (low byte). CPC_KEY_ENTER is the big RETURN key, as the Spectrum's ENTER; CPC_KEY_SMALL_ENTER
+/// the keypad's.
 
-const KEY_UP = 0x0001
-const KEY_RIGHT = 0x0002
-const KEY_DOWN = 0x0004
-const KEY_F9 = 0x0008
-const KEY_F6 = 0x0010
-const KEY_F3 = 0x0020
-const KEY_SMALL_ENTER = 0x0040
-const KEY_F_DOT = 0x0080
-const KEY_LEFT = 0x0101
-const KEY_COPY = 0x0102
-const KEY_F7 = 0x0104
-const KEY_F8 = 0x0108
-const KEY_F5 = 0x0110
-const KEY_F1 = 0x0120
-const KEY_F2 = 0x0140
-const KEY_F0 = 0x0180
-const KEY_CLR = 0x0201
-const KEY_LEFT_BRACKET = 0x0202
-const KEY_ENTER = 0x0204
-const KEY_RIGHT_BRACKET = 0x0208
-const KEY_F4 = 0x0210
-const KEY_SHIFT = 0x0220
-const KEY_BACKSLASH = 0x0240
-const KEY_CONTROL = 0x0280
-const KEY_CARET = 0x0301
-const KEY_MINUS = 0x0302
-const KEY_AT = 0x0304
-const KEY_P = 0x0308
-const KEY_SEMICOLON = 0x0310
-const KEY_COLON = 0x0320
-const KEY_SLASH = 0x0340
-const KEY_DOT = 0x0380
-const KEY_0 = 0x0401
-const KEY_9 = 0x0402
-const KEY_O = 0x0404
-const KEY_I = 0x0408
-const KEY_L = 0x0410
-const KEY_K = 0x0420
-const KEY_M = 0x0440
-const KEY_COMMA = 0x0480
-const KEY_8 = 0x0501
-const KEY_7 = 0x0502
-const KEY_U = 0x0504
-const KEY_Y = 0x0508
-const KEY_H = 0x0510
-const KEY_J = 0x0520
-const KEY_N = 0x0540
-const KEY_SPACE = 0x0580
-const KEY_6 = 0x0601
-const KEY_5 = 0x0602
-const KEY_R = 0x0604
-const KEY_T = 0x0608
-const KEY_G = 0x0610
-const KEY_F = 0x0620
-const KEY_B = 0x0640
-const KEY_V = 0x0680
-const KEY_4 = 0x0701
-const KEY_3 = 0x0702
-const KEY_E = 0x0704
-const KEY_W = 0x0708
-const KEY_S = 0x0710
-const KEY_D = 0x0720
-const KEY_C = 0x0740
-const KEY_X = 0x0780
-const KEY_1 = 0x0801
-const KEY_2 = 0x0802
-const KEY_ESC = 0x0804
-const KEY_Q = 0x0808
-const KEY_TAB = 0x0810
-const KEY_A = 0x0820
-const KEY_CAPS_LOCK = 0x0840
-const KEY_Z = 0x0880
-const KEY_JOY_UP = 0x0901
-const KEY_JOY_DOWN = 0x0902
-const KEY_JOY_LEFT = 0x0904
-const KEY_JOY_RIGHT = 0x0908
-const KEY_JOY_FIRE2 = 0x0910
-const KEY_JOY_FIRE1 = 0x0920
-const KEY_JOY_FIRE3 = 0x0940
-const KEY_DEL = 0x0980
+const CPC_KEY_UP = 0x0001
+const CPC_KEY_RIGHT = 0x0002
+const CPC_KEY_DOWN = 0x0004
+const CPC_KEY_F9 = 0x0008
+const CPC_KEY_F6 = 0x0010
+const CPC_KEY_F3 = 0x0020
+const CPC_KEY_SMALL_ENTER = 0x0040
+const CPC_KEY_F_DOT = 0x0080
+const CPC_KEY_LEFT = 0x0101
+const CPC_KEY_COPY = 0x0102
+const CPC_KEY_F7 = 0x0104
+const CPC_KEY_F8 = 0x0108
+const CPC_KEY_F5 = 0x0110
+const CPC_KEY_F1 = 0x0120
+const CPC_KEY_F2 = 0x0140
+const CPC_KEY_F0 = 0x0180
+const CPC_KEY_CLR = 0x0201
+const CPC_KEY_LEFT_BRACKET = 0x0202
+const CPC_KEY_ENTER = 0x0204
+const CPC_KEY_RIGHT_BRACKET = 0x0208
+const CPC_KEY_F4 = 0x0210
+const CPC_KEY_SHIFT = 0x0220
+const CPC_KEY_BACKSLASH = 0x0240
+const CPC_KEY_CONTROL = 0x0280
+const CPC_KEY_CARET = 0x0301
+const CPC_KEY_MINUS = 0x0302
+const CPC_KEY_AT = 0x0304
+const CPC_KEY_P = 0x0308
+const CPC_KEY_SEMICOLON = 0x0310
+const CPC_KEY_COLON = 0x0320
+const CPC_KEY_SLASH = 0x0340
+const CPC_KEY_DOT = 0x0380
+const CPC_KEY_0 = 0x0401
+const CPC_KEY_9 = 0x0402
+const CPC_KEY_O = 0x0404
+const CPC_KEY_I = 0x0408
+const CPC_KEY_L = 0x0410
+const CPC_KEY_K = 0x0420
+const CPC_KEY_M = 0x0440
+const CPC_KEY_COMMA = 0x0480
+const CPC_KEY_8 = 0x0501
+const CPC_KEY_7 = 0x0502
+const CPC_KEY_U = 0x0504
+const CPC_KEY_Y = 0x0508
+const CPC_KEY_H = 0x0510
+const CPC_KEY_J = 0x0520
+const CPC_KEY_N = 0x0540
+const CPC_KEY_SPACE = 0x0580
+const CPC_KEY_6 = 0x0601
+const CPC_KEY_5 = 0x0602
+const CPC_KEY_R = 0x0604
+const CPC_KEY_T = 0x0608
+const CPC_KEY_G = 0x0610
+const CPC_KEY_F = 0x0620
+const CPC_KEY_B = 0x0640
+const CPC_KEY_V = 0x0680
+const CPC_KEY_4 = 0x0701
+const CPC_KEY_3 = 0x0702
+const CPC_KEY_E = 0x0704
+const CPC_KEY_W = 0x0708
+const CPC_KEY_S = 0x0710
+const CPC_KEY_D = 0x0720
+const CPC_KEY_C = 0x0740
+const CPC_KEY_X = 0x0780
+const CPC_KEY_1 = 0x0801
+const CPC_KEY_2 = 0x0802
+const CPC_KEY_ESC = 0x0804
+const CPC_KEY_Q = 0x0808
+const CPC_KEY_TAB = 0x0810
+const CPC_KEY_A = 0x0820
+const CPC_KEY_CAPS_LOCK = 0x0840
+const CPC_KEY_Z = 0x0880
+const CPC_KEY_JOY_UP = 0x0901
+const CPC_KEY_JOY_DOWN = 0x0902
+const CPC_KEY_JOY_LEFT = 0x0904
+const CPC_KEY_JOY_RIGHT = 0x0908
+const CPC_KEY_JOY_FIRE2 = 0x0910
+const CPC_KEY_JOY_FIRE1 = 0x0920
+const CPC_KEY_JOY_FIRE3 = 0x0940
+const CPC_KEY_DEL = 0x0980
 
 /// the keys of `row` down now: a bit each, 1 down
 asm fn _row(row: byte in C): byte in A {
@@ -134,20 +135,37 @@ held:
 }
 
 /// a key down now
-fn is_key_down(k: word): bool {
+fn cpc_is_key_down(k: word): bool {
     return _row(hi(k)) & lo(k) != 0
 }
 
 /// any key down now (the joystick's too)
-fn is_any_key_down(): bool {
+fn cpc_is_any_key_down(): bool {
     for row in 0..9 {
         if _row(row) != 0 { return true }
     }
     return false
 }
 
+/// a key down now, 0 with none: the first found, from row 0 (for a program's "press a key for
+/// left")
+fn cpc_get_key_down(): word {
+    for row in 0..9 {
+        var down: byte = _row(row)
+        if down != 0 { return ((word)row << 8) | (word)(down & (~down + 1)) }
+    }
+    return 0
+}
+
+/// joystick 1 or 2's bits down now, as its row has them: up 1, down 2, left 4, right 8, fire 2
+/// 16, fire 1 32 (joystick 1 is row 9; joystick 2 row 6, the keys 6, 5, R, T, G, F)
+fn cpc_get_joystick(n: byte): byte {
+    if n == 1 { return _row(9) & 0x3F }
+    return _row(6) & 0x3F
+}
+
 /// waits for every key up, then for one down
-fn wait_key() {
-    while is_any_key_down() { }
-    while !is_any_key_down() { }
+fn cpc_wait_key() {
+    while cpc_is_any_key_down() { }
+    while !cpc_is_any_key_down() { }
 }

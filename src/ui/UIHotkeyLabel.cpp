@@ -52,3 +52,10 @@ void UIHotkeyLabel::set(const char *marked)
     _text.set(core_strbuf_cstr(&out), out.len);
     core_strbuf_fini(&out);
 }
+
+void UIHotkeyLabel::appendEscaped(const char *text, CoreStrBuf *out)
+{
+    for (; *text; text++) {
+        core_strbuf_append_str(out, *text == '&' ? CORE_STR_LIT("&&") : core_str_make(text, 1));
+    }
+}

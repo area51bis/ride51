@@ -321,14 +321,22 @@ static void drain(Stream *s, PlatProcessStream stream, PlatProcessOutputFn fn, v
 
 /* ---- Public API ------------------------------------------------------------ */
 
-static HANDLE open_null(void)
+/* the child's stdin: the file `path` (UTF-8), or the null device */
+static HANDLE open_input(const char *path)
 {
     SECURITY_ATTRIBUTES inherit;
+    wchar_t *name = path ? win_wide(path) : NULL;
+    HANDLE h;
     inherit.nLength = sizeof inherit;
     inherit.lpSecurityDescriptor = NULL;
     inherit.bInheritHandle = TRUE;
-    return CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
-                       OPEN_EXISTING, 0, NULL);
+    if (path && !name) {
+        return INVALID_HANDLE_VALUE;
+    }
+    h = CreateFileW(name ? name : L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &inherit, OPEN_EXISTING, 0, NULL);
+    core_free(name);
+    return h;
 }
 
 static HANDLE create_job(void)
@@ -399,7 +407,7 @@ PlatProcess *plat_process_spawn(const PlatProcessDesc *desc, CoreError *err)
     line = command_line(desc->argv);
     build_environment(desc->env, &environment);
 
-    null_in = open_null();
+    null_in = open_input(desc->stdin_path);
     if (null_in == INVALID_HANDLE_VALUE ||
         !make_pipe(&p->streams[PLAT_PROCESS_STDOUT], &child_out) ||
         (!desc->merge_stderr && !make_pipe(&p->streams[PLAT_PROCESS_STDERR], &child_err))) {
@@ -612,6 +620,7 @@ void plat_stdio_utf8(void)
     UINT page;
     attach_parent_console();
     page = GetConsoleOutputCP();   /* 0 without a console */
+    _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
     if (page != 0 && page != CP_UTF8 && g_console_code_page == 0 && SetConsoleOutputCP(CP_UTF8)) {

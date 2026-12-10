@@ -1,6 +1,7 @@
 #include "ide/config/IDESettingsSchema.h"
 
 #include "ide/build/IDEToolchains.h"
+#include "ide/tools/IDECatalog.h"
 
 #include <string.h>
 
@@ -42,12 +43,6 @@ static const IDESettingValue DOS_MODE[] = {
     { NULL, NULL },
 };
 
-static const IDESettingValue DOS_EXTENDER[] = {
-    { "dos4gw", "DOS/4GW" },
-    { "pmodew", "PMODE/W" },
-    { NULL, NULL },
-};
-
 static const IDESettingValue DOS_FORMAT[] = {
     { "exe", ".EXE" },
     { "com", ".COM" },
@@ -60,27 +55,6 @@ static const IDESettingValue DOS_MEMORY_MODEL[] = {
     { "compact", "Compact (one code segment, far data)" },
     { "large", "Large (far code and data)" },
     { "huge", "Huge (as large, arrays over 64 KB)" },
-    { NULL, NULL },
-};
-
-static const IDESettingValue DOS_ALLEGRO[] = {
-    { "none", "None" },
-    { "release", "Allegro 4.2.2 (liballeg)" },
-    { "debug", "Allegro 4.2.2 (debug)" },
-    { NULL, NULL },
-};
-
-static const IDESettingValue DOS_JGMOD[] = {
-    { "none", "None" },
-    { "release", "JGMOD 0.99 (libjgmod)" },
-    { "debug", "JGMOD 0.99 (debug)" },
-    { NULL, NULL },
-};
-
-static const IDESettingValue DOS_MIKMOD[] = {
-    { "none", "None" },
-    { "release", "MikMod 3.3.13 (libmikmod)" },
-    { "debug", "MikMod 3.3.13 (debug)" },
     { NULL, NULL },
 };
 
@@ -150,8 +124,8 @@ static const IDESettingValue ZX_OUTPUT[] = {
     { NULL, NULL },
 };
 
-/* The settings of the tools that build for both Z80 machines. */
-#define Z80_PLATFORMS "zxspectrum;amstradcpc"
+/* The settings of every Z80 machine. */
+#define Z80_PLATFORMS "zxspectrum;amstradcpc;msx;sms"
 
 static const IDESettingValue CPC_MACHINE[] = {
     { "464", "Amstrad CPC 464" },
@@ -169,6 +143,15 @@ static const IDESettingValue CPC_CRTC[] = {
     { NULL, NULL },
 };
 
+static const IDESettingValue MSX_SCREEN[] = {
+    { "0", "SCREEN 0 (40 x 24 text)" },
+    { "1", "SCREEN 1 (32 x 24 text)" },
+    { "2", "SCREEN 2 (256 x 192)" },
+    { "3", "SCREEN 3 (64 x 48 blocks)" },
+    { "5", "SCREEN 5 (256 x 212, MSX2)" },
+    { NULL, NULL },
+};
+
 static const IDESettingValue CPC_MODE[] = {
     { "0", "Mode 0 (160 x 200, 16 pens)" },
     { "1", "Mode 1 (320 x 200, 4 pens)" },
@@ -183,15 +166,50 @@ static const IDESettingValue CPC_OUTPUT[] = {
     { NULL, NULL },
 };
 
-static const IDESettingValue Z88DK_COMPILER[] = {
-    { "sccz80", "sccz80 (z88dk's own)" },
-    { "sdcc", "zsdcc (SDCC with z88dk's patch)" },
+static const IDESettingValue MSX_MACHINE[] = {
+    { "cbios", "C-BIOS MSX1" },
+    { "cbios-eu", "C-BIOS MSX1 (50 Hz)" },
+    { "cbios-br", "C-BIOS MSX1 (Brazil)" },
+    { "cbios-jp", "C-BIOS MSX1 (Japan)" },
+    { "cbios-msx2", "C-BIOS MSX2" },
+    { "cbios-msx2-eu", "C-BIOS MSX2 (50 Hz)" },
+    { "cbios-msx2-br", "C-BIOS MSX2 (Brazil)" },
+    { "cbios-msx2-jp", "C-BIOS MSX2 (Japan)" },
+    { "vg8020", "Philips VG 8020" },
+    { "nms8245", "Philips NMS 8245" },
+    { "svi728-es", "Spectravideo SVI-728 (Spain)" },
+    { "v20-fr", "Canon V-20 (France)" },
+    { "cf2700-de", "Panasonic CF-2700 (Germany)" },
+    { "cf2700-gb", "Panasonic CF-2700 (UK)" },
     { NULL, NULL },
 };
 
-static const IDESettingValue Z88DK_LIBRARY[] = {
-    { "classic", "Classic" },
-    { "new", "New" },
+static const IDESettingValue MSX_OUTPUT[] = {
+    { "rom", ".ROM (cartridge)" },
+    { "cas", ".CAS (tape)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue SMS_MACHINE[] = {
+    { "sms", "Master System" },
+    { "sms-pal", "Master System (PAL)" },
+    { "sms2", "Master System II" },
+    { "sms2-pal", "Master System II (PAL)" },
+    { "sms-jp", "Master System (Japan)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue NES_MACHINE[] = {
+    { "ntsc", "NES (NTSC)" },
+    { "pal", "NES (PAL)" },
+    { "famicom", "Famicom" },
+    { "dendy", "Dendy" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue SMS_CODE[] = {
+    { "rom", "ROM" },
+    { "ram", "RAM" },
     { NULL, NULL },
 };
 
@@ -228,7 +246,10 @@ static const IDESettingInfo SETTINGS[] = {
     { "build.libraryDirs", IDE_SETTING_PATH_LIST, "[]", IDE_CATEGORY_BUILD, NULL,
       "Library directories", "Where the linker looks for libraries", NO_CHOICES },
     { "build.libraries", IDE_SETTING_STRING_LIST, "[]", IDE_CATEGORY_BUILD, NULL, "Libraries",
-      "Libraries linked into the program, besides the toolchain's own", NO_CHOICES },
+      "Libraries linked into the program, besides the toolchain's own: one of the catalog by "
+      "its name (allegro; allegro:debug, its debugging build), with its headers and the "
+      "libraries it needs (installed from Platforms and tools); any other by the name its "
+      "linker takes", NO_CHOICES },
     { "build.warnings", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_BUILD, NULL, "Warnings",
       "Which warnings the tools give", FIXED(WARNINGS) },
     { "build.warningsAsErrors", IDE_SETTING_BOOL, "false", IDE_CATEGORY_BUILD, NULL,
@@ -241,25 +262,10 @@ static const IDESettingInfo SETTINGS[] = {
     { "dos.mode", IDE_SETTING_CHOICE, "\"real\"", IDE_CATEGORY_PLATFORM, "msdos", "Mode",
       "How the program runs: in real mode, or in protected mode through a DOS extender",
       FIXED(DOS_MODE) },
-    { "dos.extender", IDE_SETTING_CHOICE, "\"dos4gw\"", IDE_CATEGORY_PLATFORM, "msdos",
-      "DOS extender", "What runs a protected-mode program on DOS: DOS/4GW, its DOS4GW.EXE "
-      "beside the program, or PMODE/W, bound into it", FIXED(DOS_EXTENDER) },
     { "dos.format", IDE_SETTING_CHOICE, "\"exe\"", IDE_CATEGORY_PLATFORM, "msdos",
       "Program file", "The kind of DOS program built", FIXED(DOS_FORMAT) },
     { "dos.memoryModel", IDE_SETTING_CHOICE, "\"small\"", IDE_CATEGORY_PLATFORM, "msdos",
       "Memory model", "How code and data are addressed in real mode", FIXED(DOS_MEMORY_MODEL) },
-    { "dos.allegro", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_PLATFORM, "msdos",
-      "Allegro", "The Allegro game library, linked into a 32-bit program (DJGPP, or Open "
-      "Watcom in protected mode: then with arguments on the stack, -3s/-4s); its headers, "
-      "its library; installed from Platforms and tools", FIXED(DOS_ALLEGRO) },
-    { "dos.jgmod", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_PLATFORM, "msdos",
-      "JGMOD", "JGMOD, module music for Allegro's programs, linked into a 32-bit program "
-      "(DJGPP, or Open Watcom in protected mode; needs Allegro; installed from Platforms "
-      "and tools)", FIXED(DOS_JGMOD) },
-    { "dos.mikmod", IDE_SETTING_CHOICE, "\"none\"", IDE_CATEGORY_PLATFORM, "msdos",
-      "MikMod", "MikMod, module music and sound effects, linked into a 32-bit program "
-      "(DJGPP, or Open Watcom in protected mode: then with arguments on the stack, -3s/-4s; "
-      "installed from Platforms and tools)", FIXED(DOS_MIKMOD) },
     /* ZX Spectrum */
     { "zx.machine", IDE_SETTING_CHOICE, "\"48k\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
       "Model", "The Spectrum the program is built for (its memory and banks) and runs on: "
@@ -291,49 +297,65 @@ static const IDESettingInfo SETTINGS[] = {
       "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
       "(D-085): 0 160 x 200 with 16 pens, 1 320 x 200 with 4 (the CPC's at power on), 2 640 x "
       "200 with 2", FIXED(CPC_MODE) },
+    { "cpc.mode0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Also mode 0", "A mode the Z51 program may change to as it runs (set_screen_mode), its "
+      "library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "cpc.mode1", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Also mode 1", "A mode the Z51 program may change to as it runs (set_screen_mode), its "
+      "library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "cpc.mode2", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "amstradcpc",
+      "Also mode 2", "A mode the Z51 program may change to as it runs (set_screen_mode), its "
+      "library's code for it compiled in too (D-085)", NO_CHOICES },
     { "cpc.output", IDE_SETTING_CHOICE, "\"cdt\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
-      "Program file", "The kind of CPC program built: a tape RUN\" loads (Z51, SjASMPlus), a "
-      "snapshot, started, the firmware not set up (Z51, SjASMPlus), or a disk (Z51, z88dk)",
+      "Program file", "The kind of CPC program built: a tape RUN\" loads, a snapshot, started, "
+      "the firmware not set up, or a disk (a toolchain that makes some only says so)",
       FIXED(CPC_OUTPUT) },
     { "cpc.org", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
       "Start address", "Where the program's code starts (0x4000 when empty)", NO_CHOICES },
-    /* What each tool is given besides */
-    { "tool.openwatcom.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
-      "Open Watcom: compiler", "Options given to the C and C++ compilers besides the "
-      "settings' own (words between blanks; \"quotes\" keep blanks)", NO_CHOICES },
-    { "tool.openwatcom.asmflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
-      "Open Watcom: assembler", "Options given to wasm besides the settings' own",
+    /* MSX */
+    { "msx.machine", IDE_SETTING_CHOICE, "\"cbios\"", IDE_CATEGORY_PLATFORM, "msx", "Model",
+      "The MSX msx51 runs the program on, and a Z51 program is built for: an MSX1, or an MSX2 "
+      "(C-BIOS MSX2, the NMS 8245: SCREEN 5 too). C-BIOS is shipped, without MSX-BASIC; the "
+      "other models' ROMs are yours, in config/msx51/roms",
+      FIXED(MSX_MACHINE) },
+    { "msx.output", IDE_SETTING_CHOICE, "\"rom\"", IDE_CATEGORY_PLATFORM, "msx",
+      "Program file", "The kind of MSX program built: a cartridge the BIOS starts, or a tape's "
+      "binary program (BLOAD\"CAS:\",R; msx51 starts it at once) (a toolchain that makes one "
+      "only says so)", FIXED(MSX_OUTPUT) },
+    { "msx.screen", IDE_SETTING_CHOICE, "\"2\"", IDE_CATEGORY_PLATFORM, "msx",
+      "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
+      "(D-085), as MSX-BASIC's SCREEN: 0 text of 40 x 24, 1 text of 32 x 24, 2 256 x 192 "
+      "pixels, 3 64 x 48 blocks, 5 256 x 212 pixels of 16 colors (an MSX2's)",
+      FIXED(MSX_SCREEN) },
+    { "msx.screen0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "msx",
+      "Also SCREEN 0", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "msx.screen1", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "msx",
+      "Also SCREEN 1", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "msx.screen2", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "msx",
+      "Also SCREEN 2", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "msx.screen3", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "msx",
+      "Also SCREEN 3", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "msx.screen5", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "msx",
+      "Also SCREEN 5", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085; an MSX2's)",
       NO_CHOICES },
-    { "tool.openwatcom.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
-      "Open Watcom: linker", "Directives given to wlink besides the settings' own",
-      NO_CHOICES },
-    { "tool.djgpp.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
-      "DJGPP: compiler", "Options given to gcc and g++ besides the settings' own (words "
-      "between blanks; \"quotes\" keep blanks)", NO_CHOICES },
-    { "tool.djgpp.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos",
-      "DJGPP: linker", "Options given to the link (g++) besides the settings' own",
-      NO_CHOICES },
-    { "tool.nasm.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, "msdos", "NASM",
-      "Options given to NASM besides the settings' own", NO_CHOICES },
-    { "tool.z51.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS, "Z51",
-      "Options given to z51c besides the settings' own",
-      NO_CHOICES },
-    { "tool.sjasmplus.flags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
-      "SjASMPlus", "Options given to SjASMPlus besides the settings' own", NO_CHOICES },
-    { "tool.z88dk.compiler", IDE_SETTING_CHOICE, "\"sccz80\"", IDE_CATEGORY_FLAGS,
-      Z80_PLATFORMS, "z88dk: C compiler", "The compiler zcc runs for C sources",
-      FIXED(Z88DK_COMPILER) },
-    { "tool.z88dk.library", IDE_SETTING_CHOICE, "\"classic\"", IDE_CATEGORY_FLAGS,
-      Z80_PLATFORMS, "z88dk: C library", "The C library and start-up code the program is "
-      "built with", FIXED(Z88DK_LIBRARY) },
-    { "tool.z88dk.cflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
-      "z88dk: compiler", "Options given to zcc for C sources besides the settings' own "
-      "(words between blanks; \"quotes\" keep blanks)", NO_CHOICES },
-    { "tool.z88dk.asmflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
-      "z88dk: assembler", "Options given to zcc for assembler sources besides the settings' "
-      "own", NO_CHOICES },
-    { "tool.z88dk.ldflags", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_FLAGS, Z80_PLATFORMS,
-      "z88dk: linker", "Options given to zcc's link besides the settings' own", NO_CHOICES },
+    /* Master System */
+    { "sms.machine", IDE_SETTING_CHOICE, "\"sms\"", IDE_CATEGORY_PLATFORM, "sms", "Model",
+      "The Master System sms51 runs the program on: the first model or the II (its VDP has 224 "
+      "and 240 lines too), at 60 Hz (NTSC) or 50 Hz (PAL), or a Japanese one",
+      FIXED(SMS_MACHINE) },
+    { "sms.code", IDE_SETTING_CHOICE, "\"rom\"", IDE_CATEGORY_PLATFORM, "sms",
+      "Code location", "Where a Z51 program's code runs: in the cartridge's ROM (its variables "
+      "in the RAM), or copied to the RAM (about 8 KB at most)", FIXED(SMS_CODE) },
+    /* NES */
+    { "nes.machine", IDE_SETTING_CHOICE, "\"ntsc\"", IDE_CATEGORY_PLATFORM, "nes", "Model",
+      "The NES nes51 runs the program on: the American and Japanese at 60 Hz (NTSC), the "
+      "European at 50 Hz (PAL), the Famicom, or the Dendy (50 Hz, the NTSC's speed of play)",
+      FIXED(NES_MACHINE) },
     /* Run */
     { "run.arguments", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RUN, NULL, "Arguments",
       "The program's command line (words between blanks; \"quotes\" keep blanks)",
@@ -398,7 +420,7 @@ static const IDESettingInfo SETTINGS[] = {
       "when the file is saved: none, those of the lines changed since it was opened or "
       "saved, or all; the lines with a cursor keep theirs", FIXED(EDITOR_STRIP) },
     { "editor.ensureNewline", IDE_SETTING_BOOL, "false", IDE_CATEGORY_CODE_STYLE, NULL,
-      "Ensure line feed at file end on Save", "A line break added after the last line, if "
+      "Insert final newline", "A line break added after the last line, if "
       "it has none, when the file is saved", NO_CHOICES },
 };
 
@@ -415,26 +437,54 @@ static const char RUN_PREFIX[] = "run.";
 
 /* ---- Lookup ----------------------------------------------------------------- */
 
-int IDESettingsSchema::count()
+/* The IDE's own settings, then the catalog's (its tools' and toolchains' own, D-097). */
+static int builtInCount()
 {
     return (int)CORE_ARRAY_COUNT(SETTINGS);
+}
+
+int IDESettingsSchema::count()
+{
+    return builtInCount() + IDECatalog::instance().settingCount();
 }
 
 const IDESettingInfo &IDESettingsSchema::at(int index)
 {
     CORE_ASSERT(index >= 0 && index < count());
-    return SETTINGS[index];
+    return index < builtInCount() ? SETTINGS[index]
+                                  : IDECatalog::instance().setting(index - builtInCount());
 }
 
-const IDESettingInfo *IDESettingsSchema::find(const char *key)
+const IDESettingInfo *IDESettingsSchema::findBuiltIn(const char *key)
 {
-    int i;
-    for (i = 0; i < count(); i++) {
+    for (int i = 0; i < builtInCount(); i++) {
         if (strcmp(SETTINGS[i].key, key) == 0) {
             return &SETTINGS[i];
         }
     }
     return NULL;
+}
+
+int IDESettingsSchema::indexOf(const char *key)
+{
+    const IDECatalog &catalog = IDECatalog::instance();
+    for (int i = 0; i < builtInCount(); i++) {
+        if (strcmp(SETTINGS[i].key, key) == 0) {
+            return i;
+        }
+    }
+    for (int i = 0; i < catalog.settingCount(); i++) {
+        if (strcmp(catalog.setting(i).key, key) == 0) {
+            return builtInCount() + i;
+        }
+    }
+    return -1;
+}
+
+const IDESettingInfo *IDESettingsSchema::find(const char *key)
+{
+    int index = indexOf(key);
+    return index >= 0 ? &at(index) : NULL;
 }
 
 const char *IDESettingsSchema::categoryName(IDESettingCategory category)

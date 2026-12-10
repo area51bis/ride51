@@ -53,6 +53,7 @@ public:
         memset(_picture, 0, sizeof _picture);
         setInitialSize(132, 58);   /* the picture three times, and the bars */
         setDebugServer(front->server);
+        setInput(front->controllers);
     }
 
     virtual bool commandChecked(UICommandId id)
@@ -241,7 +242,6 @@ private:
     Front   *_f;
     unsigned _drive;      /* the drive Disk's commands act on */
     uint32_t _picture[ZX_PICTURE_WIDTH * ZX_PICTURE_HEIGHT];
-    bool notDebugging() { return _f->server == NULL; }
     bool hasTape() { return tape_loaded(&_f->m->tape); }
     /* the Beta 128's drives (the Pentagon) or the +3's; a disk inserted on another model
      * makes the model of its format */
@@ -452,32 +452,14 @@ private:
         front_eject(_f);
     }
 
-    /* The tape's blocks (the current one marked): the one picked is where
-     * it goes on from, stopped. */
+    /* The block picked is where the tape goes on from, stopped. */
     void browse()
     {
-        Tape *tape = &_f->m->tape;
-        UICompletions blocks;
-        CoreStrBuf label;
-        char text[TAPE_DESCRIPTION_SIZE];
-        size_t i;
-        core_strbuf_init(&label);
-        for (i = 0; i < tape->block_count; i++) {
-            tape_describe(tape, i, text, sizeof text);
-            core_strbuf_clear(&label);
-            core_strbuf_append_fmt(&label, "%3u  %s", (unsigned)(i + 1), text);
-            blocks.add(core_strbuf_view(&label), CORE_STR_LIT(""),
-                       i == tape->cursor.block ? CORE_STR_LIT("current") : CORE_STR_LIT(""),
-                       CORE_STR_LIT(""), -1, UI_TOKEN_TEXT, 0);
-        }
-        core_strbuf_fini(&label);
-        UIPickDialog pick("Browse tape", blocks);
-        hold(true);
-        if (pick.exec(root()) == UI_COMMAND_OK) {
+        size_t block;
+        if (pickTapeBlock(&_f->m->tape, &block)) {
             zx_machine_stop_tape(_f->m);
-            tape_seek(tape, (size_t)pick.picked());
+            tape_seek(&_f->m->tape, block);
         }
-        hold(false);
     }
 
     void fastLoad()

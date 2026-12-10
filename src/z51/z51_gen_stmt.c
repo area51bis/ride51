@@ -733,6 +733,8 @@ void z51_gen_match(Z51 *r, Z51Node **los, Z51Node **his, int n, bool w, const ch
             if (w) {
                 z51_emit(r, "ld de,%d", (int)lo), z51_emit(r, "or a"), z51_emit(r, "sbc hl,de"),
                     z51_emit(r, "add hl,de");
+            } else if (lo == 0) {
+                z51_emit(r, "or a"); /* (Z as CP 0's, a byte and 3 T-states less) */
             } else {
                 z51_emit(r, "cp %d", (int)lo);
             }
@@ -1059,6 +1061,9 @@ static void gen_fn_body(Z51 *r, Z51Fn *f)
     }
     if (f->interrupt) {
         z51_emit(r, "push af"); /* it keeps everything it may change */
+        if (r->profile->ack) {
+            z51_out_text(r, r->profile->ack);   /* (a line each: the map's lines) */
+        }
     }
     for (int i = 0; i < 4; i++) {
         if (f->keeps & z51_reg_mask(keep_order[i]) || f->interrupt) {

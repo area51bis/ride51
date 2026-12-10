@@ -70,9 +70,10 @@ public:
     UIFileDialog(Mode mode, const char *title);
     virtual ~UIFileDialog();
 
-    /* A file type: its name and its ';'-separated patterns ("*.c;*.h").
+    /* A file type: its name and its ';'-separated patterns ("*.c;*.h"), shown after the name
+     * unless `showPatterns` is false (too many: "Supported files").
      * The first one added is chosen; with none, every file is listed. */
-    void addFilter(const char *name, const char *patterns);
+    void addFilter(const char *name, const char *patterns, bool showPatterns = true);
     /* A place offered in the places list (added after the standard ones). */
     void addPlace(const char *label, const char *path);
     /* Goes to `dir` (absolute). Without it the dialog starts where the

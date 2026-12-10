@@ -36,6 +36,8 @@
 
 /* What the build of a file tells the language services (the IDE's builder): where its includes
  * are and the arguments its compiler gets, so the editor reads the file as the build does. */
+class IDELanguageService;
+
 class IDEBuildContext {
 public:
     virtual ~IDEBuildContext();
@@ -48,10 +50,22 @@ public:
     /* The tool that step runs (an IDEToolInfo id: "sjasmplus", "z88dk"); "" when nothing
      * builds it. Default: "". */
     virtual void compileTool(const char *file, UIString *out);
+    /* The platform the build of `file` is for (IDEToolchains' ids: "msx", "sms"); "" when
+     * nothing builds it. Default: "". */
+    virtual void compilePlatform(const char *file, UIString *out);
+    /* The language id of the assembly of the CPU `file` is built for ("z80asm": its
+     * platform's); "" when nothing builds it. Default: "". */
+    virtual void assemblyLanguage(const char *file, UIString *out);
     /* The sources the build of `file` compiles with it (a project's, a loose file alone),
      * appended to `out`: where the definitions of what a header declares are. Default:
      * none. */
     virtual void sources(const char *file, UIStringList *out);
+    /* The folder the build of `file` runs in (its project's), into `out`; "" when nothing
+     * builds it. Default: "". */
+    virtual void buildDir(const char *file, UIString *out);
+    /* RIDE51's tools/, where the build's external commands (D-102) are looked for after the
+     * project's own, into `out`; "" when none. Default: "". */
+    virtual void commandTools(const char *file, UIString *out);
 };
 
 class IDEHeaders {
@@ -68,12 +82,42 @@ public:
             _provider->includeDirs(file, out);
         }
     }
+    /* The platform `file` is built for (IDEBuildContext::compilePlatform; "" without a
+     * provider). */
+    void compilePlatform(const char *file, UIString *out) const
+    {
+        out->set("");
+        if (_provider != NULL) {
+            _provider->compilePlatform(file, out);
+        }
+    }
+    /* The language of `file`: by its name, the files of any assembler in its platform's
+     * assembly (IDELanguages::forFile, IDEBuildContext::assemblyLanguage). */
+    const IDELanguageService &languageOf(const char *file) const;
     /* The tool that compiles `file` (IDEBuildContext::compileTool; "" without a provider). */
     void compileTool(const char *file, UIString *out) const
     {
         out->set("");
         if (_provider != NULL) {
             _provider->compileTool(file, out);
+        }
+    }
+    /* The folder the build of `file` runs in (IDEBuildContext::buildDir; "" without a
+     * provider). */
+    void buildDir(const char *file, UIString *out) const
+    {
+        out->set("");
+        if (_provider != NULL) {
+            _provider->buildDir(file, out);
+        }
+    }
+    /* Where the build's commands are looked for (IDEBuildContext::commandTools; "" without a
+     * provider). */
+    void commandTools(const char *file, UIString *out) const
+    {
+        out->set("");
+        if (_provider != NULL) {
+            _provider->commandTools(file, out);
         }
     }
     /* The provider's sources built with `file` (none without one), appended to `out`. */

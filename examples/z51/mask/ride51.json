@@ -1,0 +1,30 @@
+{
+  "format": 2,
+  "name": "mask",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx48": {
+      "platform": "zxspectrum",
+      "settings": {}
+    },
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.output": "dsk"
+      }
+    },
+    "cpc-mode0": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.output": "dsk",
+        "cpc.mode": "0"
+      }
+    },
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    }
+  }
+}

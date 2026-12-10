@@ -1,0 +1,152 @@
+/// keys.z51 — the MSX's keyboard read directly: its matrix of 11 rows (the international one), a
+/// row selected on the PPI's port C (AAh, bits 0-3) and read on its port B (A9h, 0 each key
+/// down). Several keys at once; the BIOS not needed. The interrupts are held while a row is read
+/// (the BIOS's interrupt reads the keyboard too). A key is its row (high byte) and its bit (low
+/// byte). MSX_KEY_ENTER is the RETURN key, as the Spectrum's ENTER.
+import "msx/screen"
+
+const MSX_KEY_0 = 0x0001
+const MSX_KEY_1 = 0x0002
+const MSX_KEY_2 = 0x0004
+const MSX_KEY_3 = 0x0008
+const MSX_KEY_4 = 0x0010
+const MSX_KEY_5 = 0x0020
+const MSX_KEY_6 = 0x0040
+const MSX_KEY_7 = 0x0080
+const MSX_KEY_8 = 0x0101
+const MSX_KEY_9 = 0x0102
+const MSX_KEY_MINUS = 0x0104
+const MSX_KEY_EQUALS = 0x0108
+const MSX_KEY_BACKSLASH = 0x0110
+const MSX_KEY_LEFT_BRACKET = 0x0120
+const MSX_KEY_RIGHT_BRACKET = 0x0140
+const MSX_KEY_SEMICOLON = 0x0180
+const MSX_KEY_QUOTE = 0x0201
+const MSX_KEY_BACKQUOTE = 0x0202
+const MSX_KEY_COMMA = 0x0204
+const MSX_KEY_DOT = 0x0208
+const MSX_KEY_SLASH = 0x0210
+const MSX_KEY_DEAD = 0x0220
+const MSX_KEY_A = 0x0240
+const MSX_KEY_B = 0x0280
+const MSX_KEY_C = 0x0301
+const MSX_KEY_D = 0x0302
+const MSX_KEY_E = 0x0304
+const MSX_KEY_F = 0x0308
+const MSX_KEY_G = 0x0310
+const MSX_KEY_H = 0x0320
+const MSX_KEY_I = 0x0340
+const MSX_KEY_J = 0x0380
+const MSX_KEY_K = 0x0401
+const MSX_KEY_L = 0x0402
+const MSX_KEY_M = 0x0404
+const MSX_KEY_N = 0x0408
+const MSX_KEY_O = 0x0410
+const MSX_KEY_P = 0x0420
+const MSX_KEY_Q = 0x0440
+const MSX_KEY_R = 0x0480
+const MSX_KEY_S = 0x0501
+const MSX_KEY_T = 0x0502
+const MSX_KEY_U = 0x0504
+const MSX_KEY_V = 0x0508
+const MSX_KEY_W = 0x0510
+const MSX_KEY_X = 0x0520
+const MSX_KEY_Y = 0x0540
+const MSX_KEY_Z = 0x0580
+const MSX_KEY_SHIFT = 0x0601
+const MSX_KEY_CONTROL = 0x0602
+const MSX_KEY_GRAPH = 0x0604
+const MSX_KEY_CAPS_LOCK = 0x0608
+const MSX_KEY_CODE = 0x0610
+const MSX_KEY_F1 = 0x0620
+const MSX_KEY_F2 = 0x0640
+const MSX_KEY_F3 = 0x0680
+const MSX_KEY_F4 = 0x0701
+const MSX_KEY_F5 = 0x0702
+const MSX_KEY_ESC = 0x0704
+const MSX_KEY_TAB = 0x0708
+const MSX_KEY_STOP = 0x0710
+const MSX_KEY_BS = 0x0720
+const MSX_KEY_SELECT = 0x0740
+const MSX_KEY_ENTER = 0x0780
+const MSX_KEY_SPACE = 0x0801
+const MSX_KEY_HOME = 0x0802
+const MSX_KEY_INS = 0x0804
+const MSX_KEY_DEL = 0x0808
+const MSX_KEY_LEFT = 0x0810
+const MSX_KEY_UP = 0x0820
+const MSX_KEY_DOWN = 0x0840
+const MSX_KEY_RIGHT = 0x0880
+
+const _ROWS = 11
+
+/// the keys of `row` down now: a bit each, 1 down
+asm fn _row(row: byte in C): byte in A {
+    call msx_hold_interrupts
+    in a,(0xAA)
+    and 0xF0
+    or c
+    out (0xAA),a
+    in a,(0xA9)
+    cpl
+    ld e,a
+    call msx_release_interrupts
+    ld a,e
+    ret
+}
+
+/// a key down now
+fn msx_is_key_down(k: word): bool {
+    return _row(hi(k)) & lo(k) != 0
+}
+
+/// any key down now
+fn msx_is_any_key_down(): bool {
+    for row in 0..<_ROWS {
+        if _row(row) != 0 { return true }
+    }
+    return false
+}
+
+/// a key down now, 0 with none: the first found, from row 0 (for a program's "press a key for
+/// left")
+fn msx_get_key_down(): word {
+    for row in 0..<_ROWS {
+        var down: byte = _row(row)
+        if down != 0 { return ((word)row << 8) | (word)(down & (~down + 1)) }
+    }
+    return 0
+}
+
+/// joystick port 1 or 2's bits down now: up 1, down 2, left 4, right 8, trigger A 16, trigger B
+/// 32. The AY's register 15 chooses the port (bit 6; bits 0-3, the triggers' lines, high),
+/// register 14 reads it; the interrupts held meanwhile
+asm fn msx_get_joystick(n: byte in A): byte in A {
+    ld e,a
+    call msx_hold_interrupts
+    ld a,15
+    out (0xA0),a
+    in a,(0xA2)
+    and 0xBF
+    or 0x0F             ; port 1
+    dec e
+    jr z,one
+    or 0x40             ; port 2
+one:
+    out (0xA1),a
+    ld a,14
+    out (0xA0),a
+    in a,(0xA2)
+    cpl
+    and 0x3F
+    ld e,a
+    call msx_release_interrupts
+    ld a,e
+    ret
+}
+
+/// waits for every key up, then for one down
+fn msx_wait_key() {
+    while msx_is_any_key_down() { }
+    while !msx_is_any_key_down() { }
+}

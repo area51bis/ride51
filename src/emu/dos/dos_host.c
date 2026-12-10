@@ -24,8 +24,8 @@
 #include "emu/dos/dos_internal.h"
 
 #include "core/alloc.h"
+#include "core/date.h"
 #include "core/path.h"
-#include "emu/pc/pc_rtc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -520,8 +520,8 @@ bool dos_short_name(const char *host_dir, const char *name, char out[13])
 void dos_host_time(const Dos *d, int64_t mtime_ns, uint16_t *date, uint16_t *time)
 {
     int64_t seconds = mtime_ns / 1000000000 - (mtime_ns % 1000000000 < 0) + d->config.utc_offset;
-    PcDateTime t;
-    pc_date_from_seconds(seconds, &t);
+    CoreDate t;
+    core_date_from_seconds(seconds, &t);
     if (t.year < 1980) {
         t.year = 1980;
         t.month = t.day = 1;
@@ -540,7 +540,7 @@ void dos_host_time(const Dos *d, int64_t mtime_ns, uint16_t *date, uint16_t *tim
 
 int64_t dos_host_mtime(const Dos *d, uint16_t date, uint16_t time)
 {
-    PcDateTime t;
+    CoreDate t;
     memset(&t, 0, sizeof(t));
     t.year = 1980 + (date >> 9);
     t.month = (date >> 5) & 15;
@@ -548,19 +548,21 @@ int64_t dos_host_mtime(const Dos *d, uint16_t date, uint16_t time)
     t.hour = time >> 11;
     t.minute = (time >> 5) & 63;
     t.second = (time & 31) * 2u;
-    return (pc_date_to_seconds(&t) - d->config.utc_offset) * 1000000000;
+    return (core_date_to_seconds(&t) - d->config.utc_offset) * 1000000000;
 }
 
-/* What DOS sees of the host entry at `host`. */
+/* What DOS sees of the host entry at `host`; `dos_name` may be `out`'s own name. */
 static void describe(const Dos *d, const char *host, const char *dos_name, bool is_dir,
                      DosEntry *out)
 {
     PlatFileInfo info;
     CoreStr base = core_path_filename(core_str_from_cstr(host));
+    char    name[sizeof out->name];
+    strcpy(name, dos_name);   /* before out is cleared */
     memset(out, 0, sizeof(*out));
-    strcpy(out->name, dos_name);
+    strcpy(out->name, name);
     out->attr = is_dir ? DA_DIRECTORY : DA_ARCHIVE;
-    if (base.len > 0 && base.ptr[0] == '.' && dos_name[0] != '.') {
+    if (base.len > 0 && base.ptr[0] == '.' && name[0] != '.') {
         out->attr |= DA_HIDDEN;
     }
     if (plat_file_info(host, &info, NULL) == CORE_STATUS_OK) {

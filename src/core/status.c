@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 static const char *const g_status_names[CORE_STATUS_COUNT] = {
 #define CORE_STATUS_NAME(name, text) text,
@@ -21,6 +22,7 @@ CoreStatus core_error_set_at(CoreError *err, CoreStatus code, const char *file, 
                              const char *fmt, ...)
 {
     va_list args;
+    char message[CORE_ERROR_MESSAGE_MAX]; /* the arguments may be err->message itself */
 
     if (!err) {
         return code;
@@ -29,8 +31,9 @@ CoreStatus core_error_set_at(CoreError *err, CoreStatus code, const char *file, 
     err->file = file;
     err->line = line;
     va_start(args, fmt);
-    vsnprintf(err->message, sizeof err->message, fmt, args);
+    vsnprintf(message, sizeof message, fmt, args);
     va_end(args);
+    memcpy(err->message, message, sizeof message);
     return code;
 }
 

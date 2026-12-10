@@ -26,7 +26,11 @@ CORE_EXTERN_C_BEGIN
     X(ZX51,   "zx51")       \
     X(DOS51,  "dos51")      \
     X(CPC51,  "cpc51")      \
-    X(Z51C,   "z51c")
+    X(MSX51,  "msx51")      \
+    X(SMS51,  "sms51")      \
+    X(NES51,  "nes51")      \
+    X(Z51C,   "z51c")       \
+    X(IMGCONV, "imgconv")
 
 typedef enum AppProgram {
 #define APP_PROGRAM_ENUM(id, name) APP_PROGRAM_##id,

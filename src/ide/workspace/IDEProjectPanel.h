@@ -3,7 +3,7 @@
  * the left): the open project's files, as IntelliJ's and Visual Studio's
  * project views show them.
  *
- *   ⚒[debug ▾] ⌨[zx48 ▾] ►[Defa ▾]
+ *   [debug       ▾] [zx48        ▾]
  *   cosmic (MS-DOS)
  *   ├ Sources
  *   │ └ src
@@ -19,12 +19,12 @@
  * again on Refresh, when the panel takes the focus and when the project
  * changes. A directory that is missing says so.
  *
- * Above the tree, while a project is open, three drop-down lists in a row,
- * sharing the panel's width, choose its active build configuration, target
- * and run configuration (as Visual Studio's toolbar, Configuration and
- * Platform, and IntelliJ's run configuration list do), the same choice as
- * Project ▸ Build configuration, Target and Run configuration. The project's node says the active
- * target's platform.
+ * Above the tree, while a project is open, two drop-down lists in a row,
+ * sharing the panel's width, choose its active build configuration and
+ * target (IDEActiveList: as Visual Studio's toolbar, Configuration and
+ * Platform; the run configuration is the toolbar's, IntelliJ's), the same
+ * choice as Project ▸ Build configuration and Target. The project's node
+ * says the active target's platform.
  *
  * Enter or a double-click on a file opens it in the editor. Its commands,
  * in its context menu (the right button, Shift+F10), act on the node
@@ -61,9 +61,9 @@
 #define IDE_WORKSPACE_PROJECT_PANEL_H
 
 #include "ide/editor/IDEDocuments.h"
+#include "ide/workspace/IDEActiveList.h"
 #include "ide/workspace/IDEWorkspace.h"
 #include "ui/dock/UIDockPanel.h"
-#include "ui/widgets/UIComboBox.h"
 #include "ui/widgets/UITreeView.h"
 
 class IDEProjectPanel : public UIDockPanel,
@@ -89,8 +89,8 @@ public:
     void detach();
 
     UITreeView *tree() const { return _tree; }
-    /* The list of the active entry of `list`. */
-    UIComboBox *list(IDEProjectList list) const { return _lists[list]; }
+    /* The list of the active entry of `list` (IDE_LIST_CONFIG or IDE_LIST_TARGET). */
+    IDEActiveList *list(IDEProjectList list) const { return _lists[list]; }
     /* Reads the tree again, keeping what was open and chosen. */
     void        refresh();
     /* Chooses the node of `path` (a file or folder in the tree), opening
@@ -126,7 +126,7 @@ private:
     IDEDocuments *_documents;
     UITreeView   *_tree;
     UIWidget     *_configs;   /* the row of the lists */
-    UIComboBox   *_lists[IDE_LIST_COUNT];
+    IDEActiveList *_lists[IDE_LIST_RUN];   /* the build configuration's and the target's */
     UIStringList  _skip;   /* absolute: the project's build and dist directories */
     UIString      _main;   /* absolute: its main file, "" if none */
 

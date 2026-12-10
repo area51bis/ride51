@@ -1,6 +1,6 @@
 /*
  * z51/z51_options.c - The compiler's options as a command line writes them
- * (-O, -D, -I, --org, --machine): one reading for z51c's command line and
+ * (-O, -D, -I, --org, --machine, --code): one reading for z51c's command line and
  * the IDE's analysis, which gives the arguments its builds give z51.
  */
 #include "z51/z51.h"
@@ -57,6 +57,12 @@ static bool opt_org(Z51Options *o, const char *v)
     return true;
 }
 
+static bool opt_code(Z51Options *o, const char *v)
+{
+    o->code = !strcmp(v, "rom") ? 1 : !strcmp(v, "ram") ? 0 : -2;
+    return o->code >= 0;
+}
+
 /* an option: its name and what reads its value (the next word, or glued to a one-letter name:
  * -DNAME, -Ospeed) */
 static const struct {
@@ -64,7 +70,7 @@ static const struct {
     OptionFn    fn;
 } OPTIONS[] = {
     { "--machine", opt_machine }, { "-O", opt_optimize }, { "-D", opt_define },
-    { "-I", opt_include },        { "--org", opt_org },
+    { "-I", opt_include },        { "--org", opt_org },         { "--code", opt_code },
 };
 
 void z51_options_init(Z51Options *o)
@@ -73,6 +79,7 @@ void z51_options_init(Z51Options *o)
     o->machine = Z51_ZX48;
     o->optimize = Z51_OPTIMIZE_BALANCED;
     o->org = -1;
+    o->code = -1;
 }
 
 int z51_options_parse(Z51Options *o, int argc, const char *const *argv, int i, char *err,
@@ -108,6 +115,9 @@ void z51_options_apply(Z51 *r, const Z51Options *o)
 {
     z51_set_machine(r, o->machine);
     z51_set_optimize(r, o->optimize);
+    if (o->code >= 0) {
+        z51_set_code(r, o->code == 1);
+    }
     if (o->org >= 0) {
         z51_set_org(r, (uint16_t)o->org);
     }
@@ -119,6 +129,6 @@ void z51_options_apply(Z51 *r, const Z51Options *o)
         const char *eq = strchr(o->defines[i], '=');
         size_t      n = eq ? (size_t)(eq - o->defines[i]) : strlen(o->defines[i]);
         snprintf(name, sizeof name, "%.*s", (int)n, o->defines[i]);
-        z51_define(r, name, eq != NULL, eq ? (int32_t)strtol(eq + 1, NULL, 0) : 0);
+        z51_define(r, name, eq != NULL, eq ? z51_define_value(eq + 1) : 0);
     }
 }

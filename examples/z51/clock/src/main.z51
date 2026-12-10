@@ -1,12 +1,25 @@
-// clock — the time since the program started. The interrupt function runs 50 times a second
-// (at every frame of the screen) and counts; the program only prints when it changes.
-// The same source for the ZX Spectrum and the Amstrad CPC: the text is placed with COLUMNS and
-// ROWS; only the colors are behind #if CPC.
+// clock — the time since the program started. The interrupt function runs at every frame of the
+// screen (50 times a second) and counts; the program only prints when it changes.
+// The same source for the ZX Spectrum, the Amstrad CPC, the MSX and the Master System: the text is
+// placed with COLUMNS and ROWS; behind #if the imports, the colors and the MSX's and Master
+// System's frames a second (60, or 50 on a European one). The Master System's text is in one ink
+// at a time (its characters are tiles), so its title and time are both cyan.
 
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif MSX
+import "msx/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+import "sms/text"
+#endif
 import "screen"
 import "text"
 
 var frames: byte
+var per_second: byte = 50
 var seconds: byte
 var minutes: byte
 var hours: byte
@@ -14,7 +27,7 @@ var changed = true                      // print the first time at once
 
 interrupt fn tick() {
     frames++
-    if frames < 50 {
+    if frames < per_second {
         return
     }
     frames = 0
@@ -37,22 +50,38 @@ fn two_digits(n: byte) {
 }
 
 fn main() {
-#if CPC
-    set_pen_color(0, BLACK)
-    set_pen_color(1, BRIGHT_WHITE)
-    set_pen_color(2, BRIGHT_CYAN)
-    set_pen(2)                          // the title's
-#else
-    set_attr(Attr { ink: CYAN, paper: BLACK, bright: true })
+#if MSX
+    per_second = msx_get_frame_rate()
+#elif MASTER_SYSTEM
+    per_second = sms_get_frame_rate()
 #endif
-    set_border(BLACK)
+#if CPC
+    cpc_set_pen_color(0, CPC_BLACK)
+    cpc_set_pen_color(1, CPC_BRIGHT_WHITE)
+    cpc_set_pen_color(2, CPC_BRIGHT_CYAN)
+    cpc_set_pen(2)                          // the title's
+    cpc_set_border(CPC_BLACK)
+#elif MSX
+    msx_set_ink(MSX_CYAN)
+    msx_set_paper(MSX_BLACK)
+    msx_set_border(MSX_BLACK)
+#elif MASTER_SYSTEM
+    sms_set_ink(SMS_CYAN)
+    sms_set_paper(SMS_BLACK)
+    sms_set_border(SMS_BLACK)
+#else
+    zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLACK, bright: true })
+    zx_set_border(ZX_BLACK)
+#endif
     clear_screen()
     set_cursor_pos((COLUMNS - 10) / 2, ROWS / 2 - 3)
     print("Z51  CLOCK\0")
 #if CPC
-    set_pen(1)                          // the time's
-#else
-    set_attr(Attr { ink: WHITE, paper: BLACK })
+    cpc_set_pen(1)                          // the time's
+#elif MSX
+    msx_set_ink(MSX_WHITE)
+#elif ZX
+    zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: ZX_BLACK })
 #endif
     loop {
         halt()

@@ -1,6 +1,6 @@
 # zx51 manual
 
-This manual describes zx51 1.1.0, the ZX Spectrum emulator. RIDE51 runs
+This manual describes zx51 1.2.0, the ZX Spectrum emulator. RIDE51 runs
 and debugs Spectrum programs in it; it also runs on its own.
 
 ## Starting zx51
@@ -130,18 +130,29 @@ or Right Ctrl releases it.
 | Machine | Capture keyboard, Pause, Reset; Model; ROMs; Late timings; Issue 2 board; Kempston joystick; Reset to TR-DOS |
 | Tape | Play, Rewind, Browse..., Eject; Fast load; Detect loaders |
 | Disk | Drive; Insert..., Eject, Save as...; Write protect |
-| Options | Sound, Full speed; AY stereo |
+| Options | Sound, Full speed; AY stereo; Input... |
 | View | Style (retro or modern), Theme, Zoom (Auto: as the desktop says; or 100% to 400%: the window's text and menus that many times as large), Font (the modern style's: System, the emulator's own, or a monospaced font installed in the system) and Font Size (a system font's, 8 to 32) |
 
 Full speed runs the machine as fast as the computer can (a tape loading
 asks for it by itself). The window's style, theme and zoom are kept in
 `config/zx51/settings.json` beside the program.
 
-## Joystick, sound and the serial port
+## Joysticks, sound and the serial port
 
-**Kempston joystick** (`--kempston`, Machine ▸ Kempston joystick): the
-interface on port 1Fh; the arrow keys move the joystick and Left Alt
-fires.
+**Joysticks**: the Kempston interface on port 1Fh (`--kempston`,
+Machine ▸ Kempston joystick), and the joysticks that are keys: Sinclair 1
+(6 to 0), Sinclair 2 (1 to 5) and the cursor joystick (5 to 8, and 0). By
+default the first gamepad is the Kempston joystick, with the arrow keys
+and Left Alt (fire) while the interface is in, and the second gamepad is
+Sinclair 1.
+
+**Options ▸ Input...** chooses what moves each controller: a tab a
+controller, and each direction and button takes up to three of your keys
+or a gamepad's controls (its D-pad, sticks, buttons and triggers; up to
+four gamepads). Click a box and press the key or the control (Esc: none);
+Delete clears it; **Default** puts the controller's own back. A key
+given to a controller no longer reaches the Spectrum's keyboard. The choice is
+kept in `config/zx51/input.json`.
 
 **Sound**: the beeper on every model; the AY chip on the 128K and the
 Pentagon (two with Turbo Sound). **AY stereo** (`--ay-stereo`) is Mono,

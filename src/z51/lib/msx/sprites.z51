@@ -1,0 +1,513 @@
+/// sprites.z51 — the MSX's hardware sprites (the TMS9918's), its sprite planes (BASIC's PUT SPRITE
+/// plane; the functions on one of them are named by it): 32 of them over the screen, each a
+/// pattern of 8 x 8 or 16 x 16 pixels in one color (its 0s show what is behind), at any pixel;
+/// the lower number in front. At most four on a line: the VDP leaves out the lines of the fifth
+/// and those after it. Their patterns are at 3800h and their attributes at 1B00h
+/// (screen.z51's MSX_VRAM_SPRITE_PATTERNS and MSX_VRAM_SPRITES).
+///
+/// A pattern of 8 x 8 is 8 bytes, its lines from the top (a 1 is a pixel shown), and there are
+/// 256 of them; one of 16 x 16 is 32 bytes, its quarters of 8 x 8 in the order top left, bottom
+/// left, top right, bottom right, and there are 64. Magnified, each pixel is 2 x 2.
+///
+/// x and y 0-191 are the sprite's top left corner, x from -32 (left of the screen, its right part
+/// shown) to 255; a sprite past the right edge or the bottom is cut there. Whether two sprites met
+/// is the VDP's status the last interrupt read (the interrupt fn's or the BIOS's, kept at STATFL).
+/// SCREEN 0 shows no sprites (a program of SCREEN 0 alone cannot import this module); a mode set
+/// as the program runs keeps them, their size too.
+///
+/// SCREEN 5 (the MSX2's) has the V9938's sprite mode 2, used the same way: 8 on a line, y 0-211,
+/// the attributes at 7600h, the patterns at 7800h, each sprite's color in its 16 lines' colors
+/// at 7400h (screen.z51's MSX_VRAM_SPRITE_COLORS: a program may give each line its own). With
+/// SCREEN 5 and another, a mode set hides them all (each mode's tables are in the other's
+/// picture).
+import "msx/screen"
+#include "_modes.inc"
+#if !defined(_MULTI) && MSX_SCREEN == 0
+#error "SCREEN 0 has no sprites (MSX_SCREEN)"
+#endif
+
+const MSX_SPRITE_COUNT = 32
+/// the sizes
+const MSX_SPRITE_8 = 0
+const MSX_SPRITE_16 = 2
+
+/// an attribute's y that hides its sprite (below the screen: 209; with SCREEN 5, 217); 208 (SCREEN
+/// 5: 216) would hide the sprites after it too
+#if defined(MSX_SCREEN_5)
+const _HIDDEN = 0xD9
+#else
+const _HIDDEN = 0xD1
+#endif
+/// VDP register 1 as the start-up leaves it: 16 KB, the screen shown, its interrupt on (SCREEN 3:
+/// and multicolor's bit; with more than one mode, the mode now's)
+#if defined(_MULTI)
+const _R1: byte[6] = [0xF0, 0xE0, 0xE0, 0xE8, 0xE0, 0x60]
+#elif MSX_SCREEN == 3
+const _R1 = 0xE8
+#else
+const _R1 = 0xE0
+#endif
+
+var _size: byte = MSX_SPRITE_8
+/// a piece's pixels across and down on the screen (the size, magnified), and the attributes'
+/// pattern numbers from one piece to the next (16 x 16: 4)
+var _step: byte = 8
+var _pinc: byte = 1
+#if !defined(_MULTI) || !defined(MSX_SCREEN_5)
+/// the first sprite whose y is still the start-up's 208 (SCREEN 5: 216; none after it is drawn;
+/// with SCREEN 5 and another, screen.z51's msx_sprites_ended)
+var _ends: byte = 0
+#endif
+
+/// the sprites' size, MSX_SPRITE_8 (the start's) or MSX_SPRITE_16, and whether they are magnified;
+/// their patterns are set again after it changes
+fn msx_set_sprite_size(size: byte, magnified: bool = false) {
+    _size = size & MSX_SPRITE_16
+    var r1: byte = _size
+    _step = 8
+    _pinc = 1
+    if _size == MSX_SPRITE_16 {
+        _step = 16
+        _pinc = 4
+    }
+    if magnified {
+        r1 |= 1
+        _step += _step
+    }
+#if defined(_MULTI)
+    msx_sprite_bits = r1
+    msx_set_vdp_register(1, _R1[msx_current_screen_mode] | r1)
+#else
+    msx_set_vdp_register(1, _R1 | r1)
+#endif
+}
+
+/// pattern n (0-255 at 8 x 8, 0-63 at 16 x 16) from its bytes (8 or 32) at the size set now
+fn msx_set_sprite_pattern(n: byte, pattern: *byte) {
+    if _size == MSX_SPRITE_16 {
+        msx_copy_to_vram(MSX_VRAM_SPRITE_PATTERNS + ((word)n << 5), pattern, 32)
+    } else {
+        msx_copy_to_vram(MSX_VRAM_SPRITE_PATTERNS + ((word)n << 3), pattern, 8)
+    }
+}
+
+/// each sprite's color byte as the VDP has it: its color, and bit 7 (EC) when it starts left of
+/// the screen
+var _colors: byte[MSX_SPRITE_COUNT]
+
+/// sprite s (0-31) shown at (x, y) with pattern n in color c (1-15), as PUT SPRITE; x from -32
+/// (left of the screen: the VDP draws it 32 pixels left, EC) to 255
+fn msx_put_sprite_plane(s: byte, x: sword, y: byte, n: byte, c: byte) {
+    var a: byte[4]
+    _reach(s)
+    _colors[s] = c & 15
+    a[0] = y - 1                        // the VDP shows a sprite a line below its y
+    a[1] = _place(s, x)
+    a[2] = n
+    if _size == MSX_SPRITE_16 { a[2] = n << 2 }
+    a[3] = _colors[s]
+    msx_copy_to_vram(_attr(s), &a[0], 4)
+#if defined(MSX_SCREEN_5)
+    _lines_color(s)
+#endif
+}
+
+/// sprite s moved to (x, y) (x -32 to 255), its pattern and color kept
+fn msx_move_sprite_plane(s: byte, x: sword, y: byte) {
+    var a: byte[4]
+    var ec: byte = _colors[s]
+    _reach(s)
+    a[0] = y - 1
+    a[1] = _place(s, x)
+    msx_copy_to_vram(_attr(s), &a[0], 2)
+    if _colors[s] != ec { _color(s) }
+}
+
+/// sprite s's color byte to the VDP: its attribute's (SCREEN 5: its 16 lines')
+fn _color(s: byte) {
+#if defined(MSX_SCREEN_5) && defined(_TMS_SPRITES)
+    if msx_current_screen_mode == 5 {
+        _lines_color(s)
+        return
+    }
+#endif
+#if defined(MSX_SCREEN_5) && !defined(_TMS_SPRITES)
+    _lines_color(s)
+#else
+    msx_write_vram(_attr(s) + 3, _colors[s])
+#endif
+}
+
+#if defined(MSX_SCREEN_5)
+/// SCREEN 5: sprite s's 16 lines' colors its color byte (in another mode, nothing: its
+/// attribute's)
+fn _lines_color(s: byte) {
+#if defined(_TMS_SPRITES)
+    if msx_current_screen_mode != 5 { return }
+#endif
+    msx_fill_vram(MSX_VRAM_SPRITE_COLORS + ((word)s << 4), _colors[s], 16)
+}
+#endif
+
+/// the attribute's x for x, EC set in _colors[s] left of the screen (x + 32 there)
+fn _place(s: byte, x: sword): byte {
+    if x < 0 {
+        _colors[s] |= 0x80
+        return (byte)(x + 32)
+    }
+    _colors[s] &= 0x7F
+    return (byte)x
+}
+
+/// sprite s's color (1-15)
+fn msx_set_sprite_plane_color(s: byte, c: byte) {
+    _colors[s] = (_colors[s] & 0x80) | (c & 15)
+    _color(s)
+}
+
+/// sprite s hidden (msx_put_sprite_plane or msx_move_sprite_plane shows it again)
+fn msx_hide_sprite_plane(s: byte) {
+    _reach(s)
+    msx_write_vram(_attr(s), _HIDDEN)
+}
+
+/// whether two sprites' pixels met in the last frame drawn (the VDP's collision flag, as the last
+/// interrupt read it)
+fn msx_is_sprite_collision(): bool {
+    return mem[0xF3E7] & 0x20 != 0
+}
+
+/// every sprite hidden
+fn msx_hide_all_sprite_planes() {
+    for s in 0..<MSX_SPRITE_COUNT { msx_write_vram(_attr(s), _HIDDEN) }
+#if defined(_MULTI) && defined(MSX_SCREEN_5)
+    msx_sprites_ended = MSX_SPRITE_COUNT
+#else
+    _ends = MSX_SPRITE_COUNT
+#endif
+}
+
+/// sprite s's attributes in VRAM
+inline fn _attr(s: byte): word {
+    return MSX_VRAM_SPRITES + ((word)s << 2)
+}
+
+/// the sprites before s hidden where they still end the list (the start-up's 208; SCREEN 5's
+/// 216), so that the VDP gets to s
+fn _reach(s: byte) {
+#if defined(_MULTI) && defined(MSX_SCREEN_5)
+    if s < msx_sprites_ended { return }
+    for k in msx_sprites_ended..<s { msx_write_vram(_attr(k), _HIDDEN) }
+    msx_sprites_ended = s + 1
+#else
+    if s < _ends { return }
+    for k in _ends..<s { msx_write_vram(_attr(k), _HIDDEN) }
+    _ends = s + 1
+#endif
+}
+
+// ---- The sprites (D-102): images made of the planes
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+const _PLANES = MSX_SPRITE_COUNT
+const _STATUS = 0xF3E7
+
+/// an image made of the planes' patterns (the size msx_set_sprite_size set: pieces of 8 x 8 or
+/// 16 x 16): `w` by `h` pieces, `layers` of them laid over each other, each in its color
+/// (`colors`: one plane has one color; more colors, more layers); its patterns from `pattern` on
+/// (pattern numbers as msx_set_sprite_pattern's: layer by layer, each layer's pieces by rows),
+/// their bytes at `data` (8 or 32 each), set there by msx_load_image
+struct MsxImage {
+    w: byte
+    h: byte
+    layers: byte
+    pattern: byte
+    colors: *byte
+    data: *byte
+}
+
+/// a sprite: what the program set (_gather and _planes read it by its offsets)
+struct _Sprite {
+    shown: bool
+    image: *MsxImage
+    x: sword
+    y: byte
+}
+const _SIZE = sizeof(_Sprite)
+
+var _spr: _Sprite[SPRITES]
+#include "sprite_planes.inc"
+
+/// the planes' attributes as msx_update_sprites makes them, for the VRAM at once
+var _sat: byte[MSX_SPRITE_COUNT * 4]
+
+/// image img's patterns into the VRAM (msx_set_sprite_pattern's, from its `pattern` on), at the
+/// size set now
+fn msx_load_image(img: *MsxImage) {
+    var d = img->data
+    var bytes: word = 8
+    if _size == MSX_SPRITE_16 { bytes = 32 }
+    var n: byte = img->w * img->h * img->layers
+    for i in 0..<n {
+        msx_set_sprite_pattern(img->pattern + i, d)
+        d += bytes
+    }
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn msx_set_sprite_image(s: byte, img: *MsxImage) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y): x from -32 (left of the screen, its right part shown)
+fn msx_set_sprite_pos(s: byte, x: sword, y: byte) {
+    _spr[s].x = x
+    _spr[s].y = y
+}
+
+/// sprite s shown (its image set, and loaded, first)
+fn msx_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn msx_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites' planes always in their order: more than the VDP shows on a line, those after
+/// are left out there (the default: they take turns, a frame each)
+fn msx_set_sprites_no_turns() {
+    _turns = false
+    _first = 0
+}
+
+/// the sprites on the screen as the program left them: their planes from plane 0, sprite 0's
+/// first (in front), the list ended after them; with turns, while the VDP left planes out (its
+/// status, as the last interrupt read it), the first sprite moves on a frame each. The planes
+/// are the sprites': msx_put_sprite_plane on one of them lasts until the next update.
+fn msx_update_sprites() {
+    var k = _gather()
+#if defined(MSX_SCREEN_5)
+#if defined(_TMS_SPRITES)
+    if msx_current_screen_mode == 5 { _lines_colors(k) }
+#else
+    _lines_colors(k)
+#endif
+#endif
+    var n = k
+    if k < MSX_SPRITE_COUNT {
+        _sat[k << 2] = _END
+#if defined(_MULTI) && defined(MSX_SCREEN_5) && defined(_TMS_SPRITES)
+        if msx_current_screen_mode != 5 { _sat[k << 2] = 0xD0 }
+#endif
+        n += 1
+    }
+    msx_copy_to_vram(MSX_VRAM_SPRITES, &_sat[0], (word)n << 2)
+#if defined(_MULTI) && defined(MSX_SCREEN_5)
+    msx_sprites_ended = k
+#else
+    _ends = k
+#endif
+}
+
+#if defined(MSX_SCREEN_5)
+/// SCREEN 5: the 16 lines' colors of the planes before k their attributes' color bytes, where
+/// those changed
+fn _lines_colors(k: byte) {
+    for j in 0..<k {
+        var c = _sat[((word)j << 2) + 3]
+        if _colors[j] != c {
+            _colors[j] = c
+            _lines_color(j)
+        }
+    }
+}
+#endif
+
+/// the list's end: the y that hides a plane and those after it
+#if defined(MSX_SCREEN_5)
+const _END = 0xD8
+#else
+const _END = 0xD0
+#endif
+
+/// sprite p's planes from plane k (below MSX_SPRITE_COUNT), those on the screen, while there are
+/// planes; the plane after them (each piece's x at its row's x0 plus the pieces before it; a row
+/// at or past the screen's lines, and those after it, left out)
+asm fn _planes(p: *_Sprite in HL, k: byte in A): byte in A {
+    inc hl              ; past shown
+    ld b,a
+    ld a,MSX_SPRITE_COUNT
+    sub b
+    ld ixh,a            ; the planes left
+    ld a,b
+    add a,a
+    add a,a
+    ld e,a
+    ld d,0
+    ld c,(hl)           ; its image
+    inc hl
+    ld b,(hl)
+    inc hl
+    ld a,(hl)           ; x
+    ld (x0+1),a
+    inc hl
+    ld a,(hl)
+    ld (x0+2),a
+    inc hl
+    ld a,(hl)           ; y
+    ld (y0+1),a
+    ld hl,_sat
+    add hl,de
+    ex de,hl            ; DE: plane k's attributes
+    ld l,c
+    ld h,b
+    ld a,(hl)           ; w
+    ld (w0+1),a
+    ld (w1+1),a
+    inc hl
+    ld a,(hl)           ; h
+    ld (h0+1),a
+    inc hl
+    ld a,(hl)           ; layers
+    ld (lc+1),a
+    inc hl
+    ld c,(hl)           ; the first pattern, as an attribute's (16 x 16: n * 4)
+    ld a,(_step)
+    ld (sx+1),a
+    ld (sy+1),a
+    ld a,(_pinc)
+    ld (pinc+1),a
+    ld (pinc2+1),a
+    cp 1
+    jr z,small
+    sla c
+    sla c
+small:
+    inc hl
+    ld a,(hl)           ; colors
+    inc hl
+    ld h,(hl)
+    ld l,a
+    ld (cl+1),hl
+layer:
+cl:
+    ld hl,0
+    ld a,(hl)
+    inc hl
+    ld (cl+1),hl
+    and 15
+    ld ixl,a            ; the layer's color
+y0:
+    ld a,0
+    ld (yv+1),a
+h0:
+    ld a,0
+    ld (rc+1),a
+row:
+yv:
+    ld a,0              ; the row's y (255: past the lines)
+#if defined(_MULTI) && defined(MSX_SCREEN_5)
+    ld hl,MSX_SCREEN_H
+    cp (hl)
+#else
+    cp MSX_SCREEN_H
+#endif
+    jr nc,skip
+    dec a               ; the VDP shows a plane a line below its y
+    ld (yright+1),a
+    ld (yleft+1),a
+x0:
+    ld hl,0
+w0:
+    ld b,0
+col:
+    ld a,h
+    or a
+    jr nz,left
+yright:
+    ld a,0
+    ld (de),a
+    inc de
+    ld a,l
+    ld (de),a
+    inc de
+    ld a,c
+    ld (de),a
+    inc de
+    ld a,ixl
+    jr put
+left:
+    inc a
+    jr nz,next          ; past the right edge, or more than 32 pixels left
+    ld a,l
+    cp 0xE0
+    jr c,next
+yleft:
+    ld a,0
+    ld (de),a
+    inc de
+    ld a,l
+    add a,32            ; EC: drawn 32 pixels left
+    ld (de),a
+    inc de
+    ld a,c
+    ld (de),a
+    inc de
+    ld a,ixl
+    or 0x80
+put:
+    ld (de),a
+    inc de
+    dec ixh
+    jr z,full
+next:
+    ld a,c
+pinc:
+    add a,0
+    ld c,a
+    ld a,l
+sx:
+    add a,0
+    ld l,a
+    jr nc,same
+    inc h
+same:
+    djnz col
+down:
+    ld a,(yv+1)
+sy:
+    add a,0
+    jr nc,below
+    ld a,255
+below:
+    ld (yv+1),a
+rc:
+    ld a,0
+    dec a
+    ld (rc+1),a
+    jr nz,row
+lc:
+    ld a,0
+    dec a
+    ld (lc+1),a
+    jp nz,layer
+    ld a,MSX_SPRITE_COUNT
+    sub ixh
+    ret
+full:
+    ld a,MSX_SPRITE_COUNT
+    ret
+skip:
+w1:
+    ld b,0
+skipped:
+    ld a,c
+pinc2:
+    add a,0
+    ld c,a
+    djnz skipped
+    jr down
+}

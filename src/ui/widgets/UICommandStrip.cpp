@@ -18,6 +18,7 @@ void UICommandStrip::clear()
     size_t i;
     for (i = 0; i < _items.count; i++) {
         Item *it = *CORE_ARRAY_AT(&_items, Item *, i);
+        delete it->widget;   /* a child: it leaves the strip */
         while (it != NULL) {
             Item *next = it->next;
             delete it;
@@ -36,6 +37,7 @@ UICommandStrip::Item *UICommandStrip::make(UICommandId id, const char *text, boo
     it->id = id;
     it->text.set(text ? text : "");
     it->separator = separator;
+    it->widget = NULL;
     it->shownEnabled = false;
     it->next = NULL;
     it->chooser = chooser;
@@ -50,13 +52,22 @@ void UICommandStrip::addItem(UICommandId id, const char *text, bool separator)
     invalidate();
 }
 
+void UICommandStrip::addWidget(UIWidget *widget)
+{
+    Item *it = make(UICommandId(), NULL, false, NULL);
+    it->widget = widget;
+    addChild(widget);
+    core_array_append(&_items, &it);
+    invalidate();
+}
+
 void UICommandStrip::addAlternative(UICommandId id, const char *text,
                                     const UICommandChooser *chooser)
 {
     Item *last;
     CORE_ASSERT(_items.count > 0);
     last = *CORE_ARRAY_AT(&_items, Item *, _items.count - 1);   /* its first command */
-    CORE_ASSERT(!last->separator);
+    CORE_ASSERT(isCommand(*last));
     while (last->next != NULL) {
         last = last->next;
     }
@@ -106,7 +117,7 @@ int UICommandStrip::itemAt(int x) const
     for (i = 0; i < n; i++) {
         int w = itemWidth(*l, i);
         if (x >= start && x < start + w) {
-            return isSeparator(i) ? -1 : i;
+            return isCommand(item(i)) ? i : -1;
         }
         start += w;
     }
@@ -159,7 +170,7 @@ void UICommandStrip::painting()
     for (i = 0; i < _items.count; i++) {
         Item *first = *CORE_ARRAY_AT(&_items, Item *, i), *on = shown(first);
         first->painted = on;
-        on->shownEnabled = !on->separator && _commands->enabled(on->id);
+        on->shownEnabled = isCommand(*on) && _commands->enabled(on->id);
     }
 }
 
@@ -170,7 +181,7 @@ void UICommandStrip::refreshCommandState()
     for (i = 0; i < _items.count; i++) {
         Item *first = *CORE_ARRAY_AT(&_items, Item *, i), *on = shown(first);
         if (on != first->painted ||
-            (!on->separator && _commands->enabled(on->id) != on->shownEnabled)) {
+            (isCommand(*on) && _commands->enabled(on->id) != on->shownEnabled)) {
             invalidate();
             return;
         }

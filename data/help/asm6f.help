@@ -1,0 +1,516 @@
+# asm6f's directives (version 1.6_f03, the one RIDE51 installs). The format:
+# ide/help/IDEHelpBook.h.
+book asm6f directives
+shelf 6502 assembly
+place 26
+languages 6502asm
+tools asm6f
+ignorecase
+text
+    The directives of asm6f, the assembler of the NES projects that build with it: one source
+    (and what it includes) makes the whole .nes file, its [[iNES header]] too.
+
+    - Its instructions are the [[lda|6502's]]; the undocumented ones too, some only after
+      [[unstable]] or [[hunstable]].
+    - Its directives may be written in capitals or not, and with a '.' before them (.db).
+    - A label's ':' may be left out. A label starting with '@' is local: seen only between
+      the labels around it. Labels of '+' or '-' signs have no name: a branch to + goes to
+      the next one, to - to the last one (++ and -- the ones of two signs).
+
+section Where code goes
+
+topic org
+syntax
+    org address
+    org address, fill
+text
+    Where what follows goes in memory: the address of the next byte. The first org says
+    where the program starts; a later one fills up to its address, as [[pad]] does.
+example
+        org $C000
+    reset:
+        sei
+see base, pad, align
+
+topic base
+syntax
+    base address
+text
+    The address of what follows, without filling: its bytes go on after the last ones. For
+    code a mapper puts at another address (a bank), or that is copied elsewhere.
+example
+        oldaddr = $
+        base $6000
+    stuff:
+        rts
+        base oldaddr + $ - stuff
+see org
+
+topic pad
+syntax
+    pad address
+    pad address, fill
+text
+    Fills up to address: with fill, else with [[fillvalue]]'s (0 by default).
+example
+        pad $FFFA
+        dw nmi, reset, irq
+see org, align, dsb
+
+topic align
+syntax
+    align n
+    align n, fill
+text
+    Fills up to the next address that is a multiple of n: with fill, else with
+    [[fillvalue]]'s.
+example
+        align 256
+    table:
+see pad
+
+topic fillvalue
+syntax
+    fillvalue value
+text
+    The byte [[pad]], [[align]], a later [[org]] and [[dsb]] fill with when they are given
+    none (0 at the start).
+example
+        fillvalue $FF
+
+topic enum
+syntax
+    enum address
+    ...
+    ende
+text
+    Labels from address on, without bytes: the program's variables in RAM, each as long as
+    the space its line reserves.
+example
+        enum $0000
+    frame:  db 0
+    pointer: dw 0
+        ende
+see ende, dsb
+
+topic ende
+syntax
+    ende
+text
+    Ends an [[enum]]: the address and the bytes are the ones before it again.
+
+section Data
+
+topic db
+also byte, dcb, dc.b
+syntax
+    db value, ...
+text
+    Bytes: numbers, or strings (a byte a character). A string with + n or - n after it has n
+    added to each of its characters.
+example
+        db $01, $02, $04, $08
+        db "ABCDE" + 1          ; "BCDEF"
+see dw, dl, dh, hex
+
+topic dw
+also word, dcw, dc.w
+syntax
+    dw value, ...
+text
+    Words of 16 bits: the low byte first.
+example
+        dw nmi, reset, irq
+see db
+
+topic dl
+syntax
+    dl value, ...
+text
+    The low byte of each value (as db with < before each).
+example
+    lo: dl handler1, handler2
+    hi: dh handler1, handler2
+see dh, db
+
+topic dh
+syntax
+    dh value, ...
+text
+    The high byte of each value (as db with > before each).
+see dl, db
+
+topic hex
+syntax
+    hex digits ...
+text
+    Bytes written as hexadecimal digits, two a byte; spaces may separate them. Only digits:
+    no expressions.
+example
+        hex 456789ABCDEF        ; db $45,$67,$89,$AB,$CD,$EF
+        hex 0 1 23 4567         ; db $00,$01,$23,$45,$67
+see db
+
+topic dsb
+also ds.b
+syntax
+    dsb count
+    dsb count, fill
+text
+    count bytes of fill (or [[fillvalue]]'s); in an [[enum]], count bytes reserved.
+example
+        dsb 4                   ; db 0,0,0,0
+see dsw, pad
+
+topic dsw
+also ds.w
+syntax
+    dsw count
+    dsw count, fill
+text
+    count words of fill (or [[fillvalue]]'s); in an [[enum]], count words reserved.
+see dsb
+
+topic incbin
+also bin
+syntax
+    incbin file
+    incbin file, from
+    incbin file, from, size
+text
+    A file's bytes: all of them, from offset from to its end, or size of them.
+example
+    tiles:
+        incbin "tiles.chr"
+        incbin "music.bin", $200, $2000
+see include
+
+section Names
+
+topic =
+syntax
+    name = expression
+text
+    Gives name the value of the expression, computed at once. It may be given another value
+    later.
+example
+        i = 1
+        i = i + 1
+see equ
+
+topic equ
+syntax
+    name equ text
+text
+    name stands for the text that follows, as C's #define: it is replaced where it is used,
+    before being computed. It is given once.
+example
+    one equ 1
+    plus equ +
+        db one plus one         ; db 1 + 1
+see =
+
+topic $
+syntax
+    $
+text
+    The address of the line being assembled. Assigning it ($ = address) is [[base]].
+see Expressions
+
+section Conditions and repetition
+
+topic if
+syntax
+    if condition
+    ...
+    elseif condition
+    ...
+    else
+    ...
+    endif
+text
+    Assembles the lines of the first branch whose condition is not 0, or else's.
+example
+        if j > 0
+            db i / j
+        else
+            db 0
+        endif
+see ifdef, ifndef, elseif, else, endif
+
+topic elseif
+syntax
+    elseif condition
+text
+    Another branch of an [[if]]: taken when the ones before were not and its condition is
+    not 0.
+see if
+
+topic else
+syntax
+    else
+text
+    The branch of an [[if]] taken when the others were not.
+see if
+
+topic endif
+syntax
+    endif
+text
+    Ends an [[if]], [[ifdef]] or [[ifndef]].
+see if
+
+topic ifdef
+syntax
+    ifdef name
+text
+    Assembles what follows up to [[else]] or [[endif]] when name is defined (by the source,
+    or by -d on the command line).
+example
+        ifdef DEBUG
+            jsr show_registers
+        endif
+see ifndef, if
+
+topic ifndef
+syntax
+    ifndef name
+text
+    Assembles what follows up to [[else]] or [[endif]] when name is not defined.
+see ifdef, if
+
+topic macro
+syntax
+    macro name parameter, ...
+    ...
+    endm
+text
+    A macro: name, used as an instruction, assembles its lines with the values given for its
+    parameters. Its labels are its own each time it is used.
+example
+        macro setAXY x, y, z
+            lda #x
+            ldx #y
+            ldy #z
+        endm
+
+        setAXY $12, $34, $56
+see endm, rept
+
+topic endm
+syntax
+    endm
+text
+    Ends a [[macro]].
+
+topic rept
+syntax
+    rept count
+    ...
+    endr
+text
+    Assembles its lines count times. Its labels are its own each time.
+example
+        i = 0
+        rept 256
+            db i
+            i = i + 1
+        endr
+see endr, macro
+
+topic endr
+syntax
+    endr
+text
+    Ends a [[rept]].
+
+section Files and checks
+
+topic include
+also incsrc
+syntax
+    include file
+text
+    Assembles another file's text here.
+example
+        include "constants.asm"
+see incbin
+
+topic error
+syntax
+    error "message"
+text
+    Stops the assembly with the message.
+example
+        if x > 100
+            error "X is out of range"
+        endif
+
+topic ignorenl
+syntax
+    ignorenl
+    ...
+    endinl
+text
+    The labels between them are left out of the FCEUX symbol files asm6f writes with -n (the
+    names of constants that would be taken for addresses).
+see endinl
+
+topic endinl
+syntax
+    endinl
+text
+    Ends an [[ignorenl]].
+
+topic unstable
+syntax
+    unstable
+text
+    Allows the undocumented instructions whose result is not always the same: [[sha|ahx]],
+    [[shx]], [[shy]] and [[tas]]. Without it they are an error.
+see hunstable
+
+topic hunstable
+syntax
+    hunstable
+text
+    Allows [[ane|xaa]], whose result changes from one 6502 to another, and what [[unstable]]
+    allows.
+
+section iNES header
+
+topic inesprg
+syntax
+    inesprg count
+text
+    The program's 16 KB banks of PRG ROM (0 to 255). Any of the ines and nes2 directives
+    makes asm6f start the file with an [[iNES header]]; those it does not give are 0.
+example
+        inesprg 2               ; 32 KB
+        ineschr 1               ; 8 KB
+        inesmap 0               ; NROM
+        inesmir 1               ; vertical mirroring
+see ineschr, inesmap, inesmir
+
+topic ineschr
+syntax
+    ineschr count
+text
+    The program's 8 KB banks of CHR ROM (0 to 255); 0: the cartridge has CHR RAM.
+see inesprg
+
+topic inesmap
+syntax
+    inesmap number
+text
+    The cartridge's [[Mappers|mapper]] (0 to 4095: above 255 only NES 2.0 has it).
+see inesprg, nes2sub
+
+topic inesmir
+syntax
+    inesmir flags
+text
+    The low four bits of the header's byte 6:
+
+        1   vertical mirroring (0: horizontal)
+        2   battery-backed RAM at 6000h
+        4   a 512-byte trainer before the PRG ROM
+        8   four screens
+see inesprg
+
+topic nes2prgram
+syntax
+    nes2prgram shift
+text
+    The PRG RAM's size as NES 2.0 writes it: 64 << shift bytes; 0: none. Any nes2 directive
+    makes the header NES 2.0's.
+example
+        nes2prgram 7            ; 8 KB
+see nes2bram, nes2chrram
+
+topic nes2bram
+syntax
+    nes2bram shift
+text
+    The battery-backed PRG RAM's size: 64 << shift bytes; 0: none.
+see nes2prgram
+
+topic nes2chrram
+syntax
+    nes2chrram shift
+text
+    The CHR RAM's size: 64 << shift bytes; 0: none.
+see nes2chrbram, nes2prgram
+
+topic nes2chrbram
+syntax
+    nes2chrbram shift
+text
+    The battery-backed CHR RAM's size: 64 << shift bytes; 0: none.
+see nes2chrram
+
+topic nes2sub
+syntax
+    nes2sub number
+text
+    The mapper's submapper (0 to 15).
+see inesmap
+
+topic nes2tv
+syntax
+    nes2tv model
+text
+    The console it runs on: 0 or 'N' NTSC, 1 or 'P' PAL, 2 or 'B' both.
+see Models
+
+topic nes2vs
+syntax
+    nes2vs
+text
+    Makes the header NES 2.0's. (asm6f 1.6_f03 writes nothing more for it: the console type
+    stays the NES's, not the Vs. System's.)
+
+section Expressions
+
+topic Expressions
+text
+    What an expression takes:
+
+        numbers        12345  $ABCD  0ABCDh  %0101  0101b  'A'
+        names          labels, and $: the address of the line
+        a byte         <word (its low byte)  >word (its high byte)
+        arithmetic     + - * / %
+        shifts         << >>
+        bitwise        & | ^ ~
+        logical        ! && ||
+        comparisons    = or ==, <> or !=, < > <= >=
+
+    The operators as C's, from the first to bind: unary ones, * / %, + -, << >>, comparisons
+    of order, of equality, &, ^, |, &&, ||. Parentheses group. In a string or a character,
+    ', " and \ go after a \.
+example
+        lda #<table
+        ldx #>table
+        db (1 << 3) | 2
+see $, <, >
+
+topic <
+syntax
+    <word
+    a < b
+text
+    Before a value: its low byte (bits 0-7). Between two: 1 if a is less than b, else 0.
+example
+        lda #<table
+see >, Expressions
+
+topic >
+syntax
+    >word
+    a > b
+text
+    Before a value: its high byte (bits 8-15). Between two: 1 if a is greater than b, else
+    0.
+example
+        lda #>table
+see <, Expressions

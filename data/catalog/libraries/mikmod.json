@@ -1,0 +1,45 @@
+// MikMod 3.3.13, a library of RIDE51's catalog (D-065, D-067, D-097; the format: docs/05 §8):
+// libmikmod's own DOS port built by us (scripts/ride51-tools/mikmod.sh) with DJGPP and Open
+// Watcom (its Makefile.wat), each with its debugging build.
+{
+    "format": 1,
+    "order": 60,
+    "id": "mikmod",
+    "name": "MikMod",
+    "platforms": ["msdos"],
+    "version": "3.3.13 (libmikmod's DOS port; DJGPP and Open Watcom)",
+    "description": "Module music and sound effects on their own: MOD, S3M, XM, IT and more, through Sound Blaster, Gravis Ultrasound or Windows Sound System",
+    "license": "LGPL 2 or later",
+    "licenseUrl": "https://sourceforge.net/p/mikmod/code/ci/master/tree/libmikmod/COPYING.LIB",
+    "homeUrl": "https://mikmod.sourceforge.net",
+    "program": "libmikmod.a",
+    "downloads": {
+        "dos": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/mikmod-3.3.13-dos.tar.xz",
+            "sha256": "8c37b6f481589cec8088ac09b28e8a7709629d963a2d2438838cc9921dac80f1",
+            "size": 1037144,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": { "*": { "bin": "lib", "download": "dos" } },
+    "includes": ["${root}/include"],
+    "sources": "/ride51-tools/mikmod",
+    "builds": {
+        "djgpp": {
+            "compile": "-I${root}/include",
+            "link": "-L${root}/lib -lmikmod",
+            "debug": { "link": "-L${root}/lib -lmikmodd" }
+        },
+        // Built with the arguments on the stack (Makefile.wat).
+        "openwatcom": {
+            "compile": "-i=${root}/include",
+            "link": "libpath ${root}/lib library mikmod",
+            "debug": { "link": "libpath ${root}/lib library mikmodd" },
+            "requires": [
+                { "when": "dos.mode=protected",
+                  "why": "MikMod is built for 32-bit programs: choose protected mode" }
+            ],
+            "traits": ["stack-calls"]
+        }
+    }
+}

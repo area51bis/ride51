@@ -13,6 +13,7 @@ running, picture, keys and its own menus.
 | File | Contents |
 |------|----------|
 | `EmuWindow.h/.cpp` | The base application |
+| `EmuWindowTape.cpp` | Browse tape (its blocks in a list), apart: only the emulators with tapes link the player |
 
 Limitations: the integrated mode (the screen in an IDE panel through
 shared memory, D-051) is not done yet.

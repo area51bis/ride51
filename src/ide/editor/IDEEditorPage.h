@@ -82,10 +82,11 @@ public:
 class IDEWordDocumentation {
 public:
     virtual ~IDEWordDocumentation();
-    /* `word` of `page`'s text: its declaration or syntax (code, unless `out` has one: the
-     * analysis's), what it is (text), where it is told (footer, after `out`'s); false:
-     * nothing (`out` unchanged). */
-    virtual bool describeWord(IDEEditorPage *page, CoreStr word, UITooltipContent *out) = 0;
+    /* `word` of `page`'s text (`before`: the character before it, 0 none): its declaration
+     * or syntax (code, unless `out` has one: the analysis's), what it is (text), where it is
+     * told (footer, after `out`'s); false: nothing (`out` unchanged). */
+    virtual bool describeWord(IDEEditorPage *page, CoreStr word, char before,
+                              UITooltipContent *out) = 0;
     /* The signature of a call of `name` in `page`'s text, the parameter after `commas` commas
      * emphasized (Parameter info); false: none. */
     virtual bool signatureOf(IDEEditorPage *page, CoreStr name, int commas,
@@ -114,10 +115,13 @@ public:
     void                  setEncoding(CoreTextEncoding encoding);
 
     /* The language its text is colored as. Loading and saving under a new
-     * name choose it by the file's name, unless the user chose one
-     * (`chosen`). */
+     * name choose it by the file's name and platform (IDEHeaders::languageOf), unless the
+     * user chose one (`chosen`). */
     const IDELanguageService &language() const { return *_language; }
     void                      setLanguage(const IDELanguageService &language, bool chosen);
+    /* Chooses it again, unless the user chose one (the project, or its active target, changed
+     * its platform); whether it changed. */
+    bool                      updateLanguage();
 
     /* What names mean, or NULL when its language has no analysis. */
     const IDEDocumentAnalysis *analysis() const { return _analysis; }

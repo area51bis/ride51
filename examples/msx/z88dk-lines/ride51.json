@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z88dk-lines",
+  "settings": {
+    "toolchain": "z88dk"
+  },
+  "targets": {
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    }
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "lines",
   "settings": {
     "toolchain": "z51"
@@ -20,6 +20,10 @@
       "settings": {
         "cpc.output": "dsk"
       }
+    },
+    "msx": {
+      "platform": "msx",
+      "settings": {}
     }
   }
 }

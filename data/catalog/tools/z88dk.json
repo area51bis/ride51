@@ -1,0 +1,90 @@
+// z88dk: a tool of RIDE51's catalog (D-054, D-066, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 80,
+    "id": "z88dk",
+    "name": "z88dk",
+    "platforms": ["zxspectrum", "amstradcpc", "msx", "sms"],
+    "version": "2.5",
+    "description": "Z80 C compiler (sccz80), assembler, linker and libraries, for the Spectrum, the CPC, the MSX, the Master System and more",
+    "license": "Clarified Artistic License",
+    "licenseUrl": "https://github.com/z88dk/z88dk/blob/master/LICENSE",
+    "homeUrl": "https://z88dk.org",
+    "program": "zcc",
+    // zcc runs the rest of z88dk's programs through PATH and finds its targets' configuration
+    // through ZCCCFG.
+    "environment": ["ZCCCFG=${root}/lib/config", "PATH=${bin}${pathsep}${env:PATH}"],
+    // The authors' Windows build is their whole tree; what zcc uses is kept, the same as our
+    // Linux and macOS builds hold (appmake's snapshots too: a .sna is made from them), with
+    // GNU m4 in bin/.
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/z88dk-2.5-linux-x64.tar.xz",
+            "sha256": "3c272ce07cf69910c28bb76b502dd7cc18295e6dd29e49ef33673e2a6f7ef807",
+            "size": 11097012,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/z88dk/z88dk/releases/download/v2.5/z88dk-win32-2.5.zip",
+            "sha256": "7f3a1618d6abb0ae8933833f5db88712c56d3caac85474b14fdc152296a045a7",
+            "size": 131062356,
+            "archive": "zip",
+            "root": "z88dk",
+            "keep": ["bin/", "lib/", "include/", "libsrc/", "src/m4/", "src/appmake/data/", "LICENSE"]
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/z88dk-2.5-macos-x64.tar.xz",
+            "sha256": "50f51607ef095bb539a6c3ef5af8049b6118b8ad6ebfb1f6eb04803ed7523b33",
+            "size": 10371724,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/z88dk-2.5-macos-arm64.tar.xz",
+            "sha256": "b8e7eaa71547d5f65ab0facbe319196ae0f4cd5174c852134af526c02ef2f8f0",
+            "size": 9538356,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "bin", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    // sccz80 as GCC ("f.c:3:14: fatal error: ..."), zsdcc with a number ("f.c:3: error 20:
+    // ...", the number the code), z80asm without a column; the linker names a C line as
+    // -debug wrote it ("f.c::main::1::3:18: error: undefined symbol: _x").
+    "diagnostics": [
+        { "pattern": "^(.+?)::[^:]*::\\d+::\\d+:(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "message": 4 },
+        { "pattern": "^(.+?):(\\d+):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 },
+        { "pattern": "^(.+?):(\\d+): (\\w+) (\\d+): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5 },
+        { "pattern": "^(.+?):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "message": 4 }
+    ],
+    // z80asm: INCLUDE, and the binaries BINARY (INCBIN); a label is marked ("name:", ".name"),
+    // directives may start in the first column.
+    "includeDirectives": {
+        "words": [{ "word": "include", "nested": true }, { "word": "binary" }, { "word": "incbin" }],
+        "labels": "marked"
+    },
+    "settings": [
+        { "key": "tool.z88dk.compiler", "type": "choice", "default": "sccz80", "page": "toolOptions",
+          "label": "z88dk: C compiler", "description": "The compiler zcc runs for C sources",
+          "values": [["sccz80", "sccz80 (z88dk's own)"], ["sdcc", "zsdcc (SDCC with z88dk's patch)"]] },
+        { "key": "tool.z88dk.library", "type": "choice", "default": "classic", "page": "toolOptions",
+          "label": "z88dk: C library",
+          "description": "The C library and start-up code the program is built with",
+          "values": [["classic", "Classic"], ["new", "New"]] },
+        { "key": "tool.z88dk.cflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "z88dk: compiler",
+          "description": "Options given to zcc for C sources besides the settings' own (words between blanks; \"quotes\" keep blanks)" },
+        { "key": "tool.z88dk.asmflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "z88dk: assembler",
+          "description": "Options given to zcc for assembler sources besides the settings' own" },
+        { "key": "tool.z88dk.ldflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "z88dk: linker", "description": "Options given to zcc's link besides the settings' own" }
+    ]
+}

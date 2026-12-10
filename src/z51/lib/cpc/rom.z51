@@ -9,65 +9,65 @@ import "strings"
 
 /// a character, as PRINT writes it (TXT OUTPUT): the firmware keeps the cursor and the pens;
 /// its control codes work (13 back to the left, 10 down, 31 a position...)
-asm fn rom_putc(c: byte in A) {
+asm fn cpc_rom_putc(c: byte in A) {
     jp 0xBB5A
 }
 
 /// a text: n characters, or (LEN_Z, the default) up to its 0
-fn rom_print(s: *byte, n: byte = LEN_Z) {
+fn cpc_rom_print(s: *byte, n: byte = LEN_Z) {
     if n == LEN_Z {
-        for c in s while c != 0 { rom_putc(c) }
+        for c in s while c != 0 { cpc_rom_putc(c) }
     } else {
-        for c in s[0..<n] { rom_putc(c) }
+        for c in s[0..<n] { cpc_rom_putc(c) }
     }
 }
 
 /// where the next character goes: column x, row y from 0 at the top left (TXT SET CURSOR)
-asm fn rom_set_cursor_pos(x: byte in H, y: byte in L) {
+asm fn cpc_rom_set_cursor_pos(x: byte in H, y: byte in L) {
     inc h
     inc l
     jp 0xBB75
 }
 
 /// a number (0-65535) in decimal
-fn rom_print_num(n: word) {
+fn cpc_rom_print_num(n: word) {
     var digits: byte[5]
-    rom_print(&digits[0], _decimal(n, &digits[0]))
+    cpc_rom_print(&digits[0], _decimal(n, &digits[0]))
 }
 
 /// the text's pen and its paper's (TXT SET PEN, TXT SET PAPER)
-asm fn rom_set_pen(pen: byte in A) {
+asm fn cpc_rom_set_pen(pen: byte in A) {
     jp 0xBB90
 }
 
-asm fn rom_set_paper(pen: byte in A) {
+asm fn cpc_rom_set_paper(pen: byte in A) {
     jp 0xBB96
 }
 
 /// the screen cleared in the paper, the cursor at the top left, as CLS (TXT CLEAR WINDOW)
-asm fn rom_clear_screen() {
+asm fn cpc_rom_clear_screen() {
     jp 0xBB6C
 }
 
 /// the screen's mode (SCR SET MODE: cleared)
-asm fn rom_set_mode(mode: byte in A) {
+asm fn cpc_rom_set_mode(mode: byte in A) {
     jp 0xBC0E
 }
 
 /// a pen's color, one of the 27 (SCR SET INK, not flashing)
-asm fn rom_set_ink(pen: byte in A, color: byte in B) {
+asm fn cpc_rom_set_ink(pen: byte in A, color: byte in B) {
     ld c,b
     jp 0xBC32
 }
 
 /// the border's color (SCR SET BORDER, not flashing)
-asm fn rom_set_border(color: byte in B) {
+asm fn cpc_rom_set_border(color: byte in B) {
     ld c,b
     jp 0xBC38
 }
 
 /// the last key pressed (KM READ CHAR), or 0 if none
-asm fn rom_get_key(): byte in A {
+asm fn cpc_rom_get_key(): byte in A {
     call 0xBB09
     ret c
     xor a
@@ -75,30 +75,30 @@ asm fn rom_get_key(): byte in A {
 }
 
 /// waits for a key and gives it (KM WAIT CHAR)
-asm fn rom_wait_key(): byte in A {
+asm fn cpc_rom_wait_key(): byte in A {
     jp 0xBB06
 }
 
 /// a point, in the graphics' pen (GRA PLOT ABSOLUTE): x 0-639, y 0-399 from the bottom, in any
 /// mode, as PLOT
-asm fn rom_plot(x: word in DE, y: word in HL) {
+asm fn cpc_rom_plot(x: word in DE, y: word in HL) {
     jp 0xBBEA
 }
 
 /// the graphics' position (GRA MOVE ABSOLUTE), as MOVE
-asm fn rom_move_to(x: word in DE, y: word in HL) {
+asm fn cpc_rom_move_to(x: word in DE, y: word in HL) {
     jp 0xBBC0
 }
 
 /// a line from the graphics' position to (x, y), which becomes it (GRA LINE ABSOLUTE), as DRAW
-asm fn rom_draw_to(x: word in DE, y: word in HL) {
+asm fn cpc_rom_draw_to(x: word in DE, y: word in HL) {
     jp 0xBBF6
 }
 
 /// a note on channel A (SOUND QUEUE): its tone period (0-4095, 125000 / Hz), its length in
 /// hundredths of a second, its volume (0-15), as SOUND 1, period, length, volume. False when the
 /// channel's queue is full
-fn rom_sound(period: word, length: word, volume: byte): bool {
+fn cpc_rom_sound(period: word, length: word, volume: byte): bool {
     _sound[0] = 1
     _sound[3] = lo(period)
     _sound[4] = hi(period)
@@ -116,7 +116,7 @@ asm fn _sound_queue(block: *byte in HL): bool in carry {
 
 /// a file's bytes to `addr` (CAS IN OPEN, CAS IN DIRECT): from the tape, or the disk with
 /// AMSDOS; its name a text ending in 0. True when it loaded
-fn rom_load(name: *byte, addr: *byte): bool {
+fn cpc_rom_load(name: *byte, addr: *byte): bool {
     if !_in_open(name, lo(str_length(name))) { return false }
     var ok: bool = _in_direct(addr)
     _in_close()
@@ -138,7 +138,7 @@ asm fn _in_close() {
 
 /// `length` bytes from `addr` to a binary file (CAS OUT OPEN, CAS OUT DIRECT): to the tape, or
 /// the disk with AMSDOS. True when it was written
-fn rom_save(name: *byte, addr: *byte, length: word): bool {
+fn cpc_rom_save(name: *byte, addr: *byte, length: word): bool {
     if !_out_open(name, lo(str_length(name))) { return false }
     var ok: bool = _out_direct(addr, length)
     _out_close()

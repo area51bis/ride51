@@ -20,11 +20,15 @@ static const struct {
     { "zxspectrum", "zx.roms", UI_ICON_ROM },
     { "amstradcpc", "cpc.machine", UI_ICON_MACHINE },
     { "amstradcpc", "cpc.crtc", UI_ICON_CPU },
+    { "msx", "msx.machine", UI_ICON_MACHINE },
+    { "sms", "sms.machine", UI_ICON_MACHINE },
+    { "nes", "nes.machine", UI_ICON_MACHINE },
 };
 
 IDEScreenPanel::IDEScreenPanel()
     : UIDockPanel("screen", "Sc&reen", UI_DOCK_RIGHT), _view(new UIPictureView()),
-      _session(NULL), _fitted(0, 0), _workspace(NULL), _shown(false), _shownTarget(-1)
+      _listener(NULL), _session(NULL), _fitted(0, 0), _workspace(NULL), _shown(false),
+      _shownTarget(-1)
 {
     UIBox *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
     UIBox *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);
@@ -156,7 +160,7 @@ void IDEScreenPanel::workspaceChanged(IDEWorkspace &workspace, unsigned what)
     showChoices();
 }
 
-/* A setting chosen in the row: written, and the program run again with it. */
+/* A setting chosen in the row: written, and the program started again with it (the listener). */
 bool IDEScreenPanel::onNotify(const UINotification &n)
 {
     for (int i = 0; i < MAX_CHOICES && n.kind == UI_NOTIFY_CHANGED; i++) {
@@ -166,8 +170,8 @@ bool IDEScreenPanel::onNotify(const UINotification &n)
             CoreError err;
             core_error_clear(&err);
             if (k >= 0 && _workspace->setSetting(c.info->key, c.values.at(k).cStr(), &err) &&
-                _session != NULL && _session->active()) {
-                notify(UI_NOTIFY_COMMAND, "run.rerun");
+                _session != NULL && _session->active() && _listener != NULL) {
+                _listener->screenSettingChanged();
             }
             return true;
         }

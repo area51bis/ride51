@@ -1,0 +1,32 @@
+// z51c, RIDE51's own compiler (P-02, D-084): beside the IDE's program on every host
+// (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 90,
+    "id": "z51",
+    "name": "Z51",
+    "platforms": ["zxspectrum", "amstradcpc", "msx", "sms"],
+    "version": "RIDE51's own",
+    "description": "The Z51 language's compiler and assembler, for the Spectrum, the CPC, the MSX and the Master System (14)",
+    "license": "RIDE51's",
+    "program": "z51c",
+    "bundled": true,
+    "hosts": {
+        "linux-x64": { "bin": "" },
+        "linux-arm64": { "bin": "" },
+        "windows-x64": { "bin": "" },
+        "macos-x64": { "bin": "" },
+        "macos-arm64": { "bin": "" }
+    },
+    // GCC's form: "src/main.z51:3:5: error: ...".
+    "diagnostics": [
+        { "pattern": "^(.+?):(\\d+):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 },
+        { "pattern": "^(.+?):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "message": 4 }
+    ],
+    "settings": [
+        { "key": "tool.z51.flags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "Z51", "description": "Options given to z51c besides the settings' own" }
+    ]
+}

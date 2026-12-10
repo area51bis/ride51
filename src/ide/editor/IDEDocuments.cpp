@@ -1,6 +1,8 @@
 #include "ide/editor/IDEDocuments.h"
 
 #include "core/path.h"
+#include "core/str.h"
+#include "ide/lang/IDELanguages.h"
 #include "ide/editor/IDEEncodingDialog.h"
 #include "ide/editor/IDETextFile.h"
 #include "plat/process.h"
@@ -30,9 +32,9 @@ struct IDEDocuments::Command {
 };
 
 const IDEDocuments::Command IDEDocuments::COMMANDS[] = {
-    { "file.new", "&New", 'n', PLAT_MOD_CTRL, &IDEDocuments::runNew, &IDEDocuments::always,
+    { "file.new", "New &file", 'n', PLAT_MOD_CTRL, &IDEDocuments::runNew, &IDEDocuments::always,
       NO_EOL, NULL },
-    { "file.open", "&Open...", 'o', PLAT_MOD_CTRL, &IDEDocuments::runOpen,
+    { "file.open", "Open f&ile...", 'o', PLAT_MOD_CTRL, &IDEDocuments::runOpen,
       &IDEDocuments::always, NO_EOL, NULL },
     { "file.save", "&Save", 's', PLAT_MOD_CTRL, &IDEDocuments::runSave,
       &IDEDocuments::hasCurrent, NO_EOL, NULL },
@@ -467,7 +469,11 @@ bool IDEDocuments::choosePath(bool forSaving, const char *suggested, UIString *o
                         forSaving ? "Save as" : "Open");
     IDEEditorPage *shown = current();
 
-    dialog.addFilter("Sources", "*.c;*.h;*.cpp;*.hpp;*.asm;*.inc;*.s;*.bas;*.bat;*.txt");
+    CoreStrBuf     sources;
+    core_strbuf_init(&sources);
+    IDELanguages::allPatterns(&sources);   /* the files the editor knows */
+    dialog.addFilter("Supported files", core_strbuf_cstr(&sources), false);
+    core_strbuf_fini(&sources);
     dialog.addFilter("All files", "*");
     if (forSaving && shown && shown->hasPath()) {   /* Save as: beside the file */
         CoreStr dir = core_path_parent(core_str_from_cstr(shown->path().cStr()));

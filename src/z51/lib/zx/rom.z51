@@ -5,8 +5,8 @@ import "strings"
 var _open: bool
 
 /// a character through the screen's channel, as PRINT does: the ROM keeps the position and the
-/// colors; its control codes work (13 a new line, 16 INK, 17 PAPER, 22 AT, 23 TAB)
-fn rom_putc(c: byte) {
+/// colors; its control codes work (13 a new line, 16 ZX_INK, 17 ZX_PAPER, 22 ZX_AT, 23 ZX_TAB)
+fn zx_rom_putc(c: byte) {
     if !_open {
         _rom_channel(2)
         _open = true
@@ -24,25 +24,25 @@ asm fn _rom_rst16(c: byte in A) {
     ret
 }
 
-/// a text: n characters, or (LEN_Z, the default) up to its 0; its control codes work, with 0s in them
-/// when n is given (22, 0, 0: AT 0,0)
-fn rom_print(s: *byte, n: byte = LEN_Z) {
+/// a text: n characters, or (LEN_Z, the default) up to its 0; its control codes work, with 0s in
+/// them when n is given (22, 0, 0: ZX_AT 0,0)
+fn zx_rom_print(s: *byte, n: byte = LEN_Z) {
     if n == LEN_Z {
-        for c in s while c != 0 { rom_putc(c) }
+        for c in s while c != 0 { zx_rom_putc(c) }
     } else {
-        for c in s[0..<n] { rom_putc(c) }
+        for c in s[0..<n] { zx_rom_putc(c) }
     }
 }
 
 /// where the next character goes: column x (0-31), row y (0-21)
-fn rom_set_cursor_pos(x: byte, y: byte) {
-    rom_putc(22)
-    rom_putc(y)
-    rom_putc(x)
+fn zx_rom_set_cursor_pos(x: byte, y: byte) {
+    zx_rom_putc(22)
+    zx_rom_putc(y)
+    zx_rom_putc(x)
 }
 
 /// a number (0-65535), as PRINT does
-fn rom_print_num(n: word) {
+fn zx_rom_print_num(n: word) {
     if !_open {
         _rom_channel(2)
         _open = true
@@ -56,26 +56,26 @@ asm fn _rom_print_bc(n: word in BC) {
     ret
 }
 
-/// clears the screen with the colors of the system variables (PAPER, INK), as CLS
-asm fn rom_clear_screen() {
+/// clears the screen with the colors of the system variables (ZX_PAPER, ZX_INK), as CLS
+asm fn zx_rom_clear_screen() {
     call 0x0D6B
     ret
 }
 
 /// the border's color, as BORDER (the ROM keeps it for its own sounds)
-asm fn rom_set_border(c: byte in A) {
+asm fn zx_rom_set_border(c: byte in A) {
     call 0x229B
     ret
 }
 
 /// a sound through the ROM's BEEPER: each half of a cycle `period` (its HL), `cycles` cycles (DE)
-asm fn rom_beep(period: word in HL, cycles: word in DE) {
+asm fn zx_rom_beep(period: word in HL, cycles: word in DE) {
     call 0x03B5
     ret
 }
 
 /// the last key pressed since the last call (0: none), as INKEY$ but each key once
-fn rom_get_key(): byte {
+fn zx_rom_get_key(): byte {
     var flags: byte = mem[0x5C3B]
     if flags & 0x20 == 0 { return 0 }
     mem[0x5C3B] = flags & 0xDF
@@ -83,13 +83,13 @@ fn rom_get_key(): byte {
 }
 
 /// a pixel: x 0-255, y 0-175 from the bottom, as PLOT
-asm fn rom_plot(x: byte in C, y: byte in B) {
+asm fn zx_rom_plot(x: byte in C, y: byte in B) {
     call 0x22E5
     ret
 }
 
 /// a block from the tape (with the flag 255, as LOAD "" CODE): true when it loaded well
-asm fn rom_load(addr: word in IX, len: word in DE): bool in carry {
+asm fn zx_rom_load(addr: word in IX, len: word in DE): bool in carry {
     ld a,255
     scf
     call 0x0556
@@ -97,7 +97,7 @@ asm fn rom_load(addr: word in IX, len: word in DE): bool in carry {
 }
 
 /// a block to the tape (with the flag 255)
-asm fn rom_save(addr: word in IX, len: word in DE) {
+asm fn zx_rom_save(addr: word in IX, len: word in DE) {
     ld a,255
     call 0x04C2
     ret

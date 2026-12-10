@@ -1,0 +1,84 @@
+// Open Watcom: a tool of RIDE51's catalog (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 10,
+    "id": "openwatcom",
+    "name": "Open Watcom C/C++",
+    "platforms": ["msdos"],
+    "version": "2.0 (2026-11-01 build, with DOS/4GW and PMODE/W)",
+    "description": "C and C++ compilers, assembler (wasm), linker and the DOS/4GW and PMODE/W extenders, for 16 and 32-bit DOS",
+    "license": "Sybase Open Watcom Public License 1.0",
+    "licenseUrl": "https://github.com/open-watcom/open-watcom-v2/blob/master/license.txt",
+    "homeUrl": "https://github.com/open-watcom/open-watcom-v2",
+    "program": "wcl",
+    "rootVariable": "WATCOM",
+    // binw: PMODE/W's stub
+    "environment": [
+        "WATCOM=${root}",
+        "INCLUDE=${root}/h",
+        "EDPATH=${root}/eddat",
+        "PATH=${bin}${pathsep}${root}/binw${pathsep}${env:PATH}"
+    ],
+    // Its own snapshot (a dated build, never Current-build, D-054) holds every host's programs;
+    // each host keeps its own and what all share, with the DOS extenders protected-mode
+    // programs use (binw/, DOS programs: DOS/4GW runs beside the program, PMODE/W is bound
+    // into it; their documents hold their licenses). The snapshot's macOS programs need
+    // macOS 12: ours (scripts/ride51-tools/openwatcom.sh) are built from the same source,
+    // packed with the snapshot's shared parts.
+    "downloads": {
+        "snapshot": {
+            "url": "https://github.com/open-watcom/open-watcom-v2/releases/download/2026-11-01-Build/ow-snapshot.tar.xz",
+            "sha256": "89e90b7544cf3ea4a38124ec4c104a5027f31101405d7115c3f833daa465bb48",
+            "size": 150225124,
+            "archive": "tar.xz",
+            "keep": ["eddat/", "h/", "lib286/", "lib386/", "license.txt", "readme.txt",
+                     "binw/dos4gw.exe", "binw/dos4gw.doc", "binw/pmodew.exe", "binw/pmodew.doc"]
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/openwatcom-2026-11-01-macos-x64.tar.xz",
+            "sha256": "190781ef88c0a85ff0f6c60ad20e25da07db32f61f1b81d4037b9458a7622711",
+            "size": 9556136,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/openwatcom-2026-11-01-macos-arm64.tar.xz",
+            "sha256": "f63d36b264360e21436006efd5bb376623523cf47ba269f1a066d2698cb2fa90",
+            "size": 9262096,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "binl64", "download": "snapshot", "keep": ["binl64/"] },
+        "linux-arm64": { "bin": "arml64", "download": "snapshot", "keep": ["arml64/"] },
+        "windows-x64": { "bin": "binnt64", "download": "snapshot", "keep": ["binnt64/"] },
+        "macos-x64": { "bin": "bino64", "download": "macos-x64" },
+        "macos-arm64": { "bin": "armo64", "download": "macos-arm64" }
+    },
+    // wcl, wcc, wpp, wasm, wlink:
+    //   hello.c(13): Error! E1011: Symbol 'x' has not been declared
+    //   hello.c(11): Note! N2003: source conversion type is 'int'
+    //   Error! E2028: foo_ is an undefined reference              (wlink)
+    //   Error: Compiler returned a bad status compiling 'hello.c' (wcl)
+    "diagnostics": [
+        { "pattern": "^(.+)\\((\\d+)\\): (\\w+)! ([A-Z]\\d+): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5 },
+        { "pattern": "^(\\w+)! ([A-Z]\\d+): (.*)$", "severity": 1, "code": 2, "message": 3 },
+        { "pattern": "^Error: ", "mark": "error" }
+    ],
+    // wasm reads MASM's include lines (its objects' dependencies).
+    "includeDirectives": {
+        "words": [{ "word": "include", "nested": true }],
+        "labels": "none"
+    },
+    "settings": [
+        { "key": "tool.openwatcom.cflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "Open Watcom: compiler",
+          "description": "Options given to the C and C++ compilers besides the settings' own (words between blanks; \"quotes\" keep blanks)" },
+        { "key": "tool.openwatcom.asmflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "Open Watcom: assembler",
+          "description": "Options given to wasm besides the settings' own" },
+        { "key": "tool.openwatcom.ldflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "Open Watcom: linker",
+          "description": "Directives given to wlink besides the settings' own" }
+    ]
+}

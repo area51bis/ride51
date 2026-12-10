@@ -30,6 +30,9 @@ public:
      * foreground and background, clipped to the framebuffer. */
     void draw(const PlatFramebuffer &fb, int x, int y, int scale, uint32_t cp, UIColor fg,
               UIColor bg) const;
+    /* The same for any cell of 16 rows (an icon's, UICellBuffer). */
+    static void drawRows(const PlatFramebuffer &fb, int x, int y, int scale,
+                         const uint8_t *rows, UIColor fg, UIColor bg);
 
 private:
     enum { TABLE_SIZE = 0x2800 };

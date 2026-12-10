@@ -30,8 +30,8 @@ small changes then.
 ```
 // hello — a greeting in color
 
-import "screen"
-import "text"
+import "zx/screen"
+import "zx/text"
 
 fn main() {
     set_attr(Attr { ink: WHITE, paper: BLUE })
@@ -46,8 +46,8 @@ fn main() {
 }
 ```
 
-- `import "screen"` and `import "text"` bring in two modules of the
-  [library](07-library.md): the screen's colors and clearing, and text.
+- `import "zx/screen"` and `import "zx/text"` bring in two modules of the
+  Spectrum's [library](07-library.md): the screen's colors and clearing, and text.
 - `fn main()` is where the program starts. When `main` returns, the
   program stops (interrupts off, `HALT`): a game or a demo ends in a
   `loop`.
@@ -59,13 +59,14 @@ fn main() {
 
 ## Building and running it
 
-**In RIDE51**: **Project ▸ New project...**, the ZX Spectrum and the Z51
+**In RIDE51**: **File ▸ New project...**, the ZX Spectrum and the Z51
 toolchain, with a first source; that source is the program. **Run ▸ Run**
 (Shift+F10) builds it and runs it in zx51; **Run ▸ Debug** (Shift+F9)
 runs it under the debugger, line by line. The editor marks errors and
 warnings as you type and shows each line's T-states in the margin
 (the margin's context menu, or Settings ▸ Editor). The examples in
-`examples/z51` are Z51 projects, each built for the Spectrum and the CPC.
+`examples/z51` are Z51 projects, each built for the Spectrum, the CPC and the MSX
+(`sprites` also for the Master System).
 
 **From the command line**:
 

@@ -33,12 +33,12 @@ typedef struct CoreArenaMark {
 
 #define CORE_ARENA_DEFAULT_BLOCK_SIZE (64u * 1024u)
 
-/* Alignment of a type, without C11 _Alignof. (C++ may not define a type
- * inside offsetof, so it uses the compiler's operator; so does MSVC, which
- * warns of a type defined there.) */
+/* Alignment of a type, without C11 _Alignof: the compiler's operator (a type
+ * defined inside offsetof is not C++, MSVC warns of it and clang calls it C23's),
+ * else that offsetof. */
 #if defined(CORE_COMPILER_MSVC)
 #  define CORE_ALIGNOF(type) __alignof(type)
-#elif defined(__cplusplus)
+#elif defined(CORE_COMPILER_GNU_LIKE)
 #  define CORE_ALIGNOF(type) __alignof__(type)
 #else
 #  define CORE_ALIGNOF(type) offsetof(struct { char c; type t; }, t)

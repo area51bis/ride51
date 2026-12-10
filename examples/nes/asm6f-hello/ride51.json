@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "name": "asm6f-hello",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "asm6f"
+  },
+  "targets": {
+    "nes": {
+      "platform": "nes",
+      "settings": {}
+    }
+  }
+}

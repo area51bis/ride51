@@ -18,6 +18,8 @@ static const struct {
     { "project.runConfig.", "&Run configuration" },
 };
 static const char NO_PROJECT[] = "project.none";   /* the submenus' entry without a project */
+static const char NO_RECENT[] = "project.noRecent";   /* Recent projects' without one */
+static const char RECENT[] = "project.recent.";       /* + a recent project's file */
 
 struct IDEProjectManager::Command {
     const char *id;
@@ -31,9 +33,9 @@ struct IDEProjectManager::Command {
 const IDEProjectManager::Command IDEProjectManager::COMMANDS[] = {
     { "project.new", "&New project...", PLAT_KEY_NONE, 0, &IDEProjectManager::runNew,
       &IDEProjectManager::always },
-    { "project.open", "&Open project...", PLAT_KEY_NONE, 0, &IDEProjectManager::runOpen,
-      &IDEProjectManager::always },
-    { "project.close", "&Close project", PLAT_KEY_NONE, 0, &IDEProjectManager::runClose,
+    { "project.open", "&Open project...", 'o', PLAT_MOD_CTRL | PLAT_MOD_SHIFT,
+      &IDEProjectManager::runOpen, &IDEProjectManager::always },
+    { "project.close", "Clos&e project", PLAT_KEY_NONE, 0, &IDEProjectManager::runClose,
       &IDEProjectManager::hasProject },
     { "project.settings", "Project &settings...", PLAT_KEY_NONE, 0,
       &IDEProjectManager::runSettings, &IDEProjectManager::hasProject },
@@ -45,7 +47,8 @@ const IDEProjectManager::Command IDEProjectManager::COMMANDS[] = {
 IDEProjectManager::IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *documents,
                                      UIDockArea *dock, UICommandTable &commands)
     : _workspace(workspace), _documents(documents), _dock(dock), _commands(commands),
-      _panel(new IDEProjectPanel(workspace, documents, commands))
+      _panel(new IDEProjectPanel(workspace, documents, commands)), _recentMenu(NULL),
+      _runList(NULL)
 {
     size_t i;
     for (i = 0; i < IDE_LIST_COUNT; i++) {
@@ -56,6 +59,7 @@ IDEProjectManager::IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *docu
                      UIShortcut(COMMANDS[i].key, COMMANDS[i].modifiers), this);
     }
     commands.add(NO_PROJECT, "No project open", UIShortcut(), this);
+    commands.add(NO_RECENT, "No recent projects", UIShortcut(), this);
     commands.setIcon("project.settings", UI_ICON_SETTINGS);
     _dock->addPanel(_panel);
     _workspace->addListener(this);
@@ -64,6 +68,9 @@ IDEProjectManager::IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *docu
 IDEProjectManager::~IDEProjectManager()
 {
     _panel->detach();   /* the dock destroys it, after the workspace is gone */
+    if (_runList != NULL) {   /* the toolbar's: the root destroys it later */
+        _runList->detach();
+    }
     _workspace->removeListener(this);
 }
 
@@ -93,11 +100,17 @@ int IDEProjectManager::entryOf(UICommandId id, IDEProjectList *list) const
     return -1;
 }
 
+const char *IDEProjectManager::recentFile(UICommandId id)
+{
+    size_t n = sizeof RECENT - 1;
+    return strncmp(id.text(), RECENT, n) == 0 ? id.text() + n : "";
+}
+
 bool IDEProjectManager::commandEnabled(UICommandId id)
 {
     const Command *c = find(id);
     IDEProjectList list;
-    return c ? (this->*c->enabled)() : entryOf(id, &list) >= 0;
+    return c ? (this->*c->enabled)() : recentFile(id)[0] != '\0' || entryOf(id, &list) >= 0;
 }
 
 bool IDEProjectManager::commandChecked(UICommandId id)
@@ -118,6 +131,11 @@ void IDEProjectManager::commandExecute(UICommandId id)
         }
         return;
     }
+    if (recentFile(id)[0] != '\0') {
+        UIString file(recentFile(id));   /* the commands may be made again meanwhile */
+        openProject(file.cStr());
+        return;
+    }
     index = entryOf(id, &list);
     if (index >= 0) {
         _workspace->setActive(list, index);
@@ -130,10 +148,6 @@ UIMenu *IDEProjectManager::createMenu(const char *label)
 {
     UIMenu *menu = new UIMenu(label);
     int     l;
-    menu->addCommand("project.new");
-    menu->addCommand("project.open");
-    menu->addCommand("project.close");
-    menu->addSeparator();
     for (l = 0; l < IDE_LIST_COUNT; l++) {
         _listMenus[l] = new UIMenu(LIST_MENUS[l].menu);
         menu->addSubmenu(_listMenus[l]);
@@ -180,9 +194,91 @@ void IDEProjectManager::fillMenus()
     core_strbuf_fini(&id);
 }
 
+UIMenu *IDEProjectManager::createRecentMenu(const char *label)
+{
+    _recentMenu = new UIMenu(label);
+    fillRecent();
+    return _recentMenu;
+}
+
+void IDEProjectManager::setRecentFile(const char *path)
+{
+    _recent.setFile(path);
+    fillRecent();
+}
+
+/* A recent project's label: "name (folder)", its '&' literal. */
+static void recentLabel(const UIString &file, CoreStrBuf *out)
+{
+    CoreStr  dir = core_path_parent(core_str_make(file.cStr(), file.length()));
+    CoreStr  name = core_path_filename(dir);
+    UIString part;
+    part.set(name.ptr, name.len);
+    UIHotkeyLabel::appendEscaped(part.cStr(), out);
+    core_strbuf_append_cstr(out, " (");
+    part.set(dir.ptr, dir.len);
+    UIHotkeyLabel::appendEscaped(part.cStr(), out);
+    core_strbuf_append_cstr(out, ")");
+}
+
+/* Each recent project on the disk, but the open one, as its command, made the first time it
+ * is listed. */
+void IDEProjectManager::addRecent(UIMenu *menu)
+{
+    const IDEProject *open = _workspace->project();
+    CoreStrBuf        id, label;
+    int               added = 0;
+
+    core_strbuf_init(&id);
+    core_strbuf_init(&label);
+    for (int i = 0; i < _recent.count(); i++) {
+        const UIString &file = _recent.at(i);
+        if ((open != NULL && open->file().equals(file.cStr())) || !_recent.exists(i)) {
+            continue;
+        }
+        core_strbuf_clear(&id);
+        core_strbuf_append_fmt(&id, "%s%s", RECENT, file.cStr());
+        UICommandId command = core_strbuf_cstr(&id);
+        if (_commands.exists(command)) {   /* the table's copy: the menu keeps the id */
+            command = _commands.setHandler(command, this);
+        } else {
+            core_strbuf_clear(&label);
+            recentLabel(file, &label);
+            command = _commands.add(command, core_strbuf_cstr(&label), UIShortcut(), this);
+        }
+        menu->addCommand(command);
+        added++;
+    }
+    if (added == 0) {
+        menu->addCommand(NO_RECENT);
+    }
+    core_strbuf_fini(&label);
+    core_strbuf_fini(&id);
+}
+
+void IDEProjectManager::fillRecent()
+{
+    if (_recentMenu != NULL) {
+        _recentMenu->clear();
+        addRecent(_recentMenu);
+    }
+}
+
+UIWidget *IDEProjectManager::createRunList()
+{
+    _runList = new IDEActiveList(_workspace, IDE_LIST_RUN);
+    return _runList;
+}
+
 void IDEProjectManager::workspaceChanged(IDEWorkspace &workspace, unsigned what)
 {
     CORE_UNUSED(workspace);
+    if (what & IDE_WORKSPACE_PROJECT) {
+        if (_workspace->project() != NULL) {
+            _recent.add(_workspace->project()->file().cStr());
+        }
+        fillRecent();
+    }
     if (what & (IDE_WORKSPACE_PROJECT | IDE_WORKSPACE_CONTENTS)) {
         fillMenus();
         _documents->applySettings();   /* the project's code style */

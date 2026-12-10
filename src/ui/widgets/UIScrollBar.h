@@ -37,8 +37,10 @@ public:
     void scrollBy(int delta);
 
     /* Scroll amount of a wheel movement (dy > 0: away from the user, which
-     * scrolls back), shared by everything that scrolls with the wheel. */
+     * scrolls back), shared by everything that scrolls with the wheel; and of
+     * a sideways one (dx > 0: right, which scrolls forward). */
     static int wheelDelta(float wheel);
+    static int wheelDeltaAcross(float dx) { return -wheelDelta(dx); }
 
     /* The color the bar lies on, its owner's (default SCROLLBAR_BG): a
      * look whose bars have no track of their own shows it. */

@@ -108,6 +108,7 @@ static void describe(RdpServer *s)
         rdp_put_u8(&s->out, d->spaces[i].offset_bits);
         rdp_put_u8(&s->out, d->spaces[i].flags);
         rdp_put_u32(&s->out, d->spaces[i].segments);
+        rdp_put_u8(&s->out, d->spaces[i].window_bits);
     }
     rdp_put_u16(&s->out, d->field_count);
     for (i = 0; i < d->field_count; i++) {
@@ -131,6 +132,7 @@ static void describe(RdpServer *s)
         rdp_put_u8(&s->out, d->pointers[i].offset);
         rdp_put_u8(&s->out, d->pointers[i].kind);
         rdp_put_u8(&s->out, d->pointers[i].views);
+        rdp_put_u32(&s->out, d->pointers[i].base);
     }
 }
 

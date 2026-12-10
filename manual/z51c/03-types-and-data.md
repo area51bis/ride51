@@ -98,11 +98,39 @@ const FONT: byte[768] = embed "font.bin"
   (`short-list`): a global's rest is 0.
 - `{ v }` gives every element the value `v`; `{ i => ... }` gives element
   `i` the value the compiler computes for it.
-- `embed "file"` puts a file's bytes there.
+- `embed "file"` puts a file's bytes there; `embed "file" | "command"`
+  what a command makes of it (below).
 - `len(a)` is an array's count, `sizeof(T)` a type's size in bytes.
 - There are no bounds checks.
 - A local array or struct with a value is written on every call: a
   warning (`local-init`).
+
+### Files through commands
+
+```
+const PIC: byte[] = embed "ship.png" | "myconv --mask {file}"
+const TAB: byte[] = embed "data.txt" | "sort" | "pack {machine}"
+#include "levels.def" | "levelgen {LEVELS}"        // its output read as Z51
+```
+
+- The file is looked for in the naming file's folder, the include
+  folders, then the project's.
+- The command reads the file on its standard input, unless it names it
+  as `{file}` (a folder can only be given so); its standard output is
+  what is embedded or included. Several commands are chained with `|`,
+  each reading the last one's output.
+- In a command, `{machine}` is the machine (`zx48`, `cpc6128`…) and
+  `{NAME}` a `#define`'s value (1 for one without). Words are split at
+  spaces; `'a b'` is one word.
+- The command is looked for in the project's `tools/`, then RIDE51's
+  `tools/`, then the `PATH`, written without `.exe`. It runs in the
+  project's folder.
+- A command that fails is an error with its last line of errors.
+- The outputs are kept in `.ride51/commands`, by the commands, the
+  file's content and the commands' programs found in a `tools/` (their
+  size and time): a command runs again only when one of them changes.
+  The editor runs them too, as you write, without a build; a command
+  that fails is a problem on its line.
 
 ```
 struct Enemy {
@@ -111,9 +139,12 @@ struct Enemy {
     hp: byte
 }
 var boss = Enemy { x: 10.0, kind: Kind.skull, hp: 50 }   // missing fields are 0
+var pack: Enemy[3] = [{ x: 1.0, hp: 9 }, { kind: Kind.bat }]   // the type from where it goes
 ```
 
-A struct has no padding. There is no `=` between structs and no struct
+A literal without its type's name, `{ field: value }`, takes the type of
+where it goes: an array's element, a typed variable, the left side of an
+`=`. A struct has no padding. There is no `=` between structs and no struct
 passed or returned by value: `copy(&a, &b, sizeof(Enemy))` copies one,
 and functions take a pointer.
 
@@ -158,6 +189,7 @@ A string is **exactly its bytes**: nothing is added at its end.
 functions that print take a count or stop at that 0.
 
 - Escapes: `\n`, `\t`, `\0`, `\"`, `\'`, `\\`, `\xNN`.
+- Strings with the same bytes are one copy in memory (they are read-only).
 - The Spectrum's own characters: `©` and `£` are its codes.
 - Constants inside a string: `"\{INK, 2}HELLO"` puts the bytes of
   `INK` and `2` there (a word takes two, the low byte first); names of

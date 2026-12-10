@@ -62,7 +62,7 @@ enum IDEProjectList {
 class IDEProject {
 public:
     static const char FILE_NAME[];   /* "ride51.json" */
-    static const int  FORMAT = 1;
+    static const int  FORMAT = 2;   /* 2: the catalog's libraries in build.libraries */
 
     IDEProject();
     ~IDEProject();

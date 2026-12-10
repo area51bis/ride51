@@ -485,6 +485,15 @@ bool z51_check_to(Z51 *r, Z51Node *e, int want, const char *what)
         e->constant = all;
         return ok;
     }
+    if (e->kind == Z51_N_LIT && e->to < 0 && want >= 0) { /* { x: 1 }: the type the context's */
+        int k = z51_kind_of(r, want);
+        if (k != Z51_TY_STRUCT && k != Z51_TY_BITS) {
+            z51_err_at(r, e->line, e->col, "{ field: value } is a struct's, where %s is expected",
+                       z51_atn(r, want));
+            return false;
+        }
+        e->to = want;
+    }
     if (e->kind == Z51_N_STR && want >= 0 && z51_kind_of(r, want) == Z51_TY_ARRAY &&
         z51_ty(r, want)->elem == Z51_T_BYTE && !e->checked) {
         if (!z51_check_expr(r, e)) {
@@ -1488,6 +1497,12 @@ static bool check_call(Z51 *r, Z51Node *e)
     if (!f->no_code) { /* (a call to it is none) */
         z51_add_call(r->cur, f);
     }
+    if (f->is_inline && r->cur) {
+        Z51Fn *c = r->cur;
+        c->inl_calls = z51_grow(c->inl_calls, &c->capinl_calls, c->ninl_calls + 1,
+                                sizeof *c->inl_calls);
+        c->inl_calls[c->ninl_calls++] = e;
+    }
     for (int i = 0; ok && i < e->nargs; i++) { /* every call the same number: in the code */
         Z51Param *p = &f->params[i];
         bool known = e->args[i]->kind == Z51_N_NUM && e->args[i]->type != Z51_T_REAL;
@@ -1511,6 +1526,11 @@ static bool check_call(Z51 *r, Z51Node *e)
 static bool check_literal(Z51 *r, Z51Node *e)
 {
     int type = e->to;
+    if (type < 0) {
+        z51_err_at(r, e->line, e->col,
+                   "{ field: value } needs its type here: write it (Enemy { x: 1 })");
+        return false;
+    }
     z51_layout(r, type);
     Z51TypeInfo *t = z51_ty(r, type);
     e->type = type;
@@ -1853,6 +1873,9 @@ bool z51_check_expr(Z51 *r, Z51Node *e)
                        : z51_is_bitfield(r, e->a) ? "a bits field has no address"
                                                   : "& takes a variable's address");
             return false;
+        }
+        if (e->a->kind == Z51_N_NAME && e->a->sym) {
+            e->a->sym->addressed = true;
         }
         e->type = z51_ptr_to(r, e->a->type);
         return true;

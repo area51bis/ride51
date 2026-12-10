@@ -1,5 +1,5 @@
 /*
- * emu/ay/ay.c - The AY-3-8912 (see ay.h).
+ * emu/ay/ay.c - The AY-3-8912 and the YM2149 (see ay.h).
  */
 #include "emu/ay/ay.h"
 
@@ -18,6 +18,27 @@ static const uint8_t MASK[16] = {
  * 32767: three channels and the beeper fit. */
 static const int32_t LEVEL[16] = {
     0, 68, 98, 143, 209, 310, 439, 730, 861, 1394, 1987, 2535, 3349, 4320, 5478, 6800
+};
+
+/* The YM2149's 32 levels, 1.5 dB apart (the two lowest silent: NESdev's "Sunsoft 5B
+ * audio"), the loudest an AY's; its 16 volumes, the levels 2v + 1. */
+static const int32_t YM_LEVEL[32] = {
+    0, 0, 45, 54, 64, 76, 91, 108, 128, 152, 181, 215, 256, 304, 361, 429,
+    510, 606, 720, 856, 1017, 1209, 1437, 1708, 2030, 2413, 2868, 3408, 4051, 4814, 5721, 6800
+};
+static const int32_t YM_VOLUME[16] = {
+    0, 54, 76, 108, 152, 215, 304, 429, 606, 856, 1209, 1708, 2413, 3408, 4814, 6800
+};
+
+/* Each chip's volumes, its envelope's levels and last step, whether the envelope steps at
+ * every step of the generators (else every second). */
+static const struct Chip {
+    const int32_t *volume, *envelope;
+    uint8_t        env_last;
+    bool           env_fast;
+} CHIPS[AY_CHIP_COUNT] = {
+    { LEVEL, LEVEL, 15, false },
+    { YM_VOLUME, YM_LEVEL, 31, true },
 };
 
 #define REG_MIXER    AY_MIXER
@@ -50,25 +71,26 @@ static void env_restart(Ay *ay)
     ay->env_attack = (ay->regs[REG_SHAPE] & SHAPE_ATTACK) != 0;
 }
 
-/* The envelope's volume now. */
-CORE_INLINE unsigned env_volume(const Ay *ay)
+/* The envelope's level now. */
+CORE_INLINE int32_t env_level(const Ay *ay)
 {
-    return ay->env_attack ? ay->env_step : 15u - ay->env_step;
+    const struct Chip *chip = &CHIPS[ay->chip];
+    return chip->envelope[ay->env_attack ? ay->env_step : chip->env_last - ay->env_step];
 }
 
 /* The end of a ramp: hold, or ramp again (the other way if alternating). */
 static void env_ramp_end(Ay *ay)
 {
-    uint8_t shape = ay->regs[REG_SHAPE];
+    uint8_t shape = ay->regs[REG_SHAPE], last = CHIPS[ay->chip].env_last;
     if (!(shape & SHAPE_CONTINUE)) {
         ay->env_holding = true;               /* at 0 */
         ay->env_attack = false;
-        ay->env_step = 15;
+        ay->env_step = last;
     } else if (shape & SHAPE_HOLD) {
         bool high = ((shape & SHAPE_ATTACK) != 0) != ((shape & SHAPE_ALTERNATE) != 0);
         ay->env_holding = true;
         ay->env_attack = high;
-        ay->env_step = 15;
+        ay->env_step = last;
     } else {
         if (shape & SHAPE_ALTERNATE) {
             ay->env_attack = !ay->env_attack;
@@ -77,10 +99,10 @@ static void env_ramp_end(Ay *ay)
     }
 }
 
-/* Noise and envelope: every second step of the generators. */
-static void slow_step(Ay *ay)
+/* The noise: every second step of the generators. */
+static void noise_step(Ay *ay)
 {
-    unsigned noise = ay->regs[6] & 0x1Fu, env;
+    unsigned noise = ay->regs[6] & 0x1Fu;
     if (++ay->noise_count >= (noise != 0 ? noise : 1u)) {
         uint32_t l = ay->noise_lfsr;
         ay->noise_count = 0;
@@ -88,13 +110,19 @@ static void slow_step(Ay *ay)
         ay->noise_lfsr = l;
         ay->noise_out = (uint8_t)(l & 1u);
     }
+}
+
+/* The envelope: every second step (the YM2149's every step). */
+static void env_step(Ay *ay)
+{
+    unsigned env;
     if (ay->env_holding) {
         return;
     }
     env = ay->regs[REG_ENV_LOW] | (ay->regs[REG_ENV_HIGH] << 8);
     if (++ay->env_count >= (env != 0 ? env : 1u)) {
         ay->env_count = 0;
-        if (ay->env_step == 15) {
+        if (ay->env_step == CHIPS[ay->chip].env_last) {
             env_ramp_end(ay);
         } else {
             ay->env_step++;
@@ -111,13 +139,14 @@ CORE_INLINE int32_t channel_level(const Ay *ay, unsigned c)
     if (!(tone & noise)) {
         return 0;
     }
-    return LEVEL[(volume & 0x10u) ? env_volume(ay) : (volume & 0x0Fu)];
+    return (volume & 0x10u) ? env_level(ay) : CHIPS[ay->chip].volume[volume & 0x0Fu];
 }
 
 /* `count` steps, their levels added to the sums. */
 static void run_steps(Ay *ay, uint64_t count)
 {
     unsigned periods[3], c;
+    bool env_fast = CHIPS[ay->chip].env_fast;
     int64_t left = 0, right = 0;
     uint64_t i;
     for (c = 0; c < 3; c++) {
@@ -133,7 +162,10 @@ static void run_steps(Ay *ay, uint64_t count)
         }
         ay->prescale ^= 1u;
         if (ay->prescale == 0) {
-            slow_step(ay);
+            noise_step(ay);
+        }
+        if (ay->prescale == 0 || env_fast) {
+            env_step(ay);
         }
         a = channel_level(ay, 0);
         b = channel_level(ay, 1);
@@ -290,6 +322,13 @@ void ay_set_stereo(Ay *ay, EmuTime when, AyStereo stereo)
 {
     advance(ay, when);
     ay->stereo = stereo;
+}
+
+void ay_set_chip(Ay *ay, EmuTime when, AyChip chip)
+{
+    advance(ay, when);
+    ay->chip = chip;
+    env_restart(ay);
 }
 
 const char *ay_stereo_name(AyStereo stereo)

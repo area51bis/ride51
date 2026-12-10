@@ -1,0 +1,73 @@
+// cc65: a tool of RIDE51's catalog (D-054, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 90,
+    "id": "cc65",
+    "name": "cc65",
+    "platforms": ["nes"],
+    "version": "2.19",
+    "description": "6502 C compiler (cc65), assembler (ca65), linker (ld65) and libraries, for the NES and more",
+    "license": "zlib",
+    "licenseUrl": "https://github.com/cc65/cc65/blob/master/LICENSE",
+    "homeUrl": "https://cc65.github.io",
+    "program": "cl65",
+    // cl65 runs cc65, ca65 and ld65; they find the headers, the targets' configurations and
+    // libraries through CC65_HOME (on Windows beside bin/ too).
+    "environment": ["CC65_HOME=${root}"],
+    // Its authors publish only the source and a Windows snapshot replaced with each change:
+    // every host is our build of the last release.
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/cc65-2.19-linux-x64.tar.xz",
+            "sha256": "03634ee6c00899ef48fa5c6785035cfada7af4559f433e90b38f88a2562eae59",
+            "size": 1852780,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/cc65-2.19-windows-x64.tar.xz",
+            "sha256": "fd55d94232cbe65c1895f3049c3c04db5c21f81ae40b4583b2392d65e22c86ab",
+            "size": 1830044,
+            "archive": "tar.xz"
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/cc65-2.19-macos-x64.tar.xz",
+            "sha256": "bf0883522b54a032e3f9453d15e6403c8417abc1ebc5829ef491cda35dfc6e1b",
+            "size": 1782032,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/cc65-2.19-macos-arm64.tar.xz",
+            "sha256": "03e8dcb22f78da9bc6e4895e01369a4a91720fdb22ae92fe5c263c742b9874ae",
+            "size": 1727556,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "bin", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    // cc65 and ca65 name the file and line; ld65 its own name, and a configuration's line:
+    //   src/main.c(4): Error: Undefined symbol: 'y'
+    //   src/main.c(5): Warning: 'x' is defined but never used
+    //   ld65: Warning: /t/cfg/nes.cfg(63): Segment 'HEADER' does not exist
+    //   ld65: Error: 1 unresolved external(s) found - cannot create output file
+    "diagnostics": [
+        { "pattern": "^(?:cl65|cc65|ca65|ld65): (\\w+): (.+)\\((\\d+)\\): (.*)$",
+          "severity": 1, "file": 2, "line": 3, "message": 4 },
+        { "pattern": "^(?:cl65|cc65|ca65|ld65): (\\w+): (.*)$", "severity": 1, "message": 2 },
+        { "pattern": "^(.+)\\((\\d+)\\): (\\w+): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "message": 4 }
+    ],
+    "settings": [
+        { "key": "tool.cc65.cflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "cc65: compiler",
+          "description": "Options given to cl65 for C sources besides the settings' own (words between blanks; \"quotes\" keep blanks)" },
+        { "key": "tool.cc65.asmflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "cc65: assembler",
+          "description": "Options given to cl65 for assembler sources (ca65) besides the settings' own" },
+        { "key": "tool.cc65.ldflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "cc65: linker", "description": "Options given to cl65's link besides the settings' own" }
+    ]
+}

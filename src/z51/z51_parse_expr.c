@@ -331,11 +331,11 @@ Z51Node **z51_node_list(Z51 *r, Z51Node **items, int n)
 }
 
 /* Name { field: value, ... } */
+/* { field: value, ... } from after its '{'; the type -1 when the context gives it */
 static Z51Node *literal(Z51 *r, const Z51Token *at, int type)
 {
     Z51Node *n = z51_new_node(r, Z51_N_LIT, at);
     n->to = type;
-    z51_next(r); /* { */
     Z51Node *vals[64];
     const char *names[64];
     int k = 0;
@@ -430,12 +430,27 @@ static Z51Node *primary(Z51 *r)
         }
         Z51Token ft = r->tok;
         Z51Node *n = z51_new_node(r, Z51_N_STR, &t);
-        char name[400];
+        char name[400], cmd[Z51_MAX_COMMANDS][400];
+        const char *cmds[Z51_MAX_COMMANDS];
+        int ncmds = 0;
         snprintf(name, sizeof name, "%.*s", ft.n - 2, ft.s + 1);
         z51_next(r);
-        int f = z51_find_file(r, z51_unit_pos(r, r->unit, t.line).file, name);
+        while (z51_is_op(&r->tok, '|') && z51_peek(r).kind == Z51_TK_STR) {   /* | "cmd" */
+            z51_next(r);
+            if (ncmds < Z51_MAX_COMMANDS) {
+                snprintf(cmd[ncmds], sizeof cmd[0], "%.*s", r->tok.n - 2, r->tok.s + 1);
+                cmds[ncmds] = cmd[ncmds];
+            }
+            ncmds++;
+            z51_next(r);
+        }
+        int from = z51_unit_pos(r, r->unit, t.line).file;
+        int f = ncmds ? z51_command_output(r, from, name, cmds, ncmds, r->unit, ft.line, ft.col)
+                      : z51_find_file(r, from, name);
         if (f < 0) {
-            z51_err_at(r, ft.line, ft.col, "cannot read %s", name);
+            if (!ncmds) {
+                z51_err_at(r, ft.line, ft.col, "cannot read %s", name);
+            }
             return NULL;
         }
         n->nbytes = (int)r->files[f].len;
@@ -469,7 +484,7 @@ static Z51Node *primary(Z51 *r)
                     z51_err_at(r, t.line, t.col, "%.*s { } is for structs and bits", t.n, t.s);
                     return NULL;
                 }
-                z51_next(r);
+                z51_next(r), z51_next(r); /* the name, { */
                 return literal(r, &t, type);
             }
             if (z51_is_op(&n2, '(')) { /* a conversion written as a call: Kind(b) */
@@ -542,9 +557,12 @@ static Z51Node *primary(Z51 *r)
     }
     if (z51_is_op(&t, '{')) { /* D-8: { v } every element v; { i => value } each one computed */
         z51_next(r);
-        Z51Node *n = z51_new_node(r, Z51_N_ARRAY, &t);
         z51_skip_nl(r);
         Z51Token after = z51_peek(r);
+        if (z51_is_name(&r->tok) && z51_is_op(&after, ':')) { /* { x: 1 }: the type the context's */
+            return literal(r, &t, -1);
+        }
+        Z51Node *n = z51_new_node(r, Z51_N_ARRAY, &t);
         if (z51_is_name(&r->tok) && z51_is_op(&after, Z51_OP_ARROW)) {
             n->names = z51_alloc(r, sizeof(char *));
             n->names[0] = z51_str_n(r, r->tok.s, (size_t)r->tok.n);

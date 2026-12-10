@@ -1,0 +1,180 @@
+/// keys.z51 — the keyboard, the same on every machine that has one (not the Master System: its
+/// pads are sms/pads'): whether a key is down, and the keys every keyboard has (KEY_A to KEY_Z,
+/// KEY_0 to KEY_9...). Made of the machine's module (zx/keys, cpc/keys, msx/keys), which has
+/// the rest of its keyboard.
+#if ZX
+import "zx/keys"
+#elif CPC
+import "cpc/keys"
+#elif MSX
+import "msx/keys"
+#elif MASTER_SYSTEM
+#error "the Master System has no the keyboard"
+#endif
+
+/// a key down now
+inline fn is_key_down(k: word): bool {
+#if ZX
+    return zx_is_key_down(k)
+#elif CPC
+    return cpc_is_key_down(k)
+#elif MSX
+    return msx_is_key_down(k)
+#endif
+}
+
+/// any key down now
+inline fn is_any_key_down(): bool {
+#if ZX
+    return zx_is_any_key_down()
+#elif CPC
+    return cpc_is_any_key_down()
+#elif MSX
+    return msx_is_any_key_down()
+#endif
+}
+
+/// a key down now, 0 with none (the first found: for a program's "press a key for left")
+inline fn get_key_down(): word {
+#if ZX
+    return zx_get_key_down()
+#elif CPC
+    return cpc_get_key_down()
+#elif MSX
+    return msx_get_key_down()
+#endif
+}
+
+/// waits for every key up, then for one down
+inline fn wait_key() {
+#if ZX
+    zx_wait_key()
+#elif CPC
+    cpc_wait_key()
+#elif MSX
+    msx_wait_key()
+#endif
+}
+
+/// the keys every keyboard has
+#if ZX
+const KEY_0 = ZX_KEY_0
+const KEY_1 = ZX_KEY_1
+const KEY_2 = ZX_KEY_2
+const KEY_3 = ZX_KEY_3
+const KEY_4 = ZX_KEY_4
+const KEY_5 = ZX_KEY_5
+const KEY_6 = ZX_KEY_6
+const KEY_7 = ZX_KEY_7
+const KEY_8 = ZX_KEY_8
+const KEY_9 = ZX_KEY_9
+const KEY_A = ZX_KEY_A
+const KEY_B = ZX_KEY_B
+const KEY_C = ZX_KEY_C
+const KEY_D = ZX_KEY_D
+const KEY_E = ZX_KEY_E
+const KEY_F = ZX_KEY_F
+const KEY_G = ZX_KEY_G
+const KEY_H = ZX_KEY_H
+const KEY_I = ZX_KEY_I
+const KEY_J = ZX_KEY_J
+const KEY_K = ZX_KEY_K
+const KEY_L = ZX_KEY_L
+const KEY_M = ZX_KEY_M
+const KEY_N = ZX_KEY_N
+const KEY_O = ZX_KEY_O
+const KEY_P = ZX_KEY_P
+const KEY_Q = ZX_KEY_Q
+const KEY_R = ZX_KEY_R
+const KEY_S = ZX_KEY_S
+const KEY_T = ZX_KEY_T
+const KEY_U = ZX_KEY_U
+const KEY_V = ZX_KEY_V
+const KEY_W = ZX_KEY_W
+const KEY_X = ZX_KEY_X
+const KEY_Y = ZX_KEY_Y
+const KEY_Z = ZX_KEY_Z
+const KEY_ENTER = ZX_KEY_ENTER
+const KEY_SHIFT = ZX_KEY_SHIFT
+const KEY_SPACE = ZX_KEY_SPACE
+#elif CPC
+const KEY_0 = CPC_KEY_0
+const KEY_1 = CPC_KEY_1
+const KEY_2 = CPC_KEY_2
+const KEY_3 = CPC_KEY_3
+const KEY_4 = CPC_KEY_4
+const KEY_5 = CPC_KEY_5
+const KEY_6 = CPC_KEY_6
+const KEY_7 = CPC_KEY_7
+const KEY_8 = CPC_KEY_8
+const KEY_9 = CPC_KEY_9
+const KEY_A = CPC_KEY_A
+const KEY_B = CPC_KEY_B
+const KEY_C = CPC_KEY_C
+const KEY_D = CPC_KEY_D
+const KEY_E = CPC_KEY_E
+const KEY_F = CPC_KEY_F
+const KEY_G = CPC_KEY_G
+const KEY_H = CPC_KEY_H
+const KEY_I = CPC_KEY_I
+const KEY_J = CPC_KEY_J
+const KEY_K = CPC_KEY_K
+const KEY_L = CPC_KEY_L
+const KEY_M = CPC_KEY_M
+const KEY_N = CPC_KEY_N
+const KEY_O = CPC_KEY_O
+const KEY_P = CPC_KEY_P
+const KEY_Q = CPC_KEY_Q
+const KEY_R = CPC_KEY_R
+const KEY_S = CPC_KEY_S
+const KEY_T = CPC_KEY_T
+const KEY_U = CPC_KEY_U
+const KEY_V = CPC_KEY_V
+const KEY_W = CPC_KEY_W
+const KEY_X = CPC_KEY_X
+const KEY_Y = CPC_KEY_Y
+const KEY_Z = CPC_KEY_Z
+const KEY_ENTER = CPC_KEY_ENTER
+const KEY_SHIFT = CPC_KEY_SHIFT
+const KEY_SPACE = CPC_KEY_SPACE
+#elif MSX
+const KEY_0 = MSX_KEY_0
+const KEY_1 = MSX_KEY_1
+const KEY_2 = MSX_KEY_2
+const KEY_3 = MSX_KEY_3
+const KEY_4 = MSX_KEY_4
+const KEY_5 = MSX_KEY_5
+const KEY_6 = MSX_KEY_6
+const KEY_7 = MSX_KEY_7
+const KEY_8 = MSX_KEY_8
+const KEY_9 = MSX_KEY_9
+const KEY_A = MSX_KEY_A
+const KEY_B = MSX_KEY_B
+const KEY_C = MSX_KEY_C
+const KEY_D = MSX_KEY_D
+const KEY_E = MSX_KEY_E
+const KEY_F = MSX_KEY_F
+const KEY_G = MSX_KEY_G
+const KEY_H = MSX_KEY_H
+const KEY_I = MSX_KEY_I
+const KEY_J = MSX_KEY_J
+const KEY_K = MSX_KEY_K
+const KEY_L = MSX_KEY_L
+const KEY_M = MSX_KEY_M
+const KEY_N = MSX_KEY_N
+const KEY_O = MSX_KEY_O
+const KEY_P = MSX_KEY_P
+const KEY_Q = MSX_KEY_Q
+const KEY_R = MSX_KEY_R
+const KEY_S = MSX_KEY_S
+const KEY_T = MSX_KEY_T
+const KEY_U = MSX_KEY_U
+const KEY_V = MSX_KEY_V
+const KEY_W = MSX_KEY_W
+const KEY_X = MSX_KEY_X
+const KEY_Y = MSX_KEY_Y
+const KEY_Z = MSX_KEY_Z
+const KEY_ENTER = MSX_KEY_ENTER
+const KEY_SHIFT = MSX_KEY_SHIFT
+const KEY_SPACE = MSX_KEY_SPACE
+#endif

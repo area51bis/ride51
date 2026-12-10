@@ -309,6 +309,7 @@ struct Z51Sym {
     int live; /* with reg: 1 + its range's number (the code where the register holds it) */
     int scope_end; /* a local: the line of the } that ends where it is seen */
     bool copy;     /* a caller's copy of an inline fn's local */
+    bool addressed; /* a variable whose address is taken (&): what it points at may change it */
     bool imm;      /* an imm parameter's: no memory, its label the code's places (D-071) */
     /* functions */
     Z51Fn *f;
@@ -375,6 +376,8 @@ struct Z51Fn {
     Z51Sym **inl_of,
         **inl_as; /* a function that expands inline fns: their locals, and its own copies of them */
     int ninl, capinl;
+    struct Z51Node **inl_calls; /* its calls to inline fns, as written in it */
+    int ninl_calls, capinl_calls;
     int reach; /* 1 from main, 2 from the interrupt (3 both) */
     bool imm_fn; /* has imm parameters, or had them (the program weighed without imm) */
 };
@@ -388,6 +391,8 @@ typedef struct {
     size_t *line_at;
     int nlines;
     uint8_t *inactive; /* per line: left out by #if, #else... (first reading); NULL before */
+    bool output;       /* a command's output (z51_command_output), no file on disk */
+    int made_file, made_line, made_col;   /* an output's: where its commands are (1-based) */
 } Z51SourceFile;
 
 typedef struct {
@@ -487,6 +492,8 @@ typedef struct {
 struct Z51 {
     Z51AsmReader reader;
     void *reader_user;
+    Z51Runner runner; /* z51_set_runner; NULL: none */
+    void *runner_user;
     uint16_t org;
     bool module_allowed; /* z51_allow_module */
     CoreArena arena;
@@ -531,6 +538,9 @@ struct Z51 {
     int optimize;      /* Z51Optimize (z51_set_optimize) */
     const Z51Profile *profile;   /* z51_set_machine */
     bool org_set;      /* z51_set_org was called: else the profile's */
+    bool in_rom;       /* the code in the ROM, the variables in the RAM (z51_set_code) */
+    bool code_set;     /* z51_set_code was called: else the profile's in_rom */
+    int ram_init;      /* the code in the ROM: the bytes of variables the start-up copies */
     char name[17];     /* the program's name (z51_set_name): its files' on a tape or a disk */
     Z51BankDecl **bds; /* every bank { } */
     int nbds, capbds;
@@ -562,7 +572,10 @@ struct Z51 {
     const char *inl_end;
     int inl_copy;         /* ... its copy's number (Z51Line.copy) */
     const char *icall;    /* a call through a pointer being made: the label of its CALL (its address
-                             goes there) */
+                             goes there); with the code in the ROM, of its JP in the RAM */
+    const char **ram_jumps; /* with the code in the ROM: each call through a pointer's JP, in the
+                               RAM (its address written there; C3h copied by the start-up) */
+    int nram_jumps, capram_jumps;
     int pp_copy, ncopies; /* the #include being read: its copy's number; how many so far */
     Z51Symbol *dsyms;     /* z51_analyze_file: the program's names */
     int ndsyms, capdsyms;
@@ -826,6 +839,22 @@ void z51_gen_bits_field(Z51 *r, Z51Node *e);
 const char *z51_data_label(Z51 *r, Z51Node *e);
 void z51_gen_program(Z51 *r);
 
+/* A machine's start-up (z51_startup.c), by Z51Family */
+typedef struct Z51Startup {
+    void (*device)(Z51 *r);
+    bool im2;                  /* the interrupt fn through IM 2's table, placed first if it can */
+    void (*load)(Z51 *r);      /* at @start, before its DI */
+    void (*start)(Z51 *r);     /* after @start's DI */
+    void (*loads)(Z51 *r);     /* after @stop: what `load` reads */
+    void (*tail)(Z51 *r);      /* after the data */
+    void (*vars)(Z51 *r);      /* its variables, in the data's place */
+    void (*vectors)(Z51 *r);   /* the code in the ROM: the vectors under org, after the code */
+    const char *tail_name;     /* what the tail is, in the memory's summary */
+} Z51Startup;
+/* z51_gen_data.c: a hole of n bytes in the code filled with data that fits (the rest zeros) */
+void z51_fill_hole(Z51 *r, int n);
+const Z51Startup *z51_startup(const Z51 *r);
+
 /* z51_gen_expr.c */
 void z51_gen_value(Z51 *r, Z51Node *e);
 void z51_word_mul_const(Z51 *r, int32_t k);
@@ -848,6 +877,8 @@ bool z51_case_type_ok(Z51 *r, const Z51Node *e, const char *what);
 /* a case's value or range lo..hi checked as type t: numbers the compiler knows, lo <= hi */
 bool z51_check_case_item(Z51 *r, Z51Node *lo, Z51Node *hi, int t);
 void z51_gen_call(Z51 *r, Z51Node *e);
+/* Whether call `e` to an inline fn hands its arguments on (its parameters get no copies). */
+bool z51_hands_on(const Z51Node *e);
 bool z51_same_place(const Z51Node *a, const Z51Node *b);
 bool z51_gen_swap2(Z51 *r, const Z51Stmt *s);
 Z51Node *z51_synth(Z51 *r, int kind, Z51Node *a, int type);
@@ -970,9 +1001,16 @@ void z51_regs_pass(Z51 *r);
 void z51_unread_pass(Z51 *r);
 
 /* z51_preprocess.c */
-/* The machine's #defines (ZX or CPC, its name in capitals: ZX48...; the CPC's CPC_MODE, 1 when
- * not given), before a program is read: z51_profile.c. */
+/* The machine's #defines (ZX, CPC or MSX, its name in capitals: ZX48...; its screen mode's,
+ * CPC_MODE 1 or MSX_SCREEN 2, when not given), before a program is read: z51_profile.c. */
 void z51_predefine(Z51 *r);
+/* The screen mode the program starts in: its mode define's (CPC_MODE, MSX_SCREEN), the
+ * machine's own for `any` or none. */
+int z51_start_mode(Z51 *r);
+/* Whether the program has screen mode n (NAME_n defined: the one it starts in, or one it may
+ * change to), and how many it has. */
+bool z51_has_mode(Z51 *r, int n);
+int  z51_mode_count(Z51 *r);
 /* Where the program's memory ends (its stack's top): z51_profile.c. */
 int32_t z51_memory_top(const Z51 *r);
 /* With banks, whether their window is in the program's memory (the 6128's at 4000h): the code
@@ -989,6 +1027,11 @@ int z51_load_unit(Z51 *r, int file, int from_unit, int from_line);
 int z51_add_file(Z51 *r, const char *path, char *text, size_t len);
 int z51_load_file(Z51 *r, const char *path);
 int z51_find_file(Z51 *r, int from, const char *name);
+#define Z51_MAX_COMMANDS 8   /* in a row after a file */
+/* `input | "cmd" | ...` (D-102): the commands' output as a file, read once for the same words;
+ * -1 after an error at (line, col) of unit u */
+int z51_command_output(Z51 *r, int from, const char *input, const char *const *cmds, int ncmds,
+                       int u, int line, int col);
 void z51_line_text(const Z51 *r, int file, int line, char *out, size_t n);
 int z51_unit_line(Z51 *r, int u, const char *s, size_t n, int file, int line);
 

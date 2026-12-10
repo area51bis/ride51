@@ -28,14 +28,44 @@ typedef enum Mode {
 
 /* ---- Breakpoints -------------------------------------------------------------- */
 
+/* How many windows of 2^`bits` bytes the CPU's space (the target's first) has, at most
+ * RDP_GOALS_MAX_WINDOWS. */
+static unsigned windows(const RdpGoals *g, unsigned bits)
+{
+    unsigned cpu = g->target->describe(g->target->user)->spaces[0].offset_bits;
+    return cpu <= bits ? 1u
+           : cpu - bits >= 4u ? RDP_GOALS_MAX_WINDOWS
+                              : 1u << (cpu - bits);
+}
+
+/* The code addresses where banked breakpoint `b` may run (its offset in each window of the
+ * CPU's space); how many. */
+static unsigned banked_codes(const RdpGoals *g, const RdpGoalBreak *b, uint64_t *out)
+{
+    uint64_t low = b->b.at.offset & ((1ull << b->window_bits) - 1u);
+    unsigned w, n = 0, count = windows(g, b->window_bits);
+    for (w = 0; w < count; w++) {
+        RdpAddress at;
+        at.space = 0;
+        at.segment = 0;
+        at.offset = (uint64_t)w << b->window_bits | low;
+        n += g->ops->code_address(g->user, &at, &out[n]);
+    }
+    return n;
+}
+
 /* Gives the CPU the debugger's execution breakpoints and the temporary one. */
 static void apply(RdpGoals *g)
 {
-    uint64_t *all = (uint64_t *)core_alloc((g->break_count + 1u) * sizeof(uint64_t));
+    uint64_t *all = (uint64_t *)core_alloc((g->break_count * RDP_GOALS_MAX_WINDOWS + 1u) *
+                                           sizeof(uint64_t));
     unsigned i, n = 0;
     for (i = 0; i < g->break_count; i++) {
-        if (g->breaks[i].b.kind == RDP_BREAK_EXEC) {
-            all[n++] = g->breaks[i].code;
+        const RdpGoalBreak *b = &g->breaks[i];
+        if (b->b.kind == RDP_BREAK_EXEC && b->window_bits != 0) {
+            n += banked_codes(g, b, &all[n]);
+        } else if (b->b.kind == RDP_BREAK_EXEC) {
+            all[n++] = b->code;
         }
     }
     if (g->temp_on) {
@@ -43,6 +73,17 @@ static void apply(RdpGoals *g)
     }
     g->ops->set_breakpoints(g->user, all, n);
     core_free(all);
+}
+
+/* The windows of the space of banked code `at` is in (RdpSpace.window_bits), or 0: not one
+ * (nor can the target translate). */
+static uint8_t banked_window(const RdpGoals *g, const RdpAddress *at)
+{
+    const RdpDescription *d = g->target->describe(g->target->user);
+    if (at->space == 0 || at->space >= d->space_count || g->target->translate == NULL) {
+        return 0;
+    }
+    return d->spaces[at->space].window_bits;
 }
 
 static void free_breaks(RdpGoalBreak *list, unsigned count)
@@ -77,7 +118,9 @@ bool rdp_goals_set_breakpoints(RdpGoals *g, const RdpBreak *list, unsigned count
             made[i].b.trace = copy;
         }
         if (list[i].kind == RDP_BREAK_EXEC) {
-            ok = g->ops->code_address(g->user, &list[i].at, &made[i].code);
+            made[i].window_bits = banked_window(g, &list[i].at);
+            ok = made[i].window_bits != 0 ||
+                 g->ops->code_address(g->user, &list[i].at, &made[i].code);
             made[i].watch = -1;
         } else {
             made[i].watch = (int)n;
@@ -108,15 +151,55 @@ void rdp_goals_hits(const RdpGoals *g, uint32_t *out, unsigned count)
     }
 }
 
+/* Whether banked breakpoint `b` is where the CPU stands: its position translated to the
+ * breakpoint's space is the breakpoint's address (its bank shown there). */
+static bool banked_here(const RdpGoals *g, const RdpGoalBreak *b)
+{
+    RdpAddress pos, in;
+    g->target->position(g->target->user, &pos);
+    return g->target->translate(g->target->user, &pos, b->b.at.space, &in) &&
+           in.segment == b->b.at.segment && in.offset == b->b.at.offset;
+}
+
+/* The debugger's execution breakpoint at `address` (where the CPU stands), or -1. */
 static int user_break_at(const RdpGoals *g, uint64_t address)
 {
     unsigned i;
     for (i = 0; i < g->break_count; i++) {
-        if (g->breaks[i].b.kind == RDP_BREAK_EXEC && g->breaks[i].code == address) {
+        const RdpGoalBreak *b = &g->breaks[i];
+        if (b->b.kind == RDP_BREAK_EXEC &&
+            (b->window_bits != 0 ? banked_here(g, b) : b->code == address)) {
             return (int)i;
         }
     }
     return -1;
+}
+
+/* Whether the CPU has a breakpoint of the debugger's at `address`: one there, or a banked
+ * one's place (its bank shown there or not). */
+static bool cpu_break_at(const RdpGoals *g, uint64_t address)
+{
+    uint64_t codes[RDP_GOALS_MAX_WINDOWS];
+    unsigned i, k, n;
+    for (i = 0; i < g->break_count; i++) {
+        const RdpGoalBreak *b = &g->breaks[i];
+        if (b->b.kind != RDP_BREAK_EXEC) {
+            continue;
+        }
+        if (b->window_bits == 0) {
+            if (b->code == address) {
+                return true;
+            }
+            continue;
+        }
+        n = banked_codes(g, b, codes);
+        for (k = 0; k < n; k++) {
+            if (codes[k] == address) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 static int break_of_watch(const RdpGoals *g, int watch)
@@ -222,7 +305,7 @@ static RdpStackMark stack(const RdpGoals *g)
 static void leave_breakpoint(RdpGoals *g)
 {
     uint64_t at = here(g);
-    if (user_break_at(g, at) >= 0 || (g->temp_on && g->temp == at) ||
+    if (cpu_break_at(g, at) || (g->temp_on && g->temp == at) ||
         (g->watch_stop && g->watch_at == at)) {   /* an interrupt's, before its INT */
         g->ops->skip_breakpoint(g->user);
     }
@@ -260,6 +343,33 @@ static void over_call(RdpGoals *g, unsigned length, After after)
     run_to(g, next, stack(g), after);
 }
 
+/* A range's start as code addresses (up to RDP_GOALS_MAX_WINDOWS): banked code at each
+ * window that shows its bank now (a mirrored bank: several); how many. */
+static unsigned codes_of_range(const RdpGoals *g, const RdpAddress *at, uint64_t *out)
+{
+    uint64_t codes[RDP_GOALS_MAX_WINDOWS];
+    RdpGoalBreak b;
+    unsigned k, n, shown = 0;
+    if (banked_window(g, at) == 0) {
+        return g->ops->code_address(g->user, at, out) ? 1u : 0u;
+    }
+    memset(&b, 0, sizeof b);
+    b.b.at = *at;
+    b.window_bits = banked_window(g, at);
+    n = banked_codes(g, &b, codes);
+    for (k = 0; k < n; k++) {
+        RdpAddress cpu, in;
+        cpu.space = 0;
+        cpu.segment = 0;
+        cpu.offset = codes[k];
+        if (g->target->translate(g->target->user, &cpu, at->space, &in) &&
+            in.segment == at->segment && in.offset == at->offset) {
+            out[shown++] = codes[k];
+        }
+    }
+    return shown;
+}
+
 void rdp_goals_start(RdpGoals *g, const RdpGoal *goal)
 {
     unsigned length, i, n = 0;
@@ -288,12 +398,12 @@ void rdp_goals_start(RdpGoals *g, const RdpGoal *goal)
     case RDP_GO_STEP_RANGE_OVER:
         g->mode = MODE_RANGE;
         g->over = goal->kind == RDP_GO_STEP_RANGE_OVER;
-        for (i = 0; i < goal->range_count && n < RDP_GOALS_MAX_RANGES; i++) {
-            uint64_t start;
-            if (g->ops->code_address(g->user, &goal->ranges[i].start, &start)) {
-                g->range_start[n] = start;
-                g->range_end[n] = start + goal->ranges[i].length;
-                n++;
+        for (i = 0; i < goal->range_count; i++) {
+            uint64_t starts[RDP_GOALS_MAX_WINDOWS];
+            unsigned k, count = codes_of_range(g, &goal->ranges[i].start, starts);
+            for (k = 0; k < count && n < RDP_GOALS_MAX_RANGES; k++, n++) {
+                g->range_start[n] = starts[k];
+                g->range_end[n] = starts[k] + goal->ranges[i].length;
             }
         }
         g->range_count = n;

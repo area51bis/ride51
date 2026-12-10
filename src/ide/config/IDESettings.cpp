@@ -396,8 +396,9 @@ void IDEResolvedConfig::take(const IDESettingsLayer &layer, int origin)
     for (i = 0; i < layer.count(); i++) {
         const char           *key = layer.key(i);
         const CoreJsonValue  &value = layer.value(i);
-        const IDESettingInfo *info = IDESettingsSchema::find(key);
-        Entry                *e = info ? &_entries[info - &IDESettingsSchema::at(0)] : NULL;
+        int                   index = IDESettingsSchema::indexOf(key);
+        const IDESettingInfo *info = index >= 0 ? &IDESettingsSchema::at(index) : NULL;
+        Entry                *e = index >= 0 ? &_entries[index] : NULL;
 
         core_strbuf_clear(&why);
         if (refused(info, key, origin, &why)) {
@@ -433,8 +434,8 @@ void IDEResolvedConfig::problem(const IDESettingsLayer &layer, const CoreJsonVal
 
 const IDEResolvedConfig::Entry *IDEResolvedConfig::entry(const char *key) const
 {
-    const IDESettingInfo *info = IDESettingsSchema::find(key);
-    return info ? &_entries[info - &IDESettingsSchema::at(0)] : NULL;
+    int index = IDESettingsSchema::indexOf(key);
+    return index >= 0 ? &_entries[index] : NULL;
 }
 
 const CoreJsonValue *IDEResolvedConfig::value(const char *key) const

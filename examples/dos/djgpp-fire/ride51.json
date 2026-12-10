@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "fire",
   "settings": {
     "toolchain": "djgpp",

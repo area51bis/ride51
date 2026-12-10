@@ -67,7 +67,9 @@ void z51_hl_offset_pass(Z51 *r)
             while (q >= 0 && n < 8 && !own[q] && !strcmp(L.text[q], "\tinc hl")) {
                 incs[n++] = q, q = z51_next_line(&L, q);
             }
-            if (!strcmp(src, what) && off <= n) { /* HL is that plus off already: the INCs left */
+            if (!strcmp(src, what) && off >= 0 && off <= n) { /* HL is that plus off already
+                                                                 (not below it: a DEC HL): the
+                                                                 INCs left */
                 for (int t = i; t <= last; t++) {
                     if (L.text[t] && !z51_is_comment(L.text[t])) {
                         z51_drop(&L, t);

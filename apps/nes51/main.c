@@ -1,0 +1,164 @@
+/*
+ * apps/nes51/main.c - The NES emulator, standalone (D-109, 18 §11 step 2).
+ *
+ * A NES or Famicom, with a cartridge if one is given: in its window, an
+ * application of the ui library with its menus (the screen and the pads
+ * at real speed; window.cpp), or headless (what is in on stdout at the
+ * end).
+ *
+ * Usage: nes51 [options] [FILE]
+ *   nes51 --version prints its version.
+ *   FILE is a cartridge (.nes: iNES or NES 2.0), a disk of the Famicom
+ *   Disk System (.fds), or a ZIP archive of one.
+ *   --machine ID        the model (default ntsc: the NES, NTSC; pal,
+ *                       famicom, dendy)
+ *   --rom-dir DIR       where the FDS's BIOS is (default config/nes51/roms;
+ *                       any name: known by its SHA-1, MAME's dumps)
+ *   A cartridge's battery RAM is kept in config/nes51/saves (its ROM's
+ *   name, .sav), a disk written there too (.fds): read when it is
+ *   inserted, written when it is taken out and at the end.
+ *   --seconds N         headless: emulated seconds it runs (default 10)
+ *   --entry ADDR        debugging: run to ADDR (hex), the program's first
+ *                       instruction, before the debugger takes it; without
+ *                       it the debugger finds the machine as it starts
+ *   and the options of every emulator (emu_front.h): --headless, --timeout,
+ *   --unlimited, --mute, --style, --screenshot, --screenshot-at,
+ *   --debug-port, --debug-token, --screen.
+ * Exit status: 0; 124 when the host's time limit is reached headless; 125
+ * when it cannot run (the reason on stderr).
+ */
+#include "nes51/app/nes51.h"
+
+#include "app/version.h"
+#include "plat/process.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- Options (the common ones: emu_options) ------------------------------------ */
+
+static bool opt_machine(void *o, const char *v)
+{
+    ((Options *)o)->model = nes_model_find(v);
+    return ((Options *)o)->model != NULL;
+}
+
+static bool opt_seconds(void *o, const char *v)
+{
+    ((Options *)o)->seconds = atof(v);
+    return ((Options *)o)->seconds > 0;
+}
+
+static bool opt_entry(void *o, const char *v)
+{
+    return emu_parse_address(v, &((Options *)o)->entry);
+}
+
+static bool opt_rom_dir(void *o, const char *v)
+{
+    ((Options *)o)->rom_dir = v;
+    return true;
+}
+
+static const EmuOption OPTIONS[] = {
+    { "--machine", true, opt_machine },
+    { "--rom-dir", true, opt_rom_dir },
+    { "--seconds", true, opt_seconds },
+    { "--entry", true, opt_entry },
+};
+
+static void usage(void)
+{
+    fputs("usage: nes51 --version\n"
+          "       nes51 [--headless] [--machine ntsc|pal|famicom|dendy]\n"
+          "             [--rom-dir DIR] [--seconds N] [--timeout N] [--unlimited]\n"
+          "             [--mute]\n"
+          "             [--style retro|modern]\n"
+          "             [--debug-port N [--debug-token TEXT] [--entry ADDR]]\n"
+          "             [--screenshot FILE [--screenshot-at SECONDS]]\n"
+          "             [FILE]\n", stderr);
+}
+
+static bool parse(int argc, char **argv, Options *o)
+{
+    int i = emu_options_parse(argc, argv, &o->common, OPTIONS, CORE_ARRAY_COUNT(OPTIONS), o);
+    if (i < 0 || i + 1 < argc) {
+        return false;
+    }
+    o->file = i < argc ? argv[i] : NULL;
+    return true;
+}
+
+/* ---- Running ------------------------------------------------------------------ */
+
+/* The front's ways of running, for emu_run. */
+static int headless(void *f)
+{
+    return run_headless((Front *)f);
+}
+
+static int window(void *f)
+{
+    return window_run((Front *)f);
+}
+
+static bool integrated(void *f)
+{
+    return run_integrated((Front *)f);
+}
+
+static RdpServer *debugging(void *f)
+{
+    return debug_start((Front *)f) ? ((Front *)f)->server : NULL;
+}
+
+static void debugged(void *f)
+{
+    debug_end((Front *)f);
+}
+
+static const EmuRunner RUNNER = { headless, window, integrated, debugging, debugged };
+
+static int run(const Options *o)
+{
+    Front f;
+    CoreError err;
+    int result = EMU_EXIT_FAILED;
+    front_init(&f, o);
+    front_make_machine(&f, o->model != NULL ? o->model : &nes_model_ntsc);
+    if (o->file != NULL && !front_open(&f, o->file, NULL, &err)) {
+        fprintf(stderr, "nes51: %s\n", err.message);
+    } else {
+        if (!o->common.headless && !o->common.mute) {
+            f.audio = emu_audio_open(&f.m->sound, "nes51");
+        }
+        result = emu_run(&o->common, &RUNNER, &f);
+        if (!front_flush_save(&f, &err)) {
+            fprintf(stderr, "nes51: %s\n", err.message);
+            result = EMU_EXIT_FAILED;
+        }
+    }
+    fflush(stdout);
+    emu_audio_close(f.audio);
+    front_fini(&f);
+    return result;
+}
+
+int main(int argc, char **argv)
+{
+    Options o;
+    plat_stdio_utf8();
+    if (app_version_requested(APP_PROGRAM_NES51, argc, argv)) {
+        return 0;
+    }
+    memset(&o, 0, sizeof o);
+    emu_options_init(&o.common);
+    o.seconds = 10;
+    o.entry = -1;
+    if (!parse(argc, argv, &o)) {
+        usage();
+        return EMU_EXIT_FAILED;
+    }
+    return run(&o);
+}

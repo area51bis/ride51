@@ -12,17 +12,21 @@
  * change or by the application, it repaints before the next frame.
  *
  * An item may hold several commands that take turns in its place
- * (IntelliJ's Run that becomes Rerun while the program runs): it shows
+ * (Build that becomes Cancel build while it builds): it shows
  * the first of the others that replaces the first one now (by default,
  * one that is enabled; or as its chooser says), else the first
  * (addAlternative). The choice is asked again before
  * each frame, as the enabled states are.
  *
+ * An item may also be a widget of its own (a toolbar's drop-down list):
+ * a child of the strip, which places it in the item's room (addWidget).
+ *
  * The bars do not take the focus: their commands are reached from the
  * keyboard through their shortcuts and the menus.
  *
- * Ownership: the strip owns its items; ids refer to texts that must
- * outlive the strip (UICommandId), the table is not owned.
+ * Ownership: the strip owns its items (and, as their parent, their
+ * widgets); ids refer to texts that must outlive the strip (UICommandId),
+ * the table is not owned.
  */
 #ifndef UI_WIDGETS_COMMAND_STRIP_H
 #define UI_WIDGETS_COMMAND_STRIP_H
@@ -47,11 +51,13 @@ public:
     UICommandTable *commands() const { return _commands; }
     void            clear();
     int             itemCount() const { return (int)_items.count; }
-    /* The command item `i` shows; empty for a separator. */
+    /* The command item `i` shows; empty for a separator or a widget. */
     UICommandId     itemCommand(int i) const { return item(i).id; }
     bool            isSeparator(int i) const { return item(i).separator; }
+    /* The widget item `i` is, or NULL. */
+    UIWidget       *itemWidget(int i) const { return item(i).widget; }
 
-    /* The item at a local x (separators excluded), or -1. */
+    /* The command item at a local x (separators and widgets excluded), or -1. */
     int itemAt(int x) const;
     /* The local x where item `i` starts. */
     int itemX(int i) const;
@@ -67,6 +73,8 @@ protected:
     /* `text` is what the bar shows for it (may be NULL: the subclass
      * decides from the command). */
     void addItem(UICommandId id, const char *text, bool separator);
+    /* An item that is `widget`, made the strip's child. */
+    void addWidget(UIWidget *widget);
     /* Another command for the item added last, shown in its place while it is enabled, or
      * when `chooser` (not owned; NULL: by the enabled state) says so. */
     void addAlternative(UICommandId id, const char *text, const UICommandChooser *chooser);
@@ -87,6 +95,7 @@ private:
         UICommandId             id;         /* the one shown */
         UIString                text;
         bool                    separator;
+        UIWidget               *widget;         /* a widget item's (a child), or NULL */
         bool                    shownEnabled;   /* state when last painted */
         Item                   *next;      /* the next of an item's commands, or NULL */
         const UICommandChooser *chooser;   /* of the others: when they are shown, or NULL */
@@ -98,6 +107,8 @@ private:
     int             _pressed;   /* item held down, or -1 */
 
     Item &item(int i) const { return *shown(*CORE_ARRAY_AT(&_items, Item *, (size_t)i)); }
+    /* Whether `it` is a command (not a separator nor a widget). */
+    static bool isCommand(const Item &it) { return !it.separator && it.widget == NULL; }
     /* The command of an item that shows now. */
     Item        *shown(Item *it) const;
     static Item *make(UICommandId id, const char *text, bool separator,

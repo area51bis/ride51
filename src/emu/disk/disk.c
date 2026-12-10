@@ -175,7 +175,7 @@ static size_t track_bytes(const DiskSector *sectors, unsigned count, unsigned ga
     unsigned i;
     for (i = 0; i < count; i++) {
         total += SYNC_ZEROS + 4u + 4u + 2u + GAP2;
-        if (!(sectors[i].flags & ZX_SECTOR_NO_DATA)) {
+        if (!(sectors[i].flags & DISK_SECTOR_NO_DATA)) {
             total += SYNC_ZEROS + 4u + data_length(&sectors[i]) + 2u;
         }
         total += gap3;
@@ -225,10 +225,10 @@ bool disk_format_track(Disk *d, unsigned cylinder, unsigned side,
         put(&w, s->side, 1, false);
         put(&w, s->sector, 1, false);
         put(&w, s->size_code, 1, false);
-        put_crc_as(&w, (s->flags & ZX_SECTOR_BAD_ID) != 0);
+        put_crc_as(&w, (s->flags & DISK_SECTOR_BAD_ID) != 0);
         put(&w, GAP_BYTE, GAP2, false);
-        if (!(s->flags & ZX_SECTOR_NO_DATA)) {
-            put_mark(&w, (s->flags & ZX_SECTOR_DELETED) ? DISK_MARK_DELETED
+        if (!(s->flags & DISK_SECTOR_NO_DATA)) {
+            put_mark(&w, (s->flags & DISK_SECTOR_DELETED) ? DISK_MARK_DELETED
                      : DISK_MARK_DATA);
             for (b = 0; b < size; b++) {
                 put(&w, s->data[b], 1, false);
@@ -236,7 +236,7 @@ bool disk_format_track(Disk *d, unsigned cylinder, unsigned side,
                     disk_set_weak(d, cylinder, side, w.at - 1u);      /* written: then weak */
                 }
             }
-            put_crc_as(&w, (s->flags & ZX_SECTOR_BAD_DATA) != 0);
+            put_crc_as(&w, (s->flags & DISK_SECTOR_BAD_DATA) != 0);
         }
         put(&w, GAP_BYTE, gap3, false);
     }
@@ -318,17 +318,17 @@ unsigned disk_scan(const Disk *d, unsigned c, unsigned s, DiskFound *out,
         f->id_at = at;
         f->data_at = 0;
         f->flags = field_crc(d, c, s, DISK_MARK_ID, at, 4) != stored_crc(d, c, s, at + 4u)
-                       ? ZX_SECTOR_BAD_ID : 0u;
+                       ? DISK_SECTOR_BAD_ID : 0u;
         found = disk_find_mark(d, c, s, at + 6u, DATA_WITHIN, &mark);
         if (found < 0 || (mark & 0xFCu) != 0xF8u) {
-            f->flags |= ZX_SECTOR_NO_DATA;
+            f->flags |= DISK_SECTOR_NO_DATA;
         } else {
             size_t length = disk_sector_length(f->size_code);
             f->data_at = (at + 6u + (unsigned)found) % DISK_TRACK_BYTES;
-            f->flags |= mark == DISK_MARK_DATA || mark == 0xFAu ? 0u : ZX_SECTOR_DELETED;
+            f->flags |= mark == DISK_MARK_DATA || mark == 0xFAu ? 0u : DISK_SECTOR_DELETED;
             if (field_crc(d, c, s, mark, f->data_at, length) !=
                 stored_crc(d, c, s, (unsigned)((f->data_at + length) % DISK_TRACK_BYTES))) {
-                f->flags |= ZX_SECTOR_BAD_DATA;
+                f->flags |= DISK_SECTOR_BAD_DATA;
             }
         }
         count++;

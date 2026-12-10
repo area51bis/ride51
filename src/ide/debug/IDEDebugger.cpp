@@ -2,6 +2,7 @@
 
 #include "core/path.h"
 #include "core/str.h"
+#include "ide/build/IDELibraries.h"
 #include "ide/debug/IDEEvaluateDialog.h"
 #include "plat/fs.h"
 #include "ui/UIApplication.h"
@@ -28,12 +29,10 @@ const IDEDebugger::Command IDEDebugger::COMMANDS[] = {
       &IDEDebugger::canRun },
     { "run.debug", "&Debug", F_KEY(9), PLAT_MOD_SHIFT, &IDEDebugger::runDebug,
       &IDEDebugger::canRun },
-    { "run.resume", "Resume pro&gram", F_KEY(9), 0, &IDEDebugger::runDebug,
-      &IDEDebugger::canRun },
+    { "run.resume", "Resume pro&gram", F_KEY(9), 0, &IDEDebugger::runResumeOrStart,
+      &IDEDebugger::canResume },
     { "run.pause", "&Pause", PLAT_KEY_NONE, 0, &IDEDebugger::runPause, &IDEDebugger::running },
     { "run.stop", "&Stop", F_KEY(2), PLAT_MOD_CTRL, &IDEDebugger::runStop,
-      &IDEDebugger::active },
-    { "run.rerun", "R&erun", F_KEY(5), PLAT_MOD_CTRL, &IDEDebugger::runRerun,
       &IDEDebugger::active },
     { "run.stepInto", "Step &into", F_KEY(7), 0, &IDEDebugger::runStepInto,
       &IDEDebugger::canStep },
@@ -70,7 +69,7 @@ const IDEDebugger::Command IDEDebugger::COMMANDS[] = {
     { "run.disableAllBreakpoints", "&Disable all breakpoints", PLAT_KEY_NONE, 0,
       &IDEDebugger::runDisableAllBreakpoints, &IDEDebugger::hasBreakpoints },
     { "run.arguments", "&Arguments...", PLAT_KEY_NONE, 0, &IDEDebugger::runArguments,
-      &IDEDebugger::hasProgram },
+      &IDEDebugger::hasProject },
     { "run.captureInput", "&Capture keyboard and mouse", 'g', PLAT_MOD_CTRL | PLAT_MOD_ALT,
       &IDEDebugger::runCaptureInput, &IDEDebugger::canCapture },
     { "run.releaseInput", "Re&lease keyboard and mouse",
@@ -146,7 +145,8 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
       _commands(&commands),
       _after(AFTER_NOTHING), _starts(0), _rerun(AFTER_NOTHING), _startGoal(START_FREE),
       _starting(false), _temporary(false), _temporaryWhy("at a breakpoint"),
-      _cursorInDisassembly(false), _cursorLine(0), _lineStep(false), _stepFile(-1), _stepLine(0),
+      _cursorInDisassembly(false), _cursorLine(0), _lineStep(false), _stepOut(false),
+      _stepFile(-1), _stepLine(0),
       _stepRounds(0), _stepOver(false), _frame(0), _framesStop(0),
       _values(commands, &_session, this, dock), _evaluating(NULL),
       _tracedPosted(false)
@@ -162,7 +162,6 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
     commands.setIcon("run.run", UI_ICON_RUN);
     commands.setIcon("run.debug", UI_ICON_DEBUG);
     commands.setIcon("run.stop", UI_ICON_STOP);
-    commands.setIcon("run.rerun", UI_ICON_RERUN);
     commands.setIcon("run.pause", UI_ICON_PAUSE);
     commands.setIcon("run.resume", UI_ICON_RESUME);
     _run->setShortcut(UIShortcut('5', PLAT_MOD_ALT));
@@ -194,6 +193,7 @@ IDEDebugger::IDEDebugger(IDEDocuments *documents, IDEBuilder *builder, UIDockAre
     _dock->addPanel(_disassembly);
     _dock->addPanel(_memory);
     _screen->setWorkspace(_builder->workspace());
+    _screen->setListener(this);
     _dock->addPanel(_screen);   /* hidden until a program shows in it */
     _documents->addListener(this);
     for (i = 0; i < (size_t)_documents->count(); i++) {
@@ -208,7 +208,7 @@ UIMenu *IDEDebugger::createMenu(const char *title) const
     UIMenu *run = new UIMenu(title);
     UIMenu *add = new UIMenu("&New breakpoint");
     static const char *const ITEMS[] = {
-        "run.run", "run.debug", "run.resume", "run.pause", "run.stop", "run.rerun", NULL,
+        "run.run", "run.debug", "run.resume", "run.pause", "run.stop", NULL,
         "run.stepInto", "run.stepOver", "run.stepOut", "run.runToCursor", NULL,
         "run.toggleBreakpoint", "", "run.editBreakpoint", "run.removeAllBreakpoints",
         "ui.panel.breakpoints", NULL,
@@ -279,7 +279,8 @@ void IDEDebugger::commandExecute(UICommandId id)
 
 bool IDEDebugger::canStart() const
 {
-    return !_session.active() && _after == AFTER_NOTHING && !_builder->build().running();
+    return hasProject() && !_session.active() && _after == AFTER_NOTHING &&
+           !_builder->build().running();
 }
 
 bool IDEDebugger::inDisassembly() const
@@ -303,47 +304,25 @@ bool IDEDebugger::hasSource() const
 
 /* ---- Arguments ------------------------------------------------------------------ */
 
-const char *IDEDebugger::arguments(const char *source) const
-{
-    int i = _argumentSources.find(source);
-    return i >= 0 ? _argumentTexts.at(i).cStr() : "";
-}
-
-void IDEDebugger::setArguments(const char *source, const char *text)
-{
-    int i = _argumentSources.find(source);
-    if (i >= 0) {
-        _argumentTexts.set(i, text);
-    } else {
-        _argumentSources.add(source);
-        _argumentTexts.add(text);
-    }
-}
-
 void IDEDebugger::programArguments(UIString *out) const
 {
-    if (_builder->workspace()->project()) {
-        IDEResolvedConfig config;
-        _builder->workspace()->resolve(&config);
-        out->set(config.string("run.arguments"));
-    } else {
-        out->set(hasSource() ? arguments(_documents->current()->path().cStr()) : "");
+    IDEResolvedConfig config;
+    if (!hasProject()) {
+        out->set("");
+        return;
     }
+    _builder->workspace()->resolve(&config);
+    out->set(config.string("run.arguments"));
 }
 
 void IDEDebugger::runArguments()
 {
     IDEWorkspace *workspace = _builder->workspace();
-    IDEProject   *project = workspace->project();
     UIString      text;
     programArguments(&text);
     UIInputDialog ask("Program arguments", "&Arguments:", text.cStr(), ARGUMENT_CHARS,
                       ARGUMENT_MAX);
     if (ask.exec(_dock) != UI_COMMAND_OK) {
-        return;
-    }
-    if (!project) {
-        setArguments(_documents->current()->path().cStr(), ask.text().cStr());
         return;
     }
     CoreError err;
@@ -589,19 +568,17 @@ void IDEDebugger::start(bool debug)
     _after = debug ? AFTER_DEBUG : AFTER_RUN;
     programArguments(&_startArguments);
     _session.setProgramArguments(_startArguments.cStr());
-    if (_builder->workspace()->project() || hasSource()) {
-        _builder->workspace()->resolveFor(
-            hasSource() ? _documents->current()->path().cStr() : NULL, &config);
-        _session.setSettings(config);   /* what the emulator follows (zx.machine) */
-    }
+    _builder->workspace()->resolve(&config);
+    _session.setSettings(config);   /* what the emulator follows (zx.machine) */
     if (!_builder->buildActive(this)) {
         _after = AFTER_NOTHING;
     }
 }
 
-/* Appends a source of symbols to `sources` (none for an empty path). */
+/* Appends a source of symbols to `sources` (none for an empty path); `from`: the source
+ * its step built. */
 static void addSource(CoreArray *sources, const UIString &path, const char *format,
-                      const UIString &dir)
+                      const UIString &dir, const char *from = NULL)
 {
     IDESymbolSource source;
     if (path.empty() || format == NULL) {
@@ -610,6 +587,7 @@ static void addSource(CoreArray *sources, const UIString &path, const char *form
     source.path = path.cStr();
     source.format = format;
     source.dir = dir.cStr();
+    source.source = from;
     core_array_append(sources, &source);
 }
 
@@ -651,15 +629,14 @@ void IDEDebugger::buildEnded(const IDEBuild &build)
         }
         _session.setSourceNames(objects, built);
     }
-    {   /* the libraries RIDE51 builds name their sources /ride51-tools/<tool>/... */
+    {   /* the libraries of the catalog name their sources' directory as their files say
+         * (RIDE51's: /ride51-tools/<library>/...) */
         UIStringList    prefixes, roots;
         IDEToolLocation at;
-        for (int i = 0; i < IDETools::count(); i++) {
-            const IDEToolInfo &tool = IDETools::at(i);
-            if (tool.library && _builder->tools().locate(tool, &at, NULL)) {
-                char prefix[64];
-                snprintf(prefix, sizeof prefix, "/ride51-tools/%s", tool.id);
-                prefixes.add(prefix);
+        for (int i = 0; i < IDELibraries::count(); i++) {
+            const IDELibrary &library = IDELibraries::at(i);
+            if (library.sources != NULL && _builder->tools().locate(*library.tool, &at, NULL)) {
+                prefixes.add(library.sources);
                 roots.add(at.root.cStr());
             }
         }
@@ -672,7 +649,8 @@ void IDEDebugger::buildEnded(const IDEBuild &build)
     addSource(&sources, build.lines(), toolchain->lineFormat, build.plan().dir());
     for (int i = 0; i < build.plan().count(); i++) {
         const IDEPlannedStep &step = build.plan().at(i);
-        addSource(&sources, step.lines, toolchain->lineFormat, step.workingDir);
+        addSource(&sources, step.lines, toolchain->lineFormat, step.workingDir,
+                  step.source.cStr());
     }
     bool started = _session.start(toolchain->platform, build.program().cStr(), debug,
                                   (const IDESymbolSource *)sources.data, (unsigned)sources.count,
@@ -730,22 +708,32 @@ void IDEDebugger::runReleaseInput()
 
 void IDEDebugger::runRun()
 {
-    if (stopped()) {
-        runResume();
-    } else {
-        start(false);
-    }
-}
-
-/* IntelliJ's Rerun: the program ends and starts again as it was started (run or debugged),
- * its machine reset with it. */
-void IDEDebugger::runRerun()
-{
-    _rerun = _session.debugging() ? AFTER_DEBUG : AFTER_RUN;
-    _session.stop();   /* it starts again once it has ended (debugStateChanged) */
+    runOrRestart(false);
 }
 
 void IDEDebugger::runDebug()
+{
+    runOrRestart(true);
+}
+
+/* IntelliJ's Run and Debug: while the program runs, it ends and starts again (Borland's: on
+ * from a stop) */
+void IDEDebugger::runOrRestart(bool debug)
+{
+    if (stopped()) {
+        runResume();
+    } else if (_session.active()) {
+        restart(debug ? AFTER_DEBUG : AFTER_RUN);
+    } else {
+        if (debug) {
+            _startGoal = START_FREE;
+        }
+        start(debug);
+    }
+}
+
+/* Resume program with nothing running starts debugging, as Debug (F7 and F8 start it too) */
+void IDEDebugger::runResumeOrStart()
 {
     if (stopped()) {
         runResume();
@@ -753,6 +741,18 @@ void IDEDebugger::runDebug()
         _startGoal = START_FREE;
         start(true);
     }
+}
+
+void IDEDebugger::restart(After again)
+{
+    _rerun = again;
+    _session.stop();   /* it starts again once it has ended (debugStateChanged) */
+}
+
+/* a machine setting chosen in the Screen panel's row: the program started again as it was */
+void IDEDebugger::screenSettingChanged()
+{
+    restart(_session.debugging() ? AFTER_DEBUG : AFTER_RUN);
 }
 
 /* IntelliJ's Resume program: on from the stop, to the next breakpoint. */
@@ -822,7 +822,10 @@ void IDEDebugger::step(RdpGoalKind kind)
         goByLine(kind == RDP_GO_STEP_OVER)) {
         return;
     }
-    _lineStep = false;
+    /* out: on out of a trampoline it returns into (lineStepGoesOn) */
+    _stepOut = kind == RDP_GO_STEP_OUT;
+    _lineStep = _stepOut && !inDisassembly();
+    _stepRounds = 0;
     _session.go(kind);
 }
 
@@ -840,6 +843,7 @@ bool IDEDebugger::goByLine(bool over)
         return false;
     }
     _lineStep = true;
+    _stepOut = false;
     _stepFile = l->file;
     _stepLine = l->line;
     _stepOver = over;
@@ -852,7 +856,7 @@ bool IDEDebugger::goByLine(bool over)
 bool IDEDebugger::inPrologue(RdpRange *out) const
 {
     const IDEVariables &v = _session.symbols().variables();
-    const RdpAddress   &at = _session.position();
+    const RdpAddress    at = _session.symbols().own(_session.position());
     int                 f = v.functionOf(v.scopeAt(at));
     if (f < 0 || v.scope(f).ready == 0 || at.offset >= v.scope(f).low.offset + v.scope(f).ready) {
         return false;
@@ -872,6 +876,22 @@ bool IDEDebugger::lineStepGoesOn()
     if (!_lineStep || _session.stopReason() != RDP_STOP_STEP || ++_stepRounds > 64) {
         _lineStep = false;
         return false;
+    }
+    if (_stepOut) {   /* out into a trampoline (z51's back from a bank): on out of it */
+        _lineStep = _session.symbols().trampolineAt(_session.position()) != NULL;
+        return _lineStep && _session.go(RDP_GO_STEP_OUT);
+    }
+    if (l == NULL && !_stepOver && _session.symbols().trampolineAt(_session.position())) {
+        /* a trampoline (z51's into a bank): on to the function it leads to, its body */
+        RdpAddress to = _session.symbols().trampolineAt(_session.position())->to;
+        const IDEVariables &v = _session.symbols().variables();
+        int f = v.functionOf(v.scopeAt(to));
+        if (f >= 0 && rdp_address_same(v.scope(f).low, to)) {
+            to.offset += v.scope(f).ready;
+        }
+        _temporaryWhy = "after the step";
+        sendBreakpoints(true, to);
+        return _session.go(RDP_GO_RUN);
     }
     if (l == NULL) {
         return _session.go(RDP_GO_STEP_OUT);   /* the library: back to the caller */
@@ -984,7 +1004,7 @@ void IDEDebugger::runToggleBreakpoint()
             return;
         }
         _session.symbols().describe(at, &symbol);
-        _breakpoints.toggleAddress(at, symbol.cStr());
+        _breakpoints.toggleAddress(at, symbol.cStr(), _session.symbols());
     } else {
         IDEEditorPage *page = _documents->current();
         toggleLine(page->path().cStr(), page->editor()->cursor().line + 1);
@@ -1011,7 +1031,8 @@ int IDEDebugger::breakpointToEdit() const
         return _breakpointsPanel->atCursor();
     }
     if (inDisassembly()) {
-        return _disassembly->addressAtCursor(&at) ? _breakpoints.findAddress(at) : -1;
+        return _disassembly->addressAtCursor(&at) ? _breakpoints.findAddress(at, _session.symbols())
+                                                  : -1;
     }
     IDEEditorPage *page = _documents->current();
     return page != NULL && page->hasPath()
@@ -1643,7 +1664,7 @@ void IDEDebugger::debugStateChanged(IDEDebugSession &s)
         placeBreakpoints();
         bool toCursor = _startGoal == START_CURSOR && cursorAddress(&to);
         if ((toCursor || (_startGoal != START_FREE && mainAddress(&to))) &&
-            !rdp_address_same(to, s.position())) {   /* (there already: a stop there) */
+            !s.symbols().isAt(to, s.position())) {   /* (there already: a stop there) */
             _temporaryWhy = toCursor ? "at the cursor" : "at main";
             sendBreakpoints(true, to);
             s.go(RDP_GO_RUN);
@@ -1681,6 +1702,8 @@ void IDEDebugger::debugStateChanged(IDEDebugSession &s)
     }
     markEditors();
     updatePanels();
+    /* IntelliJ's: Run's icon Rerun's while the program runs */
+    _commands->setIcon("run.run", _session.active() && !stopped() ? UI_ICON_RERUN : UI_ICON_RUN);
     if (_rerun != AFTER_NOTHING && s.state() == IDE_DEBUG_ENDED) {
         app_loop_post(s.loop(), startAgain, this);   /* once its emulator is gone too */
     }

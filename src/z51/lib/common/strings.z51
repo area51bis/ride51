@@ -1,5 +1,6 @@
 /// strings.z51 — texts: strings ending in a 0 (length, copy and compare, in assembly as the C
-/// libraries' strlen, strcpy and strcmp are). A literal is its characters only: "ABC\0" ends in a 0.
+/// libraries' strlen, strcpy and strcmp are). A literal is its characters only: "ABC\0" ends in a
+/// 0.
 
 /// a text's length meaning "up to its 0" (the functions that print take n characters, or this)
 const LEN_Z = 255

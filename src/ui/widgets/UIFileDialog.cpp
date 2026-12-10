@@ -145,11 +145,15 @@ void UIFileDialog::addPlace(const char *label, const char *path)
     _placePaths.add(full.cStr());
 }
 
-void UIFileDialog::addFilter(const char *name, const char *patterns)
+void UIFileDialog::addFilter(const char *name, const char *patterns, bool showPatterns)
 {
     CoreStrBuf label;
     core_strbuf_init(&label);
-    core_strbuf_append_fmt(&label, "%s (%s)", name, patterns);
+    if (showPatterns) {
+        core_strbuf_append_fmt(&label, "%s (%s)", name, patterns);
+    } else {
+        core_strbuf_append(&label, name, strlen(name));
+    }
     _types->addItem(core_strbuf_cstr(&label));
     core_strbuf_fini(&label);
     _patterns.add(patterns);

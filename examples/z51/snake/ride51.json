@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "name": "snake",
   "settings": {
     "toolchain": "z51"
@@ -14,6 +14,14 @@
       "settings": {
         "cpc.output": "dsk"
       }
+    },
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    },
+    "sms": {
+      "platform": "sms",
+      "settings": {}
     }
   }
 }

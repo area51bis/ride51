@@ -4,6 +4,7 @@
 book Amstrad CPC hardware
 shelf Amstrad CPC
 place 55
+platforms amstradcpc
 languages z80asm z51 c
 ignorecase
 text

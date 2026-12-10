@@ -1,8 +1,8 @@
 # RIDE51
 
-A retro development environment for **MS-DOS**, the **ZX Spectrum** and
-the **Amstrad CPC**: an IDE, three emulators and a compiler, made to work
-together.
+A retro development environment for **MS-DOS**, the **ZX Spectrum**,
+the **Amstrad CPC**, the **MSX**, the **Master System** and the **NES**: an
+IDE, six emulators and a compiler, made to work together.
 
 ![RIDE51 debugging a C program for MS-DOS (DJGPP) in dos51, stopped at a breakpoint](manual/images/ride51-dos-modern-dark.png)
 
@@ -18,8 +18,12 @@ Spectrum (z88dk) in the retro style:*
 | `ride51` | The IDE: projects, an editor that understands the code, building with the toolchains of each platform, running and debugging in the emulators | [RIDE51 manual](manual/ride51/README.md) |
 | `zx51` | ZX Spectrum emulator: 48K, 128K, +2, +2A, +3, Pentagon, Inves | [zx51 manual](manual/zx51/README.md) |
 | `cpc51` | Amstrad CPC emulator: 464 and 6128, the five CRTC types | [cpc51 manual](manual/cpc51/README.md) |
+| `msx51` | MSX emulator: MSX1 and MSX2, C-BIOS included, cartridges, tapes and disks | [msx51 manual](manual/msx51/README.md) |
+| `sms51` | Sega Master System emulator: cartridges and cards, the pads | [sms51 manual](manual/sms51/README.md) |
+| `nes51` | NES and Famicom emulator: NTSC, PAL, Famicom and Dendy, the common mappers, the Famicom Disk System | [nes51 manual](manual/nes51/README.md) |
 | `dos51` | MS-DOS PC emulator: a 386/486 with SVGA and Sound Blaster, and a DOS of its own | [dos51 manual](manual/dos51/README.md) |
 | `z51c` | Z51, a programming language made for the Z80, and its compiler | [Z51 manual](manual/z51c/README.md) |
+| `imgconv` | Turns PNG images into a machine's sprites, tiles and palettes, for Z51 programs | [imgconv manual](manual/imgconv/README.md) |
 
 ## Why
 
@@ -75,8 +79,8 @@ to it:
 - **Costs in sight.** The editor shows each line's T-states as you write,
   and the compiler's errors and warnings as you type.
 - **A full toolchain.** Its own assembler, optimizer, debug information
-  for RIDE51's debugger, and output as `.sna`, `.tap` or raw code (and,
-  through the IDE, a TR-DOS disk).
+  for RIDE51's debugger, and its library for the Spectrum, the CPC, the
+  MSX and the Master System, each program built for any of them.
 
 ## Getting it
 
@@ -86,6 +90,10 @@ against its `.sha256`, and unpack it anywhere:
 - **Windows 10 or later (x64)**: `ride51-<version>-windows-x64.zip`; run
   `ride51.exe`.
 - **Linux x64**: `ride51-<version>-linux-x64.tar.xz`; run `ride51`.
+- **macOS 10.13 or later (Intel)**: `ride51-<version>-macos-x64.tar.xz`;
+  **macOS 11 or later (Apple silicon)**: `ride51-<version>-macos-arm64.tar.xz`.
+  The programs are not signed: once, in Terminal, run
+  `xattr -dr com.apple.quarantine` on the folder; then run `ride51`.
 
 Then open one of the [examples](examples/README.md); the
 [RIDE51 manual](manual/ride51/01-getting-started.md) has the first steps.
@@ -93,10 +101,12 @@ Then open one of the [examples](examples/README.md); the
 To build from the source instead: on Windows 10 or later (x64), with Visual
 Studio's Build Tools and their "Desktop development with C++", run
 `build.bat --config=release`; the programs are in `build\msvc-release\bin`.
-On Linux, `./build.sh --config=release` (GCC or clang, the X11 headers).
+On Linux, `./build.sh --config=release` (GCC or clang, the X11 headers);
+on macOS, `./build.sh --cc=clang --config=release` (Xcode's command line
+tools).
 
 ## Licence
 
 RIDE51 is under the MIT licence ([LICENSE](LICENSE)). It ships the ZX
-Spectrum's and the Amstrad CPC's ROMs by Amstrad's permission, and installs tools that keep
-their own licences: see [THIRD-PARTY.md](THIRD-PARTY.md).
+Spectrum's and the Amstrad CPC's ROMs by Amstrad's permission and C-BIOS for the MSX, and
+installs tools that keep their own licences: see [THIRD-PARTY.md](THIRD-PARTY.md).

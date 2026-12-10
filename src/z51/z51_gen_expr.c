@@ -1310,41 +1310,136 @@ static Z51Node *handed(Z51 *r, const Z51Fn *f, Z51Node *e, Z51Node **args)
     return c;
 }
 
-/* An inline fn whose body is one expression (a call, or return of a value) and whose arguments
- * can be handed on as they are (without effects; a parameter read more than once only when its
- * argument is a name or a number): its body made with the arguments in place of the parameters,
- * nothing copied into them. False: expanded as any inline fn. */
-static bool gen_handed_on(Z51 *r, Z51Node *e)
+/* Whether `e` is a call to a function (or an inline fn that only returns such a call) that gives
+ * inline fn f's bool where f gives it
+ * (the carry, the zero flag, A): f's return of it is the call alone. */
+static bool same_flag_call(const Z51Fn *f, const Z51Node *e)
 {
-    Z51Fn *f = e->sym->f;
-    const Z51Stmt *b = f->body && f->body->kind == Z51_ST_BLOCK ? f->body->first : f->body;
-    int reads[Z51_MAX_PARAMS] = { 0 };
-    if (f->is_asm || !b || b->next || !b->e ||
-        !(b->kind == Z51_ST_EXPR ||
-          (b->kind == Z51_ST_RETURN && f->rtype != Z51_T_BOOL && f->rtype != Z51_T_VOID)) ||
-        !param_reads(f, b->e, reads)) {
+    const Z51Fn *g = e->kind == Z51_N_CALL && !e->a && !e->builtin && !e->cast && e->sym
+                         ? e->sym->f
+                         : NULL;
+    if (!g || g->is_sig || g->rtype != Z51_T_BOOL || g->rreg != f->rreg) {
         return false;
     }
-    for (int i = 0; i < f->nparams; i++) {
-        Z51Node *a = e->args[i];
-        bool cheap = a->kind == Z51_N_NUM || a->kind == Z51_N_NAME;
-        if (f->params[i].imm || !pure(a) || (reads[i] > 1 && !cheap)) {
-            return false;
-        }
-    }
-    Z51Node *body = handed(r, f, b->e, e->args);
-    int unit = r->unit;
-    Z51SourcePos at = r->at;
-    r->unit = f->unit;
-    if (b->kind == Z51_ST_RETURN) {
+    /* an inline fn: one return of such a call itself (a machine's name for a shared function) */
+    const Z51Stmt *b = g->is_inline && g->body ? g->body->first : NULL;
+    return !g->is_inline ||
+           (g != f && b && !b->next && b->kind == Z51_ST_RETURN && b->e && same_flag_call(g, b->e));
+}
+
+/* Whether statement `b` of inline fn `f` can be handed on: an expression, an assignment (not to a
+ * parameter), or (`only`: the body's one statement) the return of a value; its parameters' reads
+ * counted in reads[]. */
+static bool handed_statement(const Z51Fn *f, const Z51Stmt *b, bool only, int *reads)
+{
+    bool assign = b->kind == Z51_ST_ASSIGN;
+    return b->e &&
+           (b->kind == Z51_ST_EXPR || (assign && param_of(f, b->target) < 0) ||
+            (only && b->kind == Z51_ST_RETURN && f->rtype != Z51_T_VOID &&
+             (f->rtype != Z51_T_BOOL || same_flag_call(f, b->e)))) &&
+           param_reads(f, b->e, reads) && (!assign || param_reads(f, b->target, reads));
+}
+
+/* Statement `b` made with the arguments in place of f's parameters; false if it cannot be. */
+static bool gen_handed_statement(Z51 *r, const Z51Fn *f, const Z51Stmt *b, Z51Node **args)
+{
+    Z51Node *body = handed(r, f, b->e, args);
+    if (b->kind == Z51_ST_ASSIGN) {
+        z51_gen_assign(r, handed(r, f, b->target, args), body);
+    } else if (b->kind == Z51_ST_RETURN && f->rtype == Z51_T_BOOL) {
+        z51_gen_call(r, body);   /* (same_flag_call: its bool where f's goes) */
+    } else if (b->kind == Z51_ST_RETURN) {
         z51_gen_value(r, body);
     } else if (body->kind == Z51_N_CALL && body->builtin) { /* as a statement of it */
         z51_gen_builtin(r, body);
     } else if (body->kind == Z51_N_CALL) {
         z51_gen_call(r, body);
     } else {
-        r->unit = unit;
         return false;
+    }
+    return true;
+}
+
+/* Whether argument `a` keeps its value while an inline fn's statements run: a number, or a local
+ * of the caller whose address is never taken and which no asm of its can name (nothing but the
+ * caller itself writes it). */
+static bool kept_value(const Z51Node *a)
+{
+    const Z51Sym *s = a->kind == Z51_N_NAME ? a->sym : NULL;
+    return a->kind == Z51_N_NUM ||
+           (s && s->kind == Z51_S_VAR && s->local && !s->addressed && s->owner &&
+            !s->owner->has_asm);
+}
+
+/* Whether an inline fn's body is one statement that does nothing but its own call or assignment
+ * (its parts, its parameters' reads, without effects): an argument with effects (a call) read
+ * once there has them once, before that call, as any call's arguments do (in no fixed order). */
+static bool quiet_body(const Z51Stmt *first)
+{
+    const Z51Node *e = first->e;
+    if (first->next) {
+        return false;
+    }
+    if (first->kind == Z51_ST_ASSIGN) {
+        return pure(e) && pure(first->target);
+    }
+    if (!e || e->kind != Z51_N_CALL) {
+        return e && pure(e);
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        if (!pure(e->args[i])) {
+            return false;
+        }
+    }
+    return !e->a;   /* (not through a pointer: it is computed) */
+}
+
+/* An inline fn whose body is expressions (calls) and assignments (not to a parameter), or one
+ * return of a value, and whose arguments can be handed on as they are (without effects, or one
+ * read once in a quiet_body; a
+ * parameter read more than once only when its argument is a name or a number, and after the first
+ * statement only when it keeps its value: what ran before may change a global's). */
+bool z51_hands_on(const Z51Node *e)
+{
+    const Z51Fn *f = e->sym->f;
+    const Z51Stmt *first = f->body && f->body->kind == Z51_ST_BLOCK ? f->body->first : f->body;
+    int reads[Z51_MAX_PARAMS] = { 0 }, later[Z51_MAX_PARAMS] = { 0 };
+    if (f->is_asm || !first) {
+        return false;
+    }
+    for (const Z51Stmt *b = first; b; b = b->next) {
+        if (b->kind == Z51_ST_EXPR && b->e && b->e->kind != Z51_N_CALL) {
+            return false;
+        }
+        if (!handed_statement(f, b, !first->next, b == first ? reads : later)) {
+            return false;
+        }
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        const Z51Node *a = e->args[i];
+        bool cheap = a->kind == Z51_N_NUM || a->kind == Z51_N_NAME;
+        if (f->params[i].imm || (!pure(a) && !(reads[i] == 1 && quiet_body(first))) ||
+            (reads[i] + later[i] > 1 && !cheap) || (later[i] > 0 && !kept_value(a))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* z51_hands_on's call: its body made with the arguments in place of the parameters, nothing
+ * copied into them. False: expanded as any inline fn. */
+static bool gen_handed_on(Z51 *r, Z51Node *e)
+{
+    const Z51Fn *f = e->sym->f;
+    if (!z51_hands_on(e)) {
+        return false;
+    }
+    int unit = r->unit;
+    Z51SourcePos at = r->at;
+    r->unit = f->unit;
+    for (const Z51Stmt *b = f->body->kind == Z51_ST_BLOCK ? f->body->first : f->body; b;
+         b = b->next) {
+        gen_handed_statement(r, f, b, e->args);   /* (z51_hands_on: each one can be) */
     }
     r->unit = unit, r->at = at;
     return true;
@@ -1382,6 +1477,11 @@ void z51_gen_call(Z51 *r, Z51Node *e)
     if (f->is_sig) { /* the pointer into its CALL's address (no register taken), then the call as to
                         any */
         const char *at = z51_new_label(r), *outer = r->icall;
+        if (r->in_rom) { /* (the code cannot be written: a JP in the RAM, called) */
+            r->ram_jumps = z51_grow(r->ram_jumps, &r->capram_jumps, r->nram_jumps + 1,
+                                    sizeof *r->ram_jumps);
+            r->ram_jumps[r->nram_jumps++] = at;
+        }
         int words = cur && cur->recursive && cur->frame && reaches(f, cur, 0) ? cur->frame / 2 : 0;
         for (int k = 0; k < words; k++) {
             z51_emit(r, "ld hl,(%s.@frame+%d)", cur->s->label, 2 * k), z51_emit(r, "push hl");
@@ -1572,7 +1672,11 @@ call:
         return;
     }
     if (f->is_sig) {
-        z51_label(r, r->icall), z51_emit(r, "call 0"); /* (its address written there just before) */
+        if (r->in_rom) {
+            z51_emit(r, "call %s", r->icall); /* (its JP's address written just before) */
+        } else {
+            z51_label(r, r->icall), z51_emit(r, "call 0"); /* (its address written there before) */
+        }
     } else {
         z51_emit(r, "call %s%s", far ? "@far." : "", f->s->label);
     }

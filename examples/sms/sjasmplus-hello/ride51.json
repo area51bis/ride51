@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "name": "sjasmplus-hello",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "sjasmplus"
+  },
+  "targets": {
+    "sms": {
+      "platform": "sms",
+      "settings": {}
+    }
+  }
+}

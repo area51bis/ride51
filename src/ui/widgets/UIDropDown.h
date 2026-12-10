@@ -55,6 +55,8 @@ public:
     static bool isToggleKey(const UIKeyEvent &e);
     /* Where a combo's arrow goes: the right end of `local`. */
     static UIRect arrowRect(const UILook &look, const UIRect &local);
+    /* The size of a combo's field that shows `chars` characters, its arrow included. */
+    static UISize fieldSize(const UILook &look, int chars);
 
 private:
     UIDropDownClient *_client;
