@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RIDE51 — a retro IDE for MS-DOS, ZX Spectrum and Amstrad CPC</title>
-<meta name="description" content="An IDE, three emulators and a compiler made to work together: write, build and debug at source level programs for MS-DOS, ZX Spectrum and Amstrad CPC.">
+<title>RIDE51 — a retro IDE for MS-DOS, ZX Spectrum, Amstrad CPC, MSX, Master System and NES</title>
+<meta name="description" content="An IDE, six emulators and a compiler made to work together: write, build and debug at source level programs for MS-DOS, ZX Spectrum, Amstrad CPC, MSX, Master System and NES.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RIDE51">
-<meta property="og:title" content="RIDE51 — a retro IDE for MS-DOS, ZX Spectrum and Amstrad CPC">
-<meta property="og:description" content="An IDE, three emulators and a compiler made to work together: write, build and debug at source level, with the compilers of the time.">
+<meta property="og:title" content="RIDE51 — a retro IDE for MS-DOS, ZX Spectrum, Amstrad CPC, MSX, Master System and NES">
+<meta property="og:description" content="An IDE, six emulators and a compiler made to work together: write, build and debug at source level, with the compilers of the time.">
 <meta property="og:url" content="https://area51bis.github.io/ride51/">
 <meta property="og:image" content="https://area51bis.github.io/ride51/images/social.png">
 <meta property="og:image:width" content="1200">
@@ -28,14 +28,14 @@
 <header class="hero"><div class="wrap">
   <div>
     <h1>RIDE51</h1>
-    <p class="tagline">A retro development environment for <b>MS-DOS</b>, <b>ZX&nbsp;Spectrum</b> and <b>Amstrad&nbsp;CPC</b>.</p>
-    <p class="sub">An IDE, three emulators and a compiler, made to work together: write your program, build it with the compilers of the time and debug it line by line inside the emulator.</p>
+    <p class="tagline">A retro development environment for <b>MS-DOS</b>, <b>ZX&nbsp;Spectrum</b>, <b>Amstrad&nbsp;CPC</b>, <b>MSX</b>, <b>Master&nbsp;System</b> and <b>NES</b>.</p>
+    <p class="sub">An IDE, six emulators and a compiler, made to work together: write your program, build it with the compilers of the time and debug it line by line inside the emulator.</p>
     <div class="buttons">
       <a class="btn primary" href="https://github.com/area51bis/ride51/releases/latest">Download</a>
       <a class="btn secondary" href="https://github.com/area51bis/ride51">Source on GitHub</a>
     </div>
-    <!-- latest --><p class="latest">Latest: <a href="releases/0.12.0/">RIDE51 0.12.0</a>, 2026-12-04</p><!-- /latest -->
-    <p class="platforms">Windows 10+ and Linux, x64 · free and open source (MIT) · portable: one folder</p>
+    <!-- latest --><p class="latest">Latest: <a href="releases/0.13.0/">RIDE51 0.13.0</a>, 2026-12-10</p><!-- /latest -->
+    <p class="platforms">Windows 10+, Linux and macOS 10.13+ · free and open source (MIT) · portable: one folder</p>
   </div>
   <figure>
     <img class="shot" src="images/ide-dos.png" alt="RIDE51 debugging a C program for MS-DOS, stopped at a breakpoint">
@@ -50,7 +50,7 @@
     <div class="card"><h3>One piece</h3><p>IDE, emulators and compiler written together, from scratch, with no third-party libraries and no external emulators.</p></div>
     <div class="card"><h3>Debug at source level</h3><p>Breakpoints, watches, the call stack, registers and memory, inside the emulator, on your C, assembly or Z51 lines.</p></div>
     <div class="card"><h3>Exact emulators</h3><p>The Spectrum and the CPC exact to the T-state; a 386/486 PC with SVGA, Sound Blaster and a DOS of its own.</p></div>
-    <div class="card"><h3>The real compilers</h3><p>Open Watcom, DJGPP, NASM, SjASMPlus, z88dk and Z51, downloaded and installed from the IDE itself.</p></div>
+    <div class="card"><h3>The real compilers</h3><p>Open Watcom, DJGPP, NASM, SjASMPlus, z88dk, cc65, asm6f and Z51, downloaded and installed from the IDE itself.</p></div>
     <div class="card"><h3>A modern editor</h3><p>Completion, parameter info, go to declaration, find in files, multiple carets, built-in help on F1.</p></div>
     <div class="card"><h3>Retro or modern</h3><p>A text-mode look like the IDEs of the early nineties, or a modern dark or light one.</p></div>
   </div>
@@ -75,19 +75,22 @@
 </div></section>
 
 <section class="alt" id="emulators"><div class="wrap">
-  <h2>Three emulators</h2>
+  <h2>Six emulators</h2>
   <p class="lead">Each one also works on its own, for any program or game.</p>
   <table class="programs">
+    <tr><td>dos51</td><td>An MS-DOS PC: 386 or 486, CGA, EGA, VGA and VESA SVGA, Sound Blaster and AdLib, EMS, XMS and DPMI. Runs DOS/4GW, DJGPP and PMODE/W programs on its own DOS; no MS-DOS needed.</td></tr>
     <tr><td>zx51</td><td>ZX Spectrum: 48K, 128K, +2, +2A, +3, Pentagon and Inves. Contended memory, the floating bus, the picture drawn line by line; tapes, disks and snapshots, with instant loading.</td></tr>
     <tr><td>cpc51</td><td>Amstrad CPC 464 and 6128, with the five CRTC types as each behaves: rasters, splits and hardware scrolling as on the real machine.</td></tr>
-    <tr><td>dos51</td><td>An MS-DOS PC: 386 or 486, CGA, EGA, VGA and VESA SVGA, Sound Blaster and AdLib, EMS, XMS and DPMI. Runs DOS/4GW, DJGPP and PMODE/W programs on its own DOS; no MS-DOS needed.</td></tr>
+    <tr><td>msx51</td><td>MSX1 and MSX2 with C-BIOS included: cartridges with their mappers and the SCC, tapes and disks.</td></tr>
+    <tr><td>sms51</td><td>Sega Master System and Master System II: cartridges and cards, the pads, the FM sound unit.</td></tr>
+    <tr><td>nes51</td><td>NES and Famicom, NTSC and PAL: the common mappers with their sound chips, the Famicom Disk System.</td></tr>
   </table>
 </div></section>
 
 <section id="z51"><div class="wrap split flip">
   <div>
     <h2>Z51</h2>
-    <p class="lead">A language designed for the Z80, rather than a general one carried to it. One source can build for the Spectrum and the CPC.</p>
+    <p class="lead">A language designed for the Z80, rather than a general one carried to it. One source can build for the Spectrum, the CPC, the MSX and the Master System.</p>
     <ul class="ticks">
       <li><b>No hidden cost:</b> every construct has one good translation to Z80 code</li>
       <li><b>The machine within reach:</b> parameters in registers, <code>mem[addr]</code>, interrupt functions, inline assembly</li>
