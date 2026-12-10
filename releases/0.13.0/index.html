@@ -33,19 +33,19 @@
 <h3>Added</h3>
 <ul>
 <li>macOS: RIDE51 and all its programs on macOS 10.13 or later (Intel) and 11 or later (Apple silicon); shortcuts with ⌘.</li>
-<li>The MSX platform: cartridges with SjASMPlus and z88dk, tapes with z88dk, Z51 projects; run and debugged in msx51.</li>
-<li>The Master System platform: cartridges with SjASMPlus and z88dk, Z51 projects (the code in the ROM or the RAM); run and debugged in sms51.</li>
-<li>The NES platform: cartridges with cc65 and asm6f; run and debugged in nes51, banked code included.</li>
-<li>The 6502's assembly in the editor; help on the 6502, the NES's hardware, asm6f and ca65.</li>
-<li>Examples for the MSX, the Master System and the NES.</li>
+<li>MSX platform: cartridges with SjASMPlus and z88dk, tapes with z88dk, Z51 projects; run and debugged in msx51.</li>
+<li>Master System platform: cartridges with SjASMPlus and z88dk, Z51 projects (the code in the ROM or the RAM); run and debugged in sms51.</li>
+<li>NES platform: cartridges with cc65 and asm6f; run and debugged in nes51, banked code included.</li>
+<li>6502 assembly in the editor; help on the 6502, NES hardware, asm6f and ca65.</li>
+<li>Examples for MSX, Master System and NES.</li>
 <li>File ▸ Recent projects.</li>
 <li>Window ▸ Toolbar.</li>
-<li>Help: the MSX's and MSX2's hardware and the Master System's.</li>
+<li>Help: MSX, MSX2 and Master System hardware.</li>
 </ul>
 <h3>Changed</h3>
 <ul>
 <li>The Z51 examples build for every machine.</li>
-<li>The debugger tells banked code apart: breakpoints and lines in the bank they are in (the 128K's and CPC's banks, cartridges' ROM banks).</li>
+<li>The debugger tells banked code apart: breakpoints and lines in the bank they are in (128K and CPC banks, cartridges' ROM banks).</li>
 <li>The toolbar in the retro style, with the run configuration list.</li>
 <li>Copy and Cut without a selection take the current line.</li>
 <li>Home alternates the line's first character and column 0; Shift+Tab goes to the previous indent level; Extend selection knows <code>#if</code> blocks.</li>
@@ -70,7 +70,7 @@
 <h2>msx51 (new)</h2>
 <h3>Added</h3>
 <ul>
-<li>The MSX1 and MSX2 emulator, with C-BIOS (MSX1 and MSX2) included; the Philips VG 8020 and NMS 8245 with your own ROMs, recognized by their SHA-1.</li>
+<li>MSX1 and MSX2 emulator, with C-BIOS (MSX1 and MSX2) included; the Philips VG 8020 and NMS 8245 with your own ROMs, recognized by their SHA-1.</li>
 <li>Cartridges with or without a mapper (ASCII8, ASCII16, ASCII16-X, Konami, Konami SCC), guessed or chosen.</li>
 <li>Tapes (CAS, TSX, TZX) with fast load, auto-load and saving; disks with the Philips NMS 1200 interface.</li>
 <li>MSX-MUSIC (Cartridge ▸ Slot 2).</li>
@@ -81,7 +81,7 @@
 <h2>sms51 (new)</h2>
 <h3>Added</h3>
 <ul>
-<li>The Master System emulator: cartridges (no mapper, Sega, Codemasters, Korean; guessed or chosen) and cards, <code>.bin</code> ROMs with a Master System header; booting through your own BIOS.</li>
+<li>Master System emulator: cartridges (no mapper, Sega, Codemasters, Korean; guessed or chosen) and cards, <code>.bin</code> ROMs with a Master System header; booting through your own BIOS.</li>
 <li>Cartridge saves, kept in <code>config/sms51/saves</code>.</li>
 <li>The Japanese Master System's FM sound unit.</li>
 <li>Pads 1 and 2 and pause from gamepads or keys (Options ▸ Input...); the Light Phaser, aimed with the mouse.</li>
@@ -90,10 +90,10 @@
 <h2>nes51 (new)</h2>
 <h3>Added</h3>
 <ul>
-<li>The NES and Famicom emulator: NTSC, PAL, Famicom and Dendy; iNES and NES 2.0 cartridges with the mappers NROM, MMC1-5, UxROM, CNROM, AxROM, Konami's VRCs, Sunsoft's FME-7 and Namco's 163, and their sound chips.</li>
-<li>The Famicom Disk System, with your own BIOS; disks kept as written.</li>
+<li>NES and Famicom emulator: NTSC, PAL, Famicom and Dendy; iNES and NES 2.0 cartridges with the mappers NROM, MMC1-5, UxROM, CNROM, AxROM, Konami's VRCs, Sunsoft's FME-7 and Namco's 163, and their sound chips.</li>
+<li>Famicom Disk System, with your own BIOS; disks kept as written.</li>
 <li>Battery saves, kept in <code>config/nes51/saves</code>.</li>
-<li>Pads 1 and 2 and the Famicom's microphone from gamepads or keys (Options ▸ Input...).</li>
+<li>Pads 1 and 2 and Famicom microphone from gamepads or keys (Options ▸ Input...).</li>
 <li>Debugging from RIDE51.</li>
 </ul>
 <h2>zx51</h2>
@@ -114,12 +114,12 @@
 <h2>z51c</h2>
 <h3>Added</h3>
 <ul>
-<li>The MSX (<code>--machine msx1</code>, <code>msx2</code>): cartridges (up to 32 KB) or tapes; SCREEN 0, 1, 2, 3 and 5, the BIOS's routines, sprites.</li>
-<li>The Master System (<code>--machine sms</code>): cartridges, the code in the ROM or the RAM; screen, tiles, sprites, text, pads and the PSG.</li>
+<li>MSX (<code>--machine msx1</code>, <code>msx2</code>): cartridges (up to 32 KB) or tapes; SCREEN 0, 1, 2, 3 and 5, the BIOS's routines, sprites.</li>
+<li>Master System (<code>--machine sms</code>): cartridges, the code in the ROM or the RAM; screen, tiles, sprites, text, pads and the PSG.</li>
 <li>The common modules <code>screen</code>, <code>text</code>, <code>graphics</code>, <code>keys</code>, <code>sound</code>, <code>sprites</code> and <code>input</code>, the same on every machine.</li>
-<li><code>print_tall</code> and <code>print_big</code> on the Master System.</li>
-<li>The screen mode changed as the program runs (<code>set_screen_mode</code>), on the CPC and the MSX.</li>
-<li>The Spectrum's and the CPC's sprites.</li>
+<li><code>print_tall</code> and <code>print_big</code> on Master System.</li>
+<li>The screen mode changed as the program runs (<code>set_screen_mode</code>), on CPC and MSX.</li>
+<li>Spectrum and CPC sprites.</li>
 <li>Files through external commands: <code>embed &quot;f&quot; | &quot;cmd&quot;</code> and <code>#include &quot;f&quot; | &quot;cmd&quot;</code>.</li>
 <li><code>imgconv</code>: PNG images made a machine's sprites, tiles and palette (<code>set_palette</code>).</li>
 <li><code>cpc_get_cell_addr</code>; <code>RECT_BYTES</code>, the buffer <code>save_rect</code> needs.</li>
@@ -129,14 +129,14 @@
 <li>Struct literals without the type's name, typed by where they go.</li>
 <li>Smaller and faster code; identical strings stored once.</li>
 <li>0.12.0's programs need changing: a machine's library module is imported with its folder (<code>import &quot;zx/screen&quot;</code>), and its names have the machine's prefix (<code>zx_print</code>, <code>cpc_set_pen</code>).</li>
-<li>0.12.0's programs need changing: the Spectrum's <code>sound</code> is <code>zx/beeper</code>.</li>
+<li>0.12.0's programs need changing: Spectrum <code>sound</code> is <code>zx/beeper</code>.</li>
 </ul>
 <h3>Fixed</h3>
 <ul>
 <li>A call through a pointer from code in the ROM.</li>
 <li>A word expression computed twice in a row.</li>
 <li>A value loaded into HL before a block output.</li>
-<li><code>--memory</code> with an interrupt fn on the MSX.</li>
+<li><code>--memory</code> with an interrupt fn on MSX.</li>
 </ul>
 <div class="buttons">
   <a class="btn primary" href="https://github.com/area51bis/ride51/releases/tag/v0.13.0">Download 0.13.0</a>
