@@ -1,0 +1,87 @@
+/// tiles.z51 — the SNES's tiles and the cells showing them, in mode 1's first background. A tile
+/// is 8 x 8 pixels of 16 colors, 32 bytes: for each line its bit 0's and bit 1's bytes (bit 7
+/// the pixel on the left), then for each line its bit 2's and bit 3's. The background's tiles are
+/// 0-1023, the sprites' 0-511 (sprites.z51). A cell is a word: its tile (0-1023), its palette
+/// (snes_get_cell, SNES_CELL_ bits). Written as screen.z51 tells: through the NMI's queue, or at
+/// once in forced blank.
+import "snes/screen"
+
+/// a cell's bits besides its tile and palette
+const SNES_CELL_FRONT: word = 0x2000
+const SNES_CELL_FLIP_X: word = 0x4000
+const SNES_CELL_FLIP_Y: word = 0x8000
+
+/// a cell: tile t (0-1023) in palette p (0-7), with SNES_CELL_ bits
+inline fn snes_get_cell(t: word, p: byte, flags: word = 0): word {
+    return t | (word)(p & 7) << 10 | flags
+}
+
+/// n tiles of the background from tile `first` (0-1023), 32 bytes each from `data`
+fn snes_set_tiles(first: word, data: *byte, n: word) {
+    snes_copy_to_vram(SNES_VRAM_TILES + (first << 4), data, n << 5)
+}
+
+/// a tile's 32 bytes, snes_set_mono_tiles'
+var _tile: byte[32]
+
+/// each bit plane's byte for the ink's pixels and for the paper's
+var _on: byte[4]
+var _off: byte[4]
+
+/// n tiles at VRAM word `a` (the background's or the sprites') with two colors (0-15), from 8
+/// bytes each (a bit a pixel, 1 ink)
+fn snes_set_mono_vram(a: word, data: *byte, n: word, ink: byte, paper: byte) {
+    for k in 0..3 {
+        _on[k] = -(ink >> k & 1)
+        _off[k] = -(paper >> k & 1)
+    }
+    while n != 0 {
+        for k in 0..7 {
+            var b: byte = data[k]
+            _tile[k + k] = b & _on[0] | ~b & _off[0]
+            _tile[k + k + 1] = b & _on[1] | ~b & _off[1]
+            _tile[k + k + 16] = b & _on[2] | ~b & _off[2]
+            _tile[k + k + 17] = b & _on[3] | ~b & _off[3]
+        }
+        snes_copy_to_vram(a, &_tile[0], 32)
+        a += 16
+        data += 8
+        n -= 1
+    }
+}
+
+/// n background tiles from tile `first` (0-1023) with two colors (0-15), from 8 bytes each (a
+/// bit a pixel, 1 ink): a font, a picture of one color
+fn snes_set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    snes_set_mono_vram(SNES_VRAM_TILES + (first << 4), data, n, ink, paper)
+}
+
+/// the cell (x, y) shows `cell` (a tile, or snes_get_cell's)
+fn snes_put_tile(x: byte, y: byte, cell: word) {
+    snes_write_vram(snes_get_cell_addr(x, y), cell)
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `cells`, a row after another
+fn snes_put_tiles(x: byte, y: byte, w: byte, h: byte, cells: *word) {
+    while h != 0 {
+        snes_copy_to_vram(snes_get_cell_addr(x, y), (*byte)cells, (word)w << 1)
+        cells += w
+        y += 1
+        h -= 1
+    }
+}
+
+/// a rectangle of cells from (x, y), w x h, all one cell
+fn snes_fill_tiles(x: byte, y: byte, w: byte, h: byte, cell: word) {
+    while h != 0 {
+        snes_fill_vram(snes_get_cell_addr(x, y), cell, (word)w)
+        y += 1
+        h -= 1
+    }
+}
+
+/// a column of n cells from (x, y) down shows `cells` (the cells that come in when the picture
+/// scrolls sideways); down to the map's last row, not round it
+fn snes_put_tile_column(x: byte, y: byte, cells: *word, n: byte) {
+    snes_copy_to_vram(snes_get_cell_addr(x, y), (*byte)cells, (word)n << 1, true)
+}

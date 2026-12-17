@@ -1,0 +1,29 @@
+// A Z51 program for Atari XL/XE (14-z51-language.md, D-150): a XEX that DOS loads and runs,
+// the OS ROM and BASIC switched out; the frame's interrupt comes at the vertical blank, and
+// halt() waits for it. Joystick 1 moves the player left and right.
+
+import "atari/screen"
+import "atari/text"
+import "atari/sprites"
+import "atari/joysticks"
+
+/// a ball: 16 lines of player 0 (its pixels are twice as wide as tall)
+const BALL: byte[16] = [0x18, 0x3C, 0x7E, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                        0x7E, 0x7E, 0x3C, 0x18]
+
+fn main() {
+    atari_set_border(ATARI_BLUE)
+    atari_set_paper(ATARI_BLUE)
+    atari_set_ink(ATARI_WHITE)
+    atari_set_cursor_pos((ATARI_TEXT_COLUMNS - 13) / 2, ATARI_TEXT_ROWS / 2)
+    atari_print("Hello, world!\0")
+    atari_put_player(0, 124, ATARI_PM_TOP + 150, &BALL[0], 16, ATARI_YELLOW)
+    var x: byte = 124
+    loop {
+        halt()
+        atari_set_player_x(0, x)
+        var joy: byte = atari_get_joystick(1)
+        if joy & ATARI_JOY_LEFT != 0 && x > ATARI_PM_LEFT { x -= 1 }
+        if joy & ATARI_JOY_RIGHT != 0 && x < ATARI_PM_LEFT + 152 { x += 1 }
+    }
+}

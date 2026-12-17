@@ -201,14 +201,14 @@ static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAdd
 
 /* ---- The machine for the common part --------------------------------------------- */
 
-static uint8_t op_peek(void *machine, uint16_t address)
+static uint8_t op_peek(void *machine, uint32_t address)
 {
-    return cpc_machine_peek((const CpcMachine *)machine, address);
+    return cpc_machine_peek((const CpcMachine *)machine, (uint16_t)address);
 }
 
-static void op_set_breakpoint(void *machine, uint16_t address, bool on)
+static void op_set_breakpoint(void *machine, uint32_t address, bool on)
 {
-    cpc_machine_set_breakpoint((CpcMachine *)machine, address, on);
+    cpc_machine_set_breakpoint((CpcMachine *)machine, (uint16_t)address, on);
 }
 
 static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
@@ -216,27 +216,30 @@ static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
     cpc_machine_set_watches((CpcMachine *)machine, list, count);
 }
 
-static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
+static EmuStop op_run(void *machine, EmuTime until)
 {
-    CpcMachine *m = (CpcMachine *)machine;
-    EmuTime span = one ? 1u : CPC_CPU_HZ / 1000u;
-    unsigned watch;
-    switch (cpc_machine_run(m, cpc_machine_now(m) + span)) {
-    case CPC_STOP_BREAK:
-        return RDP_STOP_BREAK;
-    case CPC_STOP_WATCH:
-        if (!cpc_machine_watch_hit(m, &watch)) {
-            return RDP_STOP_NONE;
-        }
-        info->breakpoint = (int)watch;
-        return RDP_STOP_BREAK;
-    default:
-        return RDP_STOP_NONE;
-    }
+    return cpc_machine_run((CpcMachine *)machine, until);
+}
+
+static EmuTime op_now(const void *machine)
+{
+    return cpc_machine_now((const CpcMachine *)machine);
+}
+
+static EmuTime op_per_second(const void *machine)
+{
+    (void)machine;
+    return CPC_CPU_HZ;
+}
+
+static bool op_watch_hit(const void *machine, unsigned *watch)
+{
+    return cpc_machine_watch_hit((const CpcMachine *)machine, watch);
 }
 
 static const Z80DebugOps OPS = {
-    { op_peek, op_set_breakpoint, op_set_watches, op_execute }, NULL
+    { op_peek, op_set_breakpoint, op_set_watches, op_run, op_now, op_per_second, op_watch_hit,
+    NULL }, NULL
 };
 
 /* ---- Object ------------------------------------------------------------------- */

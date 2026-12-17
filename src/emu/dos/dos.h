@@ -46,9 +46,9 @@
 
 CORE_EXTERN_C_BEGIN
 
-/* The DOS's own name and version, dos51's (VER, the shell's banner, PROMPT $V);
+/* The DOS's own name and version, ride-dos's (VER, the shell's banner, PROMPT $V);
  * programs are told the MS-DOS version of the configuration (INT 21h/30h). */
-#define DOS_PRODUCT "dos51 " APP_VERSION_DOS51
+#define DOS_PRODUCT "ride-dos " APP_VERSION_RIDE_DOS
 
 #define DOS_DRIVES 26
 #define DOS_SYSTEM_DRIVE 2   /* C: its root is the DOS's own, with COMMAND.COM */

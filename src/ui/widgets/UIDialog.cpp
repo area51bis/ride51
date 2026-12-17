@@ -83,7 +83,7 @@ private:
 /* ---- Dialog ------------------------------------------------------------- */
 
 UIDialog::UIDialog(const char *title)
-    : UIWindow(title), _layout(new UIDialogContent()), _initialFocus(NULL),
+    : UIWindow(title), _layout(new UIDialogContent()), _initialFocus(NULL), _over(NULL),
       _result(UI_COMMAND_CANCEL),
       _running(false), _done(false)
 {
@@ -93,7 +93,7 @@ UIDialog::UIDialog(const char *title)
 
 UIDialog::~UIDialog()
 {
-    CORE_ASSERT(!_running);
+    CORE_ASSERT(!_running && _over == NULL);
 }
 
 UIBox *UIDialog::body() const
@@ -119,12 +119,17 @@ UIButton *UIDialog::addLeftButton(UIButton *button)
 void UIDialog::fitToContent()
 {
     const UILook *l = look();
-    UISize root = parent()->size(), f = l->frameSize(_layout->preferredSize());
+    UISize root, f;
+    if (parent() == NULL || l == NULL) {
+        return;
+    }
+    root = parent()->size();
+    f = l->frameSize(_layout->preferredSize());
     setFrameRect(UIRect(frameRect().x, frameRect().y, CORE_MIN(f.w, root.w),
                         CORE_MIN(f.h, root.h)));
 }
 
-UICommandId UIDialog::exec(UIWidget *over)
+void UIDialog::place(UIWidget *over)
 {
     UIScreen *s = over->screen();
     UIWidget *root;
@@ -145,14 +150,43 @@ UICommandId UIDialog::exec(UIWidget *over)
                         CORE_CLAMP(o.y + (over->rect().h - f.h) / 2, 0,
                                    CORE_MAX(root->rect().h - f.h, 0)),
                         f.w, f.h));
+}
 
+UICommandId UIDialog::exec(UIWidget *over)
+{
+    UIScreen *s = over->screen();
+    place(over);
     _result = UI_COMMAND_CANCEL;
     _done = false;
     _running = true;
     s->runModal(this, &_done);   /* false = quitting: the result stays CANCEL */
     _running = false;
-    root->removeChild(this);
+    parent()->removeChild(this);
     return _result;
+}
+
+void UIDialog::show(UIWidget *over)
+{
+    if (_over == NULL) {
+        place(over);
+        _over = over;
+    } else {
+        parent()->raiseChild(this);
+    }
+    setFocus();
+}
+
+void UIDialog::hide()
+{
+    bool active = this->active();
+    if (_over == NULL) {
+        return;
+    }
+    parent()->removeChild(this);
+    if (active && !_over->setFocus() && _over->screen() != NULL) {
+        _over->screen()->focusFirstIn(_over);
+    }
+    _over = NULL;
 }
 
 void UIDialog::onExec()
@@ -167,7 +201,9 @@ bool UIDialog::canEnd(UICommandId result)
 
 void UIDialog::end(UICommandId result)
 {
-    if (running() && canEnd(result)) {
+    if (shown() && canEnd(result)) {
+        hide();
+    } else if (running() && canEnd(result)) {
         _result = result;
         result.isStandard(&_result);   /* refer to the literal, not to a button */
         _done = true;

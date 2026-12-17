@@ -16,7 +16,7 @@
 enum {
     PORT_NONE, PORT_PIC0, PORT_PIC1, PORT_PIT, PORT_KBC, PORT_SYSTEM_B, PORT_RTC,
     PORT_SYSTEM_A, PORT_POST, PORT_VGA, PORT_DMA, PORT_DMA_PAGE, PORT_SOUND,
-    PORT_FPU, PORT_CGA, PORT_GAME, PORT_DEVICE_COUNT
+    PORT_FPU, PORT_CGA, PORT_MDA, PORT_GAME, PORT_DEVICE_COUNT
 };
 
 typedef struct PortRange {
@@ -36,12 +36,14 @@ static const PortRange PORT_RANGES[] = {
 /* The video adapters' ports, by PcVideoAdapter. */
 static const PortRange VIDEO_PORTS[PC_VIDEO_ADAPTER_COUNT] = {
     { 0x3B0, 0x3DF, PORT_VGA }, { 0x3B0, 0x3DF, PORT_VGA }, { 0x3D0, 0x3DF, PORT_CGA },
-    { 0x3B0, 0x3DF, PORT_VGA },
+    { 0x3B0, 0x3DF, PORT_VGA }, { 0x3B0, 0x3BF, PORT_MDA }, { 0x3B0, 0x3BF, PORT_MDA },
 };
 
-/* The model of the VGA's core each adapter is (the CGA's is unused). */
+/* The model of the VGA's core each adapter is (unused by the CGA, the MDA
+ * and the Hercules). */
 static const PcVgaModel VGA_MODELS[PC_VIDEO_ADAPTER_COUNT] = {
     PC_VGA_MODEL_VGA, PC_VGA_MODEL_EGA, PC_VGA_MODEL_VGA, PC_VGA_MODEL_S3,
+    PC_VGA_MODEL_VGA, PC_VGA_MODEL_VGA,
 };
 
 static void map_ports(PcMachine *m, const PortRange *r)
@@ -134,6 +136,7 @@ static uint8_t port_read8(PcMachine *m, uint16_t port, bool take)
     case PORT_DMA_PAGE: return pc_dma_page_read(&m->dma, port);
     case PORT_SOUND:    return pc_sound_read(m, port, take);
     case PORT_CGA:      return pc_cga_read(&m->cga, port, take);
+    case PORT_MDA:      return pc_mda_read(&m->mda, port, take);
     case PORT_GAME:     return pc_gameport_read(&m->gameport, pc_machine_now(m));
     default:            return 0xFF;
     }
@@ -158,6 +161,7 @@ static void port_write8(PcMachine *m, uint16_t port, uint8_t v)
     case PORT_SOUND:    pc_sound_write(m, port, v); break;
     case PORT_FPU:      pc_pic_set_irq(&m->pic, 13, false); break;   /* the error latch */
     case PORT_CGA:      pc_cga_write(&m->cga, port, v); break;
+    case PORT_MDA:      pc_mda_write(&m->mda, port, v); break;
     case PORT_GAME:     pc_gameport_write(&m->gameport, pc_machine_now(m)); break;
     default:            break;   /* POST codes, absent devices */
     }
@@ -258,23 +262,29 @@ static void kbc_reset(void *user)
 }
 
 /* The adapter's window: the VGA's memory logic for every access (planes,
- * latches, write modes), or the CGA's memory. */
+ * latches, write modes), or the CGA's or the MDA's memory. */
 static uint8_t video_read(void *user, uint32_t address)
 {
     PcMachine *m = (PcMachine *)user;
-    if (m->video == PC_VIDEO_CGA) {
+    switch (pc_video_card(m->video)) {
+    case PC_VIDEO_CARD_CGA:
         return address >= PC_CGA_FIRST && address <= PC_CGA_LAST
                    ? pc_cga_mem_read(&m->cga, address) : 0xFF;
+    case PC_VIDEO_CARD_MDA:
+        return address >= PC_MDA_FIRST && address <= PC_MDA_LAST
+                   ? pc_mda_mem_read(&m->mda, address) : 0xFF;
+    default:
+        return address >= PC_VGA_FIRST && address <= PC_VGA_LAST
+                   ? pc_vga_mem_read(&m->vga, address, true) : 0xFF;
     }
-    return address >= PC_VGA_FIRST && address <= PC_VGA_LAST
-               ? pc_vga_mem_read(&m->vga, address, true) : 0xFF;
 }
 
+/* A look without effects: no latches, no snow. */
 static uint8_t video_peek(void *user, uint32_t address)
 {
     PcMachine *m = (PcMachine *)user;
-    if (m->video == PC_VIDEO_CGA) {
-        return video_read(user, address);
+    if (pc_video_card(m->video) != PC_VIDEO_CARD_VGA) {
+        return pc_video_peek(m, address);
     }
     return address >= PC_VGA_FIRST && address <= PC_VGA_LAST
                ? pc_vga_mem_read(&m->vga, address, false) : 0xFF;
@@ -283,12 +293,22 @@ static uint8_t video_peek(void *user, uint32_t address)
 static void video_write(void *user, uint32_t address, uint8_t value)
 {
     PcMachine *m = (PcMachine *)user;
-    if (m->video == PC_VIDEO_CGA) {
+    switch (pc_video_card(m->video)) {
+    case PC_VIDEO_CARD_CGA:
         if (address >= PC_CGA_FIRST && address <= PC_CGA_LAST) {
             pc_cga_mem_write(&m->cga, address, value);
         }
-    } else if (address >= PC_VGA_FIRST && address <= PC_VGA_LAST) {
-        pc_vga_mem_write(&m->vga, address, value);
+        break;
+    case PC_VIDEO_CARD_MDA:
+        if (address >= PC_MDA_FIRST && address <= PC_MDA_LAST) {
+            pc_mda_mem_write(&m->mda, address, value);
+        }
+        break;
+    default:
+        if (address >= PC_VGA_FIRST && address <= PC_VGA_LAST) {
+            pc_vga_mem_write(&m->vga, address, value);
+        }
+        break;
     }
 }
 
@@ -369,6 +389,8 @@ PcMachine *pc_machine_create(const PcConfig *config)
     pc_vga_init(&m->vga, &m->sched, config->cpu_hz);
     pc_vga_set_lfb_listener(&m->vga, lfb_changed, m);
     pc_cga_init(&m->cga, &m->sched, config->cpu_hz);
+    pc_cga_set_monitor(&m->cga, config->monitor);
+    pc_mda_init(&m->mda, &m->sched, config->cpu_hz);
     emu_sound_init(&m->sound, &m->sched, config->cpu_hz);
     pc_speaker_init(&m->speaker, &m->pit, &m->sound);
     pc_gameport_init(&m->gameport, config->cpu_hz);
@@ -404,6 +426,7 @@ void pc_machine_destroy(PcMachine *m)
     x86_cpu_destroy(m->cpu);
     pc_vga_fini(&m->vga);
     pc_cga_fini(&m->cga);
+    pc_mda_fini(&m->mda);
     emu_sound_fini(&m->sound);
     x86_memmap_fini(&m->memory);
     core_free(m->rom);
@@ -439,6 +462,7 @@ void pc_machine_power_on(PcMachine *m)
     pc_vga_set_model(&m->vga, VGA_MODELS[m->video]);
     pc_vga_reset(&m->vga);
     pc_cga_reset(&m->cga);
+    pc_mda_reset(&m->mda, m->video == PC_VIDEO_HERCULES);
     pc_dma_reset(&m->dma);
     pc_sound_power_on(m);   /* the card's chips, each reset */
     m->port61 = 0;
@@ -495,6 +519,13 @@ void pc_machine_set_video(PcMachine *m, PcVideoAdapter adapter)
 {
     CORE_ASSERT(adapter < PC_VIDEO_ADAPTER_COUNT);
     m->config.video = adapter;
+}
+
+void pc_machine_set_video_monitor(PcMachine *m, PcVideoMonitor monitor)
+{
+    CORE_ASSERT(monitor < PC_VIDEO_MONITOR_COUNT);
+    m->config.monitor = monitor;
+    pc_cga_set_monitor(&m->cga, monitor);
 }
 
 void pc_machine_reset_cpu(PcMachine *m)

@@ -1,0 +1,16 @@
+{
+  "format": 2,
+  "name": "z51-palette",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.mode": "0",
+        "cpc.output": "dsk"
+      }
+    }
+  }
+}

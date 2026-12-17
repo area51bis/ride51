@@ -39,7 +39,6 @@ bool z51_ops_mention_hl(const char *ops)
     return false;
 }
 
-/* is HL's value never read from line i on (along the code, both ways of a jump)? */
 /* (the labels a search went through: one reached again adds no read to what its first visit finds)
  */
 typedef struct {
@@ -57,11 +56,6 @@ static bool seen_label(seen_t *sn, int line)
     }
     return false;
 }
-
-static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn);
-/* a RET at line i may hand its function's result back in HL (or H, L): unless the function it is
- * in, found by the label its code starts with, is known to give back nothing there (with no program
- * to look at, it may) */
 
 /* the Z51 function a line is in, found by the label its code starts with; NULL when unknown (no
  * program, or not a function's) */
@@ -114,26 +108,6 @@ static bool ret_reads(Z51Lines *L, int i, int mask)
     return false; /* in A or a flag */
 }
 
-static bool ret_reads_hl(Z51Lines *L, int i)
-{
-    return ret_reads(L, i, Z51_RG_H | Z51_RG_L);
-}
-
-bool z51_hl_dead_from(Z51Lines *L, int i, int depth)
-{
-    L->ret_aware = false;
-    seen_t sn = { { 0 }, 0 };
-    return hl_dead_rec(L, i, depth, &sn);
-}
-
-/* the same, a RET leaving HL dead when its function gives back nothing in HL */
-bool z51_hl_dead_from_ret(Z51Lines *L, int i, int depth)
-{
-    L->ret_aware = true;
-    seen_t sn = { { 0 }, 0 };
-    return hl_dead_rec(L, i, depth, &sn);
-}
-
 /* does a call to `target` read HL? A Z51 function only with a parameter in H, L or HL, or when it
  * keeps registers (its caller may count on HL after it); the rest (runtime routines, assembly)
  * may. A Z51 function's caller never counts on HL across a call otherwise: HL is dead there. */
@@ -161,115 +135,32 @@ static bool call_reads_hl(const Z51 *r, const char *target)
     return true;
 }
 
-static bool hl_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn)
+/* D and E with H and L swapped (EX DE,HL) */
+static int swap_de_hl(int mask)
 {
-    if (depth > 6) {
-        return false;
-    }
-    int written = 0; /* 1: H, 2: L, written (not read) on the way */
-    for (int steps = 0; i >= 0 && i < L->n; i++) {
-        const char *l = L->text[i];
-        char mn[16];
-        const char *ops;
-        if (!l || z51_is_comment(l) || !z51_split_insn(l, mn, sizeof mn, &ops)) {
-            continue; /* (labels too: the code goes on) */
-        }
-        if (++steps > 40) {
-            return false; /* (instructions: comments and labels do not count) */
-        }
-        char o[96];
-        snprintf(o, sizeof o, "%s", ops);
-        for (char *q = o; *q; q++) {
-            *q = (char)z51_lower(*q);
-        }
-        if (!strcmp(mn, "ld") && !strncmp(o, "hl,", 3)) {
-            return true;
-        }
-        if (!strcmp(mn, "ld") && (o[0] == 'h' || o[0] == 'l') &&
-            o[1] == ',') { /* LD H,x / LD L,x */
-            if (z51_ops_mention_hl(o + 2)) {
-                return false;
-            }
-            written |= o[0] == 'h' ? 1 : 2;
-            if (written == 3) {
-                return true;
-            }
-            continue;
-        }
-        if (!strcmp(mn, "pop") && !strncmp(o, "hl", 2)) {
-            return true;
-        }
-        if (!strcmp(mn, "ret") && L->ret_aware && !ret_reads_hl(L, i)) {
-            if (!o[0] || o[0] == ';') {
-                return true; /* the function's result is not in HL */
-            }
-            continue; /* RET cc: HL dead that way; on otherwise */
-        }
-        char callee[96];
-        size_t tn = strcspn(ops, " \t;");
-        snprintf(callee, sizeof callee, "%.*s", (int)tn, ops); /* (a label: its case) */
-        if (!strcmp(mn, "call") && !strchr(callee, ',') && !call_reads_hl(L->r, callee)) {
-            return true; /* (written: the caller does not count on it after) */
-        }
-        if (!strcmp(mn, "call") || !strcmp(mn, "ret") || !strcmp(mn, "rst") ||
-            !strcmp(mn, "reti") || !strcmp(mn, "retn")) {
-            return false;
-        }
-        if (!strcmp(mn, "jr") || !strcmp(mn, "jp") || !strcmp(mn, "djnz")) {
-            if (o[0] == '(') {
-                return false;
-            }
-            const char *comma = strchr(o, ',');
-            bool cond = (comma && (comma - o) <= 2) || !strcmp(mn, "djnz");
-            const char *t = comma && (comma - o) <= 2 ? comma + 1 : o;
-            int to = z51_find_label_line(L, t);
-            if (to < 0) {
-                return false;
-            }
-            if (seen_label(sn, to)) { /* gone through already */
-                if (!cond) {
-                    return true;
-                }
-                continue;
-            }
-            if (!cond) {
-                i = to;
-                continue;
-            }
-            if (!hl_dead_rec(L, to + 1, depth + 1, sn)) {
-                return false;
-            }
-            continue;
-        }
-        if (z51_ops_mention_hl(o) || !strcmp(mn, "ex") ||
-            (z51_line_regs(l, NULL, 0) & (Z51_RG_H | Z51_RG_L))) {
-            return false;   /* (the block instructions, OTIR's too, and EXX) */
-        }
-    }
-    return false;
+    int de = mask & (Z51_RG_D | Z51_RG_E), hl = mask & (Z51_RG_H | Z51_RG_L);
+    return (mask & ~(de | hl)) | (de ? (de & Z51_RG_D ? Z51_RG_H : 0) |
+                                           (de & Z51_RG_E ? Z51_RG_L : 0)
+                                     : 0) |
+           (hl & Z51_RG_H ? Z51_RG_D : 0) | (hl & Z51_RG_L ? Z51_RG_E : 0);
 }
 
-/* are the registers of `mask` (Z51_RG_B, _C, _D, _E) never read from line i on, along the code
- * (both ways of a jump), each written before it is read? A call, a return: they may be read */
-static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask);
-bool z51_regs_dead_from(Z51Lines *L, int i, int mask)
-{
-    seen_t sn = { { 0 }, 0 };
-    return regs_dead_rec(L, i, 0, &sn, mask);
-}
+/* The registers LD r,x and LD rr,x write, and POP rr */
+static const struct {
+    const char *name;
+    int bits;
+} WRITTEN[] = {
+    { "bc", Z51_RG_B | Z51_RG_C }, { "de", Z51_RG_D | Z51_RG_E }, { "hl", Z51_RG_H | Z51_RG_L },
+    { "b", Z51_RG_B },  { "c", Z51_RG_C },  { "d", Z51_RG_D },  { "e", Z51_RG_E },
+    { "h", Z51_RG_H },  { "l", Z51_RG_L },
+};
 
-bool z51_b_dead_from(Z51Lines *L, int i, int depth)
+/* are the registers of `mask` (Z51_RG_*) never read from line i on, along the code (both ways
+ * of a jump), each written before it is read? A RET may give them back as its function's
+ * result (unless `at_ret` and it gives back nothing there); a call to a Z51 function that reads
+ * no HL writes H and L (its caller never counts on them after it), the rest it may read. */
+static bool dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask, bool at_ret)
 {
-    seen_t sn = { { 0 }, 0 };
-    return regs_dead_rec(L, i, depth, &sn, Z51_RG_B);
-}
-
-static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
-{
-    static const struct {
-        char name;
-        int bit;
-    } one[] = { { 'b', Z51_RG_B }, { 'c', Z51_RG_C }, { 'd', Z51_RG_D }, { 'e', Z51_RG_E } };
     if (depth > 6) {
         return false;
     }
@@ -284,58 +175,39 @@ static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
             return false; /* (instructions: comments and labels do not count) */
         }
         char o[96];
-        snprintf(o, sizeof o, "%s", ops);
-        for (char *q = o; *q; q++) {
-            *q = (char)z51_lower(*q);
-        }
-        char *semi = strchr(o, ';');
-        if (semi) {
-            *semi = 0;
-        }
-        int whole = (!strncmp(o, "bc", 2) ? Z51_RG_B | Z51_RG_C : 0) |
-                    (!strncmp(o, "de", 2) ? Z51_RG_D | Z51_RG_E : 0);
-        if (whole && (o[2] == ',' || !o[2]) &&
-            ((!strcmp(mn, "ld") && o[2] == ',') || !strcmp(mn, "pop"))) {
-            char src[104];
-            snprintf(src, sizeof src, "\tld a,%s", o[2] ? o + 3 : "0");
-            if (!strcmp(mn, "pop") || !(z51_line_regs(src, NULL, 0) & mask)) {
-                mask &= ~whole; /* written whole, its value not read */
-                if (!mask) {
-                    return true;
-                }
+        z51_lower_ops(ops, o, sizeof o);
+        bool ld = !strcmp(mn, "ld"), pop = !strcmp(mn, "pop");
+        for (size_t k = 0; (ld || pop) && k < CORE_ARRAY_COUNT(WRITTEN); k++) {
+            size_t n = strlen(WRITTEN[k].name);
+            if (strncmp(o, WRITTEN[k].name, n) || (ld ? o[n] != ',' : o[n] || n != 2)) {
                 continue;
             }
-        }
-        for (int k = 0; k < 4; k++) {
-            if (!strcmp(mn, "ld") && o[0] == one[k].name && o[1] == ',' && (mask & one[k].bit)) {
-                char src[104];
-                snprintf(src, sizeof src, "\tld a,%s", o + 2); /* (what its source reads) */
-                if (z51_line_regs(src, NULL, 0) & mask) {
-                    return false;
-                }
-                mask &= ~one[k].bit;
-                if (!mask) {
-                    return true;
-                }
-                goto next;
-            }
-        }
-        if (!strcmp(mn, "ex") && !strcmp(o, "de,hl") && (mask & (Z51_RG_D | Z51_RG_E))) {
-            /* DE's value goes to HL: dead there, it is dead; DE now holds HL's */
-            if (!z51_hl_dead_from(L, i + 1, depth + 1)) {
+            char src[104];
+            snprintf(src, sizeof src, "\tld a,%s", ld ? o + n + 1 : "0"); /* what x reads */
+            if (z51_line_regs(src, NULL, 0) & mask) {
                 return false;
             }
-            mask &= ~(Z51_RG_D | Z51_RG_E);
+            mask &= ~WRITTEN[k].bits;
             if (!mask) {
                 return true;
             }
+            goto next;
+        }
+        if (!strcmp(mn, "ex") && !strcmp(o, "de,hl")) {
+            mask = swap_de_hl(mask);
             continue;
         }
-        if (!strcmp(mn, "ret") && !ret_reads(L, i, mask)) {
+        if (!strcmp(mn, "ret") && at_ret && !ret_reads(L, i, mask)) {
             if (!o[0]) {
                 return true; /* the function's result is not there */
             }
             continue; /* RET cc: dead that way; on otherwise */
+        }
+        char callee[96];
+        snprintf(callee, sizeof callee, "%.*s", (int)strcspn(ops, " \t;"), ops); /* its case */
+        if (!strcmp(mn, "call") && !strchr(callee, ',') && !(mask & ~(Z51_RG_H | Z51_RG_L)) &&
+            !call_reads_hl(L->r, callee)) {
+            return true;
         }
         if (!strcmp(mn, "call") || !strcmp(mn, "ret") || !strcmp(mn, "rst") ||
             !strcmp(mn, "reti") || !strcmp(mn, "retn") ||
@@ -353,7 +225,7 @@ static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
             if (to < 0) {
                 return false;
             }
-            if (seen_label(sn, to * 16 + mask)) { /* gone through with these */
+            if (seen_label(sn, to * (Z51_RG_ALL + 1) + mask)) { /* gone through with these */
                 if (!cond) {
                     return true;
                 }
@@ -363,17 +235,43 @@ static bool regs_dead_rec(Z51Lines *L, int i, int depth, seen_t *sn, int mask)
                 i = to;
                 continue;
             }
-            if (!regs_dead_rec(L, to + 1, depth + 1, sn, mask)) {
+            if (!dead_rec(L, to + 1, depth + 1, sn, mask, at_ret)) {
                 return false;
             }
             continue;
         }
         if (z51_line_regs(l, NULL, 0) & mask) {
-            return false;
+            return false;   /* (the block instructions, OTIR's too, and EXX) */
         }
     next:;
     }
     return false;
+}
+
+static bool dead_from(Z51Lines *L, int i, int depth, int mask, bool at_ret)
+{
+    seen_t sn = { { 0 }, 0 };
+    return dead_rec(L, i, depth, &sn, mask, at_ret);
+}
+
+bool z51_hl_dead_from(Z51Lines *L, int i, int depth)
+{
+    return dead_from(L, i, depth, Z51_RG_H | Z51_RG_L, false);
+}
+
+bool z51_hl_dead_from_ret(Z51Lines *L, int i, int depth)
+{
+    return dead_from(L, i, depth, Z51_RG_H | Z51_RG_L, true);
+}
+
+bool z51_regs_dead_from(Z51Lines *L, int i, int mask)
+{
+    return dead_from(L, i, 0, mask, true);
+}
+
+bool z51_b_dead_from(Z51Lines *L, int i, int depth)
+{
+    return dead_from(L, i, depth, Z51_RG_B, true);
 }
 
 /* an instruction on (HL) as one on (IX+k): its text, and its cost there more than on (HL); false if
@@ -470,10 +368,7 @@ static bool ix_access(Z51Lines *L, int i, int limit, int *gain, int *end)
             return false;
         }
         char o[96];
-        snprintf(o, sizeof o, "%s", ops);
-        for (char *q = o; *q; q++) {
-            *q = (char)z51_lower(*q);
-        }
+        z51_lower_ops(ops, o, sizeof o);
         bool jump = !strcmp(mn, "jr") || !strcmp(mn, "jp");
         const char *comma = strchr(o, ',');
         if (jump && comma && comma - o <= 2 &&
@@ -546,16 +441,10 @@ static bool ix_half_live_from(Z51Lines *L, int i, int what, uint8_t *seen)
                 q++;
                 continue;
             }
-            char w[8] = "";
-            if (n < sizeof w) {
-                for (size_t k = 0; k < n; k++) {
-                    w[k] = (char)z51_lower(q[k]);
-                }
-                w[n] = 0;
-            }
-            hx |= !strcmp(w, "ixh") || !strcmp(w, "xh") || !strcmp(w, "hx");
-            lx |= !strcmp(w, "ixl") || !strcmp(w, "xl") || !strcmp(w, "lx");
-            whole |= !strcmp(w, "ix"); /* IX as a pair, (ix+d) */
+            int rg = z51_rg_of_name(q, n);
+            hx |= rg == Z51_RG_IXH;
+            lx |= rg == Z51_RG_IXL;
+            whole |= rg == (Z51_RG_IXH | Z51_RG_IXL); /* IX as a pair, (ix+d) */
             q += n;
         }
         int mentioned = (hx ? 1 : 0) | (lx ? 2 : 0) | (whole ? 3 : 0);
@@ -713,6 +602,9 @@ bool z51_ix_plan(Z51Lines *L, const bool *own, const Z51Routines *RT, int k, int
 
 void z51_ix_pass(Z51 *r)
 {
+    if (r->profile->rom_ix || !z51_z80_family(r)->ix) { /* (the ZX81's: the ROM's display) */
+        return;
+    }
     Z51Lines L = z51_split_out(r);
     bool *own = z51_lines_of_asm(&L);
     Z51Routines RT = z51_scan_routines(r, &L);

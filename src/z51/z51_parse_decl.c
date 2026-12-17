@@ -51,8 +51,9 @@ static bool add_global(Z51 *r, Z51Sym *s)
     return true;
 }
 
-static void decl_const(Z51 *r)
+static void decl_const(Z51 *r, const Z51Token *first)
 {
+    (void)first; /* (DECLS's: its first word) */
     z51_next(r);
     Z51Token nt = r->tok;
     const char *name = z51_ident(r, "a name");
@@ -80,12 +81,16 @@ static void decl_const(Z51 *r)
         z51_skip_line(r);
         return;
     }
+    if (z51_is_word(&r->tok, "align")) {   /* (its data's: an array's, a struct's) */
+        z51_next(r), s->align_e = z51_expr(r);
+    }
     add_global(r, s);
     z51_end_of_statement(r);
 }
 
-static void decl_var(Z51 *r)
+static void decl_var(Z51 *r, const Z51Token *first)
 {
+    (void)first; /* (DECLS's: its first word) */
     z51_next(r);
     Z51Token nt = r->tok;
     const char *name = z51_ident(r, "a name");
@@ -121,6 +126,14 @@ static void decl_var(Z51 *r)
     s->e = init, s->at_e = at, s->align_e = align;
     add_global(r, s);
     z51_end_of_statement(r);
+}
+
+static void decl_fn(Z51 *r, bool is_asm, bool interrupt);
+
+static void decl_plain_fn(Z51 *r, const Z51Token *t)
+{
+    (void)t;
+    decl_fn(r, false, false);
 }
 
 static void decl_fn(Z51 *r, bool is_asm, bool interrupt)
@@ -253,7 +266,7 @@ static void decl_fn(Z51 *r, bool is_asm, bool interrupt)
     r->fns[r->nfns++] = f;
     if (is_asm) {
         if (!z51_is_op(&r->tok, '{')) {
-            if (r->tok.kind != Z51_TK_NL && r->tok.kind != Z51_TK_EOF) {
+            if (!z51_statement_ends(&r->tok)) {
                 z51_expected(r, "'{' (or nothing: a routine of an import asm)");
                 z51_skip_line(r);
                 return;
@@ -270,30 +283,44 @@ static void decl_fn(Z51 *r, bool is_asm, bool interrupt)
     z51_end_of_statement(r);
 }
 
-/* struct Name { field: T ... } */
-static void decl_struct(Z51 *r)
+/* struct, enum or bits Name: the type the prescan made for it, now of `kind` (its name,
+ * where); NULL (the error said, the line skipped) when it is none (`what`: the name's) */
+static Z51TypeInfo *type_named(Z51 *r, const char *what, int kind, Z51Token *name)
 {
     z51_next(r);
     Z51Token nt = r->tok;
     int type = z51_named_type(r, &nt);
-    if (!z51_ident(r, "the struct's name")) {
+    *name = nt;
+    if (!z51_ident(r, what)) {
         z51_skip_line(r);
-        return;
+        return NULL;
     }
     if (type < 0) { /* the prescan did not see it: inside a block left open */
         z51_err_at(r, nt.line, nt.col, "%.*s is declared inside a block (is a } missing above?)",
                    nt.n, nt.s);
         z51_skip_line(r);
-        return;
+        return NULL;
     }
     Z51TypeInfo *t = z51_ty(r, type);
     if (t->kind != Z51_TY_PENDING) {
         z51_err_at(r, nt.line, nt.col, "%.*s is defined twice", nt.n, nt.s);
         z51_skip_line(r);
+        return NULL;
+    }
+    t->kind = kind, t->name = z51_str_n(r, nt.s, (size_t)nt.n), t->line = nt.line,
+    t->col = nt.col;
+    return t;
+}
+
+/* struct Name { field: T ... } */
+static void decl_struct(Z51 *r, const Z51Token *first)
+{
+    (void)first; /* (DECLS's: its first word) */
+    Z51Token nt;
+    Z51TypeInfo *t = type_named(r, "the struct's name", Z51_TY_STRUCT, &nt);
+    if (!t) {
         return;
     }
-    t->kind = Z51_TY_STRUCT, t->name = z51_str_n(r, nt.s, (size_t)nt.n), t->line = nt.line,
-    t->col = nt.col;
     if (!z51_expect(r, '{')) {
         z51_skip_line(r);
         return;
@@ -333,29 +360,15 @@ static void decl_struct(Z51 *r)
 }
 
 /* enum Name { a, b = 5, c }: the values are computed in the check */
-static void decl_enum(Z51 *r)
+static void decl_enum(Z51 *r, const Z51Token *first)
 {
-    z51_next(r);
-    Z51Token nt = r->tok;
-    int type = z51_named_type(r, &nt);
-    if (!z51_ident(r, "the enum's name")) {
-        z51_skip_line(r);
+    (void)first; /* (DECLS's: its first word) */
+    Z51Token nt;
+    Z51TypeInfo *t = type_named(r, "the enum's name", Z51_TY_ENUM, &nt);
+    if (!t) {
         return;
     }
-    if (type < 0) { /* the prescan did not see it: inside a block left open */
-        z51_err_at(r, nt.line, nt.col, "%.*s is declared inside a block (is a } missing above?)",
-                   nt.n, nt.s);
-        z51_skip_line(r);
-        return;
-    }
-    Z51TypeInfo *t = z51_ty(r, type);
-    if (t->kind != Z51_TY_PENDING) {
-        z51_err_at(r, nt.line, nt.col, "%.*s is defined twice", nt.n, nt.s);
-        z51_skip_line(r);
-        return;
-    }
-    t->kind = Z51_TY_ENUM, t->name = z51_str_n(r, nt.s, (size_t)nt.n), t->size = 1,
-    t->line = nt.line, t->col = nt.col;
+    t->size = 1;
     if (!z51_expect(r, '{')) {
         z51_skip_line(r);
         return;
@@ -405,29 +418,15 @@ static void decl_enum(Z51 *r)
 }
 
 /* bits Name [: word] { field: width, ... }: bit 0 upwards */
-static void decl_bits(Z51 *r)
+static void decl_bits(Z51 *r, const Z51Token *first)
 {
-    z51_next(r);
-    Z51Token nt = r->tok;
-    int type = z51_named_type(r, &nt);
-    if (!z51_ident(r, "the bits' name")) {
-        z51_skip_line(r);
+    (void)first; /* (DECLS's: its first word) */
+    Z51Token nt;
+    Z51TypeInfo *t = type_named(r, "the bits' name", Z51_TY_BITS, &nt);
+    if (!t) {
         return;
     }
-    if (type < 0) { /* the prescan did not see it: inside a block left open */
-        z51_err_at(r, nt.line, nt.col, "%.*s is declared inside a block (is a } missing above?)",
-                   nt.n, nt.s);
-        z51_skip_line(r);
-        return;
-    }
-    Z51TypeInfo *t = z51_ty(r, type);
-    if (t->kind != Z51_TY_PENDING) {
-        z51_err_at(r, nt.line, nt.col, "%.*s is defined twice", nt.n, nt.s);
-        z51_skip_line(r);
-        return;
-    }
-    t->kind = Z51_TY_BITS, t->name = z51_str_n(r, nt.s, (size_t)nt.n), t->size = 1,
-    t->line = nt.line, t->col = nt.col;
+    t->size = 1;
     if (z51_accept(r, ':')) {
         int base = z51_parse_type(r);
         if (base == Z51_T_WORD) {
@@ -504,8 +503,8 @@ void z51_prescan(Z51 *r, int u)
             banks++, bank_next = false, t.kind = Z51_TK_NL;
         } else if (z51_is_op(&t, '}') && !depth && banks) {
             banks--, t.kind = Z51_TK_NL;
-        } else if (t.kind == Z51_TK_NL) {
-            bank_next = false;
+        } else if (t.kind != Z51_TK_NUM && !z51_is_name(&t)) {
+            bank_next = false; /* only N between bank and { */
         }
         if (z51_is_op(&t, '{')) {
             depth++;
@@ -553,6 +552,7 @@ static void parse_decl(Z51 *r);
 static void decl_bank(Z51 *r)
 {
     Z51Token t = r->tok;
+    z51_start_statement(r);
     z51_next(r);
     if (r->cur_bd) {
         z51_err_at(r, t.line, t.col, "a bank { } inside another");
@@ -612,121 +612,145 @@ void z51_parse_unit(Z51 *r, int u)
     }
 }
 
-/* one declaration at the top level of a file (or of a bank { }) */
-static void parse_decl(Z51 *r)
+/* type Name = T: resolved by the prescan, its type checked here */
+static void decl_type(Z51 *r, const Z51Token *t)
 {
-    {
-        Z51Token t = r->tok;
-        if (z51_is_word(&t, "const")) {
-            decl_const(r);
-        } else if (z51_is_word(&t, "var")) {
-            decl_var(r);
-        } else if (z51_is_word(&t, "fn")) {
-            decl_fn(r, false, false);
-        } else if (z51_is_word(&t, "struct")) {
-            decl_struct(r);
-        } else if (z51_is_word(&t, "enum")) {
-            decl_enum(r);
-        } else if (z51_is_word(&t, "bits")) {
-            decl_bits(r);
-        } else if (z51_is_word(&t, "type")) { /* resolved by the prescan: its type checked here */
-            z51_next(r);
-            Z51Token nt = r->tok;
-            if (!z51_ident(r, "the type's name")) {
-                z51_skip_line(r);
-                return;
-            }
-            Z51TypeName *tn_ = z51_find_typename(r, nt.s, (size_t)nt.n);
-            if (!z51_expect(r, '=')) {
-                z51_skip_line(r);
-                return;
-            }
-            if (tn_) {
-                z51_resolve_alias(r, tn_);
-            }
-            z51_parse_type(r);
-            z51_end_of_statement(r);
-        } else if (z51_is_word(&t, "import")) { /* a module: read by the preprocessor */
-            if (r->cur_bd) {
-                z51_err_at(
-                    r, t.line, t.col,
-                    "import goes outside bank { }: a module's things are where it puts them");
-            }
-            z51_next(r);
-            if (z51_is_word(&r->tok, "asm")) { /* an assembly file, assembled into the program */
-                z51_next(r);
-                if (r->tok.kind != Z51_TK_STR) {
-                    z51_expected(r, "the file's name in quotes");
-                } else {
-                    char name[400];
-                    snprintf(name, sizeof name, "%.*s", r->tok.n - 2, r->tok.s + 1);
-                    int f = z51_find_file(r, z51_unit_pos(r, r->unit, t.line).file, name);
-                    if (f < 0) {
-                        z51_err_at(r, r->tok.line, r->tok.col, "cannot read %s", name);
-                    } else {
-                        bool have = false;
-                        for (int i = 0; i < r->nasm_files; i++) {
-                            have |= !strcmp(r->asm_files[i], r->files[f].path);
-                        }
-                        if (!have) {
-                            r->asm_files = core_realloc(
-                                r->asm_files, sizeof(char *) * (size_t)(r->nasm_files + 1));
-                            r->asm_files[r->nasm_files++] = z51_str(r, r->files[f].path);
-                        }
-                    }
-                    z51_next(r);
-                }
-            } else if (r->tok.kind != Z51_TK_STR) {
-                z51_expected(r, "the module's name in quotes");
-            }
-            z51_skip_line(r);
-        } else if (z51_is_word(&t, "asm")) {
-            Z51Token n = z51_peek(r);
-            if (!z51_is_word(&n, "fn")) {
-                z51_err_at(r, t.line, t.col,
-                           "asm { } goes inside a function; asm fn for one in assembly");
-                z51_next(r);
-                z51_skip_line(r);
-                return;
-            }
-            z51_next(r);
-            decl_fn(r, true, false);
-        } else if (z51_is_word(&t, "interrupt")) {
-            z51_next(r);
-            if (!z51_is_word(&r->tok, "fn")) {
-                z51_expected(r, "fn after interrupt");
-                z51_skip_line(r);
-                return;
-            }
-            decl_fn(r, false, true);
-        } else if (z51_is_word(&t, "inline")) {
-            z51_next(r);
-            if (!z51_is_word(&r->tok, "fn")) {
-                z51_expected(r, "fn after inline");
-                z51_skip_line(r);
-                return;
-            }
-            int before = r->nfns;
-            decl_fn(r, false, false);
-            if (r->nfns > before) {
-                Z51Fn *f = r->fns[r->nfns - 1];
-                f->is_inline = true;
-                if (r->cur_bd) {
-                    z51_err_at(
-                        r, t.line, t.col,
-                        "an inline fn goes outside bank { }: its code goes where it is called");
-                }
-                if (f->keeps) {
-                    z51_err_at(r, t.line, t.col, "an inline fn keeps nothing: it is not called");
-                }
-            }
+    (void)t;
+    z51_next(r);
+    Z51Token nt = r->tok;
+    if (!z51_ident(r, "the type's name")) {
+        z51_skip_line(r);
+        return;
+    }
+    Z51TypeName *tn = z51_find_typename(r, nt.s, (size_t)nt.n);
+    if (!z51_expect(r, '=')) {
+        z51_skip_line(r);
+        return;
+    }
+    if (tn) {
+        z51_resolve_alias(r, tn);
+    }
+    z51_parse_type(r);
+    z51_end_of_statement(r);
+}
+
+/* import "module" (read by the preprocessor) or import asm "file" (assembled into the program) */
+static void decl_import(Z51 *r, const Z51Token *t)
+{
+    if (r->cur_bd) {
+        z51_err_at(r, t->line, t->col,
+                   "import goes outside bank { }: a module's things are where it puts them");
+    }
+    z51_next(r);
+    if (z51_is_word(&r->tok, "asm")) {
+        z51_next(r);
+        if (r->tok.kind != Z51_TK_STR) {
+            z51_expected(r, "the file's name in quotes");
         } else {
-            z51_expected(
-                r, r->cur_bd
-                       ? "a declaration (const, var, fn, struct, enum, bits, type) or the bank's }"
-                       : "a declaration (const, var, fn, struct, enum, bits, type, import, bank)");
+            char name[400];
+            snprintf(name, sizeof name, "%.*s", r->tok.n - 2, r->tok.s + 1);
+            int f = z51_find_file(r, z51_unit_pos(r, r->unit, t->line).file, name);
+            if (f < 0) {
+                z51_err_at(r, r->tok.line, r->tok.col, "cannot read %s", name);
+            } else {
+                bool have = false;
+                for (int i = 0; i < r->nasm_files; i++) {
+                    have |= !strcmp(r->asm_files[i], r->files[f].path);
+                }
+                if (!have) {
+                    r->asm_files =
+                        core_realloc(r->asm_files, sizeof(char *) * (size_t)(r->nasm_files + 1));
+                    r->asm_files[r->nasm_files++] = z51_str(r, r->files[f].path);
+                }
+            }
             z51_next(r);
-            z51_skip_line(r);
+        }
+    } else if (r->tok.kind != Z51_TK_STR) {
+        z51_expected(r, "the module's name in quotes");
+    }
+    z51_skip_line(r);
+}
+
+/* `word` then fn: the word read, whether fn follows (else the error, the line skipped) */
+static bool fn_after(Z51 *r, const char *expected)
+{
+    z51_next(r);
+    if (!z51_is_word(&r->tok, "fn")) {
+        z51_expected(r, expected);
+        z51_skip_line(r);
+        return false;
+    }
+    return true;
+}
+
+static void decl_asm_fn(Z51 *r, const Z51Token *t)
+{
+    Z51Token n = z51_peek(r);
+    if (!z51_is_word(&n, "fn")) {
+        z51_err_at(r, t->line, t->col,
+                   "asm { } goes inside a function; asm fn for one in assembly");
+        z51_next(r);
+        z51_skip_line(r);
+        return;
+    }
+    z51_next(r);
+    decl_fn(r, true, false);
+}
+
+static void decl_interrupt_fn(Z51 *r, const Z51Token *t)
+{
+    (void)t;
+    if (fn_after(r, "fn after interrupt")) {
+        decl_fn(r, false, true);
+    }
+}
+
+static void decl_inline_fn(Z51 *r, const Z51Token *t)
+{
+    if (!fn_after(r, "fn after inline")) {
+        return;
+    }
+    int before = r->nfns;
+    decl_fn(r, false, false);
+    if (r->nfns > before) {
+        Z51Fn *f = r->fns[r->nfns - 1];
+        f->is_inline = true;
+        if (r->cur_bd) {
+            z51_err_at(r, t->line, t->col,
+                       "an inline fn goes outside bank { }: its code goes where it is called");
+        }
+        if (f->keeps) {
+            z51_err_at(r, t->line, t->col, "an inline fn keeps nothing: it is not called");
         }
     }
+}
+
+/* the declarations at the top level of a file (or of a bank { }), by their first word */
+static const struct {
+    const char *word;
+    void (*parse)(Z51 *r, const Z51Token *t);
+} DECLS[] = {
+    { "const", decl_const },         { "var", decl_var },
+    { "fn", decl_plain_fn },         { "struct", decl_struct },
+    { "enum", decl_enum },           { "bits", decl_bits },
+    { "type", decl_type },           { "import", decl_import },
+    { "asm", decl_asm_fn },          { "interrupt", decl_interrupt_fn },
+    { "inline", decl_inline_fn },
+};
+
+static void parse_decl(Z51 *r)
+{
+    Z51Token t = r->tok;
+    z51_start_statement(r);
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(DECLS); i++) {
+        if (z51_is_word(&t, DECLS[i].word)) {
+            DECLS[i].parse(r, &t);
+            return;
+        }
+    }
+    z51_expected(r, r->cur_bd
+                        ? "a declaration (const, var, fn, struct, enum, bits, type) or the bank's }"
+                        : "a declaration (const, var, fn, struct, enum, bits, type, import, bank)");
+    z51_next(r);
+    z51_skip_line(r);
 }

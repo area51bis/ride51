@@ -79,6 +79,8 @@
         "EDITOR_INDENT_GUIDE": "#555555",
         "EDITOR_MARGIN": "#555555",
         "EDITOR_BRACE_BG": "#555555",
+        "EDITOR_FOLDED": "#AAAAAA",
+        "EDITOR_INSERTED": "#555555",
         "GUTTER_FG": "#555555",
         "GUTTER_BG": "#000000",
         "GUTTER_CURRENT": "#FFFFFF",

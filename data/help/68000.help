@@ -1,0 +1,676 @@
+# The 68000's instructions: what each does. Their forms, the modes they take, their sizes,
+# cycles and the flags they change come from m68kisa (forms 68000: IDEHelp68000), checked
+# against emu/m68k. The format: ide/help/IDEHelpBook.h.
+book 68000 instructions
+shelf 68000 assembly
+place 33
+languages 68kasm
+ignorecase
+forms 68000
+text
+    The Motorola 68000's instructions, as GNU as writes them (Motorola's syntax, registers
+    without '%'). Mega Drive's main CPU is a 68000 at 7.67 MHz (7.6 on a PAL console):
+    32-bit registers ([[Registers]]), a 24-bit address bus, a 16-bit data bus.
+
+    Each topic lists the instruction's forms, one an encoding:
+
+        <ea>     an effective address ([[Addressing modes]]); the column modes says which
+        Dn, An   a data or address register; Dy,Dx: the source and the destination
+        #n       a number of the size
+        #q       ADDQ's, SUBQ's and a shift's 1-8
+        #b       MOVEQ's -128 to 127
+        #v       TRAP's vector, 0-15
+        label    a branch's target
+        list     MOVEM's registers (d0-d3/a0, ...)
+
+    The sizes are those it may be written with: .b a byte, .w a word, .l a long ([[Sizes]]);
+    a branch's .s (a byte's displacement) or .w.
+
+    The cycles are the CPU's clock's (a bus access takes 4; the VDP or the Z80's bus can
+    make it wait):
+
+        4         a register's (#n: and its own +ea)
+        4, 8+ea   a register's, then memory's
+        ea        the effective address's own ([[Addressing modes]])
+        dst       MOVE's destination's own (-(An) as (An))
+        j, k      JMP's and JSR's, LEA's and PEA's (their topics)
+        n         a shift's count
+        r         MOVEM's registers
+        b         MULU's 1 bits, MULS's changes between bits of the source
+        b (BCHG)  2 when a register's bit is 16-31
+        (.l ...)  a long's, when they differ
+
+    The flags, a column each ([[CCR]]): X extend, N negative, Z zero, V overflow, C carry;
+    '*' set by the result, '-' left, '0' or '1' cleared or set, 'U' undefined.
+
+# ---------------------------------------------------------------------------------------
+section The processor
+
+topic Registers
+also d0, d1, d2, d3, d4, d5, d6, d7, a0, a1, a2, a3, a4, a5, a6, a7, sp, pc
+text
+    The 68000's registers, each 32 bits:
+
+    - d0-d7, the data registers: a byte or word written to one changes its low byte or
+      word only; the rest is kept.
+    - a0-a7, the address registers: a word written to one is extended by its sign to 32
+      bits; byte sizes are not allowed. Their flags do not change ([[movea]], [[adda]]).
+    - a7 is sp, the stack pointer: the user's (USP) or the supervisor's (SSP) by S
+      ([[SR]]). A byte pushed or pulled moves it by 2, so it stays even.
+    - pc, the program counter: 24 bits reach the bus (0-FFFFFFh).
+    - [[SR]], the status register: its low byte is [[CCR]].
+
+    GCC passes no arguments in registers: they are on the stack; d0 (and d1) give the
+    result; d2-d7 and a2-a6 are kept by a function, d0, d1, a0, a1 are not. a6 is GCC's
+    frame pointer when it keeps one.
+see SR, Addressing modes, Sizes
+
+topic SR
+also status register, supervisor, trace, interrupt mask
+text
+    The status register, 16 bits:
+
+        bit 15     T  trace: an exception after each instruction
+        bit 13     S  supervisor mode (a7 is SSP; MOVE to SR, STOP, RTE, RESET allowed)
+        bits 10-8  I  the interrupt mask: a level above it is taken (7 always)
+        bits 4-0   the flags ([[CCR]])
+
+    After a reset, SR is 2700h: supervisor, no interrupt but level 7. A Mega Drive program
+    usually stays in supervisor mode; it lets the VDP's interrupts in with move #0x2500,sr
+    (level 6: the vertical interrupt) or #0x2300 (4 too: the horizontal one).
+example
+    move    #0x2700,sr      | no interrupts
+    move    #0x2300,sr      | levels 4 and 6 let in
+see CCR, Exceptions, move, stop
+
+topic CCR
+also flags, condition codes, X, N, Z, V, C
+text
+    The condition codes, SR's low byte:
+
+        bit 4  X  extend: the carry for ADDX, SUBX, NEGX, the BCD and ROXL/ROXR
+        bit 3  N  negative: the result's top bit
+        bit 2  Z  zero
+        bit 1  V  overflow: the result does not fit, signed
+        bit 0  C  carry: out of the top bit, or a borrow
+
+    Most instructions set N and Z by their result. MOVE, logical ones and TST clear V and
+    C; ADD and SUB set X as C. Writing an address register changes no flag. CMP, TST and
+    BTST only set them.
+see SR, Conditions
+
+topic Conditions
+also cc, hi, ls, cs, ne, eq, vc, vs, pl, mi, ge, lt, gt, le, hs, lo
+text
+    The conditions of [[bcc|Bcc]], [[dbcc|DBcc]] and [[scc|Scc]], from the flags:
+
+        t   true                    f   false
+        hi  higher (unsigned)       ls  lower or same       C=0 Z=0 / C=1 or Z=1
+        cc  carry clear (hs)        cs  carry set (lo)      unsigned >= and <
+        ne  not equal               eq  equal               Z
+        vc  no overflow             vs  overflow            V
+        pl  plus                    mi  minus               N
+        ge  greater or equal        lt  less than           signed, N xor V
+        gt  greater than            le  less or equal       signed
+
+    After cmp src,dst they compare dst with src: bgt is taken when dst > src.
+see CCR, cmp
+
+topic Sizes
+also .b, .w, .l, .s, byte, word, long
+text
+    An instruction works on a byte (.b), a word (.w, 16 bits) or a long (.l, 32 bits).
+    Without one, GNU as takes .w (MOVEQ, LEA, ... have a size of their own).
+
+    Words and longs must be at even addresses: one at an odd address is an address error
+    ([[Exceptions]]). Memory is big-endian: a word's high byte is first. A byte written to
+    a data register changes its low byte; a word, its low word.
+
+    A branch's .s (or .b) holds a byte's displacement, -128 to 127; .w a word's. GNU as
+    picks one when none is written; jra, jbsr, jeq, jne ... may also become a JMP or JSR.
+see Registers, Addressing modes
+
+topic Addressing modes
+also effective address, ea, (An), (An)+, -(An), d16(An), d8(An,Xn), abs.w, abs.l, pc-relative
+text
+    The 68000's effective addresses, and what each adds to an instruction's cycles (a
+    byte or word's, a long's):
+
+        Dn             a data register                          0  0
+        An             an address register                      0  0
+        (An)           the address in An                        4  8
+        (An)+          then An grows by the size                4  8
+        -(An)          An shrinks by the size first             6  10
+        d16(An)        An + a signed 16-bit displacement        8  12
+        d8(An,Xn)      An + Xn (.w or .l) + a signed byte       10 14
+        (abs).w        an address -8000h-7FFFh (FF8000h up)     8  12
+        (abs).l        any address                              12 16
+        d16(pc)        PC + a displacement: read only           8  12
+        d8(pc,Xn)      PC + Xn + a byte: read only              10 14
+        #n             a number                                 4  8
+
+    Motorola's names for the sets an instruction takes: data (all but An), memory (all but
+    Dn and An), control ((An), d16, d8, abs and the PC's), alterable (all but the PC's and
+    #n); data alterable and memory alterable are both at once.
+
+    A byte with (a7)+ or -(a7) moves sp by 2. GNU as writes (abs).w as (0x1234).w, and
+    takes an address alone as abs.l; the work RAM's top 32K (FF8000h-FFFFFFh) is reached
+    with .w.
+example
+    move.w  (a0)+,d0
+    move.l  d0,-(sp)
+    move.b  4(a1,d2.w),d3
+    lea     table(pc),a2
+    move.w  d0,(0xff8000).w
+see Sizes, lea, Registers
+
+topic Exceptions
+also vectors, interrupts, address error, bus error, privilege violation
+text
+    The vectors, longs from address 0:
+
+        0     the stack's top after a reset (SSP)     1   the reset's PC
+        2     bus error                               3   address error (odd address)
+        4     illegal instruction                     5   division by zero
+        6     CHK                                     7   TRAPV
+        8     privilege violation                     9   trace
+        10    line A (Axxxh)                          11  line F (Fxxxh)
+        24    spurious interrupt                      25-31  interrupt levels 1-7
+        32-47 TRAP #0-15
+
+    An exception pushes PC and SR on the supervisor's stack, enters supervisor mode and
+    jumps to its vector; [[rte]] returns. An interrupt also sets the mask to its level. The
+    table below gives each one's cycles to its handler's first instruction (an interrupt's
+    without the time to acknowledge it).
+
+    On Mega Drive, level 6 is the VDP's vertical interrupt, 4 its horizontal one, 2 the
+    pad port's (TH).
+see SR, rte, trap
+
+# ---------------------------------------------------------------------------------------
+section Moving data
+
+topic move
+text
+    Copies the source to the destination: a byte, word or long. N and Z follow the value; V
+    and C are cleared. An address register as the destination is [[movea]].
+
+    MOVE to SR (privileged) and to CCR set the flags from a word; MOVE from SR copies them;
+    MOVE USP copies the user's stack pointer.
+example
+    move.w  #0x8144,0xc00004    | VDP register 1: the display on
+    move.l  (a0)+,(a1)+
+see movea, moveq, movem, clr
+
+topic movea
+text
+    Copies the source to an address register: a word is extended by its sign. No flag
+    changes. GNU as takes move to An as MOVEA.
+see move, lea, adda
+
+topic moveq
+text
+    Puts a number from -128 to 127, extended to 32 bits, in a data register: the quickest
+    way to load one. N and Z follow it; V and C are cleared.
+example
+    moveq   #0,d0
+    moveq   #-1,d1
+see move, clr
+
+topic movem
+text
+    Saves registers to memory or loads them, words or longs, in the order d0-d7, a0-a7
+    (to -(An), stored from a7 down). Loaded words are extended by their sign, even into
+    data registers. No flag changes. The registers: d0-d3/a0-a2, a range or a list.
+example
+    movem.l d2-d7/a2-a6,-(sp)
+    movem.l (sp)+,d2-d7/a2-a6
+see move, link
+
+topic movep
+text
+    Moves a word or long between a data register and every other byte in memory, from
+    d16(An): the 8-bit peripherals' way. No flag changes.
+see move
+
+topic lea
+text
+    Loads an address register with the effective address itself, not what is there. No
+    flag changes. Its cycles by the address (k): (An) 0, d16(An) 4, d8(An,Xn) 8, abs.w 4,
+    abs.l 8, d16(pc) 4, d8(pc,Xn) 8.
+example
+    lea     0xc00000,a0         | the VDP's data port
+    lea     table(pc),a1
+see pea, movea, Addressing modes
+
+topic pea
+text
+    Pushes the effective address itself on the stack, a long. No flag changes; its cycles
+    as [[lea]]'s.
+see lea, link
+
+topic exg
+text
+    Exchanges two registers, data or address, all 32 bits. No flag changes.
+see swap
+
+topic swap
+text
+    Exchanges a data register's two words. N and Z follow the long; V and C are cleared.
+see exg, ext
+
+topic link
+text
+    Makes a stack frame: pushes An, copies sp to it and adds the displacement (negative)
+    to sp. GCC's functions start with link a6,#-n when they keep a frame pointer.
+example
+    link    a6,#-8          | 8 bytes of locals at -8(a6)
+    unlk    a6
+see unlk, movem
+
+topic unlk
+text
+    Undoes [[link]]: sp from An, then An pulled.
+see link, rts
+
+topic clr
+text
+    Clears a byte, word or long. Z is set, N, V and C cleared. To memory it reads it too:
+    don't clear a port with it.
+see moveq, move
+
+topic ext
+text
+    Extends a data register by its sign: ext.w a byte to a word, ext.l a word to a long. N
+    and Z follow; V and C are cleared.
+see swap, movea
+
+# ---------------------------------------------------------------------------------------
+section Arithmetic
+
+topic add
+text
+    Adds the source to the destination (one is a data register). All the flags follow
+    the result; X as C.
+see adda, addi, addq, addx, sub
+
+topic adda
+text
+    Adds to an address register, all 32 bits: a word source is extended by its sign. No
+    flag changes.
+see add, suba, lea
+
+topic addi
+text
+    Adds a number to a data register or memory. All the flags follow the result.
+see add, addq
+
+topic addq
+text
+    Adds 1-8 to a register or memory, in one word. To an address register, all 32 bits and
+    no flag changes; otherwise all the flags follow.
+example
+    addq.w  #1,d0
+    addq.l  #4,a0
+see add, subq
+
+topic addx
+text
+    Adds the source and X to the destination: Dy to Dx, or -(Ay) to -(Ax), for numbers of
+    many words. Z is only cleared, so it stays set when all the parts are zero.
+see add, subx, negx
+
+topic sub
+text
+    Subtracts the source from the destination (one is a data register). All the flags
+    follow the result; X as C (a borrow).
+see suba, subi, subq, subx, add
+
+topic suba
+text
+    Subtracts from an address register, all 32 bits: a word source is extended by its sign.
+    No flag changes.
+see sub, adda
+
+topic subi
+text
+    Subtracts a number from a data register or memory. All the flags follow the result.
+see sub, subq
+
+topic subq
+text
+    Subtracts 1-8 from a register or memory, in one word. From an address register, all 32
+    bits and no flag changes.
+see sub, addq
+
+topic subx
+text
+    Subtracts the source and X from the destination: Dy from Dx, or -(Ay) from -(Ax). Z is
+    only cleared.
+see sub, addx, negx
+
+topic neg
+text
+    Negates: 0 minus the operand. All the flags follow; X and C are set unless it was 0.
+see negx, not
+
+topic negx
+text
+    Negates with X: 0 minus the operand minus X, for numbers of many words. Z is only
+    cleared.
+see neg, subx
+
+topic cmp
+text
+    Compares a data register with the source: subtracts without keeping the result. N, Z,
+    V and C follow; X is kept. Then a [[Conditions|condition]] compares the register with
+    the source.
+example
+    cmp.w   #100,d0
+    bge.s   big             | d0 >= 100
+see cmpa, cmpi, cmpm, tst, Conditions
+
+topic cmpa
+text
+    Compares an address register with the source, all 32 bits (a word extended by its
+    sign).
+see cmp
+
+topic cmpi
+text
+    Compares a data register or memory with a number.
+see cmp, tst
+
+topic cmpm
+text
+    Compares (Ay)+ with (Ax)+: two blocks of memory, item by item.
+see cmp
+
+topic tst
+text
+    Compares with 0: N and Z follow the operand; V and C are cleared.
+see cmp, tas
+
+topic muls
+text
+    Multiplies a data register's low word by a word, signed: a long in the register. N and
+    Z follow; V and C are cleared. 38 cycles, and 2 for each change between bits of the
+    source (01 or 10, read with a 0 after its lowest bit).
+see mulu, divs
+
+topic mulu
+text
+    Multiplies a data register's low word by a word, unsigned: a long in the register. 38
+    cycles, and 2 for each 1 bit of the source.
+example
+    mulu.w  #320,d0
+see muls, divu
+
+topic divs
+text
+    Divides a data register (a long) by a word, signed: the quotient in its low word, the
+    remainder in its high word (with the dividend's sign). When the quotient does not fit
+    a word, V is set and the register is kept. By zero: an exception (vector 5). At most
+    158 cycles.
+see divu, muls
+
+topic divu
+text
+    Divides a data register (a long) by a word, unsigned: the quotient in its low word, the
+    remainder in its high word. When the quotient does not fit, V is set. At most 140
+    cycles.
+example
+    divu.w  #10,d0      | d0.w the quotient, the remainder in d0's high word
+see divs, mulu
+
+topic abcd
+text
+    Adds two BCD bytes and X: Dy to Dx, or -(Ay) to -(Ax). Z is only cleared.
+see sbcd, nbcd
+
+topic sbcd
+text
+    Subtracts a BCD byte and X: Dy from Dx, or -(Ay) from -(Ax). Z is only cleared.
+see abcd, nbcd
+
+topic nbcd
+text
+    Negates a BCD byte with X: 0 minus it minus X.
+see abcd, sbcd
+
+topic chk
+text
+    Checks a data register's word against 0 and a bound: below 0 or above the source, an
+    exception (vector 6), with N set when below 0.
+see trapv, Exceptions
+
+# ---------------------------------------------------------------------------------------
+section Logic and bits
+
+topic and
+text
+    ANDs the source with the destination (one is a data register). N and Z follow; V and
+    C are cleared.
+see andi, or, eor, not
+
+topic andi
+text
+    ANDs a number with a data register or memory; to CCR or SR (privileged), with the
+    flags.
+example
+    andi.w  #0xf8ff,sr      | the interrupt mask to 0
+see and
+
+topic or
+text
+    ORs the source with the destination (one is a data register). N and Z follow; V and C
+    are cleared.
+see ori, and, eor
+
+topic ori
+text
+    ORs a number with a data register or memory; to CCR or SR (privileged), with the flags.
+see or
+
+topic eor
+text
+    Exclusive-ORs a data register into the destination. N and Z follow; V and C are
+    cleared.
+see eori, and, or, not
+
+topic eori
+text
+    Exclusive-ORs a number with a data register or memory; to CCR or SR (privileged), with
+    the flags.
+see eor
+
+topic not
+text
+    Inverts every bit. N and Z follow; V and C are cleared.
+see neg, eor
+
+topic btst
+text
+    Tests a bit: Z is set when it is 0. In a data register, bits 0-31; in memory, a byte's
+    0-7. The bit number from a data register or a number.
+example
+    btst    #3,0xc00005     | the VDP's status: in the vertical blank
+see bset, bclr, bchg
+
+topic bset
+text
+    Tests a bit (Z as [[btst]]), then sets it. 2 more cycles for a register's bits 16-31.
+see btst, bclr, bchg
+
+topic bclr
+text
+    Tests a bit (Z as [[btst]]), then clears it. 2 more cycles for a register's bits 16-31.
+see btst, bset, bchg
+
+topic bchg
+text
+    Tests a bit (Z as [[btst]]), then inverts it. 2 more cycles for a register's bits
+    16-31.
+see btst, bset, bclr
+
+topic tas
+text
+    Tests a byte (N and Z), then sets its bit 7, in one bus cycle that cannot be split. On
+    Mega Drive it does not write memory: don't use it.
+see tst
+
+topic asl
+text
+    Shifts left, arithmetic: 0 into bit 0, the top bit out to C and X; V is set when the
+    sign changed on the way. 2 cycles a bit. In a register, by 1-8 or by a data register
+    (mod 64); in memory, a word by 1.
+see asr, lsl, rol
+
+topic asr
+text
+    Shifts right, arithmetic: the sign kept, bit 0 out to C and X. Divides a signed number
+    by 2 a bit, rounding down. 2 cycles a bit.
+see asl, lsr
+
+topic lsl
+text
+    Shifts left, logical: 0 into bit 0, the top bit out to C and X. V is cleared. 2 cycles a
+    bit.
+example
+    lsl.w   #2,d0       | d0 x 4
+see lsr, asl
+
+topic lsr
+text
+    Shifts right, logical: 0 into the top bit, bit 0 out to C and X. 2 cycles a bit.
+see lsl, asr
+
+topic rol
+text
+    Rotates left: the top bit to bit 0 and C. X is kept. 2 cycles a bit.
+see ror, roxl
+
+topic ror
+text
+    Rotates right: bit 0 to the top bit and C. X is kept. 2 cycles a bit.
+see rol, roxr
+
+topic roxl
+text
+    Rotates left through X: X into bit 0, the top bit to X and C. 2 cycles a bit.
+see roxr, rol
+
+topic roxr
+text
+    Rotates right through X: X into the top bit, bit 0 to X and C. 2 cycles a bit.
+see roxl, ror
+
+# ---------------------------------------------------------------------------------------
+section Flow
+
+topic bra
+text
+    Branches always: .s within -128 to 127 bytes of the next instruction, .w within
+    -32768 to 32767.
+see bcc, jmp, bsr
+
+topic bsr
+text
+    Calls a subroutine: pushes the next instruction's address (a long), then branches.
+see jsr, rts, bra
+
+topic bcc
+also beq, bne, bcs, bhi, bls, bhs, blo, bvc, bvs, bpl, bmi, bge, blt, bgt, ble
+text
+    Branches when the [[Conditions|condition]] holds: beq, bne, bgt ... (bcc itself: the
+    carry clear). Taken 10 cycles; not taken, 8 (.s) or 12 (.w).
+example
+    tst.w   d0
+    beq.s   zero
+see Conditions, dbcc, bra
+
+topic dbcc
+also dbra, dbf, dbt, dbeq, dbne, dbhi, dbls, dbcs, dbpl, dbmi, dbge, dblt, dbgt, dble
+text
+    Loops: when the [[Conditions|condition]] is false, takes 1 from Dn's low word and
+    branches unless it became -1. dbra (dbf) has no condition: a loop of Dn + 1 times.
+    Branching 10 cycles; at the condition 12; at -1, 14.
+example
+            move.w  #255,d1
+    1:      clr.l   (a0)+
+            dbra    d1,1b           | 256 times
+see bcc, Conditions
+
+topic scc
+also st, sf, seq, sne, shi, sls, scs, spl, smi, sge, slt, sgt, sle
+text
+    Sets a byte to FFh when the [[Conditions|condition]] holds, else 0. In memory it reads
+    the byte too.
+see bcc, Conditions
+
+topic jmp
+text
+    Jumps to the effective address. Its cycles by the address (j): (An) 0, d16(An) 2,
+    d8(An,Xn) 6, abs.w 2, abs.l 4, d16(pc) 2, d8(pc,Xn) 6.
+example
+    jmp     (a0)
+    jmp     table(pc,d0.w)
+see jsr, bra
+
+topic jsr
+text
+    Calls a subroutine at the effective address: pushes the next instruction's address,
+    then jumps. Its cycles as [[jmp]]'s and 8 more.
+see bsr, rts, jmp
+
+topic rts
+text
+    Returns from a subroutine: pulls PC (a long).
+see bsr, jsr, rtr, rte
+
+topic rtr
+text
+    Returns, the flags pulled first: CCR (a word), then PC.
+see rts
+
+topic rte
+text
+    Returns from an exception or an interrupt: pulls SR, then PC. Privileged.
+example
+    vblank:
+            addq.w  #1,frames
+            rte
+see Exceptions, rts
+
+topic trap
+text
+    Takes an exception through vector 32 + n: a call into the system's code, in supervisor
+    mode.
+see Exceptions, rte, trapv
+
+topic trapv
+text
+    Takes an exception (vector 7) when V is set.
+see trap, chk
+
+topic illegal
+text
+    An instruction that is none: the illegal-instruction exception (vector 4).
+see Exceptions
+
+topic nop
+text
+    Does nothing, 4 cycles; it waits for the writes before it.
+see stop
+
+topic stop
+text
+    Loads SR with a number and waits for an interrupt above its mask. Privileged.
+example
+    stop    #0x2500     | wait for the vertical interrupt
+see SR, Exceptions
+
+topic reset
+text
+    Holds the reset line for 124 cycles: the devices on it are reset, not the CPU. On Mega Drive it resets nothing a program sees. Privileged.
+see Exceptions

@@ -1,0 +1,10 @@
+/// tiles.z51 — the ColecoVision's tiles in modes 1 and 2 (the TMS9918's: tms_, as the MSX's,
+/// msx/tiles.z51): 256 patterns of 8 x 8 with their colors (mode 2's a line each, mode 1's a
+/// group of 8 tiles'), the cells of the names' table showing them.
+import "coleco/screen"
+#include "_modes.inc"
+#if !defined(COLECO_SCREEN_1) && !defined(COLECO_SCREEN_2)
+#error "tiles are modes 1 and 2's (COLECO_SCREEN)"
+#endif
+
+#include "tms_tiles.inc"

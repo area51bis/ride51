@@ -1,0 +1,36 @@
+/// pads.z51 — the SNES's controllers (two, each a cross, the A, B, X, Y, L, R, Select and Start
+/// buttons), as the 5A22 reads them at each frame's start (the start-up turns its reading on).
+/// snes_get_pad gives a pad's buttons down then as bits:
+/// `if snes_get_pad(1) & SNES_PAD_LEFT != 0 { ... }`.
+
+/// a pad's bits
+const SNES_PAD_R: word = 0x0010
+const SNES_PAD_L: word = 0x0020
+const SNES_PAD_X: word = 0x0040
+const SNES_PAD_A: word = 0x0080
+const SNES_PAD_RIGHT: word = 0x0100
+const SNES_PAD_LEFT: word = 0x0200
+const SNES_PAD_DOWN: word = 0x0400
+const SNES_PAD_UP: word = 0x0800
+const SNES_PAD_START: word = 0x1000
+const SNES_PAD_SELECT: word = 0x2000
+const SNES_PAD_Y: word = 0x4000
+const SNES_PAD_B: word = 0x8000
+
+/// the pad's word (4218h + port, port 0 or 2) once the 5A22's reading has ended (HVBJOY's bit 0)
+asm fn _read_pad(port: byte in X): word in AX {
+wait:
+    lda 0x4212
+    lsr a
+    bcs wait
+    lda 0x4219,x
+    tay
+    lda 0x4218,x
+    tyx
+    rts
+}
+
+/// pad 1 or 2's buttons down (SNES_PAD_ bits; 0 with none)
+inline fn snes_get_pad(n: byte): word {
+    return _read_pad((n - 1) << 1)
+}

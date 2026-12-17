@@ -1,0 +1,16 @@
+{
+  "format": 2,
+  "name": "z51-scroll",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.mode": "1",
+        "cpc.output": "dsk"
+      }
+    }
+  }
+}

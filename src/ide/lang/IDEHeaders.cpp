@@ -17,9 +17,27 @@ struct IDEHeaders::Entry {
     IDESymbolTable symbols;
     IDEFileIndex   index;
     UIStringList   includes;
+    const IDESpecLexer *lexer;   /* a reader's (_sources), NULL: read as C */
+
+    Entry() : mtime(0), lexer(NULL) {}
 };
 
 IDEBuildContext::~IDEBuildContext() {}
+
+const char IDEBuildContext::NOT_TRUSTED[] = "its commands run only in a trusted project";
+
+const char *IDEBuildContext::commandsRefused(const char *file)
+{
+    CORE_UNUSED(file);
+    return NOT_TRUSTED;
+}
+
+void IDEBuildContext::madeFiles(const char *file, UIStringList *paths, UIStringList *texts)
+{
+    CORE_UNUSED(file);
+    CORE_UNUSED(paths);
+    CORE_UNUSED(texts);
+}
 
 const IDELanguageService &IDEHeaders::languageOf(const char *file) const
 {
@@ -69,6 +87,7 @@ void IDEBuildContext::commandTools(const char *file, UIString *out)
 IDEHeaders::IDEHeaders() : _provider(NULL), _reads(0)
 {
     core_array_init(&_entries, sizeof(Entry *));
+    core_array_init(&_sources, sizeof(Entry *));
 }
 
 IDEHeaders::~IDEHeaders()
@@ -77,7 +96,11 @@ IDEHeaders::~IDEHeaders()
     for (i = 0; i < _entries.count; i++) {
         delete *CORE_ARRAY_AT(&_entries, Entry *, i);
     }
+    for (i = 0; i < _sources.count; i++) {
+        delete *CORE_ARRAY_AT(&_sources, Entry *, i);
+    }
     core_array_fini(&_entries);
+    core_array_fini(&_sources);
 }
 
 static bool isFile(const char *path, int64_t *mtime)
@@ -141,47 +164,53 @@ bool IDEHeaders::resolve(const char *from, const char *include, const UIStringLi
     return found;
 }
 
-/* The header at `path`, analysed again if it changed since. */
-IDEHeaders::Entry *IDEHeaders::load(const char *path, const IDESpecLexer &lexer)
+/* The entry of `list` for `path` (read with `lexer`; NULL: as C), made when new; NULL when it is
+ * no file. When it is new or its file changed, `text` holds the file's lines (CoreStr into
+ * `*data`) to analyse, then ended by endText; else `text` is left empty. */
+IDEHeaders::Entry *IDEHeaders::entryFor(CoreArray *list, const char *path,
+                                        const IDESpecLexer *lexer, char **data, CoreArray *text)
 {
     Entry  *entry = NULL;
     int64_t mtime = 0;
-    char   *data = NULL;
-    size_t  size = 0, i, start = 0;
-    CoreArray lines;
-
-    for (i = 0; i < _entries.count && !entry; i++) {
-        Entry *e = *CORE_ARRAY_AT(&_entries, Entry *, i);
-        if (e->path.equals(path)) {
-            entry = e;
-        }
+    size_t  size = 0;
+    *data = NULL;
+    core_array_init(text, sizeof(CoreStr));
+    for (size_t i = 0; i < list->count && !entry; i++) {
+        Entry *e = *CORE_ARRAY_AT(list, Entry *, i);
+        entry = e->lexer == lexer && e->path.equals(path) ? e : NULL;
     }
     if (!isFile(path, &mtime)) {
         return NULL;
     }
-    if (entry && entry->mtime == mtime) {
-        return entry;
-    }
-    if (plat_file_read_all(path, &data, &size, NULL) != CORE_STATUS_OK) {
+    if ((entry && entry->mtime == mtime) ||
+        plat_file_read_all(path, data, &size, NULL) != CORE_STATUS_OK) {
         return entry;
     }
     if (!entry) {
         entry = new Entry();
         entry->path.set(path);
-        core_array_append(&_entries, &entry);
+        entry->lexer = lexer;
+        core_array_append(list, &entry);
     }
     entry->mtime = mtime;
     _reads++;
-    core_array_init(&lines, sizeof(CoreStr));
-    for (i = 0; i <= size; i++) {
-        if (i == size || data[i] == '\n') {
-            size_t  end = i > start && data[i - 1] == '\r' ? i - 1 : i;
-            CoreStr line = core_str_make(data + start, end - start);
-            core_array_append(&lines, &line);
-            start = i + 1;
-        }
-    }
-    {
+    splitLines(*data, size, text);
+    return entry;
+}
+
+void IDEHeaders::endText(char *data, CoreArray *text)
+{
+    core_array_fini(text);
+    core_free(data);
+}
+
+/* The header at `path`, analysed again if it changed since. */
+IDEHeaders::Entry *IDEHeaders::load(const char *path, const IDESpecLexer &lexer)
+{
+    char     *data;
+    CoreArray lines;
+    Entry    *entry = entryFor(&_entries, path, NULL, &data, &lines);
+    if (lines.count > 0) {
         IDECAnalysis analysis(lexer);
         analysis.analyze(CORE_ARRAY_DATA(&lines, CoreStr), (int)lines.count, path, NULL);
         entry->symbols.clear();
@@ -190,9 +219,92 @@ IDEHeaders::Entry *IDEHeaders::load(const char *path, const IDESpecLexer &lexer)
         analysis.takeIndex(&entry->index);
         entry->includes.assign(analysis.includes());
     }
-    core_array_fini(&lines);
-    core_free(data);
+    endText(data, &lines);
     return entry;
+}
+
+void IDEHeaders::splitLines(const char *data, size_t size, CoreArray *lines)
+{
+    size_t start = 0;
+    for (size_t i = 0; i <= size; i++) {
+        if (i == size || data[i] == '\n') {
+            size_t  end = i > start && data[i - 1] == '\r' ? i - 1 : i;
+            CoreStr line = core_str_make(data + start, end - start);
+            core_array_append(lines, &line);
+            start = i + 1;
+        }
+    }
+}
+
+IDEHeaders::Entry *IDEHeaders::loadSource(const char *path, const IDESourceReader &reader)
+{
+    char     *data;
+    CoreArray lines;
+    Entry    *entry = entryFor(&_sources, path, &reader.sourceLexer(), &data, &lines);
+    if (lines.count > 0) {
+        entry->index.clear();
+        entry->index.setPath(path);
+        entry->includes.clear();
+        reader.readSource(CORE_ARRAY_DATA(&lines, CoreStr), (int)lines.count, &entry->index,
+                          &entry->includes);
+        entry->index.seal();
+    }
+    endText(data, &lines);
+    return entry;
+}
+
+/* The files `includes` names from `from` and theirs, read by `reader`, into `out` (Entry *)
+ * when not there yet. */
+void IDEHeaders::gatherSources(const char *from, const UIStringList &includes,
+                               const IDESourceReader &reader, CoreArray *out, int depth)
+{
+    for (int i = 0; i < includes.count() && depth < MAX_DEPTH; i++) {
+        UIString path;
+        Entry   *e;
+        bool     seen = false;
+        if (!find(from, includes.at(i).cStr(), &path)) {
+            continue;
+        }
+        for (size_t k = 0; k < out->count && !seen; k++) {
+            seen = (*CORE_ARRAY_AT(out, Entry *, k))->path.equals(path.cStr());
+        }
+        if (!seen && (e = loadSource(path.cStr(), reader)) != NULL) {
+            core_array_append(out, &e);
+            gatherSources(e->path.cStr(), e->includes, reader, out, depth + 1);
+        }
+    }
+}
+
+void IDEHeaders::sourceIndexes(const char *file, const IDESourceReader &reader, bool withFile,
+                               CoreArray *out)
+{
+    UIStringList              sources;
+    CoreArray                 entries;   /* Entry * */
+    const IDELanguageService *language = &languageOf(file);
+    if (_provider == NULL) {
+        return;
+    }
+    core_array_init(&entries, sizeof(Entry *));
+    _provider->sources(file, &sources);
+    for (int i = 0; i < sources.count(); i++) {
+        const char *path = sources.at(i).cStr();
+        Entry      *e;
+        if (&languageOf(path) == language && (e = loadSource(path, reader)) != NULL) {
+            core_array_append(&entries, &e);
+        }
+    }
+    for (size_t i = 0, n = entries.count; i < n; i++) {   /* what they include */
+        Entry *e = *CORE_ARRAY_AT(&entries, Entry *, i);
+        gatherSources(e->path.cStr(), e->includes, reader, &entries, 0);
+    }
+    for (size_t i = 0; i < entries.count; i++) {
+        const Entry *e = *CORE_ARRAY_AT(&entries, Entry *, i);
+        if (withFile || !e->path.equals(file)) {
+            const IDEFileIndex *ix = &e->index;
+            core_array_append(out, &ix);
+        }
+    }
+    core_array_fini(&entries);
 }
 
 void IDEHeaders::gather(const char *from, const UIStringList &includes,

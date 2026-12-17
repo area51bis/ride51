@@ -69,7 +69,8 @@ CoreStatus zx_snapshot_load(ZxMachine *machine, ZxSnapshotFormat format, const u
                             size_t size, CoreError *error);
 
 /* The machine's state as a file; `*out` is allocated with core_alloc (the
- * caller frees it). Fails for an SNA whose stack is in the ROM. */
+ * caller frees it). Fails for an SNA whose stack is in the ROM, and on a
+ * ZX81 (D-146: its state in a file of its own, not done yet). */
 CoreStatus zx_snapshot_save(const ZxMachine *machine, ZxSnapshotFormat format, uint8_t **out,
                             size_t *size, CoreError *error);
 

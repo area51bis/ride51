@@ -26,9 +26,10 @@ static bool doc_line(const char *l, const char **text)
 }
 
 /* The `count` /// lines from `l` on joined by spaces, an empty one ending a paragraph ('\n'),
- * appended to `out`. */
+ * appended to `out`; a command's line (`\image`, Doxygen's) is a line of its own. */
 static void doc_join(const char *l, int count, CoreStrBuf *out)
 {
+    bool command = false;   /* the last line a command's */
     for (int i = 0; i < count; i++) {
         const char *t;
         doc_line(l, &t);
@@ -43,12 +44,15 @@ static void doc_join(const char *l, int count, CoreStrBuf *out)
             if (open) {
                 core_strbuf_append_char(out, '\n');
             }
+            command = false;
             continue;
         }
+        bool is_command = t[0] == '\\';
         if (open) {
-            core_strbuf_append_char(out, ' ');
+            core_strbuf_append_char(out, is_command || command ? '\n' : ' ');
         }
         core_strbuf_append(out, t, len);
+        command = is_command;
     }
     if (out->len && out->data[out->len - 1] == '\n') {
         core_strbuf_truncate(out, out->len - 1);

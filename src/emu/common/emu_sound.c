@@ -25,6 +25,25 @@ void emu_sound_fini(EmuSound *s)
     s->mix = NULL;
 }
 
+void emu_sound_set_low_pass(EmuSound *s, unsigned hz)
+{
+    uint64_t w = (uint64_t)hz * 205887u / 32768u;      /* 2 pi in Q15 */
+    s->low_pass = hz == 0 ? 0 : (int32_t)(w * 32768u / (EMU_SOUND_RATE + w));
+    s->low_state[0] = 0;
+    s->low_state[1] = 0;
+}
+
+/* The low-pass over `n` frames of the mix (in place). */
+static void low_pass(EmuSound *s, int32_t *mix, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n * 2; i++) {
+        int32_t *y = &s->low_state[i & 1u];
+        *y += (int32_t)(((int64_t)mix[i] * 256 - *y) * s->low_pass / 32768);
+        mix[i] = *y / 256;
+    }
+}
+
 void emu_sound_add_source(EmuSound *s, EmuSoundUpdate update, void *user)
 {
     CORE_ASSERT(s->source_count < EMU_SOUND_SOURCES);
@@ -78,6 +97,9 @@ void emu_sound_flush(EmuSound *s)
     }
     frames = (size_t)(now - s->base);
     (void)emu_sound_at(s, now - 1);   /* the frames exist, silent if no one wrote */
+    if (s->low_pass != 0) {
+        low_pass(s, s->mix, frames);
+    }
     while (done < frames) {
         size_t n = frames - done < 256 ? frames - done : 256, written;
         const int32_t *in = s->mix + done * 2;

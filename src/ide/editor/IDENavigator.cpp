@@ -13,9 +13,12 @@
 /* A place to go back to: a document (by its file, or the page itself
  * while it has none) and a position in it. */
 struct IDENavigator::Place {
-    IDEEditorPage *page;   /* NULL once closed */
+    IDEEditorPage *page;       /* NULL once closed */
     UIString       path;
     UITextPos      at;
+    int            inserted;   /* the line of at.line's insertion shown (from 1, D-121); 0 */
+
+    Place() : page(NULL), at(uiTextPos(0, 0)), inserted(0) {}
 };
 
 /* Every command: id, label, shortcut, action, when it can run. */
@@ -206,8 +209,10 @@ bool IDENavigator::show(const Place &place)
     editor = page->editor();
     at.line = CORE_CLAMP(place.at.line, 0, editor->lineCount() - 1);
     at.column = CORE_CLAMP(place.at.column, 0, (int)editor->buffer().line(at.line).len);
-    editor->select(at, at);
-    editor->centerCursor();   /* IntelliJ's: a jump's line in the middle of the view */
+    if (place.inserted == 0 || !editor->showInserted(at.line, place.inserted - 1)) {
+        editor->select(at, at);
+        editor->centerCursor();   /* IntelliJ's: a jump's line in the middle of the view */
+    }
     editor->setFocus();
     return true;
 }
@@ -304,6 +309,16 @@ static void inOtherDocuments(IDEDocuments *documents, IDEEditorPage *page, CoreS
     }
 }
 
+static bool isOpen(IDEDocuments *documents, const UIString &path)
+{
+    for (int k = 0; k < documents->count(); k++) {
+        if (documents->page(k)->path().equals(path.cStr())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The open page whose analysis owns `index`, or NULL. */
 static IDEEditorPage *pageOf(IDEDocuments *documents, const IDEFileIndex *index)
 {
@@ -318,8 +333,9 @@ static IDEEditorPage *pageOf(IDEDocuments *documents, const IDEFileIndex *index)
 }
 
 /* The declarations of the name at `at` (IDESymbolRef): the page's
- * analysis, else the other open documents; `*start` gets where the name
- * starts on its line. */
+ * analysis, else the other open documents, else the sources the build
+ * compiles that are not open (an assembler's labels in another source);
+ * `*start` gets where the name starts on its line. */
 static void declarationsOf(IDEDocuments *documents, IDEEditorPage *page, UITextPos at,
                            CoreArray *refs, int *start)
 {
@@ -334,6 +350,18 @@ static void declarationsOf(IDEDocuments *documents, IDEEditorPage *page, UITextP
     }
     if (refs->count == 0 && b > a) {
         inOtherDocuments(documents, page, core_str_make(line.ptr + a, (size_t)(b - a)), refs);
+    }
+    if (refs->count == 0 && b > a) {
+        CoreArray elsewhere;
+        core_array_init(&elsewhere, sizeof(IDESymbolRef));
+        page->definitionsElsewhere(core_str_make(line.ptr + a, (size_t)(b - a)), &elsewhere);
+        for (size_t k = 0; k < elsewhere.count; k++) {
+            const IDESymbolRef *r = CORE_ARRAY_AT(&elsewhere, IDESymbolRef, k);
+            if (!isOpen(documents, r->index->path())) {
+                core_array_append(refs, r);
+            }
+        }
+        core_array_fini(&elsewhere);
     }
     *start = a;
 }
@@ -375,16 +403,6 @@ static void bodiesFirst(CoreArray *refs)
             core_array_insert(refs, done++, &r);
         }
     }
-}
-
-static bool isOpen(IDEDocuments *documents, const UIString &path)
-{
-    for (int k = 0; k < documents->count(); k++) {
-        if (documents->page(k)->path().equals(path.cStr())) {
-            return true;
-        }
-    }
-    return false;
 }
 
 /* A function seen only declared (a prototype in a header): its bodies in the other open
@@ -443,7 +461,6 @@ void IDENavigator::goToDeclaration(IDEEditorPage *page, UITextPos at)
 
     if (page->includeAt(at, &included)) {   /* an include: the file it brings in, at its top */
         Place top;
-        top.page = NULL;
         top.path = included;
         top.at = uiTextPos(0, 0);
         remember();
@@ -480,6 +497,7 @@ void IDENavigator::goToDeclaration(IDEEditorPage *page, UITextPos at)
     place->page = pageOf(_documents, target.index);
     place->path = target.index->path();
     place->at = uiTextPos(target->line, target->column);
+    place->inserted = target->inserted;   /* in an #include's file: there, opened */
     core_array_fini(&refs);
     remember();
     show(*place);

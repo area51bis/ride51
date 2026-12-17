@@ -4,7 +4,9 @@
  * panel.
  *
  * It shows a UIImage scaled to fit with its shape, black around it
- * (UIPainter::drawImage). While it has the focus every key goes to its
+ * (UIPainter::drawImage); in a window the GPU draws, the GPU scales it
+ * (UIScreen::gpu), and new pixels of the same size are given to it
+ * without painting anything. While it has the focus every key goes to its
  * listener, presses and releases, by position (scancode; a held key's
  * auto-repeat apart, pictureKeyRepeat), except the
  * pass keys (Right Ctrl alone by default; the application adds its own,
@@ -91,6 +93,7 @@ private:
     PassKey            _pass[MAX_PASS];
     int                _passCount;
     bool               _pointerHidden;
+    bool               _gpuPainted;   /* painted for the window's GPU (UIScreen::gpu) */
     unsigned           _buttons;
     uint8_t            _held[(PLAT_SCANCODE_COUNT + 7) / 8];
 

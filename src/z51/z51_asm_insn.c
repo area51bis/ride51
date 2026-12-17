@@ -25,16 +25,6 @@ typedef struct Reading {
     bool       unknown;         /* a value used a symbol not known yet */
 } Reading;
 
-/* SjASMPlus's other names of the index registers' halves. */
-static const struct {
-    const char *name;
-    Z80IsaReg   reg;
-} HALF_ALIASES[] = {
-    { "xh", Z80ISA_REG_IXH }, { "xl", Z80ISA_REG_IXL }, { "yh", Z80ISA_REG_IYH },
-    { "yl", Z80ISA_REG_IYL }, { "hx", Z80ISA_REG_IXH }, { "lx", Z80ISA_REG_IXL },
-    { "hy", Z80ISA_REG_IYH }, { "ly", Z80ISA_REG_IYL }
-};
-
 /* The kinds a bare value may be, tried in order. */
 static const Z80IsaArgKind VALUE_KINDS[] = {
     Z80ISA_ARG_IMM8, Z80ISA_ARG_IMM16, Z80ISA_ARG_REL, Z80ISA_ARG_NUMBER, Z80ISA_ARG_VECTOR
@@ -56,30 +46,6 @@ static int operation(const char *name, size_t n)
     return op == Z80ISA_DB ? -1 : op;            /* db is a directive */
 }
 
-/* `s` without the blanks around it, into `out`. */
-static size_t trimmed(const char *s, const char **out)
-{
-    size_t n;
-    s = z51_asm_skip_space(s);
-    n = strlen(s);
-    while (n && isspace((unsigned char)s[n - 1])) {
-        n--;
-    }
-    *out = s;
-    return n;
-}
-
-static int register_named(const char *s, size_t n)
-{
-    size_t i;
-    for (i = 0; i < CORE_ARRAY_COUNT(HALF_ALIASES); i++) {
-        if (z51_asm_same_word(s, n, HALF_ALIASES[i].name)) {
-            return HALF_ALIASES[i].reg;
-        }
-    }
-    return z80isa_reg_by_name(s, n);
-}
-
 static void set_arg(Z80IsaArg *arg, Z80IsaArgKind kind, int reg, int32_t value)
 {
     arg->kind = (uint8_t)kind;
@@ -96,7 +62,7 @@ static void read_memory(Z51Asm *a, const char *inside, size_t n, Z80IsaArg *arg,
     bool unknown = false;
     int reg;
     snprintf(text, sizeof text, "%.*s", (int)n, inside);
-    m = trimmed(text, &s);
+    m = z51_asm_trim(text, strlen(text), &s);
     reg = z80isa_reg_by_name(s, m);
     if (reg == Z80ISA_REG_HL || reg == Z80ISA_REG_BC || reg == Z80ISA_REG_DE ||
         reg == Z80ISA_REG_SP) {
@@ -135,8 +101,8 @@ static void read_operand(Z51Asm *a, const char *text, Reading *r, int i)
 {
     Z80IsaArg *arg = &r->insn.arg[i];
     const char *s;
-    size_t n = trimmed(text, &s);
-    int reg = register_named(s, n);
+    size_t n = z51_asm_trim(text, strlen(text), &s);
+    int reg = z80isa_reg_by_name(s, n);
     bool unknown = false;
     int32_t v = 0;
     if (reg > 0) {
@@ -241,7 +207,7 @@ static bool read_instruction(Z51Asm *a, int op, char ops[][Z51_ASM_OPERAND_MAX],
     r->insn.op = (uint8_t)op;
     if (has_cond && n == (op == Z80ISA_RET ? 1 : 2)) {          /* "c" is a condition here */
         const char *s;
-        size_t len = trimmed(ops[0], &s);
+        size_t len = z51_asm_trim(ops[0], strlen(ops[0]), &s);
         int cond = z80isa_cond_by_name(s, len);
         if (cond < 0) {
             return false;
@@ -251,7 +217,7 @@ static bool read_instruction(Z51Asm *a, int op, char ops[][Z51_ASM_OPERAND_MAX],
     }
     if (is_rotation_or_bits(op) && n == (op == Z80ISA_RES || op == Z80ISA_SET ? 3 : 2)) {
         const char *s;                                          /* rlc (ix+5),b */
-        size_t len = trimmed(ops[n - 1], &s);
+        size_t len = z51_asm_trim(ops[n - 1], strlen(ops[n - 1]), &s);
         int reg = z80isa_reg_by_name(s, len);
         if (reg < Z80ISA_REG_A || reg > Z80ISA_REG_L) {
             return false;
@@ -280,7 +246,7 @@ static bool read_copy_as_load(Z51Asm *a, char ops[][Z51_ASM_OPERAND_MAX], int n,
     if (n < 2) {
         return false;
     }
-    target_len = trimmed(ops[0], &target);
+    target_len = z51_asm_trim(ops[0], strlen(ops[0]), &target);
     inner = z51_asm_skip_space(ops[1]);
     while (isalpha((unsigned char)inner[word])) {
         word++;

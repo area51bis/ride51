@@ -1,6 +1,6 @@
 # emu/pc — the PC machine
 
-Part of `pccore` (D-011, D-050: linked only into `dos51` and the tests). C99 (D-017). Prefix (D-030): `pc_` / `Pc` / `PC_`.
+Part of `pccore` (D-011, D-050: linked only into `ride-dos` and the tests). C99 (D-017). Prefix (D-030): `pc_` / `Pc` / `PC_`.
 
 An AT-class PC with an SVGA (S3 Trio64), a VGA, an EGA or a CGA (07, D-048 step 2, D-058): the CPU of `emu/x86`, memory,
 and the chipset, wired together and run against the scheduler of

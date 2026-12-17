@@ -12,7 +12,16 @@
  *   RAM at 8000h-BFFFh, bit 2 which 16 KB of it; start-up 0, 1, 2;
  * - Codemasters: a write to 0000h, 4000h or 8000h the bank there; start-up
  *   0, 1, 0; 4000h's bit 7 its 8 KB of RAM at A000h-BFFFh;
- * - Korean: A000h the bank at 8000h; 0000h-7FFFh banks 0 and 1.
+ * - Korean: A000h the bank at 8000h; 0000h-7FFFh banks 0 and 1;
+ * - the SG-1000's and SC-3000's ROMs with RAM always on (D-122, MAME's
+ *   sega8): The Castle (8 KB at 8000h-9FFFh), Othello (2 KB there,
+ *   mirrored), BASIC Level 3 (32 KB: 16 KB at 8000h, 16 KB at C000h over
+ *   the machine's), the Music Editor (8 KB at 8000h, 2 KB at C000h),
+ *   Dahjee's type A (8 KB at 2000h-3FFFh, 1 KB at C000h) and type B (8 KB
+ *   at C000h). A RAM smaller than its window is mirrored in it.
+ * - the ColecoVision's MegaCart (D-127): 16 KB banks, the last at 8000h,
+ *   the one at C000h chosen by reading FFC0h-FFFFh (the machine's: its
+ *   cartridge is at 8000h-FFFFh, the rows' slots are not its).
  * A bank number beyond the ROM wraps (its banks rounded up to a power of
  * two, as the address lines are).
  *
@@ -33,6 +42,7 @@ CORE_EXTERN_C_BEGIN
 #define SMS_CART_MAX   (4u * 1024u * 1024u)   /* the largest ROM taken */
 #define SMS_CART_RAM   0x8000u                /* the most RAM: the Sega mapper's two 16 KB banks */
 #define SMS_HALF_SIZE  0x2000u
+#define SMS_HIGH_AT    0xC000u                /* a cartridge's RAM over the machine's */
 #define SMS_CARD_MAX   0x8000u
 #define SMS_PLAIN_MAX  0xC000u                /* without a mapper: 0000h-BFFFh */
 
@@ -41,6 +51,13 @@ typedef enum SmsMapper {
     SMS_MAPPER_SEGA,
     SMS_MAPPER_CODEMASTERS,
     SMS_MAPPER_KOREAN,
+    SMS_MAPPER_CASTLE,
+    SMS_MAPPER_OTHELLO,
+    SMS_MAPPER_BASIC,
+    SMS_MAPPER_MUSIC,
+    SMS_MAPPER_DAHJEE_A,
+    SMS_MAPPER_DAHJEE_B,
+    SMS_MAPPER_MEGACART,
     SMS_MAPPER_COUNT
 } SmsMapper;
 
@@ -55,11 +72,16 @@ typedef struct SmsMapperInfo {
     uint16_t    reg[3];      /* ... at this address */
     uint8_t     start[3];    /* the banks at power on */
     uint16_t    fixed;       /* the bytes from 0000h that always read bank 0 */
-    uint16_t    control;     /* the RAM's control register (0: none; it may be a bank's too) */
+    uint16_t    control;     /* the RAM's control register (0: none, the RAM always on; it may
+                              * be a bank's too) */
     uint8_t     ram_on;      /* its bit that shows the RAM */
     uint8_t     ram_bank;    /* its bit that chooses the RAM's second 16 KB (0: none) */
-    uint16_t    ram_at;      /* where the RAM shows: 8000h (16 KB) or A000h (8 KB) */
+    uint16_t    ram_at;      /* where the RAM shows below C000h, from here ... */
+    uint16_t    ram_end;     /* ... to here (0: nowhere) */
     uint16_t    ram_size;    /* the RAM's bytes (0: none) */
+    uint16_t    high_at;     /* the RAM's byte at C000h, over the machine's RAM ... */
+    uint16_t    high_mask;   /* ... mirrored to FFFFh by this mask (0: not there) */
+    bool        battery;     /* the RAM kept with the power off (a save file) */
 } SmsMapperInfo;
 
 extern const SmsMapperInfo sms_mappers[SMS_MAPPER_COUNT];
@@ -74,14 +96,14 @@ typedef struct SmsCart {
     uint8_t   bank[3];       /* the bank seen at 0000h, 4000h, 8000h */
     uint8_t   control;       /* the RAM's control register's last value */
     bool      ram_used;      /* the program has turned its RAM on (worth keeping) */
-    uint8_t   ram_space[SMS_HALF_SIZE + SMS_CART_RAM];   /* the RAM after 8 KB (sms_cart_ram) */
+    uint8_t   ram_space[SMS_BANK_SIZE + SMS_CART_RAM];   /* the RAM after 16 KB (sms_cart_ram) */
 } SmsCart;
 
-/* The cartridge's RAM (the mapper's ram_size bytes). The 8 KB before it in ram_space let a
- * window at A000h have a 16 KB page's base inside the array. */
+/* The cartridge's RAM (the mapper's ram_size bytes). The 16 KB before it in ram_space let
+ * any address's byte have a 16 KB page's base inside the array. */
 CORE_INLINE uint8_t *sms_cart_ram(SmsCart *cart)
 {
-    return cart->ram_space + SMS_HALF_SIZE;
+    return cart->ram_space + SMS_BANK_SIZE;
 }
 
 /* A cartridge (or, `card`, a card) of ROM `data`, with `mapper` (SMS_MAPPER_GUESS:
@@ -107,27 +129,38 @@ bool sms_cart_watches(const SmsCart *cart, unsigned slot);
  * With the RAM in only half the slot (sms_cart_split) the ROM's bank. */
 const uint8_t *sms_cart_slot(SmsCart *cart, unsigned slot, uint8_t **ram);
 
-/* Whether slot `slot`'s 8 KB halves are different memories now (Codemasters' RAM at A000h):
- * the machine maps each access's half (sms_cart_half). */
+/* Whether slot `slot` is not one memory now (Codemasters' RAM at A000h, a RAM mirrored in its
+ * window): the machine maps each access (sms_cart_half). */
 bool sms_cart_split(const SmsCart *cart, unsigned slot);
 
-/* The half of CPU address `address`, as sms_cart_slot gives a slot. */
+/* CPU address `address`'s memory, as a 16 KB page's base (sms_cart_slot's). */
 const uint8_t *sms_cart_half(SmsCart *cart, uint16_t address, uint8_t **ram);
+
+/* The page's base of address `address` (C000h-FFFFh) in the cartridge's RAM there, or NULL
+ * where the machine's own RAM is. */
+uint8_t *sms_cart_high(SmsCart *cart, uint16_t address);
 
 /* The ROM's offset the CPU reads at `address` (below C000h: the banks, the fixed first
  * kilobyte bank 0's), or -1 where the cartridge's RAM is. */
 long sms_cart_rom_offset(const SmsCart *cart, uint16_t address);
 
 /* The mapper a ROM most likely has: Codemasters by its header at 7FE0h (its checksum and
- * the checksum's complement), Korean by its writes to A000h, Sega above 48 KB, else none. */
+ * the checksum's complement), Korean by its writes to A000h, Sega above 48 KB; the SG-1000's
+ * and SC-3000's with RAM by their texts (MAME's), Dahjee's by their writes to 2000h-3FFFh
+ * and D000h-FFFFh (2000h-3FFFh empty); else none. */
 SmsMapper sms_cart_guess(const uint8_t *data, size_t size);
+
+/* The mapper a ColecoVision's cartridge of `size` bytes has: the MegaCart over 32 KB. */
+SmsMapper sms_cart_guess_coleco(size_t size);
 
 /* The mapper of an id (case-insensitive), or SMS_MAPPER_COUNT. */
 SmsMapper sms_mapper_find(const char *id);
 
+#define SMS_REGION_GG 5u          /* a header's regions from here up: the Game Gear's */
+
 /* The header ("TMR SEGA" at 7FF0h, 3FF0h or 1FF0h): its region (3 SMS Japan, 4 SMS export,
- * 5-7 Game Gear) and whether its checksum is right (the export BIOS's sum), or false if
- * there is none. */
+ * 5-7 Game Gear: SMS_REGION_GG) and whether its checksum is right (the export BIOS's sum),
+ * or false if there is none. */
 bool sms_cart_header(const SmsCart *cart, unsigned *region, bool *checksum_ok);
 
 CORE_EXTERN_C_END

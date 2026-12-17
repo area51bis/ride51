@@ -22,6 +22,42 @@
     "sms": {
       "platform": "sms",
       "settings": {}
+    },
+    "gg": {
+      "platform": "gg",
+      "settings": {}
+    },
+    "sg1000": {
+      "platform": "sg1000",
+      "settings": {}
+    },
+    "coleco": {
+      "platform": "coleco",
+      "settings": {}
+    },
+    "nes": {
+      "platform": "nes",
+      "settings": {}
+    },
+    "c64": {
+      "platform": "c64",
+      "settings": {}
+    },
+    "snes": {
+      "platform": "snes",
+      "settings": {}
+    },
+    "zx81": {
+      "platform": "zx81",
+      "settings": {}
+    },
+    "atari": {
+      "platform": "atari",
+      "settings": {}
+    },
+    "gb": {
+      "platform": "gb",
+      "settings": {}
     }
   }
 }

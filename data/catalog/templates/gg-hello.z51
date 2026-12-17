@@ -1,0 +1,29 @@
+// A Z51 program for Game Gear (14-z51-language.md, D-118): mode 4 on the LCD's 160 x 144,
+// the palettes the TMS9918's colors (gg_set_tms_palette); halt() waits for the next frame. The
+// pad's left and right move the sprite.
+
+import "gg/screen"
+import "gg/text"
+import "gg/sprites"
+import "gg/pads"
+
+/// a ball: sprite tile 0, color 15 (white) on 0 (what is behind shows), 4 bytes a line
+const BALL: byte[32] = [
+    0x3C, 0x3C, 0x3C, 0x3C, 0x7E, 0x7E, 0x7E, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x7E, 0x7E, 0x7E, 0x3C, 0x3C, 0x3C, 0x3C
+]
+
+fn main() {
+    gg_set_tms_palette()
+    gg_set_cursor_pos((GG_COLUMNS - 13) / 2, GG_ROWS / 2)
+    gg_print("Hello, world!\0")
+    gg_set_sprite_tiles(0, &BALL[0], 1)
+    var x: byte = 76
+    loop {
+        gg_put_sprite_plane(0, x, 100, 0)
+        halt()
+        var pad: byte = gg_get_pad()
+        if pad & GG_PAD_LEFT != 0 { x -= 1 }
+        if pad & GG_PAD_RIGHT != 0 { x += 1 }
+    }
+}

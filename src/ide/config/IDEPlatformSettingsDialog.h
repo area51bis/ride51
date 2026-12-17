@@ -9,7 +9,6 @@
  *   ┌Tools┬Build┬Platform┬Tool options┬Run┐
  *   │ Toolchain          [Open Watcom C/C++ v]  default        Reset
  *   ...
- *   What the setting chosen does
  *                                                  [ OK ] [Cancel]
  *
  * Each value is set here or the built-in default (Reset). OK writes the
@@ -25,10 +24,9 @@
 #include "ide/config/IDESettingsPage.h"
 #include "ui/widgets/UIComboBox.h"
 #include "ui/widgets/UIDialog.h"
-#include "ui/widgets/UIStaticText.h"
 #include "ui/widgets/UITabControl.h"
 
-class IDEPlatformSettingsDialog : public UIDialog, private IDESettingsPageListener {
+class IDEPlatformSettingsDialog : public UIDialog {
 public:
     enum { MAX_PLATFORMS = 8 };
 
@@ -62,15 +60,11 @@ private:
     UITabControl       *_tabs[MAX_PLATFORMS];   /* each platform's pages, one shown */
     IDESettingsPage    *_pages[MAX_PLATFORMS][IDE_BUILD_CATEGORY_COUNT];
     UIString            _before[MAX_PLATFORMS];   /* each layer as JSON when it opened */
-    UIStaticText       *_description;
     int                 _shown;   /* the platform the pages are of */
     const char         *_origins[IDE_ORIGIN_COUNT];
 
     void showPlatform();
     static void layerText(const IDESettingsLayer &layer, UIString *out);
-    virtual void settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
-                                const char *problem);
-    virtual void settingLeft(IDESettingsPage &page);
 };
 
 #endif /* IDE_CONFIG_PLATFORM_SETTINGS_DIALOG_H */

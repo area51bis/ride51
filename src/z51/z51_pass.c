@@ -16,7 +16,7 @@
 Z51Lines z51_split_out(Z51 *r)
 {
     Z51Lines L = { core_alloc(sizeof(char *) * (size_t)(r->nmap + 1)),
-                   core_alloc(sizeof(Z51SourcePos) * (size_t)(r->nmap + 1)), 0, r, false };
+                   core_alloc(sizeof(Z51SourcePos) * (size_t)(r->nmap + 1)), 0, r };
     char *p = r->out;
     for (int i = 0; i < r->nmap && p && *p; i++) {
         char *e = strchr(p, '\n');
@@ -108,26 +108,20 @@ static int hv_bit(char r)
                                   : 1 << Z51_HV_HL;
 }
 
-/* a byte register as one letter: a b c d e h l, X for IXH, Y for IXL; 0 none */
+/* a byte register as one letter: a, or z51_rg_names' in its order (b c d e, X for IXH, Y for IXL,
+ * h l); 0 none */
+static const char RG_LETTERS[Z51_RG_N + 1] = "bcdeXYhl";
+
 static char reg_letter(const char *n)
 {
-    return strlen(n) == 1 && strchr("abcdehl", n[0]) ? n[0]
-           : !strcmp(n, "ixh")                       ? 'X'
-           : !strcmp(n, "ixl")                       ? 'Y'
-                                                     : 0;
+    int g = z51_byte_reg(n);
+    return !strcmp(n, "a") ? 'a' : g >= 0 ? RG_LETTERS[g] : 0;
 }
 
 static const char *reg_of_letter(char c)
 {
-    static const char *const ix[] = { "ixh", "ixl" };
-    static const char letters[] = "abcdehl";
-    static const char one[7][2] = { "a", "b", "c", "d", "e", "h", "l" };
-    if (c == 'X' || c == 'Y') {
-        return ix[c == 'Y'];
-    }
-    /* (one array: two equal literals need not be the same object) */
-    const char *at = c ? strchr(letters, c) : NULL;
-    return at ? one[at - letters] : "";
+    const char *at = c && c != 'a' ? strchr(RG_LETTERS, c) : NULL;
+    return c == 'a' ? "a" : at ? z51_rg_names[at - RG_LETTERS] : "";
 }
 
 /* LD x,y between two of A B C D E H L IXH IXL: x and y as letters (reg_letter) */
@@ -414,11 +408,12 @@ static void thread_jumps(Z51Lines *L, const bool *own)
                                                           by_label)
                                                 : NULL;
             int q = at ? at->line : -1;
-            while (q >= 0 && L->text[q] && z51_is_label(L->text[q])) {
+            while (q >= 0 && L->text[q] && z51_is_label(L->text[q]) &&
+                   !z51_piece_marker(L->text[q])) {
                 q = z51_next_line(L, q);
             }
-            if (q < 0 || own[q] || q == i) {
-                break;
+            if (q < 0 || own[q] || q == i || z51_piece_marker(L->text[q])) {
+                break; /* (at a piece's end: what follows is another piece, which may move) */
             }
             if (!strcmp(L->text[q], "\tret")) {
                 ret = true;
@@ -843,6 +838,7 @@ bool z51_relax(Z51 *r)
     int32_t *addr = z51_line_addrs(r);
     Z51Lines L = z51_split_out(r);
     bool *own = z51_lines_of_asm(&L);
+    Z51PieceLines P = z51_piece_lines(r, &L);
     bool changed = false;
     for (int i = 0; i < L.n; i++) {
         char *t = L.text[i];
@@ -868,8 +864,11 @@ bool z51_relax(Z51 *r)
         while (prev >= 0 && L.text[prev] && z51_is_comment(L.text[prev])) {
             prev--;
         }
-        if (!strcmp(cc, "nz") && prev >= 0 && L.text[prev] && !strcmp(L.text[prev], "\tdec b") &&
-            addr[prev] >= 0) {
+        if (!z51_may_shorten(&P, &L, i, target)) {
+            continue;
+        }
+        if (z51_z80_family(r)->djnz && !strcmp(cc, "nz") && prev >= 0 && L.text[prev] &&
+            !strcmp(L.text[prev], "\tdec b") && addr[prev] >= 0) {
             int32_t d = to - (addr[prev] + 2);
             if (d >= -128 && d <= 127) {
                 char buf[300];
@@ -891,6 +890,7 @@ bool z51_relax(Z51 *r)
         L.text[i] = core_str_dup(buf);
         changed = true;
     }
+    z51_piece_lines_free(&P);
     core_free(addr), core_free(own);
     z51_join_out(r, &L);
     return changed;
@@ -957,7 +957,8 @@ static void tail_calls(Z51 *r)
 
 /* ---------------------------------------------------------------- assembling */
 
-void z51_assemble(Z51 *r)
+/* The Z80's passes on the code's text */
+static void z80_passes(Z51 *r)
 {
     z51_peephole(r);
     z51_unread_pass(r);
@@ -973,29 +974,80 @@ void z51_assemble(Z51 *r)
     z51_locals_pass(r); /* (last of the passes on the locals: what is left names them) */
     tail_calls(r);
     z51_imm_expand(r);  /* (last: the passes leave its uses alone, D-071) */
-    r->as = z51_asm_create(r->reader, r->reader_user);
-    bool ok = z51_asm_assemble_text(r->as, "<z51>", r->out);
-    for (int pass = 0; ok && pass < 8 && z51_relax(r);
-         pass++) { /* (the messages: of the first assembly) */
-        Z51Asm *again = z51_asm_create(r->reader, r->reader_user);
-        if (!z51_asm_assemble_text(again, "<z51>",
-                                   r->out)) { /* (cannot happen: report it as it is) */
-            z51_asm_destroy(r->as);
-            r->as = again;
-            ok = false;
+}
+
+/* The SM83's (D-154): the Z80 family's, then its own lines made */
+static void sm83_passes(Z51 *r)
+{
+    z80_passes(r);
+    z51_sm83_lower(r);
+}
+
+/* The 6502's and the 65816's passes on the code's text */
+static void m6502_passes(Z51 *r)
+{
+    z51_m6_peephole(r);
+    z51_unread_pass(r);
+    z51_locals_pass(r); /* (what no code names: an inline fn's parameter put in its body...) */
+}
+
+/* each CPU's passes, and its jumps made short once assembled (Z51Cpu's order) */
+static const struct {
+    void (*passes)(Z51 *r);
+    bool (*relax)(Z51 *r);
+} CPU_PASSES[] = { { z80_passes, z51_relax }, { m6502_passes, z51_m6_relax },
+                   { m6502_passes, z51_w65816_relax }, { sm83_passes, z51_sm83_relax } };
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(CPU_PASSES) == Z51_CPU_COUNT, passes_by_cpu);
+
+/* the text assembled again (the messages: of the first assembly, unless it fails) */
+static bool assemble_again(Z51 *r)
+{
+    Z51Asm *again = z51_asm_create(r->reader, r->reader_user);
+    bool ok = z51_asm_assemble_text(again, "<z51>", r->out);
+    z51_asm_destroy(r->as);
+    r->as = again;
+    return ok;
+}
+
+/* jumps made short while they reach (up to 8 rounds): between pieces only once they are placed
+ * (z51_may_shorten) */
+static bool relax(Z51 *r)
+{
+    bool ok = true;
+    for (int pass = 0; ok && pass < 8; pass++) {
+        if (!CPU_PASSES[r->profile->cpu].relax(r)) {
             break;
         }
-        z51_asm_destroy(r->as);
-        r->as = again;
+        ok = assemble_again(r); /* (cannot fail: reported as it is) */
+    }
+    return ok;
+}
+
+void z51_assemble(Z51 *r)
+{
+    r->words_made = false, r->placed = false;
+    CPU_PASSES[r->profile->cpu].passes(r);
+    r->as = z51_asm_create(r->reader, r->reader_user);
+    bool ok = z51_asm_assemble_text(r->as, "<z51>", r->out) && relax(r);
+    /* the pieces placed (D-152) until their order stays (a region's start moves with what those
+     * before it gave to the holes); then the jumps between them made short: they only shrink, and
+     * each piece keeps its constraints as directives */
+    for (int round = 0; ok && round < 4 && z51_place_pieces(r); round++) {
+        ok = assemble_again(r) && relax(r);
+    }
+    r->placed = true;
+    if (ok) {
+        ok = relax(r);
+        z51_piece_measure(r);
     }
     if (ok) {
         z51_imm_verify(r);
     }
-    bool told[8] = { false };
+    bool told[Z51_BANK_COUNT] = { false };
     for (size_t i = 0; i < z51_asm_message_count(r->as); i++) {
         const Z51AsmMessage *m = z51_asm_message_at(r->as, i);
         int bank = -1;
-        for (int b = 0; b < 8 && r->banks; b++) {
+        for (int b = 0; b < Z51_BANK_COUNT && r->banks; b++) {
             if (r->bank_to[b] && m->line > r->bank_from[b] && m->line <= r->bank_to[b]) {
                 bank = b;
             }
@@ -1012,6 +1064,9 @@ void z51_assemble(Z51 *r)
                 r, -1, 0, 0, "%s",
                 r->profile->banks
                     ? "the program does not fit under FFFFh: put functions or data in bank { }"
+                : r->in_rom && r->profile->rom_end > 0xFFFF
+                    ? "the code and the constants do not fit in the ROM: they pass FFFFh (the "
+                      "cartridge's end: no mapper)"
                     : "the program does not fit in the memory: it passes FFFFh (on a 128K or "
                       "a 6128, functions and data can go in bank { })");
             break;
@@ -1027,7 +1082,8 @@ void z51_assemble(Z51 *r)
             if (m->warning) {
                 r->msgs = z51_grow(r->msgs, &r->capmsgs, r->nmsgs + 1, sizeof *r->msgs);
                 Z51Message *w = &r->msgs[r->nmsgs++];
-                w->file = r->files[at.file].path, w->line = at.line, w->col = 0, w->warning = true;
+                w->file = r->files[at.file].path, w->file_id = at.file;
+                w->line = at.line, w->col = 0, w->warning = true, w->info = false;
                 snprintf(w->text, sizeof w->text, "%s", m->text);
             } else {
                 z51_err_file(r, at.file, at.line, 0, "%s", m->text);
@@ -1040,20 +1096,29 @@ void z51_assemble(Z51 *r)
         return;
     }
     int32_t end;
-    if (r->in_rom && z51_asm_symbol(r->as, "@rom.end", &end) && end > r->profile->rom_end) {
+    int32_t rom_end = z51_rom_end(r);
+    if (r->in_rom && z51_asm_symbol(r->as, "@rom.end", &end) && end > rom_end) {
         z51_err_file(r, -1, 0, 0,
                      "the code and the constants do not fit in the ROM: they reach %04Xh, past "
-                     "%04Xh (where the cartridge's header is)",
-                     (unsigned)end, (unsigned)r->profile->rom_end - 1u);
+                     "%04Xh (%s)",
+                     (unsigned)end, (unsigned)rom_end - 1u,
+                     rom_end != r->profile->rom_end ? "bank 0's end, the banks after it: move "
+                                                      "functions or data into a bank { }"
+                     : r->profile->rom_end_is      ? r->profile->rom_end_is
+                     : r->profile->rom_end < 0x8000 ? "where the cartridge's header is"
+                     : r->profile->banks ? "the fixed bank's end: move functions or data into a "
+                                           "bank { }"
+                                         : "the cartridge's end: no mapper");
         return;
     }
-    if (!r->banks && z51_asm_symbol(r->as, "@common.end",
-                                    &end)) { /* the stack: what is left above the program */
+    bool stack_above = r->profile->cpu != Z51_CPU_6502;   /* (the 6502's: page 1) */
+    if (!r->banks && stack_above &&
+        z51_asm_symbol(r->as, "@common.end", &end)) { /* the stack: what is left above */
         int32_t top = z51_memory_top(r), room = top - end;
         if (room < 256) {
             r->msgs = z51_grow(r->msgs, &r->capmsgs, r->nmsgs + 1, sizeof *r->msgs);
             Z51Message *w = &r->msgs[r->nmsgs++];
-            *w = (Z51Message){ "", 0, 0, true, "", false };
+            *w = (Z51Message){ .file = "", .file_id = -1, .warning = true };
             snprintf(w->text, sizeof w->text,
                      "only %d bytes are left for the stack, from %04Xh up to %04Xh", (int)room,
                      (unsigned)end, (unsigned)(top - 1));
@@ -1062,21 +1127,25 @@ void z51_assemble(Z51 *r)
     /* with banks, what is always there leaves 256 bytes for the stack under its top; round a
      * window (the 6128's), it ends where a tape or disk can load it (the stack above) */
     int32_t below = z51_bank_hole(r) ? (int32_t)r->profile->loaded : z51_memory_top(r) - 0x100;
-    if (r->banks && z51_asm_symbol(r->as, "@common.end", &end) && end > below) {
+    if (r->banks && stack_above && z51_asm_symbol(r->as, "@common.end", &end) && end > below) {
         z51_err_file(r, -1, 0, 0,
                      "with banks, what is outside them must end under %04Xh: it reaches %04Xh; "
                      "move functions or data into a bank { }",
                      (unsigned)below, (unsigned)end);
         return;
     }
-    for (int b = 0; b < 8 && z51_bank_hole(r); b++) {   /* a bank is 16 KB from its window */
+    /* a bank is its size from its window: one under FFFFh (the 6128's, a cartridge's) ends there;
+     * one to FFFFh (the 128K's, the SNES's) cannot pass it (the assembler's error) */
+    for (int b = 0; b < Z51_BANK_COUNT && r->banks &&
+                    r->profile->banks->window + r->profile->banks->size <= 0xFFFF;
+         b++) {
         char label[16];
-        int32_t bank_end;
+        int32_t bank_end, end_at = r->profile->banks->window + r->profile->banks->size -
+                                   r->profile->banks->tail;
         snprintf(label, sizeof label, "@bank%d.end", b);
-        if (z51_asm_symbol(r->as, label, &bank_end) &&
-            bank_end > r->profile->banks->window + 0x4000) {
+        if (z51_asm_symbol(r->as, label, &bank_end) && bank_end > end_at) {
             z51_err_file(r, -1, 0, 0, "bank %d is full: its code and data pass %04Xh", b,
-                         (unsigned)r->profile->banks->window + 0x3FFFu);
+                         (unsigned)end_at - 1u);
             return;
         }
     }

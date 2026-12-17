@@ -21,6 +21,7 @@
 #define EMU_ZX_ZX_MODEL_H
 
 #include "core/defs.h"
+#include "emu/zx/zx_keys.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -61,6 +62,14 @@ CORE_EXTERN_C_BEGIN
                                           * from a contended bank (bit 0 set); others FFh */
 #define ZX_DEVICE_FDC765        0x10000u /* the +3's µPD765A and drives (disk_upd765): its
                                           * status at 2FFDh, its data at 3FFDh */
+/* The ZX81 and the ZX80 (D-146): */
+#define ZX_DEVICE_ULA81         0x20000u /* the ZX81's ULA or the ZX80's logic (zx_ula81): the
+                                          * CPU makes the picture; the ROM at 0000h and
+                                          * 8000h, the RAM at 4000h and C000h; HSYNC, VSYNC */
+#define ZX_DEVICE_RAM_1K        0x40000u /* (with ZX_DEVICE_ULA81) 1 KB of RAM, seen sixteen
+                                          * times in its 16 KB */
+#define ZX_DEVICE_NMI_GENERATOR 0x80000u /* (with ZX_DEVICE_ULA81) the ZX81's NMI generator
+                                          * (SLOW): not on the ZX80 */
 
 /* What late timings are on a model (as many machines are when cold). */
 typedef enum ZxLate {
@@ -80,8 +89,27 @@ typedef enum ZxLate {
 typedef enum ZxRomKind {
     ZX_ROM_BASIC48,
     ZX_ROM_EDITOR128,     /* the 128K's editor, and the +2A's ROMs 0 and 1 */
-    ZX_ROM_DOS            /* a disk system's (TR-DOS, +3DOS): its restarts return as calls do */
+    ZX_ROM_DOS,           /* a disk system's (TR-DOS, +3DOS): its restarts return as calls do */
+    ZX_ROM_ZX81,          /* the ZX81's BASIC: RST 08h its error; RST 28h's calculator (its
+                           * own literals) is stepped into */
+    ZX_ROM_ZX80           /* the ZX80's BASIC: its restarts return as calls do */
 } ZxRomKind;
+
+/* What a ZX80's or a ZX81's BASIC keeps where (D-146): a program as its
+ * tapes hold it, its characters, the symbols on its keys. */
+typedef struct ZxBasic81 {
+    uint16_t           program;   /* a tape's program loads from here (4009h, the ZX80's 4000h) */
+    uint16_t           e_line;    /* E_LINE, up to which it loads (4014h, 400Ah) */
+    uint16_t           loaded;    /* where its LOAD goes on with the program in */
+    bool               named;     /* a tape's program follows its name (the ZX81's) */
+    const char        *chars;     /* characters 00h-3Fh as text (graphics '#') */
+    const char        *run;       /* typed to run a program loaded (the ZX80's RUN: its
+                                   * tapes cannot); NULL: it runs itself as saved */
+    const ZxKeySymbol *symbols;   /* typed with SHIFT */
+} ZxBasic81;
+
+extern const ZxBasic81 zx_basic81;
+extern const ZxBasic81 zx_basic80;
 
 /* The ROMs a model can run (D-070): which a machine of the model has is
  * its owner's choice, as Spectrums were sold with several; each model
@@ -100,12 +128,15 @@ typedef enum ZxRoms {
     ZX_ROMS_COUNT
 } ZxRoms;
 
-/* A model's ROMs of one kind: files in data/zx/, each one 16 KB ROM or
- * several (a 32 KB file holds two), filling its ROMs in order. */
+/* A model's ROMs of one kind: files in data/zx/ (the user's in
+ * config/ride-zx/roms/), each one 16 KB ROM or several (a 32 KB file
+ * holds two), or a smaller one seen again through its 16 KB (the ZX81's
+ * 8 KB), filling its ROMs in order. */
 typedef struct ZxRomSet {
     ZxRoms      roms;
     const char *files[ZX_MAX_ROMS];   /* NULL after the last */
     const char *tape_keys;            /* typed after power on to load a tape */
+    bool        users;                /* the user's, not shipped (D-146: Sinclair's ZX81's) */
 } ZxRomSet;
 
 #define ZX_MAX_ROM_SETS 5
@@ -142,6 +173,7 @@ typedef struct ZxModel {
     uint8_t     dos_rom;            /* ZX_DEVICE_BETA: the ROM that is TR-DOS's */
     const struct ZxModel *snapshot_as;   /* the model snapshot formats know it as (the
                                           * Inves: a 48K); NULL: itself */
+    const ZxBasic81 *basic81;       /* ZX_DEVICE_ULA81: its BASIC's (NULL on a Spectrum) */
 } ZxModel;
 
 extern const ZxModel zx_model_48k;
@@ -150,6 +182,11 @@ extern const ZxModel zx_model_plus2a;
 extern const ZxModel zx_model_plus3;
 extern const ZxModel zx_model_pentagon;
 extern const ZxModel zx_model_inves;
+extern const ZxModel zx_model_zx81;
+extern const ZxModel zx_model_zx81_1k;
+extern const ZxModel zx_model_zx80;
+extern const ZxModel zx_model_zx80_1k;
+extern const ZxModel zx_model_zx80_8k;
 
 /* The model snapshot formats know `model` as. */
 CORE_INLINE const ZxModel *zx_model_snapshot(const ZxModel *model)

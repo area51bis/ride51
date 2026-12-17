@@ -160,15 +160,20 @@ void IDECpuPanel::update(IDEDebugSession &session)
 
 int IDECpuPanel::defaultView(const RdpDescription *d) const
 {
-    return ideDefaultView(d, _now, _count);
+    return (int)rdp_default_view(d, _now, _count, _session->cpu());
 }
 
+/* The next view; one of another CPU chooses that CPU (the session then tells its change). */
 void IDECpuPanel::nextView()
 {
     const RdpDescription *d = _session != NULL ? _session->description() : NULL;
+    unsigned cpu;
     if (d != NULL && d->view_count > 1) {
         _chosenView = (_shownView + 1) % (int)d->view_count;
-        render();
+        cpu = d->views[_chosenView].cpu;
+        if (cpu == _session->cpu() || !_session->selectCpu(cpu)) {
+            render();
+        }
     }
 }
 
@@ -218,7 +223,7 @@ bool IDECpuPanel::isPart(unsigned index) const
 uint64_t IDECpuPanel::value(const RdpValue *values, unsigned reg, unsigned bit,
                             unsigned width) const
 {
-    return ideRegisterBits(values, reg, bit, width);
+    return rdp_register_bits(values, reg, bit, width);
 }
 
 bool IDECpuPanel::changedBytes(unsigned reg) const
@@ -239,12 +244,18 @@ void IDECpuPanel::render()
     Row header;
     char text[96];
     core_array_clear(&_items);
-    _shownView = _chosenView >= 0 && (unsigned)_chosenView < d->view_count ? _chosenView
-                                                                            : defaultView(d);
+    _shownView = _chosenView >= 0 && (unsigned)_chosenView < d->view_count &&
+                         d->views[_chosenView].cpu == _session->cpu()
+                     ? _chosenView
+                     : defaultView(d);
     collect(d);
     _view->begin();
-    header.put(d->cpu, BRIGHT);
-    if (d->view_count > 0) {
+    if (rdp_cpu_count(d) > 1) {   /* the views name the CPUs */
+        header.put(d->views[_shownView].name, BRIGHT, ITEM_VIEW, _shownView);
+    } else {
+        header.put(d->cpu, BRIGHT);
+    }
+    if (d->view_count > 0 && rdp_cpu_count(d) == 1) {
         header.put(", ", DIM);
         snprintf(text, sizeof(text), "%s", d->views[_shownView].name);
         header.put(text, SYMBOL, ITEM_VIEW, _shownView);
@@ -380,7 +391,7 @@ void IDECpuPanel::flags(const RdpDescription *d)
         const RdpFlag &f = d->flags[i];
         uint64_t v;
         bool moved;
-        if (f.reg >= _count) {
+        if (f.reg >= _count || !rdp_in_view(f.views, (unsigned)_shownView)) {
             continue;
         }
         v = value(_now, f.reg, f.bit, f.width);
@@ -456,15 +467,7 @@ void IDECpuPanel::floats(const RdpDescription *d)
 
 bool IDECpuPanel::pointerAddress(const RdpDescription *d, unsigned index, RdpAddress *out) const
 {
-    const RdpPointer &p = d->pointers[index];
-    unsigned bits = p.space < d->space_count ? d->spaces[p.space].offset_bits : 16;
-    if (p.offset >= _count || (p.segment != RDP_NO_REGISTER && p.segment >= _count)) {
-        return false;
-    }
-    out->space = p.space;
-    out->segment = p.segment != RDP_NO_REGISTER ? (uint32_t)rdp_value_u64(&_now[p.segment]) : 0;
-    out->offset = (p.base + rdp_value_u64(&_now[p.offset])) & ideWidthMask(bits);
-    return true;
+    return rdp_pointer_address(d, index, _now, _count, out);
 }
 
 void IDECpuPanel::pointers(const RdpDescription *d)
@@ -474,7 +477,7 @@ void IDECpuPanel::pointers(const RdpDescription *d)
         if (i == 0) {
             _view->add("");
         }
-        if (d->pointers[i].views == RDP_ALWAYS || (d->pointers[i].views >> _shownView & 1)) {
+        if (rdp_in_view(d->pointers[i].views, (unsigned)_shownView)) {
             pointer(d, i);
         }
     }
@@ -541,8 +544,7 @@ void IDECpuPanel::pointer(const RdpDescription *d, unsigned index)
         bool haveCode = false;
         for (i = 0; i < d->pointer_count && !haveCode; i++) {
             haveCode = d->pointers[i].kind == RDP_POINT_CODE &&
-                       (d->pointers[i].views == RDP_ALWAYS ||
-                        (d->pointers[i].views >> _shownView & 1)) &&
+                       rdp_in_view(d->pointers[i].views, (unsigned)_shownView) &&
                        pointerAddress(d, i, &code);
         }
         for (i = 0; i < STACK_WORDS; i++) {

@@ -185,6 +185,35 @@ fn cpc_set_border(color: byte) {
     cpc_set_pen_color(16, color)
 }
 
+/// a CRTC register (0-17) set: the CRTC's select port (BCxxh), then its data port (BDxxh)
+asm fn cpc_set_crtc_register(r: byte in C, v: byte in A) {
+    ld b,0xBC
+    out (c),c
+    inc b
+    out (c),a
+    ret
+}
+
+/// where the CRTC starts the screen in its 16 KB at C000h, bytes from C000h (0-2046, even): 80
+/// a character row up, 2 a character of mode 1 left; each row's lines go round within their
+/// 2 KB. The library draws at the start's places (an offset of 0)
+fn cpc_set_screen_offset(offset: word) {
+    cpc_set_crtc_register(12, 0x30 | hi(offset) >> 1 & 3)
+    cpc_set_crtc_register(13, lo(offset >> 1))
+}
+
+/// the interrupt now: 0 the frame's (in the VSYNC), then 1-5, 52 lines apart (the interrupt
+/// fn's, with cpc_set_every_interrupt)
+var cpc_interrupt_index: byte
+/// whether the interrupt fn runs at all six interrupts (cpc_set_every_interrupt)
+var cpc_every_interrupt: bool
+
+/// the interrupt fn run at all six interrupts of a frame (on), cpc_interrupt_index telling which
+/// (colors changed from a part of the screen on), or at the frame's only (off: the start's)
+fn cpc_set_every_interrupt(on: bool) {
+    cpc_every_interrupt = on
+}
+
 /// every pixel in the background's pen
 fn cpc_clear_screen() {
     _fill_screen(cpc_paper_bits)

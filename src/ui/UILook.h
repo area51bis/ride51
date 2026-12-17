@@ -289,9 +289,16 @@ enum UIGutterMark {
     UI_GUTTER_NO_SUSPEND = 16          /* it does not stop the program (GUTTER_NO_SUSPEND) */
 };
 
+/* A fold marker in the code editor's gutter, in its last column, before the text. */
+enum UIGutterFold {
+    UI_GUTTER_FOLD_NONE,
+    UI_GUTTER_FOLD_OPEN,     /* a block that can be folded starts on the line */
+    UI_GUTTER_FOLD_FOLDED    /* ... and it is folded */
+};
+
 /* One line's row of the code editor's gutter: its marks, its number and
  * its note (a language's count for the line: T-states), right of the
- * number in a column of its own. */
+ * number in a column of its own, and its fold marker. */
 struct UIGutterRowView {
     int         number;     /* from 1; 0: below the text, no number */
     int         digits;     /* the width of the widest number; 0: no numbers */
@@ -299,6 +306,7 @@ struct UIGutterRowView {
     unsigned    marks;      /* UIGutterMark flags */
     const char *note;       /* NULL or "": none on this line */
     int         noteChars;  /* the notes' column, in characters; 0: no column */
+    UIGutterFold fold;
 };
 
 /* The tab strip and page frame of a tab control. */
@@ -362,6 +370,12 @@ struct UIPathBarView {
     int                      hot;        /* index into segments: pointed at,
                                           * pressed or keyboard-selected; -1 */
     UIControlState           state;
+};
+
+/* A slider (UISlider): where its value lies between its ends. */
+struct UISliderView {
+    int            permille;   /* 0..1000 */
+    UIControlState state;      /* pressed: its thumb dragged */
 };
 
 struct UIProgressView {
@@ -514,6 +528,10 @@ public:
     virtual int    scrollBarArrowLength() const = 0;
     virtual int    scrollBarMinThumb() const = 0;
     virtual int    progressBarHeight() const = 0;
+    /* A slider's height, and its thumb's width: the thumb's middle is at the value, the
+     * thumb inside the slider at both ends. */
+    virtual int    sliderHeight() const = 0;
+    virtual int    sliderThumbWidth() const = 0;
     /* Width of a combo box's drop-down arrow, at its right end. */
     virtual int    comboArrowWidth() const = 0;
     /* Where the expander of a tree row at `depth` lies (x and width). */
@@ -534,6 +552,8 @@ public:
      * wrapped at TOOLTIP_CHARS characters, the parts apart. */
     enum { TOOLTIP_CHARS = 80 };
     virtual UISize tooltipSize(const UITooltipView &view) const = 0;
+    /* Size of a picture in a dialog (UIImageBox): as a tooltip's (UITooltipImage::size). */
+    virtual UISize imageSize(const UITooltipImage &image) const = 0;
     /* Width of a completion row whose name and tail take `textChars`
      * characters and its detail `detailChars`, all shown. */
     virtual int    completionRowWidth(int textChars, int detailChars) const = 0;
@@ -628,6 +648,8 @@ public:
                                 const UIControlState &state) const = 0;
     virtual void paintProgressBar(UIPaintContext &ctx, const UIRect &r,
                                   const UIProgressView &view) const = 0;
+    virtual void paintSlider(UIPaintContext &ctx, const UIRect &r,
+                             const UISliderView &view) const = 0;
     /* The field of a non-editable combo box (arrow excluded). */
     virtual void paintComboField(UIPaintContext &ctx, const UIRect &r,
                                  const UIComboView &view) const = 0;
@@ -641,11 +663,14 @@ public:
     virtual void paintTextLine(UIPaintContext &ctx, const UIRect &r,
                                const UITextLineView &view) const = 0;
     /* The code editor's gutter: a column of marks (breakpoints, the
-     * debugger's stop) and line numbers of `digits` digits (0: none). Its
-     * width, the marks' column's at its left, and one line's row in it
-     * (`r` is the gutter's row). */
+     * debugger's stop) and line numbers of `digits` digits (0: none), a
+     * character's column of fold markers last (a gap after it, the look's).
+     * Its width, the marks' column's at its left, the fold markers' column's
+     * at its right (with the gap), and one line's row in it (`r` is the
+     * gutter's row). */
     virtual int  gutterWidth(int digits, int noteChars) const = 0;
     virtual int  gutterMarkWidth() const = 0;
+    virtual int  gutterFoldWidth() const = 0;
     virtual void paintGutterRow(UIPaintContext &ctx, const UIRect &r,
                                 const UIGutterRowView &view) const = 0;
     /* The corner where a vertical and a horizontal scroll bar meet. */
@@ -656,6 +681,9 @@ public:
     /* The tooltip's box at `r` (its shadow beyond it). */
     virtual void paintTooltip(UIPaintContext &ctx, const UIRect &r,
                               const UITooltipView &view) const = 0;
+    /* A picture in a dialog, over the dialog's background. */
+    virtual void paintImage(UIPaintContext &ctx, const UIRect &r,
+                            const UITooltipImage &image) const = 0;
     virtual void paintSplitter(UIPaintContext &ctx, const UIRect &r,
                                const UISplitterView &view) const = 0;
     virtual void paintSectionHeader(UIPaintContext &ctx, const UIRect &r,

@@ -1,0 +1,200 @@
+/// apu.z51 — the NES's sound: its APU's two pulse channels (NES_APU_PULSE_1, NES_APU_PULSE_2:
+/// square waves of 4 duties), its triangle (NES_APU_TRIANGLE: a fixed volume, on or off) and its
+/// noise (NES_APU_NOISE), each but the triangle with a volume of 0-15; tunes (notes.z51's) played
+/// on the first three; its DMC's samples (nes_apu_play_sample). Its registers are at
+/// 4000h-4017h.
+///
+/// The functions write what the APU is to get; nes_apu_update() gives it to the APU and moves the
+/// tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in its
+/// loop; at 60 frames a second (an NTSC NES) the tunes skip one in six, so they keep the tempo of
+/// 50 (the first nes_apu_update measures the TV system: nes_get_tv_system, two frames at most).
+/// Periods are an NTSC NES's (its CPU's 1.789773 MHz), made the same pitch on a PAL NES
+/// (1.662607 MHz) or a Dendy (1.773448 MHz); a pulse's period has 11 bits: a lower one (a note
+/// under A1) sounds an octave up, or two, until it fits.
+
+import "notes"
+import "nes/screen"
+
+/// the channels
+const NES_APU_PULSE_1 = 0
+const NES_APU_PULSE_2 = 1
+const NES_APU_TRIANGLE = 2
+const NES_APU_NOISE = 3
+/// a pulse's duties (nes_apu_set_duty): 12.5%, 25%, 50% (the start's), 75%
+const NES_APU_DUTY_12 = 0
+const NES_APU_DUTY_25 = 1
+const NES_APU_DUTY_50 = 2
+const NES_APU_DUTY_75 = 3
+/// the noise's kinds (nes_apu_set_noise)
+const NES_APU_NOISE_WHITE = 0
+const NES_APU_NOISE_PERIODIC = 0x80
+
+/// the APU's period of each note of the octave C1-B1 (1789773 / (16 * its Hz)); an octave up is
+/// half (the triangle's is half of it: its wave twice as long)
+const _PERIOD: word[12] = [3420, 3229, 3047, 2876, 2715, 2562, 2419, 2283, 2155, 2034, 1920, 1812]
+
+/// tunes move on every frame at 50 a second, five in six at 60
+const _EVERY_FRAME = false
+
+inline fn _is_tune_frame(): bool {
+    return _is_tune_frame_at(nes_get_frame_rate() == 50)
+}
+
+/// the channels' periods and volumes (the triangle's 0 off, else on), the pulses' duties, the
+/// noise's register, as the APU gets them at the next nes_apu_update: all silent; the period
+/// high bytes last written (a write starts the wave again: only when it changes); whether the
+/// APU was set going
+var _tone: word[3]
+var _level: byte[4]
+var _duty: byte[2] = [0x80, 0x80]
+var _noise: byte
+var _written: byte[3] = [255, 255, 255]
+var _started: bool
+
+#include "tunes.inc"
+
+/// a channel's tone: its period on an NTSC NES (1789773 / (16 * Hz); larger, lower), the same
+/// pitch on the others
+fn nes_apu_set_tone(ch: byte, period: word) {
+    _tone[ch] = period
+}
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+fn nes_apu_set_note(ch: byte, note: byte) {
+    _tone[ch] = _note_period(note)
+}
+
+/// a channel's volume (NES_APU_NOISE's too): 0 (silent) to 15; the triangle's 0 silent, else on
+fn nes_apu_set_volume(ch: byte, v: byte) {
+    if ch < NES_APU_NOISE { _volume[ch] = v }
+    _level[ch] = v
+}
+
+/// a pulse channel's duty (NES_APU_DUTY_12, _25, _50 or _75)
+fn nes_apu_set_duty(ch: byte, duty: byte) {
+    _duty[ch] = duty << 6
+}
+
+/// the noise: its kind (NES_APU_NOISE_WHITE or NES_APU_NOISE_PERIODIC) and its rate (0-15:
+/// higher, lower)
+fn nes_apu_set_noise(kind: byte, rate: byte) {
+    _noise = kind & 0x80 | rate & 15
+}
+
+/// a tune on a channel (not the noise), from its first note
+fn nes_apu_play(ch: byte, tune: *byte) {
+    _play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+fn nes_apu_is_playing(ch: byte): bool {
+    return _on[ch]
+}
+
+/// the channel silent (NES_APU_NOISE's too), its tune stopped
+fn nes_apu_stop(ch: byte) {
+    if ch == NES_APU_NOISE {
+        _level[NES_APU_NOISE] = 0
+        return
+    }
+    _stop(ch)
+}
+
+/// every channel silent, every tune stopped
+fn nes_apu_stop_all() {
+    for ch in 0..3 { nes_apu_stop(ch) }
+}
+
+/// the DMC: a sample of 1-bit deltas (each bit the level up or down by 2) played by the APU on its
+/// own, n bytes (16k + 1: 1 to 4081) from `data`, a const declared `align 64` (the compiler puts
+/// those from C000h, where the DMC reads), at a rate of 0-15 (4.2 to 33.1 kHz on an NTSC NES),
+/// again and again with `again`; from its start
+fn nes_apu_play_sample(data: *byte, n: word, rate: byte, again: bool = false) {
+    var flags: byte = rate & 15
+    if again { flags |= 0x40 }
+    mem[0x4010] = flags
+    mem[0x4012] = (byte)(((word)data - 0xC000) >> 6)
+    mem[0x4013] = (byte)((n - 1) >> 4)
+    mem[0x4015] = 0x0F                  // (stopped first: a sample playing starts again)
+    mem[0x4015] = 0x1F
+}
+
+/// the DMC's sample stopped
+fn nes_apu_stop_sample() {
+    mem[0x4015] = 0x0F
+}
+
+/// whether the DMC still plays a sample
+fn nes_apu_is_sample_playing(): bool {
+    return mem[0x4015] & 0x10 != 0
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the channels to the APU. Once a frame
+fn nes_apu_update() {
+    _step_tunes()
+    _out()
+}
+
+/// (tunes.inc's) a channel's tone period, its volume
+inline fn _set_tone(ch: byte, period: word) {
+    _tone[ch] = period
+}
+
+inline fn _set_level(ch: byte, v: byte) {
+    _level[ch] = v
+}
+
+/// (a channel's wave is always on)
+inline fn _tone_on(ch: byte) {
+}
+
+/// a period's timer (period - 1) in 11 bits, an octave up until it fits; on a PAL NES or a Dendy
+/// the period made the same pitch at its CPU's clock (0.92895 and 0.99088 times: 1 - 1/16 - 1/128
+/// and 1 - 1/128 - 1/1024)
+fn _timer(period: word): word {
+    var tv: byte = nes_get_tv_system()
+    if tv == NES_PAL {
+        period -= (period >> 4) + (period >> 7)
+    } else if tv == NES_DENDY {
+        period -= (period >> 7) + (period >> 10)
+    }
+    while period > 2048 { period >>= 1 }
+    return period - 1
+}
+
+/// a channel's timer to its registers at 4002h + 4 * ch: the high byte (and its length, kept
+/// going) only when it changed
+fn _write_timer(ch: byte, t: word) {
+    var at: word = 0x4002 + (word)(ch << 2)
+    mem[at] = lo(t)
+    var h: byte = hi(t) | 0xF8
+    if h != _written[ch] {
+        _written[ch] = h
+        mem[at + 1] = h
+    }
+}
+
+/// the channels to the APU: each pulse's duty and volume (its length halted) and timer, the
+/// triangle on or off (its linear counter held, or 0) and its timer (half a pulse's), the noise's
+/// volume and register
+fn _out() {
+    if !_started {
+        _started = true
+        mem[0x4015] = 0x0F | mem[0x4015] & 0x10   // (a sample started before kept)
+        mem[0x4001] = 0x08          // (the sweeps off: a low note not muted)
+        mem[0x4005] = 0x08
+    }
+    for ch in 0..1 {
+        mem[0x4000 + (word)(ch << 2)] = _duty[ch] | 0x30 | _level[ch]
+        _write_timer(ch, _timer(_tone[ch]))
+    }
+    if _level[2] == 0 {
+        mem[0x4008] = 0x80
+    } else {
+        mem[0x4008] = 0xFF
+        _write_timer(2, _timer(_tone[2] >> 1))
+    }
+    mem[0x400C] = 0x30 | _level[3]
+    mem[0x400E] = _noise
+    mem[0x400F] = 0xF8
+}

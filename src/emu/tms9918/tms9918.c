@@ -36,14 +36,16 @@
 #define COLLISION_DELAY 10u      /* pixels: mode 4's collision flag after the pixels meet */
 
 const TmsChipInfo tms_chips[TMS_CHIP_COUNT] = {
-    /* name           lines pal sega   masks  tall   v99 */
-    { "TMS9918A",      262, 0, false, false, false, false },
-    { "TMS9929A",      313, 1, false, false, false, false },
-    { "315-5124",      262, 0, true,  true,  false, false },
-    { "315-5124 PAL",  313, 1, true,  true,  false, false },
-    { "315-5246",      262, 0, true,  false, true,  false },
-    { "315-5246 PAL",  313, 1, true,  false, true,  false },
-    { "V9938",         262, 0, false, false, false, true  },
+    /* name           lines pal sega   masks  tall   v99    gg     lcd */
+    { "TMS9918A",      262, 0, false, false, false, false, false, false },
+    { "TMS9929A",      313, 1, false, false, false, false, false, false },
+    { "315-5124",      262, 0, true,  true,  false, false, false, false },
+    { "315-5124 PAL",  313, 1, true,  true,  false, false, false, false },
+    { "315-5246",      262, 0, true,  false, true,  false, false, false },
+    { "315-5246 PAL",  313, 1, true,  false, true,  false, false, false },
+    { "315-5378",      262, 0, true,  false, true,  false, true,  false },
+    { "315-5378 SMS",  262, 0, true,  false, true,  false, false, true  },
+    { "V9938",         262, 0, false, false, false, true,  false, false },
 };
 
 /* The frame's lines by TV system and the mode's lines (192, 224, 240, 212): MacDonald's VDP
@@ -73,6 +75,12 @@ static const VRun V_RUNS[2][3][3] = {
 /* The TMS modes' colors on the Sega chips (SMS Power's table, --BBGGRR). */
 static const uint16_t SEGA_TMS_COLORS[16] = {
     0x00, 0x00, 0x08, 0x0C, 0x10, 0x30, 0x01, 0x3C, 0x02, 0x03, 0x05, 0x0F, 0x04, 0x33, 0x15, 0x3F,
+};
+
+/* The same on the 315-5378: each 2-bit level times 5, a 4-bit one (BBBBGGGGRRRR). */
+static const uint16_t GG_TMS_COLORS[16] = {
+    0x000, 0x000, 0x0A0, 0x0F0, 0x500, 0xF00, 0x005, 0xFF0,
+    0x00A, 0x00F, 0x055, 0x0FF, 0x050, 0xF0F, 0x555, 0xFFF,
 };
 
 /* ---- The CPU's access slots (openMSX's VDPAccessSlots for the TMS99x8) ---- */
@@ -811,6 +819,16 @@ static void adjust_line(Tms9918 *t, int pixels, uint8_t *hit)
     }
 }
 
+/* Mode 4's view of the chip as it is now. */
+static TmsMode4 *mode4_view(Tms9918 *t)
+{
+    t->m4.vram = t->vram;
+    t->m4.reg = t->reg;
+    t->m4.masks = t->chip->masks;
+    t->m4.tall = t->layout.active > 192u;
+    return &t->m4;
+}
+
 /* Frame line `l` built into `line` (and `hit`, its columns where sprites meet). */
 static void build_line_pixels(Tms9918 *t, unsigned l, uint8_t *hit)
 {
@@ -824,14 +842,16 @@ static void build_line_pixels(Tms9918 *t, unsigned l, uint8_t *hit)
     fill_border(t, (TmsForm)mode->form);
     if (l < shown_top(t) || y >= t->layout.active || !(t->reg[1] & TMS_R1_BLANK)) {
         if (t->line_mode4 && (t->reg[1] & TMS_R1_BLANK) && !(t->status & TMS_STATUS_C)) {
-            tms_mode4_border(t, v_of_line(t, l), hit + GFX_ACTIVE_COL);   /* collisions */
+            tms_mode4_border(mode4_view(t), v_of_line(t, l), hit + GFX_ACTIVE_COL);
         }
         return;
     }
     py = pattern_y(t, y);
     if (t->line_mode4) {
-        tms_mode4_line(t, y, t->sprites_line == (int)l, t->line + GFX_ACTIVE_COL,
-                       hit + GFX_ACTIVE_COL);
+        if (tms_mode4_line(mode4_view(t), y, t->sprites_line == (int)l,
+                           t->line + GFX_ACTIVE_COL, hit + GFX_ACTIVE_COL)) {
+            t->status |= TMS_STATUS_5S;
+        }
         t->sprites_line = (int)l;
     } else {
         unsigned col = mode->sprites ? GFX_ACTIVE_COL : text_col(t);
@@ -941,7 +961,9 @@ static void draw_span(Tms9918 *t, unsigned l, unsigned from, unsigned to)
             t->picture[l][c] = t->line[c];
         }
     } else {
-        const uint16_t *colors = t->line_mode4 ? t->cram : SEGA_TMS_COLORS;
+        const uint16_t *colors = t->line_mode4 ? t->cram
+                                 : t->chip->gg ? GG_TMS_COLORS
+                                               : SEGA_TMS_COLORS;
         for (c = c0; c < c1; c++) {
             t->picture[l][c] = colors[t->line[c] & TMS_MODE4_INDEX];
         }
@@ -998,7 +1020,7 @@ static bool line_reads(const Tms9918 *t, unsigned address)
         return false;
     }
     if (t->line_mode4) {
-        return tms_mode4_reads(t, address);
+        return tms_mode4_reads(&t->m4, address);
     }
     if (kind == KIND_STRIPES || kind == KIND_BLANK) {
         return false;
@@ -1065,14 +1087,10 @@ static const LineEvent V99_EVENTS[] = {
     { PICTURE_START, EVENT_FRAME_IRQ | EVENT_F }, { V99_RIGHT_BORDER, EVENT_LINE }, { 0, 0 },
 };
 
-/* Each chip's (by tms_chips's rows). */
-static const LineEvent *const CHIP_EVENTS[TMS_CHIP_COUNT] = {
-    TMS_EVENTS, TMS_EVENTS, SEGA_EVENTS, SEGA_EVENTS, SEGA_EVENTS, SEGA_EVENTS, V99_EVENTS,
-};
-
+/* A chip's, by its family. */
 static const LineEvent *events_of(const Tms9918 *t)
 {
-    return CHIP_EVENTS[t->chip - tms_chips];
+    return t->chip->v99 ? V99_EVENTS : t->chip->sega ? SEGA_EVENTS : TMS_EVENTS;
 }
 
 /* The V9938's line interrupt's line: R19 - R23 counted from the first active line. */
@@ -1114,13 +1132,15 @@ static void line_event(Tms9918 *t, unsigned l, unsigned what)
         }
     }
     if (what & EVENT_SCROLL) {
-        t->hscroll = t->reg[8];
+        t->m4.hscroll = t->reg[8];
         if (y == 0) {
-            t->vscroll = t->reg[9];
+            t->m4.vscroll = t->reg[9];
         }
     }
     if ((what & EVENT_SPRITES) && y < t->layout.active && tms_mode4(t)) {
-        tms_mode4_evaluate(t, y);     /* the ninth sprite's flag now, the display on or off */
+        if (tms_mode4_evaluate(mode4_view(t), y)) {   /* the ninth's flag now, on or off */
+            t->status |= TMS_STATUS_5S;
+        }
         t->sprites_line = (int)l;
     }
     if ((what & EVENT_LINE) && y == v99_irq_line(t) && (t->reg[0] & TMS_R0_IE1)) {
@@ -1248,6 +1268,20 @@ static void step_address(Tms9918 *t)
     }
 }
 
+/* A CRAM byte the CPU writes at `address`: the Sega chips' an entry; the 315-5378's an
+ * entry's low byte latched (even), or with its high byte (odd) the entry. */
+static void write_cram(Tms9918 *t, unsigned address, uint8_t value)
+{
+    if (!t->chip->gg) {
+        t->cram[address & (TMS_CRAM_SIZE - 1u)] = value & 0x3Fu;
+    } else if (!(address & 1u)) {
+        t->cram_latch = value;
+    } else {
+        t->cram[(address >> 1) & (TMS_CRAM_SIZE - 1u)] =
+            (uint16_t)((value & 0x0Fu) << 8 | t->cram_latch);
+    }
+}
+
 static void sync_ticks(Tms9918 *t, uint64_t now)
 {
     while (t->accesses != 0 && CORE_MIN(t->access[0].dummy, t->access[0].at) <= now) {
@@ -1266,7 +1300,7 @@ static void sync_ticks(Tms9918 *t, uint64_t now)
         t->accesses--;
         at = cpu_address(t);
         if (a.write && t->chip->sega && t->code == 3u) {
-            t->cram[t->address & (TMS_CRAM_SIZE - 1u)] = a.value & 0x3Fu;
+            write_cram(t, t->address, a.value);
         } else if (a.write) {
             if (at < TMS_VRAM_MAX) {
                 tms_store(t, vram_index(t, at), a.value);
@@ -1449,6 +1483,13 @@ void tms_init(Tms9918 *t, TmsChip chip, uint32_t ticks_per_unit)
     follow_registers(t);
 }
 
+void tms_set_chip(Tms9918 *t, TmsChip chip)
+{
+    t->chip = &tms_chips[chip];
+    t->layout = layout_of(t);
+    follow_registers(t);
+}
+
 void tms_reset(Tms9918 *t, EmuTime now)
 {
     unsigned i;
@@ -1478,6 +1519,7 @@ void tms_reset(Tms9918 *t, EmuTime now)
     t->line_counter = 0;
     t->code = 0;
     t->latched = false;
+    t->cram_latch = 0;
     t->accesses = 0;
     t->last_slot = 0;
     t->last_late = false;
@@ -1730,7 +1772,29 @@ EmuTime tms_next_irq(const Tms9918 *t)
 void tms_poke_cram(Tms9918 *t, unsigned index, uint16_t value, EmuTime now)
 {
     sync_ticks(t, ticks_of(t, now));
-    t->cram[index & (TMS_CRAM_SIZE - 1u)] = value & (t->chip->v99 ? 0x1FFu : 0x3Fu);
+    t->cram[index & (TMS_CRAM_SIZE - 1u)] =
+        value & (t->chip->v99 ? 0x1FFu : t->chip->gg ? 0xFFFu : 0x3Fu);
+}
+
+uint8_t tms_cram_byte(const Tms9918 *t, unsigned offset)
+{
+    if (!t->chip->gg) {
+        return (uint8_t)t->cram[offset & (TMS_CRAM_SIZE - 1u)];
+    }
+    return (uint8_t)(t->cram[(offset >> 1) & (TMS_CRAM_SIZE - 1u)] >> ((offset & 1u) * 8u));
+}
+
+void tms_poke_cram_byte(Tms9918 *t, unsigned offset, uint8_t value, EmuTime now)
+{
+    unsigned index, shift;
+    if (!t->chip->gg) {
+        tms_poke_cram(t, offset, value, now);
+        return;
+    }
+    index = (offset >> 1) & (TMS_CRAM_SIZE - 1u);
+    shift = (offset & 1u) * 8u;
+    tms_poke_cram(t, index,
+                  (uint16_t)((t->cram[index] & ~(0xFFu << shift)) | (unsigned)value << shift), now);
 }
 
 uint8_t tms_v_counter(Tms9918 *t, EmuTime now)
@@ -1800,6 +1864,12 @@ uint32_t tms_sega_rgb(unsigned color)
            (color >> 4 & 3u) * 0x55u;
 }
 
+uint32_t tms_gg_rgb(unsigned color)
+{
+    return ((color & 0x0Fu) * 0x11u) << 16 | ((color >> 4 & 0x0Fu) * 0x11u) << 8 |
+           (color >> 8 & 0x0Fu) * 0x11u;
+}
+
 uint32_t tms_color_rgb(const Tms9918 *t, unsigned color)
 {
     static const uint8_t LEVEL[8] = { 0x00, 0x24, 0x49, 0x6D, 0x92, 0xB6, 0xDB, 0xFF };
@@ -1807,24 +1877,50 @@ uint32_t tms_color_rgb(const Tms9918 *t, unsigned color)
         return (uint32_t)LEVEL[color >> 3 & 7u] << 16 | (uint32_t)LEVEL[color >> 6 & 7u] << 8 |
                LEVEL[color & 7u];
     }
+    if (t->chip->gg) {
+        return tms_gg_rgb(color);
+    }
+    if (t->chip->lcd) {   /* --BBGGRR: each level << 2, of 4 bits */
+        return tms_gg_rgb((color & 0x30u) << 6 | (color & 0x0Cu) << 4 | (color & 0x03u) << 2);
+    }
     return t->chip->sega ? tms_sega_rgb(color) : tms_tms9918_rgb(color);
 }
 
 void tms_picture_rgb(const Tms9918 *t, uint32_t *pixels, int stride)
 {
+    tms_picture_rgb_area(t, 0, 0, tms_picture_width(t), tms_picture_rows(t), pixels, stride);
+}
+
+/* A picture's row from `from`, `width` columns: the 315-5378's colors made as they go (4096
+ * of them), the others' through `colors`. */
+static void row_rgb(const Tms9918 *t, const uint16_t *from, const uint32_t *colors,
+                    unsigned count, uint32_t *row, unsigned width)
+{
+    unsigned x;
+    if (t->chip->gg) {
+        for (x = 0; x < width; x++) {
+            row[x] = tms_gg_rgb(from[x]);
+        }
+        return;
+    }
+    for (x = 0; x < width; x++) {
+        row[x] = colors[from[x] & (count - 1u)];
+    }
+}
+
+void tms_picture_rgb_area(const Tms9918 *t, unsigned x0, unsigned y0, unsigned width,
+                          unsigned height, uint32_t *pixels, int stride)
+{
     uint32_t colors[512];
-    unsigned rows = tms_picture_rows(t), count = tms_color_count(t), x, y;
-    unsigned width = tms_picture_width(t);
+    unsigned count = t->chip->gg ? 0u : tms_color_count(t), x, y;
     for (x = 0; x < count; x++) {
         colors[x] = tms_color_rgb(t, x);
     }
-    for (y = 0; y < rows; y++) {
-        uint32_t *row = pixels + (size_t)y * (size_t)stride;
-        const uint16_t *from = !t->interlaced ? t->picture[y]
-                               : (y & 1u)     ? t->odd_field[y >> 1]
-                                              : t->picture[y >> 1];
-        for (x = 0; x < width; x++) {
-            row[x] = colors[from[x] & (count - 1u)];
-        }
+    for (y = 0; y < height; y++) {
+        unsigned at = y0 + y;
+        const uint16_t *from = !t->interlaced ? t->picture[at]
+                               : (at & 1u)    ? t->odd_field[at >> 1]
+                                              : t->picture[at >> 1];
+        row_rgb(t, from + x0, colors, count, pixels + (size_t)y * (size_t)stride, width);
     }
 }

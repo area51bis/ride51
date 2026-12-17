@@ -25,11 +25,18 @@ Design notes:
   source's (8). The CPU polls them at an instruction's next-to-last
   cycle, a taken branch that stays in its page one cycle earlier, CLI,
   SEI and PLP with I as it was; an NMI by a BRK's or IRQ's fourth cycle
-  takes its sequence over; after a sequence one instruction runs. The
+  takes its sequence over; on the 6502C one that comes as P is pushed is
+  lost (`blocks_nmi`: Altirra's, Acid800's Blocked NMIs; the NES's 2A03
+  takes it after BRK, as blargg's cpu_interrupts checks); after a
+  sequence one instruction runs. The
   machine sets a line when it knows its time, even ahead: no work per
   cycle.
 - RDY is `halt_at`: the first read cycle at or after it calls the
-  machine (the NES's DMAs), which adds the halted cycles.
+  machine (the NES's DMAs), which adds the halted cycles. The 6502C
+  (`m6502_sally`, the Atari's HALT) calls it on write cycles too, with
+  `halt_write` set, so the machine lets RDY alone (WSYNC) pass them.
+- An NMI given ahead can be taken back before it is taken
+  (`m6502_cancel_nmi`: ANTIC's NMIEN cleared in time).
 - Undocumented opcodes: all of them; ANE's constant is EEh, as
   SingleStepTests measured; LXA's is the variant's (EEh the NMOS 6502's,
   as SingleStepTests measured; FFh the 2A03's, as blargg's instr_test
@@ -44,8 +51,8 @@ Design notes:
   while any exists, nothing when none does.
 
 Limitations:
-- The NMOS 6502 only: the 65C02 and the 65816 (the SNES, D-108) are
-  other cores when they come.
+- The NMOS 6502 only: the 65816 is `emu/w65816` (D-138), the 65C02
+  another core when it comes.
 - The unstable opcodes' values are one chip's for each variant: other
   chips' constants differ (ANE, LXA), and SHA/SHX/SHY/TAS drop the "+1" when RDY halts
   them in their last cycles, which is not made.

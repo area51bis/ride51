@@ -1,6 +1,6 @@
 # RIDE51 manual
 
-This manual describes RIDE51 0.13.0, the IDE.
+This manual describes RIDE51 0.14.0, the IDE.
 
 RIDE51 has two styles (File ▸ Settings ▸ Appearance), each with its
 themes: modern, and retro, which draws the IDE in text mode as the

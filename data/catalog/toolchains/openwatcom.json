@@ -110,7 +110,6 @@
             "platform": "msdos",
             "object": "${objectDir}/${stem}.obj",
             "output": "${build}/${name}.${dos.format}",
-            "includes": ["${root}/h"],
             "symbols": "${objects}/${name}.map",
             "symbolFormat": "watcom-map",
             "lines": "${output}",

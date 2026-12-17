@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "ca65-sprite",
+  "settings": {
+    "toolchain": "cc65"
+  },
+  "targets": {
+    "snes": {
+      "platform": "snes",
+      "settings": {}
+    }
+  }
+}

@@ -10,6 +10,8 @@
  *   the rectangles given, and those the last present changed, into the one of
  *   two IOSurfaces the view's layer is not showing, then shows it. The layer
  *   keeps showing the last one, so the system repaints without us.
+ * - A window asked for the GPU is drawn by OpenGL instead (mac_gl.h): the
+ *   framebuffer a texture, the view repainted by us when the system asks.
  * - Keys as IntelliJ has them on macOS: Command is Ctrl for shortcuts and
  *   Control is Super; Option is Alt, and the text it types comes with AltGr
  *   (text, not a shortcut). Text goes through the input system (dead keys).
@@ -26,6 +28,7 @@
 #include "core/log.h"
 #include "core/str.h"
 #include "plat/common/event_queue.h"
+#include "plat/mac/mac_gl.h"
 #include "plat/mac/mac_keymap.h"
 
 #include <math.h>
@@ -43,6 +46,7 @@ struct PlatWindow {
     int          width, height;               /* its size, in pixels */
     int          pending_width, pending_height;   /* the view's size now */
     bool         resize_queued;
+    MacGl       *gl;                          /* drawn by OpenGL, or NULL: by surfaces */
     IOSurfaceRef surfaces[2];
     int          back;                        /* the surface not shown */
     PlatRect     stale[MAC_PRESENT_RECTS];    /* shown, not yet in the back surface */
@@ -146,6 +150,9 @@ static void resized(PlatWindow *w)
     }
     w->pending_width = width;
     w->pending_height = height;
+    if (w->gl) {
+        mac_gl_resized(w->gl);
+    }
     w->maximized = is_maximized(w);
     if (!w->maximized) {
         w->normal_width = width;
@@ -270,11 +277,23 @@ static bool other_button(NSEvent *e, PlatMouseButton *button)
     return true;
 }
 
+static void gl_redraw(PlatWindow *w);
+
 @implementation RideView
 
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isFlipped { return YES; }
-- (BOOL)wantsUpdateLayer { return YES; }
+/* The layer's picture is the surface given it; drawn by OpenGL, the view is painted again
+ * when the system asks (drawRect). */
+- (BOOL)wantsUpdateLayer { return !plat || !plat->gl; }
+
+- (void)drawRect:(NSRect)dirty
+{
+    (void)dirty;
+    if (plat && plat->gl) {
+        gl_redraw(plat);
+    }
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 
 - (void)setFrameSize:(NSSize)size
@@ -740,6 +759,17 @@ void plat_window_placement(const PlatWindow *window, PlatWindowPlacement *out)
     out->maximized = window->maximized;
 }
 
+/* The view's layer, which shows the framebuffer's surfaces. */
+static void show_surfaces_in(NSView *view)
+{
+    view.wantsLayer = YES;
+    view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    view.layer.contentsGravity = kCAGravityTopLeft;
+    view.layer.magnificationFilter = kCAFilterNearest;
+    view.layer.opaque = YES;
+    view.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+}
+
 PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err)
 {
     PlatWindow *w;
@@ -773,12 +803,10 @@ PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err)
             w->ns.contentMaxSize = frame.size;
         }
         view = [[RideView alloc] initWithFrame:frame];
-        view.wantsLayer = YES;
-        view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
-        view.layer.contentsGravity = kCAGravityTopLeft;
-        view.layer.magnificationFilter = kCAFilterNearest;
-        view.layer.opaque = YES;
-        view.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+        w->gl = desc->gpu ? mac_gl_create(view) : NULL;
+        if (!w->gl) {
+            show_surfaces_in(view);
+        }
         w->view = view;
         w->ns.contentView = view;
         [w->ns makeFirstResponder:view];
@@ -790,6 +818,7 @@ PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err)
         w->normal_width = w->pending_width;
         w->normal_height = w->pending_height;
         if (!create_framebuffer(w)) {
+            mac_gl_destroy(w->gl);
             view->plat = NULL;
             [w->ns close];
             [w->ns release];
@@ -833,6 +862,7 @@ void plat_window_destroy(PlatWindow *window)
     @autoreleasepool {
         ((RideView *)window->view)->plat = NULL;
         window->ns.delegate = nil;
+        mac_gl_destroy(window->gl);
         [window->ns orderOut:nil];
         [window->ns close];
         [window->ns release];
@@ -978,6 +1008,22 @@ static void copy_rects(const PlatWindow *w, uint32_t *to, size_t to_stride, cons
     }
 }
 
+/* The whole window drawn again by OpenGL (the back buffer is undefined), and shown. */
+static void gl_redraw(PlatWindow *w)
+{
+    gl_present_draw(mac_gl_current(w->gl), w->width, w->height);
+    mac_gl_swap(w->gl);
+}
+
+static void gl_show(PlatWindow *w, const PlatRect *rects, size_t count)
+{
+    PlatFramebuffer fb = plat_window_framebuffer(w);
+    if (rects == NULL || count > 0) {
+        gl_present_update(mac_gl_current(w->gl), &fb, rects, count);
+    }
+    gl_redraw(w);
+}
+
 void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count)
 {
     IOSurfaceRef surface;
@@ -987,6 +1033,10 @@ void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count
 
     if (window->width != window->pending_width || window->height != window->pending_height) {
         return;   /* drawn at the old size: the application draws again after the resize */
+    }
+    if (window->gl) {
+        gl_show(window, rects, count);
+        return;
     }
     if (!window->surfaces[0] && !create_surfaces(window)) {
         core_log_error("mac", "cannot create a %dx%d surface", window->width, window->height);
@@ -1012,6 +1062,53 @@ void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count
         memcpy(window->stale, rects, sizeof *rects * (size_t)given);
     }
     window->back ^= 1;
+}
+
+void plat_window_read(PlatWindow *window, uint32_t *out, int stride)
+{
+    PlatFramebuffer fb = plat_window_framebuffer(window);
+    int             y;
+    if (window->gl) {
+        gl_present_draw(mac_gl_current(window->gl), window->width, window->height);
+        gl_present_read(window->width, window->height, out, stride);
+        mac_gl_swap(window->gl);
+        return;
+    }
+    for (y = 0; y < fb.height; y++) {
+        memcpy(out + (size_t)y * (size_t)stride, fb.pixels + (size_t)y * (size_t)fb.stride,
+               (size_t)fb.width * sizeof *out);
+    }
+}
+
+bool plat_window_gpu(const PlatWindow *window)
+{
+    return window->gl != NULL;
+}
+
+void plat_window_set_picture(PlatWindow *window, const PlatPicture *picture)
+{
+    if (window->gl) {
+        gl_present_picture(mac_gl_current(window->gl), picture);
+    }
+}
+
+bool plat_window_set_shader(PlatWindow *window, const char *fragment, CoreError *err)
+{
+    return window->gl == NULL || gl_present_shader(mac_gl_current(window->gl), fragment, err);
+}
+
+void plat_window_set_shader_value(PlatWindow *window, const char *name, float value)
+{
+    if (window->gl) {
+        gl_present_value(mac_gl_current(window->gl), name, value);
+    }
+}
+
+void plat_window_set_tube(PlatWindow *window, uint32_t tint, float persistence)
+{
+    if (window->gl) {
+        gl_present_tube(mac_gl_current(window->gl), tint, persistence);
+    }
 }
 
 void plat_window_set_user(PlatWindow *window, void *user) { window->user = user; }

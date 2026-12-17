@@ -1,0 +1,19 @@
+// interrupts — the CPC's six interrupts a frame, 52 lines apart: the interrupt fn runs at each
+// and gives the background's pen another color, so the screen shows bands; the first is the
+// frame's (in the VSYNC, over the top border).
+
+import "cpc/screen"
+import "text"
+
+const COLORS: byte[6] = [CPC_BLUE, CPC_RED, CPC_GREEN, CPC_PINK, CPC_ORANGE, CPC_CYAN]
+
+interrupt fn band() {
+    cpc_set_pen_color(0, COLORS[cpc_interrupt_index])
+}
+
+fn main() {
+    set_cursor_pos(9, 12)
+    print("SIX INTERRUPTS\0")
+    cpc_set_every_interrupt(true)
+    loop { halt() }
+}

@@ -45,12 +45,6 @@ static const RdpDescription DESCRIPTION = {
     z80_debug_pointers, (unsigned)CORE_ARRAY_COUNT(z80_debug_pointers),
 };
 
-static const RdpDescription *describe(void *user)
-{
-    (void)user;
-    return &DESCRIPTION;
-}
-
 /* ---- Registers -------------------------------------------------------------- */
 
 static void read_registers(void *user, RdpValue *values)
@@ -154,16 +148,18 @@ static bool write_memory(void *user, const RdpAddress *at, const uint8_t *data, 
 
 /* Between what the CPU sees and the RAM: where the RAM's slot is selected, a page shows the
  * RAM at its offset there (the MSX1's the CPU's address, the mapper's its segment's). */
-static bool memory_to_ram(const void *machine, uint32_t a, uint32_t *out)
+static bool memory_to_ram(const void *machine, unsigned space, uint32_t a, uint32_t *out)
 {
+    (void)space;
     const uint32_t *ram_at = ((const MsxMachine *)machine)->watch.ram_at;
     *out = ram_at[a >> Z80_PAGE_SHIFT] + (a & Z80_PAGE_MASK);
     return ram_at[a >> Z80_PAGE_SHIFT] != EMU_NO_RAM;
 }
 
 /* The first cartridge slot's ROM, where the CPU sees that slot: the 8 KB its mapper shows. */
-static bool memory_to_rom(const void *machine, uint32_t a, uint32_t *out)
+static bool memory_to_rom(const void *machine, unsigned space, uint32_t a, uint32_t *out)
 {
+    (void)space;
     const MsxMachine *m = (const MsxMachine *)machine;
     const MsxCart *c = program_cart(m);
     unsigned half = a >> HALF_SHIFT;
@@ -192,14 +188,14 @@ static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAdd
 
 /* ---- The machine for the common part --------------------------------------------- */
 
-static uint8_t op_peek(void *machine, uint16_t address)
+static uint8_t op_peek(void *machine, uint32_t address)
 {
-    return msx_machine_peek((const MsxMachine *)machine, address);
+    return msx_machine_peek((const MsxMachine *)machine, (uint16_t)address);
 }
 
-static void op_set_breakpoint(void *machine, uint16_t address, bool on)
+static void op_set_breakpoint(void *machine, uint32_t address, bool on)
 {
-    msx_machine_set_breakpoint((MsxMachine *)machine, address, on);
+    msx_machine_set_breakpoint((MsxMachine *)machine, (uint16_t)address, on);
 }
 
 static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
@@ -207,27 +203,30 @@ static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
     msx_machine_set_watches((MsxMachine *)machine, list, count);
 }
 
-static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
+static EmuStop op_run(void *machine, EmuTime until)
 {
-    MsxMachine *m = (MsxMachine *)machine;
-    EmuTime span = one ? 1u : MSX_CPU_HZ / 1000u;
-    unsigned watch;
-    switch (msx_machine_run(m, msx_machine_now(m) + span)) {
-    case MSX_STOP_BREAK:
-        return RDP_STOP_BREAK;
-    case MSX_STOP_WATCH:
-        if (!msx_machine_watch_hit(m, &watch)) {
-            return RDP_STOP_NONE;
-        }
-        info->breakpoint = (int)watch;
-        return RDP_STOP_BREAK;
-    default:
-        return RDP_STOP_NONE;
-    }
+    return msx_machine_run((MsxMachine *)machine, until);
+}
+
+static EmuTime op_now(const void *machine)
+{
+    return msx_machine_now((const MsxMachine *)machine);
+}
+
+static EmuTime op_per_second(const void *machine)
+{
+    (void)machine;
+    return MSX_CPU_HZ;
+}
+
+static bool op_watch_hit(const void *machine, unsigned *watch)
+{
+    return msx_machine_watch_hit((const MsxMachine *)machine, watch);
 }
 
 static const Z80DebugOps OPS = {
-    { op_peek, op_set_breakpoint, op_set_watches, op_execute }, NULL
+    { op_peek, op_set_breakpoint, op_set_watches, op_run, op_now, op_per_second, op_watch_hit,
+    NULL }, NULL
 };
 
 /* ---- Object ------------------------------------------------------------------- */
@@ -241,7 +240,7 @@ MsxDebug *msx_debug_create(MsxMachine *m)
     d->z80.base.banks.space = MSX_SPACE_RAM;
     d->z80.base.banks.count = 1;
     d->z80.base.banks.size = (uint32_t)m->ram_size;
-    t->describe = describe;
+    d->z80.base.description = &DESCRIPTION;
     t->read_registers = read_registers;
     t->write_register = write_register;
     t->read_memory = read_memory;

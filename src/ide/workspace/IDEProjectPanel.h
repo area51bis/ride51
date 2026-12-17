@@ -10,7 +10,11 @@
  *   │   ├ gfx
  *   │   └ main.c (main)
  *   ├ Resources
- *   │ └ res
+ *   │ └ Images
+ *   │   ├ ball.png (IMG_BALL)
+ *   │   └ ship.png (IMG_SHIP)
+ *   │     ├ ship.png
+ *   │     └ ship.png (gb)
  *   └ ride51.json
  *
  * Each source and resource directory of the project is a tree of its
@@ -35,6 +39,8 @@
  *   project.rename       Rename...            Shift+F6
  *   project.delete       Delete...            Delete
  *   project.setMain      Set as main
+ *   project.addResource  Add resource...
+ *   project.properties   Properties...        Alt+Enter
  *   project.refresh      Refresh
  * New file and New folder make it in the folder chosen (a file's own
  * folder); the new file opens. Rename and Delete take files and folders
@@ -48,8 +54,21 @@
  * main (Z51 finds the source with `fn main()`; Open Watcom, DJGPP and
  * z88dk build every source).
  *
- * Questions go through askName(), confirm() and tell(), virtual so tests
- * answer them.
+ * Resources (D-143, D-156), as Android Studio's "Android" view: by kind
+ * (Images, Palettes, Binary files: those there are), each resource once
+ * by its path below its folder with its name in the program for the
+ * active target ("ship.png (IMG_SHIP)"); one with variants (the targets'
+ * platforms' folders, res-snes, then the targets', res-pal) opens to its
+ * files ("ship.png", "ship.png (snes)", "ship.png (pal)"). Add resource...
+ * (IDEAddResourceDialog) copies a file chosen into the folder of whose it
+ * is, in the folder of the resource chosen (else the first resources'
+ * folder), made when it is not there; Properties... edits a resource's
+ * properties (IDEResourcePropertiesDialog; its kind's are Project
+ * settings ▸ Resources) and saves the project. A resource renamed or
+ * deleted takes its properties along.
+ *
+ * Questions go through askName(), confirm(), tell(), askResource() and
+ * editProperties(), virtual so tests answer them.
  *
  * Limits: no drag and drop, copy or paste of files; deletion is for good
  * (no recycle bin); the tree is not watched: what changes outside shows
@@ -78,15 +97,20 @@ public:
         NODE_ROOT,      /* a source or resource directory of the project */
         NODE_FOLDER,
         NODE_FILE,
-        NODE_PROJECT_FILE
+        NODE_PROJECT_FILE,
+        NODE_KIND,      /* Images, Palettes, Binary files (D-156) */
+        NODE_RESOURCE   /* a resource with variants: its files under it */
     };
 
-    /* Adds its commands to `commands`. */
-    IDEProjectPanel(IDEWorkspace *workspace, IDEDocuments *documents, UICommandTable &commands);
+    /* Adds its commands to `commands`; its dialogs show centered over `dialogsOver`. */
+    IDEProjectPanel(IDEWorkspace *workspace, IDEDocuments *documents, UICommandTable &commands,
+                    UIWidget *dialogsOver);
     virtual ~IDEProjectPanel();
     /* Stops listening to the workspace: its owner (IDEProjectManager) goes
      * before the dock, which destroys the panel later (it owns it). */
     void detach();
+    /* What shows a resource's picture as a target makes it (the builder; NULL: as it is). */
+    void setResourcePreviewer(class IDEResourcePreviewer *previewer) { _previewer = previewer; }
 
     UITreeView *tree() const { return _tree; }
     /* The list of the active entry of `list` (IDE_LIST_CONFIG or IDE_LIST_TARGET). */
@@ -116,14 +140,21 @@ protected:
     /* A Yes/No question; true for Yes. */
     virtual bool confirm(const char *title, const char *text);
     virtual void tell(const char *title, const char *text);
+    /* Runs Add resource; true for OK. */
+    virtual bool askResource(class IDEAddResourceDialog &dialog);
+    /* Runs the dialog; true for OK. */
+    virtual bool editProperties(class IDEResourcePropertiesDialog &dialog);
 
 private:
     class Node;
     struct Command;
+    struct Resource;
     static const Command COMMANDS[];
 
     IDEWorkspace *_workspace;
     IDEDocuments *_documents;
+    class IDEResourcePreviewer *_previewer;
+    UIWidget                   *_dialogsOver;
     UITreeView   *_tree;
     UIWidget     *_configs;   /* the row of the lists */
     IDEActiveList *_lists[IDE_LIST_RUN];   /* the build configuration's and the target's */
@@ -146,6 +177,9 @@ private:
                         UITreeNode **found);
     static bool  descend(UITreeNode *node, const char *path, UITreeNode **found);
     void         changedFiles();
+    void         addResources(Node *group);
+    bool resourceFolder(UIString *root, UIString *suffix, UIString *below) const;
+    void         moveProperties(const Node *node, const char *to, const char *title);
 
     virtual void workspaceChanged(IDEWorkspace &workspace, unsigned what);
 
@@ -156,6 +190,8 @@ private:
     void runRename();
     void runDelete();
     void runSetMain();
+    void runAddResource();
+    void runProperties();
     void runRefresh() { refresh(); }
     void runOpenFolder();
     bool hasPlace() const;
@@ -165,6 +201,8 @@ private:
     bool canRename() const { return focused() && canChange(); }
     bool isFile() const;
     bool canSetMain() const;
+    bool isResource() const;
+    bool canAddResource() const;
     bool hasProject() const;
 
     IDEProjectPanel(const IDEProjectPanel &);

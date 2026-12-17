@@ -5,7 +5,7 @@
 
 static const char GLOBAL[] = "Global";
 
-IDECodeStylePage::IDECodeStylePage(IDESettingsPageListener *listener)
+IDECodeStylePage::IDECodeStylePage()
     : UIBox(UI_VERTICAL), _languages(new UIComboBox()),
       _page(new IDESettingsPage(IDE_CATEGORY_CODE_STYLE, "")), _edited(NULL), _ide(NULL)
 {
@@ -20,7 +20,6 @@ IDECodeStylePage::IDECodeStylePage(IDESettingsPageListener *listener)
     top->add(_languages, 1);
     add(top);
     add(_page, 1);
-    _page->setListener(listener);
 }
 
 IDECodeStylePage::~IDECodeStylePage() {}

@@ -23,7 +23,7 @@ int z51_resolve_alias(Z51 *r, Z51TypeName *t)
     Z51Token tok = r->tok;
     int unit_saved = r->unit;
     z51_start_lexer(r, t->unit);
-    r->lx.pos = t->pos, r->lx.line = t->pos_line, r->lx.cont = false;
+    r->lx.pos = t->pos, r->lx.line = t->pos_line;
     z51_next(r);
     int ty_ = z51_parse_type(r);
     r->lx = saved, r->tok = tok, r->unit = unit_saved;
@@ -201,23 +201,35 @@ static int parse_type_base(Z51 *r)
     return -1;
 }
 
+/* each CPU's registers and flags (Z51Cpu's order), a bit each */
+static const struct {
+    unsigned regs;
+    const char *names;
+} REG_CPUS[] = {
+    { 0x0FFEu, "A, B... HL, DE, BC, IX" },
+    { 1u << Z51_R_A | 1u << Z51_R_X | 1u << Z51_R_Y | 1u << Z51_R_AX, "A, X, Y, AX" },
+    { 1u << Z51_R_A | 1u << Z51_R_X | 1u << Z51_R_Y | 1u << Z51_R_AX | 1u << Z51_R_AXY,
+      "A, X, Y, AX, AXY" },
+    { 0x0FFEu & ~(1u << Z51_R_IX), "A, B... HL, DE, BC" },
+};
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(REG_CPUS) == Z51_CPU_COUNT, regs_by_cpu);
+
 int z51_parse_reg(Z51 *r, bool flags)
 {
+    const unsigned FLAGS = 1u << Z51_F_CARRY | 1u << Z51_F_ZERO;
     Z51Token t = r->tok;
+    unsigned ok = REG_CPUS[r->profile->cpu].regs | (flags ? FLAGS : 0u);
     if (t.kind == Z51_TK_ID) {
-        for (int i = Z51_R_A; i <= Z51_F_ZERO; i++) {
+        for (int i = Z51_R_A; i < Z51_R_COUNT; i++) {
             if ((size_t)t.n == strlen(z51_reg_names[i]) &&
-                !z51_nocase_n(t.s, z51_reg_names[i], (size_t)t.n)) {
-                if (i >= Z51_F_CARRY && !flags) {
-                    break;
-                }
+                !z51_nocase_n(t.s, z51_reg_names[i], (size_t)t.n) && (ok >> i & 1u)) {
                 z51_next(r);
                 return i;
             }
         }
     }
-    z51_expected(r,
-                 flags ? "a register or flag (A, B... HL, DE, BC, IX, carry, zero)" : "a register");
+    z51_expected(r, z51_strf(r, "a register%s (%s%s)", flags ? " or flag" : "",
+                             REG_CPUS[r->profile->cpu].names, flags ? ", carry, zero" : ""));
     return -1;
 }
 
@@ -366,6 +378,13 @@ static Z51Node *literal(Z51 *r, const Z51Token *at, int type)
     return n;
 }
 
+/* after `embed`: a file's name, or `output` (D-133) */
+static bool embed_follows(Z51 *r)
+{
+    Z51Token after = z51_peek(r);
+    return after.kind == Z51_TK_STR || z51_is_word(&after, "output");
+}
+
 static Z51Node *primary(Z51 *r)
 {
     Z51Token t = r->tok;
@@ -422,10 +441,14 @@ static Z51Node *primary(Z51 *r)
         }
         return n;
     }
-    if (z51_is_word(&t, "embed") && z51_peek(r).kind == Z51_TK_STR) { /* a file's bytes */
+    if (z51_is_word(&t, "embed") && embed_follows(r)) {   /* a file's or a command's bytes */
         z51_next(r);
+        bool output = z51_is_word(&r->tok, "output");
+        if (output) {
+            z51_next(r);
+        }
         if (r->tok.kind != Z51_TK_STR) {
-            z51_expected(r, "the file's name in quotes");
+            z51_expected(r, output ? "the command in quotes" : "the file's name in quotes");
             return NULL;
         }
         Z51Token ft = r->tok;
@@ -434,18 +457,28 @@ static Z51Node *primary(Z51 *r)
         const char *cmds[Z51_MAX_COMMANDS];
         int ncmds = 0;
         snprintf(name, sizeof name, "%.*s", ft.n - 2, ft.s + 1);
-        z51_next(r);
-        while (z51_is_op(&r->tok, '|') && z51_peek(r).kind == Z51_TK_STR) {   /* | "cmd" */
-            z51_next(r);
+        for (bool more = output; more;) {   /* output "cmd" | "cmd" ... */
             if (ncmds < Z51_MAX_COMMANDS) {
                 snprintf(cmd[ncmds], sizeof cmd[0], "%.*s", r->tok.n - 2, r->tok.s + 1);
                 cmds[ncmds] = cmd[ncmds];
             }
             ncmds++;
             z51_next(r);
+            more = z51_is_op(&r->tok, '|') && z51_peek(r).kind == Z51_TK_STR;
+            if (more) {
+                z51_next(r);
+            }
+        }
+        if (!output) {
+            z51_next(r);
+            if (z51_is_op(&r->tok, '|') && z51_peek(r).kind == Z51_TK_STR) {
+                z51_err_at(r, r->tok.line, r->tok.col,
+                           "a command's output: embed output \"command\"");
+                return NULL;
+            }
         }
         int from = z51_unit_pos(r, r->unit, t.line).file;
-        int f = ncmds ? z51_command_output(r, from, name, cmds, ncmds, r->unit, ft.line, ft.col)
+        int f = ncmds ? z51_command_output(r, from, cmds, ncmds, r->unit, ft.line, ft.col)
                       : z51_find_file(r, from, name);
         if (f < 0) {
             if (!ncmds) {
@@ -453,6 +486,8 @@ static Z51Node *primary(Z51 *r)
             }
             return NULL;
         }
+        Z51SourcePos at = z51_unit_pos(r, r->unit, t.line);
+        z51_note_insert(r, at.file, at.line, ft.col, f, true);
         n->nbytes = (int)r->files[f].len;
         n->bytes = z51_alloc(r, (size_t)n->nbytes + 1);
         memcpy(n->bytes, r->files[f].text, (size_t)n->nbytes);
@@ -509,7 +544,7 @@ static Z51Node *primary(Z51 *r)
         z51_next(r);
         Z51Node *n = z51_new_node(r, Z51_N_NAME, &t);
         n->name = z51_str_n(r, t.s, (size_t)t.n);
-        if (z51_is_op(&r->tok, '(')) {
+        if (z51_is_op(&r->tok, '(') && !r->tok.nl) {
             n->kind = Z51_N_CALL;
             z51_next(r);
             if (!strcmp(n->name, "offset")) { /* offset(Type, field) */
@@ -620,7 +655,7 @@ static Z51Node *primary(Z51 *r)
 static Z51Node *postfix(Z51 *r)
 {
     Z51Node *n = primary(r);
-    while (n) {
+    while (n && !r->tok.nl) { /* [ . -> ( on a new line: another statement's */
         Z51Token t = r->tok;
         if (z51_accept(r, '[')) {
             Z51Node *i = z51_new_node(r, Z51_N_INDEX, &t);
@@ -793,12 +828,9 @@ static Z51Node *unary(Z51 *r)
     return postfix(r);
 }
 
-static int bin_level(const Z51Token *t)
+int z51_binary_level(int op)
 {
-    if (t->kind != Z51_TK_OP) {
-        return 0;
-    }
-    switch (t->op) {
+    switch (op) {
     case '*':
     case '/':
     case '%': return 3;
@@ -819,6 +851,12 @@ static int bin_level(const Z51Token *t)
     case Z51_OP_OROR: return 11;
     default: return 0;
     }
+}
+
+static int bin_level(const Z51Token *t)
+{
+    /* on a new line: another statement's */
+    return t->kind != Z51_TK_OP || t->nl ? 0 : z51_binary_level(t->op);
 }
 
 static Z51Node *binary(Z51 *r, int level);
@@ -860,7 +898,8 @@ static Z51Node *binary(Z51 *r, int level)
         return unary(r);
     }
     Z51Node *a = binary(r, level - 1);
-    if (a && level == 9 && z51_is_word(&r->tok, "in")) { /* a comparison's place (D-17) */
+    /* in: a comparison's place (D-17) */
+    if (a && level == 9 && z51_is_word(&r->tok, "in") && !r->tok.nl) {
         Z51Token t = r->tok;
         z51_next(r);
         a = in_items(r, a, &t);
@@ -892,5 +931,5 @@ static Z51Node *binary(Z51 *r, int level)
 
 Z51Node *z51_expr(Z51 *r)
 {
-    return binary(r, 11);
+    return binary(r, Z51_LEVELS);
 }

@@ -4,9 +4,9 @@
     "order": 80,
     "id": "z88dk",
     "name": "z88dk",
-    "platforms": ["zxspectrum", "amstradcpc", "msx", "sms"],
+    "platforms": ["zxspectrum", "zx81", "zx80", "amstradcpc", "msx", "sms", "gg", "sg1000", "coleco"],
     "version": "2.5",
-    "description": "Z80 C compiler (sccz80), assembler, linker and libraries, for the Spectrum, the CPC, the MSX, the Master System and more",
+    "description": "Z80 C compiler (sccz80), assembler, linker and libraries, for Spectrum, ZX81, ZX80, CPC, MSX, Master System, Game Gear, SG-1000, ColecoVision and more",
     "license": "Clarified Artistic License",
     "licenseUrl": "https://github.com/z88dk/z88dk/blob/master/LICENSE",
     "homeUrl": "https://z88dk.org",
@@ -14,6 +14,8 @@
     // zcc runs the rest of z88dk's programs through PATH and finds its targets' configuration
     // through ZCCCFG.
     "environment": ["ZCCCFG=${root}/lib/config", "PATH=${bin}${pathsep}${env:PATH}"],
+    // zcc's headers: its configuration of the target, library and subtype (D-116)
+    "includesFrom": "z88dk-config",
     // The authors' Windows build is their whole tree; what zcc uses is kept, the same as our
     // Linux and macOS builds hold (appmake's snapshots too: a .sna is made from them), with
     // GNU m4 in bin/.

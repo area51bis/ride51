@@ -63,24 +63,42 @@ lib  emucommon      src/emu/common
 lib  emufront       src/emu/front
 lib  emuwindow      src/emu/window
 lib  pccore         src/emu/x86 src/emu/pc src/emu/bios src/emu/dos
-lib  emuchips       src/emu/z80 src/emu/m6502 src/emu/ay src/emu/sn76489 src/emu/scc src/emu/ym2413 src/emu/ppi src/emu/disk src/emu/tape src/emu/tms9918 src/emu/rp5c01
+lib  emuchips       src/emu/z80 src/emu/m6502 src/emu/w65816 src/emu/m68k src/emu/sm83 src/emu/spc700 src/emu/sdsp src/emu/upd7725 src/emu/gsu src/emu/hg51b src/emu/arm src/emu/cia src/emu/via src/emu/sid src/emu/ay src/emu/sn76489 src/emu/eeprom24 src/emu/scc src/emu/ym2413 src/emu/ym2612 src/emu/ppi src/emu/pia src/emu/pokey src/emu/disk src/emu/tape src/emu/tms9918 src/emu/rp5c01
 lib  cpudebug       src/emu/cpudebug
 lib  z80debug       src/emu/z80debug
 lib  m6502debug     src/emu/m6502debug
+lib  sm83debug      src/emu/sm83debug
+lib  w65816debug    src/emu/w65816debug
+lib  m68kdebug      src/emu/m68kdebug
 lib  zxcore         src/emu/zx
 lib  cpccore        src/emu/cpc
 lib  msxcore        src/emu/msx
 lib  smscore        src/emu/sms
 lib  nescore        src/emu/nes
-lib  zx51app        apps/zx51/app
-lib  cpc51app       apps/cpc51/app
-lib  msx51app       apps/msx51/app
-lib  sms51app       apps/sms51/app
-lib  nes51app       apps/nes51/app
+lib  c64core        src/emu/c64
+lib  ataricore      src/emu/atari
+lib  snescore       src/emu/snes
+lib  mdcore         src/emu/md
+lib  gbcore         src/emu/gb
+lib  zxapp          apps/ride-zx/app
+lib  cpcapp         apps/ride-cpc/app
+lib  msxapp         apps/ride-msx/app
+lib  smsapp         apps/ride-sms/app
+lib  nesapp         apps/ride-nes/app
+lib  c64app         apps/ride-c64/app
+lib  snesapp        apps/ride-snes/app
+lib  mdapp          apps/ride-md/app
+lib  atariapp       apps/ride-atari/app
+lib  gbapp          apps/ride-gb/app
+lib  dosapp         apps/ride-dos/app
 lib  z51            src/z51
 lib  z80isa         src/z80isa
 lib  x86isa         src/x86isa
 lib  m6502isa       src/m6502isa
+lib  sm83isa        src/sm83isa
+lib  w65816isa      src/w65816isa
+lib  spc700isa      src/spc700isa
+lib  m68kisa        src/m68kisa
 lib  fileformat     src/fileformat src/fileformat/zx src/fileformat/cpc src/fileformat/msx src/fileformat/sms
 lib  testframework  tests/framework
 lib  testsupport    tests/support
@@ -89,6 +107,7 @@ lib  testzx         tests/support/zx
 lib  testcpc        tests/support/cpc
 lib  testmsx        tests/support/msx
 lib  testsms        tests/support/sms
+lib  testatari      tests/support/atari
 
 exe  test_core   tests/unit/core | testframework core | math
 exe  test_plat   tests/unit/plat | testframework testsupport plat core | plat
@@ -96,33 +115,48 @@ exe  test_app    tests/unit/app | testframework testsupport app font plat core |
 exe  test_font   tests/unit/font | testframework testsupport app font plat core | plat
 exe  test_ui     tests/unit/ui | testframework testui testsupport ui app font plat core | plat
 exe  fake_tool   tests/unit/ide/fake_tool | plat core | plat
-exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa m6502isa x86isa fileformat rdp ui app font plat core | plat
+exe  test_ide    tests/unit/ide | testframework testui testsupport ide z51 z80isa m6502isa w65816isa m68kisa sm83isa spc700isa x86isa fileformat rdp ui app font plat core | plat
 exe  test_x86    tests/unit/x86 | testframework testsupport pccore x86isa emucommon app font rdp plat core | plat
 exe  test_emu    tests/unit/emu | testframework testsupport emufront emucommon app font plat core | plat
 exe  test_pc     tests/unit/pc | testframework testsupport pccore x86isa emucommon app font rdp plat core | plat
-exe  test_dos    tests/unit/dos | testframework testsupport pccore x86isa emucommon app font rdp plat core | plat
+exe  test_dos    tests/unit/dos | testframework testui testsupport dosapp pccore x86isa emuwindow emufront emucommon rdp ui app font plat core | plat
 exe  test_z80    tests/unit/z80 | testframework testsupport emuchips z80isa fileformat plat core | plat
 exe  test_chips  tests/unit/chips | testframework testsupport emuchips emucommon plat core | plat
 exe  test_m6502  tests/unit/m6502 | testframework testsupport emuchips m6502isa plat core | plat
+exe  test_w65816 tests/unit/w65816 | testframework testsupport emuchips w65816isa plat core | plat
+exe  test_spc700 tests/unit/spc700 | testframework testsupport emuchips spc700isa plat core | plat
+exe  test_m68k   tests/unit/m68k | testframework testsupport emuchips m68kisa plat core | plat
+exe  test_sm83   tests/unit/sm83 | testframework testsupport emuchips sm83isa plat core | plat
+exe  test_gb     tests/unit/gb | testframework testui testsupport gbapp emuwindow emufront gbcore sm83debug cpudebug emuchips sm83isa emucommon rdp ui app font plat core | plat
 exe  test_m6502isa tests/unit/m6502isa | testframework m6502isa core | math
+exe  test_sm83isa tests/unit/sm83isa | testframework sm83isa core | math
 exe  test_z80isa tests/unit/z80isa | testframework z80isa core | math
-exe  test_z51    tests/unit/z51 | testframework testzx testcpc testmsx testsms testsupport z51 zxcore cpccore msxcore smscore z80debug cpudebug emuchips z80isa fileformat emucommon rdp plat core | plat
+exe  test_z51    tests/unit/z51 | testframework testatari testzx testcpc testmsx testsms testsupport z51 zxcore cpccore msxcore smscore nescore c64core ataricore gbcore snescore z80debug m6502debug w65816debug cpudebug emuchips z80isa m6502isa w65816isa spc700isa sm83isa fileformat emucommon rdp plat core | plat
 exe  test_zx     tests/unit/zx | testframework testzx testsupport zxcore z80debug cpudebug emuchips z80isa fileformat emucommon rdp plat core | plat
-exe  test_cpc    tests/unit/cpc | testframework testcpc testsupport cpc51app emufront cpccore z80debug cpudebug emuchips z80isa fileformat emucommon rdp app font plat core | plat
-exe  test_msx    tests/unit/msx | testframework testmsx testsupport msx51app emufront msxcore z80debug cpudebug emuchips z80isa fileformat emucommon rdp app font plat core | plat
-exe  test_sms    tests/unit/sms | testframework testsms testsupport sms51app emufront smscore z80debug cpudebug emuchips z80isa fileformat emucommon rdp app font plat core | plat
-exe  test_nes    tests/unit/nes | testframework testsupport nes51app emufront nescore m6502debug cpudebug emuchips m6502isa emucommon rdp app font plat core | plat
-exe  test_zx51   tests/unit/zx51 | testframework testzx testui testsupport zx51app zxcore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  test_cpc    tests/unit/cpc | testframework testcpc testui testsupport cpcapp emuwindow emufront cpccore z80debug cpudebug emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  test_msx    tests/unit/msx | testframework testmsx testui testsupport msxapp emuwindow emufront msxcore z80debug cpudebug emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  test_sms    tests/unit/sms | testframework testsms testui testsupport smsapp emuwindow emufront smscore z80debug cpudebug emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  test_nes    tests/unit/nes | testframework testui testsupport nesapp emuwindow emufront nescore m6502debug cpudebug emuchips m6502isa emucommon rdp ui app font plat core | plat
+exe  test_md     tests/unit/md | testframework testui testsupport mdapp emuwindow emufront mdcore m68kdebug z80debug cpudebug emuchips m68kisa z80isa emucommon rdp ui app font plat core | plat
+exe  test_snes   tests/unit/snes | testframework testui testsupport snesapp emuwindow emufront snescore w65816debug cpudebug emuchips w65816isa emucommon rdp ui app font plat core | plat
+exe  test_atari  tests/unit/atari | testframework testatari testui testsupport atariapp emuwindow emufront ataricore m6502debug cpudebug emuchips m6502isa emucommon rdp ui app font plat core | plat
+exe  test_c64    tests/unit/c64 | testframework testui testsupport c64app emuwindow emufront c64core m6502debug cpudebug emuchips m6502isa emucommon rdp ui app font plat core | plat
+exe  test_ride_zx tests/unit/ride_zx | testframework testzx testui testsupport zxapp zxcore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
 exe  test_rdp    tests/unit/rdp | testframework rdp plat core | plat
-exe  ride51      apps/ride51 | ide z51 z80isa m6502isa x86isa fileformat rdp ui app font plat core | plat
-exe  dos51       apps/dos51 | pccore x86isa emuwindow emufront emucommon rdp ui app font plat core | plat
-exe  cpc51       apps/cpc51 | cpc51app cpccore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
-exe  msx51       apps/msx51 | msx51app msxcore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
-exe  sms51       apps/sms51 | sms51app smscore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
-exe  nes51       apps/nes51 | nes51app nescore m6502debug cpudebug emuwindow emufront emuchips m6502isa emucommon rdp ui app font plat core | plat
-exe  zx51        apps/zx51 | zx51app zxcore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
-exe  z51c        apps/z51c | z51 z80isa fileformat app font plat core | plat
-exe  tools/imgconv  apps/imgconv | z51 z80isa emuchips cpccore fileformat app font plat core | plat
+exe  ride51      apps/ride51 | ide z51 z80isa m6502isa w65816isa m68kisa sm83isa spc700isa x86isa fileformat rdp ui app font plat core | plat
+exe  ride-dos    apps/ride-dos | dosapp pccore x86isa emuwindow emufront emucommon rdp ui app font plat core | plat
+exe  ride-cpc    apps/ride-cpc | cpcapp cpccore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  ride-msx    apps/ride-msx | msxapp msxcore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  ride-sms    apps/ride-sms | smsapp smscore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  ride-nes    apps/ride-nes | nesapp nescore m6502debug cpudebug emuwindow emufront emuchips m6502isa emucommon rdp ui app font plat core | plat
+exe  ride-c64    apps/ride-c64 | c64app c64core m6502debug cpudebug emuwindow emufront emuchips m6502isa emucommon rdp ui app font plat core | plat
+exe  ride-md     apps/ride-md | mdapp mdcore m68kdebug z80debug cpudebug emuwindow emufront emuchips m68kisa z80isa emucommon rdp ui app font plat core | plat
+exe  ride-atari  apps/ride-atari | atariapp ataricore m6502debug cpudebug emuwindow emufront emuchips m6502isa emucommon rdp ui app font plat core | plat
+exe  ride-gb     apps/ride-gb | gbapp gbcore sm83debug cpudebug emuwindow emufront emuchips sm83isa emucommon rdp ui app font plat core | plat
+exe  ride-snes   apps/ride-snes | snesapp snescore w65816debug cpudebug emuwindow emufront emuchips w65816isa emucommon rdp ui app font plat core | plat
+exe  ride-zx     apps/ride-zx | zxapp zxcore z80debug cpudebug emuwindow emufront emuchips z80isa fileformat emucommon rdp ui app font plat core | plat
+exe  z51c        apps/z51c | z51 z80isa m6502isa w65816isa spc700isa sm83isa fileformat app font plat core | plat
+exe  tools/imgconv  apps/imgconv | z51 z80isa m6502isa w65816isa spc700isa sm83isa emuchips cpccore nescore c64core ataricore fileformat app font plat core | plat
 exe  plat_demo        tests/interactive/plat_demo | plat core | plat
 exe  clipboard_check  tests/interactive/clipboard_check | plat core | plat
 exe  font_sheet       tests/interactive/font_sheet | testsupport app font plat core | plat
@@ -130,18 +164,23 @@ exe  cells_demo       tests/interactive/cells_demo | ui app font plat core | pla
 exe  retro_demo       tests/interactive/retro_demo | testsupport ui app font plat core | plat
 
 test  test_core test_plat test_app test_font test_ui test_ide test_x86 test_emu test_pc
-test  test_dos test_z80 test_m6502 test_chips test_z80isa test_m6502isa test_z51 test_zx test_cpc test_msx test_sms test_nes test_zx51 test_rdp
+test  test_dos test_z80 test_m6502 test_w65816 test_spc700 test_m68k test_sm83 test_chips test_z80isa test_m6502isa test_sm83isa test_z51 test_zx test_cpc test_msx test_sms test_nes test_c64 test_atari test_snes test_md test_gb test_ride_zx test_rdp
 
-windowed  ride51 dos51 zx51 cpc51 msx51 sms51 nes51
+windowed  ride51 ride-dos ride-zx ride-cpc ride-msx ride-sms ride-nes ride-c64 ride-snes ride-atari ride-md ride-gb
 
 # The applications' icons (D-078), the ones their windows take from data/icons/apps.
-icon  ride51  data/icons/apps/ride51.ico
-icon  zx51    data/icons/apps/zx51.ico
-icon  dos51   data/icons/apps/dos51.ico
-icon  cpc51   data/icons/apps/cpc51.ico
-icon  msx51   data/icons/apps/msx51.ico
-icon  sms51   data/icons/apps/sms51.ico
-icon  nes51   data/icons/apps/nes51.ico
+icon  ride51    data/icons/apps/ride51.ico
+icon  ride-zx   data/icons/apps/ride-zx.ico
+icon  ride-dos  data/icons/apps/ride-dos.ico
+icon  ride-cpc  data/icons/apps/ride-cpc.ico
+icon  ride-msx  data/icons/apps/ride-msx.ico
+icon  ride-sms  data/icons/apps/ride-sms.ico
+icon  ride-nes  data/icons/apps/ride-nes.ico
+icon  ride-c64  data/icons/apps/ride-c64.ico
+icon  ride-snes data/icons/apps/ride-snes.ico
+icon  ride-md   data/icons/apps/ride-md.ico
+icon  ride-atari data/icons/apps/ride-atari.ico
+icon  ride-gb   data/icons/apps/ride-gb.ico
 
 # The programs' own files (D-078): the font, the modern style's icons, the built-in themes.
 data  data/fonts                          fonts
@@ -149,13 +188,16 @@ data  data/icons                          icons
 data  data/themes                         themes
 data  data/help                           help
 data  data/catalog                        catalog
+data  data/emulators                      emulators
+data  data/shaders                        shaders
 
 # Z51's library (z51c --lib's default)
 data  src/z51/lib                          z51/lib
-# The ROMs: the public source's data/zx, data/cpc and data/msx (release.def's roms), or here the test files'.
+# The ROMs: the public source's data/zx, data/cpc, data/msx and data/atari (release.def's roms), or here the test files'.
 data  data/zx?                             zx
 data  data/cpc?                            cpc
 data  data/msx?                            msx
+data  data/atari?                          atari
 data  tests/external/files/zx/48.rom?       zx/48.rom
 data  tests/external/files/zx/128-0.rom?    zx/128-0.rom
 data  tests/external/files/zx/128-1.rom?    zx/128-1.rom
@@ -185,3 +227,6 @@ data  tests/external/files/msx/cbios_main_msx2_jp.rom?  msx/cbios_main_msx2_jp.r
 data  tests/external/files/msx/cbios_sub.rom?  msx/cbios_sub.rom
 data  tests/external/files/msx/cbios_music.rom?  msx/cbios_music.rom
 data  tests/external/files/msx/cbios_logo_msx2.rom?  msx/cbios_logo_msx2.rom
+data  tests/external/files/atari/altirraos_xl.rom?  atari/altirraos_xl.rom
+data  tests/external/files/atari/altirraos_800.rom?  atari/altirraos_800.rom
+data  tests/external/files/atari/altirra_basic.rom?  atari/altirra_basic.rom

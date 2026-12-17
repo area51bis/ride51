@@ -22,15 +22,15 @@ CORE_EXTERN_C_BEGIN
 /* The watches of a machine around `c` (emu_watches_init). */
 void m6502_watches_init(EmuWatches *watches, M6502 *c);
 
-/* An access the CPU makes on the bus at `address` (EMU_WATCH_READ or _WRITE): the reads of
- * the instruction's own bytes (at PC - 1 as it is fetched, at PC as an implied
- * instruction's second cycle reads it) are not data; every other read is, a dummy one too,
- * as the bus sees it. */
+/* An access the CPU makes on the bus at `address` (EMU_WATCH_READ or _WRITE; `rom`: not the
+ * RAM's byte there, emu_watches_memory): the reads of the instruction's own bytes (at PC - 1
+ * as it is fetched, at PC as an implied instruction's second cycle reads it) are not data;
+ * every other read is, a dummy one too, as the bus sees it. */
 CORE_INLINE void m6502_watches_access(EmuWatches *watches, const M6502 *c, uint16_t address,
-                                      uint8_t access)
+                                      uint8_t access, bool rom)
 {
     if (access == EMU_WATCH_WRITE || (uint16_t)(address - c->r.pc + 1u) > 1u) {
-        emu_watches_memory(watches, address, access, false);
+        emu_watches_memory(watches, address, access, rom);
     }
 }
 

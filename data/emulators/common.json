@@ -1,0 +1,68 @@
+// Every emulator's commands, menus and status bar (D-135): its own description
+// (<program>.json) names these menus and may describe these commands again. The settings
+// are the window's (EmuWindow's, after the program's), kept in config/<program>/settings.json
+// and chosen in View > Monitor...; none in the IDE: the monitor's type, which sets the shader
+// the GPU draws the picture with (data/shaders/<id>.glsl, its parameters declared there; "sharp"
+// the GPU's own) and its parameters ("monitors": a "screen" as the settings file's, over the
+// defaults; Default the program's description's "screen", of a program of several systems
+// each's: the machine's own; Custom the user's); the tube's color, any type's.
+{
+    "settings": [
+        {
+            "id": "monitorType", "label": "&Type", "default": "default", "option": false,
+            "values": [
+                [ "default", "&Default" ], [ "crt", "&CRT" ], [ "tft", "LCD (&TFT)" ],
+                [ "stn", "LCD (&STN)" ], [ "sharp", "&Pixel perfect" ], [ "custom", "C&ustom" ]
+            ]
+        },
+        {
+            "id": "tube", "label": "&Color", "default": "color", "option": false,
+            "values": [
+                [ "color", "&Color" ], [ "white", "&White" ], [ "green", "&Green" ],
+                [ "amber", "&Amber" ]
+            ]
+        },
+        {
+            "id": "shader", "label": "&Shader", "default": "crt", "ide": false,
+            "values": [
+                [ "sharp", "S&harp" ], [ "smooth", "Sm&ooth" ], [ "crt", "&CRT" ], [ "lcd", "&LCD" ]
+            ]
+        }
+    ],
+    "commands": {
+        "menu.activate": { "label": "&Menu", "shortcut": "Right Ctrl" },
+        "machine.capture": { "label": "&Capture keyboard", "shortcut": "Ctrl+Alt+G" },
+        "machine.pause": "&Pause",
+        "machine.reset": "&Reset",
+        "app.exit": "E&xit",
+        "options.input": "&Input...",
+        "options.sound": "&Sound",
+        "options.fullSpeed": "&Full speed",
+        "view.monitor": "&Monitor..."
+    },
+    "monitors": {
+        "crt": { "shader": "crt" },
+        "tft": { "shader": "lcd" },
+        "stn": { "shader": "lcd", "persistence": 0.6 },
+        "sharp": { "shader": "sharp" }
+    },
+    "menus": {
+        "options": {
+            "label": "&Options",
+            "items": [ "options.input", "-", "options.sound", "options.fullSpeed" ]
+        },
+        "view": {
+            "label": "&View",
+            "items": [
+                { "submenu": "style", "label": "&Style" },
+                { "submenu": "theme", "label": "&Theme" },
+                { "submenu": "zoom", "label": "&Zoom" },
+                { "submenu": "font", "label": "&Font" },
+                { "submenu": "fontSize", "label": "Font Si&ze" },
+                "-",
+                "view.monitor"
+            ]
+        }
+    },
+    "status": [ "menu.activate", "machine.capture", "machine.pause", "app.exit" ]
+}

@@ -44,20 +44,22 @@
 #define EMU_ZX_ZX_MACHINE_H
 
 #include "core/status.h"
+#include "emu/ay/ay.h"
 #include "emu/common/emu_sched.h"
 #include "emu/common/emu_sound.h"
+#include "emu/common/emu_stop.h"
 #include "emu/common/emu_typing.h"
+#include "emu/disk/disk_upd765.h"
+#include "emu/tape/tape.h"
 #include "emu/z80/z80.h"
 #include "emu/z80/z80_watch.h"
-#include "emu/ay/ay.h"
-#include "emu/zx/zx_beta.h"
 #include "emu/zx/zx_beeper.h"
+#include "emu/zx/zx_beta.h"
 #include "emu/zx/zx_keys.h"
 #include "emu/zx/zx_model.h"
 #include "emu/zx/zx_serial.h"
-#include "emu/tape/tape.h"
 #include "emu/zx/zx_ula.h"
-#include "emu/disk/disk_upd765.h"
+#include "emu/zx/zx_ula81.h"
 
 CORE_EXTERN_C_BEGIN
 
@@ -65,13 +67,6 @@ CORE_EXTERN_C_BEGIN
 #define ZX_NO_ROM    0xFFu    /* zx_machine_rom_at0 with RAM everywhere */
 #define ZX_MAX_AYS   2        /* Turbo Sound's */
 #define ZX_MAX_DRIVES 4       /* the Beta 128's; the +3 has 2 */
-
-typedef enum ZxStop {
-    ZX_STOP_TIME,        /* the time asked for was reached */
-    ZX_STOP_BREAK,       /* before an instruction at a breakpoint */
-    ZX_STOP_REQUEST,     /* zx_machine_request_stop */
-    ZX_STOP_WATCH        /* after an instruction that met a watch (zx_machine_watch_hit) */
-} ZxStop;
 
 typedef struct ZxMachine ZxMachine;
 
@@ -89,7 +84,8 @@ typedef void (*ZxTypedFn)(void *user, ZxMachine *machine);
 struct ZxMachine {
     Z80            z;
     const ZxModel *model;
-    ZxUla          ula;
+    ZxUla          ula;              /* the Spectrum's; on the ZX81 its picture and keys */
+    ZxUla81        ula81;            /* models with ZX_DEVICE_ULA81: the ZX81's */
     ZxBeeper       beeper;
     Ay             ay[ZX_MAX_AYS];   /* models with ZX_DEVICE_AY: the first; the second
                                       * with ZX_DEVICE_TURBO_SOUND */
@@ -131,6 +127,8 @@ struct ZxMachine {
     void          *typed_user;
     Tape           tape;
     bool           tape_traps;       /* standard blocks load at once through the ROM */
+    bool           auto_run;         /* the tape's program run when LOAD ends with it in
+                                      * (the ZX80's: zx_machine_set_auto_run) */
     uint64_t       tape_sampled;     /* the frame in which EAR was last read while playing */
     EmuWatches     watch;            /* zx_machine_set_watches */
     struct {                         /* zx_machine_set_detect_loaders */
@@ -145,7 +143,8 @@ struct ZxMachine {
 ZxMachine *zx_machine_create(const ZxModel *model);
 void       zx_machine_destroy(ZxMachine *machine);
 
-/* ROMs from `index` on: `size` is 16 KB a ROM (a 32 KB file fills two). */
+/* ROMs from `index` on: `size` is 16 KB a ROM (a 32 KB file fills two), or
+ * a smaller ROM (a power of two) seen again through ROM `index`'s 16 KB. */
 CoreStatus zx_machine_load_rom(ZxMachine *machine, unsigned index, const uint8_t *data,
                                size_t size, CoreError *error);
 
@@ -177,9 +176,13 @@ CORE_INLINE uint8_t *zx_machine_ram_under_rom(const ZxMachine *machine)
     return machine->ram + (size_t)machine->model->bank_count * ZX_PAGE_SIZE;
 }
 
-/* Whether CPU page `page` (0-3) holds RAM: 4000h up, or everywhere with 1FFDh's RAM. */
+/* Whether CPU page `page` (0-3) holds RAM: 4000h up, or everywhere with
+ * 1FFDh's RAM; on the ZX81 4000h and C000h (the ROM again at 8000h). */
 CORE_INLINE bool zx_machine_page_is_ram(const ZxMachine *machine, unsigned page)
 {
+    if (machine->model->devices & ZX_DEVICE_ULA81) {
+        return (page & 1u) != 0;
+    }
     return page > 0 || machine->all_ram;
 }
 
@@ -189,8 +192,8 @@ CORE_INLINE uint8_t zx_machine_ram_at(const ZxMachine *machine, uint16_t address
 {
     if (!zx_machine_page_is_ram(machine, address >> 14)) {
         return (machine->model->devices & ZX_DEVICE_RAM_UNDER_ROM)
-                   ? zx_machine_ram_under_rom(machine)[address]
-                   : machine->z.page[0].read[address];
+                   ? zx_machine_ram_under_rom(machine)[address & 0x3FFFu]
+                   : machine->z.page[address >> 14].read[address & 0x3FFFu];
     }
     return zx_machine_bank(machine, machine->bank_at[address >> 14])[address & 0x3FFFu];
 }
@@ -254,10 +257,10 @@ void zx_machine_set_ay_stereo(ZxMachine *machine, AyStereo stereo);
 void zx_machine_set_detect_loaders(ZxMachine *machine, bool on);
 
 /* The watches (copied; none: count 0). A run stops after the instruction
- * that meets one (ZX_STOP_WATCH); the pages with watched memory are
+ * that meets one (EMU_STOP_WATCH); the pages with watched memory are
  * hooked meanwhile, nothing costs anything without them. */
 void zx_machine_set_watches(ZxMachine *machine, const EmuWatch *watches, unsigned count);
-/* After ZX_STOP_WATCH: the watch met (false if none). */
+/* After EMU_STOP_WATCH: the watch met (false if none). */
 bool zx_machine_watch_hit(const ZxMachine *machine, unsigned *index);
 
 /* A serial device at `baud` on the RS232/MIDI socket, the Spectrum's
@@ -267,10 +270,10 @@ void zx_machine_attach_serial(ZxMachine *machine, bool attached, uint32_t baud,
                               ZxSerialByteFn received, void *user);
 
 /* Runs until master time `until`, or until something stops it. */
-ZxStop zx_machine_run(ZxMachine *machine, EmuTime until);
+EmuStop zx_machine_run(ZxMachine *machine, EmuTime until);
 
-/* Runs to the end of the current frame. */
-ZxStop zx_machine_run_frame(ZxMachine *machine);
+/* Runs to the end of the current frame (the ZX81's: until its TV's frame ends). */
+EmuStop zx_machine_run_frame(ZxMachine *machine);
 
 /* From a callback during a run: stops after the current instruction. */
 void zx_machine_request_stop(ZxMachine *machine);
@@ -293,7 +296,7 @@ void zx_machine_type(ZxMachine *machine, const char *text, EmuTime start, ZxType
                      void *user);
 bool zx_machine_typing(const ZxMachine *machine);
 
-/* Breakpoints: a run stops before the instruction at one (ZX_STOP_BREAK).
+/* Breakpoints: a run stops before the instruction at one (EMU_STOP_BREAK).
  * The next run goes on from it after z80_skip_mark(&machine->z). They
  * share the CPU's marks with the ROM's tape trap; a breakpoint at the
  * trap's address stops before the trap. */
@@ -340,6 +343,14 @@ CORE_INLINE Disk *zx_machine_disk(ZxMachine *machine, unsigned drive)
  * own loaders) until its end, a stop block or zx_machine_stop_tape. */
 CoreStatus zx_machine_insert_tape(ZxMachine *machine, const uint8_t *data, size_t size,
                                   CoreError *error);
+/* A program of the model's BASIC (ZX_DEVICE_ULA81) as a tape (tape_open_zx81):
+ * a ZX81's .p (the bytes SAVE writes from 4009h, no name), named for LOAD
+ * after `name` (a file's name: its letters and digits up to its extension,
+ * at most ZX81_NAME_MOST; "P" if none); a ZX80's .o (from 4000h), which
+ * has none. */
+#define ZX81_NAME_MOST 32u
+CoreStatus zx_machine_insert_program(ZxMachine *machine, const uint8_t *data, size_t size,
+                                     const char *name, CoreError *error);
 void zx_machine_eject_tape(ZxMachine *machine);
 void zx_machine_play_tape(ZxMachine *machine);
 void zx_machine_stop_tape(ZxMachine *machine);
@@ -350,6 +361,10 @@ void zx_machine_stop_tape(ZxMachine *machine);
  * goes on from the next block. Other blocks (turbo, custom loaders) play
  * as pulses. */
 void zx_machine_set_tape_traps(ZxMachine *machine, bool on);
+/* A BASIC whose tapes cannot run their program (the ZX80's, ZxBasic81.run):
+ * types its RUN once, as its LOAD ends with the tape's program in memory
+ * (--auto-load). Nothing on other models. */
+void zx_machine_set_auto_run(ZxMachine *machine, bool on);
 
 /* A program is loading: typed in (zx_machine_type: LOAD "", the boot
  * after power on included), or the tape plays and port FEh's EAR was read

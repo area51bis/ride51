@@ -1,6 +1,9 @@
 /// bcd.z51 — numbers in BCD: two decimal digits in each byte (0x42 is 42), the lowest byte first; n
 /// bytes hold 2n digits (a score of 6 digits is a byte[3]: past 65535 without 32 bits). Added and
-/// taken away with DAA, compared, and written as text, in assembly. n is 1 or more.
+/// taken away with DAA, compared, and written as text, in assembly (on the 6502 in Z51, digit by
+/// digit: the NES's has no decimal mode; the SM83's DJNZ a DEC B and a jump). n is 1 or more.
+
+#if CPU_Z80 || CPU_SM83
 
 /// adds x (four BCD digits: 0x0150 is 150) to the n-byte number at v; true (the carry) when the
 /// number passes its largest (99...9) and goes round
@@ -24,7 +27,12 @@ next:
     adc a,0
     daa
     ld (hl),a
+#if CPU_SM83
+    dec b
+    jr nz,next
+#else
     djnz next
+#endif
     ret
 }
 
@@ -50,7 +58,12 @@ next:
     sbc a,0
     daa
     ld (hl),a
+#if CPU_SM83
+    dec b
+    jr nz,next
+#else
     djnz next
+#endif
     ret
 }
 
@@ -78,7 +91,12 @@ next:
     ret nz
     dec hl
     dec de
+#if CPU_SM83
+    dec b
+    jr nz,next
+#else
     djnz next
+#endif
     ret                 ; equal: no carry
 }
 
@@ -94,10 +112,14 @@ asm fn bcd_to_text(v: *byte in HL, n: byte in B, out: *byte in DE) {
     ld h,a
 next:
     ld a,(hl)
+#if CPU_SM83
+    swap a
+#else
     rrca
     rrca
     rrca
     rrca
+#endif
     and 15
     add a,48
     ld (de),a
@@ -108,6 +130,89 @@ next:
     ld (de),a
     inc de
     dec hl
+#if CPU_SM83
+    dec b
+    jr nz,next
+#else
     djnz next
+#endif
     ret
 }
+#else
+/// the carry between the bytes
+var _carry: byte
+
+/// a's two digits plus b's and the carry; the carry out
+fn _add_digits(a: byte, b: byte): byte {
+    var l: byte = (a & 15) + (b & 15) + _carry
+    var h: byte = (a >> 4) + (b >> 4)
+    if l > 9 {
+        l -= 10
+        h += 1
+    }
+    _carry = 0
+    if h > 9 {
+        h -= 10
+        _carry = 1
+    }
+    return h << 4 | l
+}
+
+/// a's two digits less b's and the carry (the borrow); the borrow out
+fn _sub_digits(a: byte, b: byte): byte {
+    var l: byte = (a & 15) + 10 - (b & 15) - _carry
+    var h: byte = (a >> 4) + 9 - (b >> 4)
+    if l >= 10 {
+        l -= 10
+        h += 1
+    }
+    _carry = 1
+    if h >= 10 {
+        h -= 10
+        _carry = 0
+    }
+    return h << 4 | l
+}
+
+/// adds x (four BCD digits: 0x0150 is 150) to the n-byte number at v; true (the carry) when the
+/// number passes its largest (99...9) and goes round
+fn bcd_add(v: *byte, n: byte, x: word): bool {
+    _carry = 0
+    for i in 0..<n {
+        v[i] = _add_digits(v[i], lo(x))
+        x >>= 8
+    }
+    return _carry != 0
+}
+
+/// takes x (four BCD digits) away from the n-byte number at v; true (the carry) when it goes
+/// under 0 and round
+fn bcd_sub(v: *byte, n: byte, x: word): bool {
+    _carry = 0
+    for i in 0..<n {
+        v[i] = _sub_digits(v[i], lo(x))
+        x >>= 8
+    }
+    return _carry != 0
+}
+
+/// the n-byte number at a is smaller than that at b
+fn bcd_is_less(a: *byte, b: *byte, n: byte): bool {
+    while n != 0 {
+        n -= 1
+        if a[n] != b[n] { return a[n] < b[n] }
+    }
+    return false
+}
+
+/// the n-byte number at v as 2n characters ('0' to '9', the highest first) into out (no 0 after
+/// them: print(out, 2 * n))
+fn bcd_to_text(v: *byte, n: byte, out: *byte) {
+    while n != 0 {
+        n -= 1
+        out[0] = (v[n] >> 4) + 48
+        out[1] = (v[n] & 15) + 48
+        out += 2
+    }
+}
+#endif

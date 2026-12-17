@@ -1,6 +1,6 @@
 #include "ui/UIImage.h"
 
-#include <string.h>
+#include "plat/display.h"
 
 UIRect uiImageFit(const UIImage &image, const UIRect &area)
 {
@@ -18,10 +18,10 @@ UIRect uiImageFit(const UIImage &image, const UIRect &area)
     return UIRect(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
 }
 
-static void black(uint32_t *row, int x0, int x1)
+static void fill(uint32_t *row, int x0, int x1, UIColor color)
 {
-    if (x1 > x0) {
-        memset(row + x0, 0, (size_t)(x1 - x0) * sizeof(uint32_t));
+    for (int x = x0; x < x1; x++) {
+        row[x] = color;
     }
 }
 
@@ -32,14 +32,21 @@ void uiImageSpan(const UIImage &image, const UIRect &picture, int y, int x0, int
     uint32_t step, pos;
     int from, to, x;
     if (picture.empty() || y < picture.y || y >= picture.bottom()) {
-        black(row, x0, x1);
+        fill(row, x0, x1, image.backdrop);
         return;
     }
     from = CORE_MAX(x0, picture.x);
     to = CORE_MIN(x1, picture.right());
-    black(row, x0, CORE_MIN(x1, picture.x));
-    black(row, CORE_MAX(x0, picture.right()), x1);
+    fill(row, x0, CORE_MIN(x1, picture.x), image.backdrop);
+    fill(row, CORE_MAX(x0, picture.right()), x1, image.backdrop);
     if (from >= to) {
+        return;
+    }
+    if (image.gpu) {
+        fill(row, from, to, PLAT_PICTURE_HOLE);
+        if (image.placed != NULL) {
+            *image.placed = picture;
+        }
         return;
     }
     in = image.pixels + (size_t)((int64_t)(y - picture.y) * image.height / picture.h) *

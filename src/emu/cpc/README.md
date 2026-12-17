@@ -1,6 +1,6 @@
 # emu/cpc — the Amstrad CPC machine
 
-Library `cpccore` (D-011, D-083: linked only into `cpc51` and the tests). C99 (D-017). Prefix (D-030): `cpc_` / `Cpc` / `CPC_`.
+Library `cpccore` (D-011, D-083: linked only into `ride-cpc` and the tests). C99 (D-017). Prefix (D-030): `cpc_` / `Cpc` / `CPC_`.
 
 A CPC 464 or 6128 (15), on the shared chips of `emuchips` (the Z80, the AY).
 
@@ -31,7 +31,7 @@ Design notes:
 Limitations (15 §9's later steps):
 - No debugger yet.
 - SSM codes (cpc_machine_set_ssm) are looked for only while a front end
-  asks (cpc51's CSL scripts).
+  asks (ride-cpc's CSL scripts).
 - Disk: the µPD765A's own limits (emu/disk's README); the drives are 3" ones
   (one head, 42 cylinders: the 6128's and an FD-1 as B), or a 3.5" one
   (two heads, 83 cylinders) for a disk only it can read (more than 42

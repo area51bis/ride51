@@ -72,7 +72,7 @@ int z51_ptr_to(Z51 *r, int elem)
         }
     }
     int t = z51_new_type(r, Z51_TY_PTR);
-    z51_ty(r, t)->elem = elem, z51_ty(r, t)->size = 2;
+    z51_ty(r, t)->elem = elem, z51_ty(r, t)->size = z51_far_size(r, elem);
     return t;
 }
 
@@ -127,6 +127,16 @@ bool z51_is_ptr(const Z51 *r, int t)
 {
     return t == Z51_T_NULL || z51_kind_of(r, t) == Z51_TY_PTR;
 }
+/* a pointer to elem's bytes: 3 (its bank too) for data with far pointers (D-142) */
+int z51_far_size(const Z51 *r, int elem)
+{
+    return r->far_ptrs && z51_kind_of(r, elem) != Z51_TY_FN ? 3 : 2;
+}
+/* a pointer of 3 bytes (D-142) */
+bool z51_is_far(const Z51 *r, int t)
+{
+    return z51_kind_of(r, t) == Z51_TY_PTR && z51_ty(r, t)->size == 3;
+}
 bool z51_is_agg(const Z51 *r, int t)
 {
     return z51_kind_of(r, t) == Z51_TY_ARRAY || z51_kind_of(r, t) == Z51_TY_STRUCT;
@@ -142,7 +152,8 @@ bool z51_byte_like(const Z51 *r, int t)
 bool z51_word_like(const Z51 *r, int t)
 {
     return t == Z51_T_WORD || t == Z51_T_SWORD || t == Z51_T_FIX || t == Z51_T_SFIX ||
-           z51_is_ptr(r, t) || (z51_kind_of(r, t) == Z51_TY_BITS && z51_ty(r, t)->size == 2);
+           (z51_is_ptr(r, t) && !z51_is_far(r, t)) ||
+           (z51_kind_of(r, t) == Z51_TY_BITS && z51_ty(r, t)->size == 2);
 }
 int z51_size_of(const Z51 *r, int t)
 {

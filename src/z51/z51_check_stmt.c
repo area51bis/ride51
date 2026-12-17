@@ -407,14 +407,20 @@ int z51_type_from_value(Z51 *r, const Z51Sym *v, const Z51Node *e)
     return e->type;
 }
 
-/* B-5: a struct is not copied by = (a literal is a value, not a copy) */
-bool z51_no_struct_copy(Z51 *r, const Z51Node *e, int type)
+/* Whether e is a literal: an array's, a struct's or a string */
+static bool is_literal(const Z51Node *e)
 {
-    if (z51_kind_of(r, type) != Z51_TY_STRUCT || e->kind == Z51_N_LIT) {
+    return e->kind == Z51_N_LIT || e->kind == Z51_N_ARRAY || e->kind == Z51_N_STR;
+}
+
+/* B-5: a struct or an array is not copied by = (a literal is a value, not a copy) */
+bool z51_no_agg_copy(Z51 *r, const Z51Node *e, int type)
+{
+    if (!z51_is_agg(r, type) || is_literal(e)) {
         return true;
     }
-    z51_err_at(r, e->line, e->col, "a struct is not copied by =: copy(&a, &b, sizeof(%s))",
-               z51_tn(r, type));
+    z51_err_at(r, e->line, e->col, "%s is not copied by =: copy(a, b)",
+               z51_kind_of(r, type) == Z51_TY_STRUCT ? "a struct" : "an array");
     return false;
 }
 
@@ -806,7 +812,7 @@ static void check_stmt(Z51 *r, Z51Stmt *s)
                     v->type = Z51_T_BYTE;
                 }
             }
-            if (z51_no_struct_copy(r, s->e, v->type)) {
+            if (z51_no_agg_copy(r, s->e, v->type)) {
                 z51_coerce(r, s->e, v->type, v->name);
             }
             local_value(r, s->e, v);
@@ -818,9 +824,13 @@ static void check_stmt(Z51 *r, Z51Stmt *s)
     }
     case Z51_ST_ASSIGN:
         if (check_target(r, s->target) && z51_check_to(r, s->e, s->target->type, NULL) &&
-            z51_no_struct_copy(r, s->e, s->target->type)) {
+            z51_no_agg_copy(r, s->e, s->target->type)) {
             z51_coerce(r, s->e, s->target->type,
                        s->target->kind == Z51_N_NAME ? s->target->name : NULL);
+            if (z51_is_agg(r, s->target->type)) {   /* (only a literal gets here) */
+                z51_diag_at(r, Z51_D_LITERAL_COPY, s->e->line, s->e->col,
+                            "a literal assigned is copied each time (a declaration's is not)");
+            }
         }
         break;
     case Z51_ST_INC:

@@ -40,12 +40,30 @@
                       ["zx.machine", "plus2a", "-DRIDE51_ZX128"], ["zx.machine", "plus3", "-DRIDE51_ZX128"],
                       ["zx.machine", "pentagon", "-DRIDE51_ZX128"], ["zx.machine", "inves", "-DRIDE51_ZX48"],
                       ["zx.output", "sna", "-DRIDE51_SNA"], ["zx.output", "tap", "-DRIDE51_TAP"],
+                      ["zx.output", "tzx", "-DRIDE51_TAP"],
                       ["zx.output", "trd", "-DRIDE51_TRD -DRIDE51_DISK"],
                       ["zx.output", "dsk", "-DRIDE51_DSK -DRIDE51_DISK"],
                       ["zx.org", null, "-DRIDE51_ORG=${item}"]
                   ],
                   "inputs": "${source}", "dependencies": "scan", "verb": "Assembling" }
             ]
+        },
+        {
+            // The ZX81's (D-146): a .p, the source's SAVEBIN RIDE51_OUTPUT of its system
+            // variables, its BASIC and its display file from 4009h (DEVICE NOSLOT64K: its SLD
+            // needs a device; SjASMPlus makes no ZX81 program itself).
+            "platform": "zx81",
+            "like": "sms",
+            "output": "${build}/${name}.p",
+            "newProject": { "main": "src/main.asm", "template": "zx81-sjasmplus.asm" }
+        },
+        {
+            // The ZX80's (D-146): a .o, the source's SAVEBIN RIDE51_OUTPUT of its system
+            // variables and its BASIC from 4000h.
+            "platform": "zx80",
+            "like": "sms",
+            "output": "${build}/${name}.o",
+            "newProject": { "main": "src/main.asm", "template": "zx80-sjasmplus.asm" }
         },
         {
             // The CPC's: RIDE51_CPC464 or RIDE51_CPC6128 (cpc.machine, for its DEVICE),
@@ -99,6 +117,28 @@
                   "options": ["common"],
                   "inputs": "${source}", "dependencies": "scan", "verb": "Assembling" }
             ]
+        },
+        {
+            // The Game Gear's: the Master System's, its cartridge a .gg.
+            "platform": "gg",
+            "like": "sms",
+            "output": "${build}/${name}.gg",
+            "newProject": { "main": "src/main.asm", "template": "gg-sjasmplus.asm" }
+        },
+        {
+            // The SG-1000's (D-124; the SC-3000's too): the Master System's, its cartridge a
+            // .sg.
+            "platform": "sg1000",
+            "like": "sms",
+            "output": "${build}/${name}.sg",
+            "newProject": { "main": "src/main.asm", "template": "sg1000-sjasmplus.asm" }
+        },
+        {
+            // The ColecoVision's (D-128): the Master System's, its cartridge a .col from 8000h.
+            "platform": "coleco",
+            "like": "sms",
+            "output": "${build}/${name}.col",
+            "newProject": { "main": "src/main.asm", "template": "coleco-sjasmplus.asm" }
         }
     ]
 }

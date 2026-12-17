@@ -44,8 +44,11 @@ public:
     void load(const char *file);
     bool save(CoreError *err) const;
 
-    /* Whether `output` is up to date for `command`. */
-    bool upToDate(const char *output, const UIStringList &command) const;
+    /* Whether `output` is up to date for `command`: not when it read a file of `written`
+     * (made by this build: a file system's time may count whole seconds, the same as the
+     * old output's). */
+    bool upToDate(const char *output, const UIStringList &command,
+                  const UIStringList &written) const;
     /* Records that `command` made `output` from `inputs`. */
     void record(const char *output, const UIStringList &command, const UIStringList &inputs);
     void forget(const char *output);

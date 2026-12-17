@@ -1,0 +1,484 @@
+# MADS's directives (Mad-Assembler 2.1.9, the one RIDE51 installs), each example assembled by
+# it. The format: ide/help/IDEHelpBook.h.
+book MADS directives
+shelf 6502 assembly
+place 28
+languages 6502asm
+tools mads
+ignorecase
+text
+    The directives of MADS, the assembler of Atari 8-bit projects that build with it: one
+    source (and what it includes) makes the whole program, a XEX file of blocks.
+
+    - Its instructions are the [[lda|6502's]], and pseudo-instructions of its own that make
+      several ([[mva]], [[mwa]], [[adw]], [[jeq]], ...).
+    - Names are the same in any case (start is START). A label starts in the first column,
+      with no ':'; an instruction or a directive is indented.
+    - A label of '@' alone has no name: @- is the last one, @+ the next. Labels inside
+      [[.proc]] and [[.local]] are theirs (a .proc's loop is pr.loop outside it).
+
+section Where code goes
+
+topic org
+syntax
+    org address
+text
+    Where what follows goes: the address of the next byte, and a new block of the XEX file
+    (its start and end written before its bytes). Code may be in any order of addresses.
+example
+        org $2000
+    start   lda #1
+see run, ini, opt
+
+topic run
+also RUNAD
+syntax
+    run address
+text
+    Where the program starts once loaded: a block that writes the address at RUNAD
+    (02E0h-02E1h). Usually the source's last line.
+example
+        org $2000
+    main    jmp main
+        run main
+see ini, org
+
+topic ini
+also INITAD
+syntax
+    ini address
+text
+    A routine called as soon as the blocks before it are loaded (an RTS goes on loading): a
+    block that writes the address at INITAD (02E2h-02E3h). For a title shown while the rest
+    loads, or memory set up before it.
+example
+        org $2000
+    setup   lda #0
+        sta $022f       ; the screen off while loading
+        rts
+        ini setup
+see run
+
+topic opt
+syntax
+    opt letter+ / letter-
+text
+    Options of the assembly, several in one line (opt h-l+):
+
+        h   the XEX file's headers (h+ by default; h- a plain binary, as for a cartridge)
+        l   the listing (l- leaves out what follows, l+ lists it again)
+        c   the 65816's instructions
+        f   fill: the gaps between org's filled, one block
+example
+        opt h-          ; a cartridge's 8 KB, no headers
+        org $a000
+see org
+
+topic .align
+syntax
+    .align n
+    .align n, fill
+text
+    The next address made a multiple of n: with fill, the bytes up to it; without, a new
+    block starts there.
+example
+        .align $100     ; a page's start
+    table   dta 0
+see org, .ds
+
+topic .ds
+syntax
+    .ds count
+text
+    Reserves count bytes, writing nothing: what follows starts a new block after them (for
+    variables in the RAM).
+example
+        org $0600
+    score   .ds 2
+see .align, .var
+
+section Data
+
+topic dta
+syntax
+    dta value, ...
+    dta b(value, ...)  a(value, ...)  l(value, ...)  h(value, ...)
+    dta c'text'  d'text'
+text
+    Data: bytes by default, or each list as its letter says:
+
+        b( )   bytes
+        a( )   words, the low byte first
+        l( )   each value's low byte
+        h( )   each value's high byte
+        c' '   the text in ATASCII
+        d' '   the text in the screen's codes (what ANTIC shows: 'A' is 21h)
+
+    Several lists in one dta, ',' between.
+example
+    text    dta d'SCORE'
+    table   dta a(start, loop)
+    lows    dta l(start, loop)
+see .byte, .he
+
+topic .byte
+also .by
+syntax
+    .byte value, ...
+text
+    Bytes, as [[dta]]'s.
+example
+        .byte 1, 2, $ff
+see .word, dta
+
+topic .word
+also .wo
+syntax
+    .word value, ...
+text
+    Words, the low byte first.
+example
+        .word start, $1234
+see .byte, dta
+
+topic .he
+syntax
+    .he hex hex ...
+text
+    Bytes written in hex, without '$', blanks between.
+example
+        .he 01 02 a0 ff
+see dta
+
+topic ins
+syntax
+    ins 'file'
+    ins 'file', offset
+    ins 'file', offset, length
+text
+    A file's bytes, as they are: from offset (0), length bytes (to its end). The file is
+    found from the source's directory or an include directory (-i).
+example
+    font    ins 'font.fnt'
+    part    ins 'data.bin', 2, 3
+see icl
+
+section Names
+
+topic =
+also equ
+syntax
+    name = value
+    name equ value
+text
+    A constant: a name for a value. Names are the same in any case, so a constant and a
+    label must not differ by their case alone.
+example
+    COLBK   = $d01a
+    SPEED   equ 2
+see .def
+
+topic .def
+syntax
+    .def name
+    .def name = value
+text
+    Defines a name ([[.ifdef]] then sees it), with a value or 1. The IDE's defines are given
+    to MADS as -d:name=value.
+example
+        .def DEBUG
+        .ifdef DEBUG
+        dta $55
+        .endif
+see .ifdef, =
+
+topic .len
+also .sizeof
+syntax
+    .len name
+    .sizeof name
+text
+    The bytes of a [[.local]] block, a [[.proc]], an [[.array]] or a [[.struct]].
+example
+        ldy #.len text-1
+    copy    lda text,y
+        sta (screen),y
+        dey
+        bpl copy
+    .local text
+        dta d'HELLO'
+    .endl
+see .local, .array
+
+section Blocks
+
+topic .proc
+also .endp
+syntax
+    .proc name
+        ...
+    .endp
+text
+    A routine: its name is its address (JSR name), its labels are its own (name.label from
+    outside). Ends with .endp.
+example
+    .proc clear
+        lda #0
+        tax
+    loop    sta $0600,x
+        inx
+        bne loop
+        rts
+    .endp
+        jsr clear
+see .local, .macro
+
+topic .local
+also .endl
+syntax
+    .local name
+        ...
+    .endl
+text
+    A named block whose labels are its own (name.label from outside); its name is its first
+    byte's address. For data with its own size ([[.len]]).
+example
+    .local text
+        dta d'HELLO'
+    .endl
+see .proc, .len
+
+topic .array
+also .enda
+syntax
+    .array name [count] .byte
+    .enda
+text
+    count bytes (or .word's) named name, as many as [[.len]] says.
+example
+        .array tab [4] .byte
+        .enda
+see .struct, .ds
+
+topic .struct
+also .ends
+syntax
+    .struct name
+    field   .byte
+    field   .word
+    .ends
+text
+    A structure's layout: each field's name is its offset, .sizeof the structure's size. It
+    makes no bytes.
+example
+        .struct point
+    x       .byte
+    y       .word
+        .ends
+        dta .sizeof point   ; 3
+see .array
+
+topic .var
+also .zpvar
+syntax
+    .var name .byte
+    .zpvar name .word
+text
+    A variable: MADS gives it a place after the program (.var) or in page zero (.zpvar),
+    with the type's bytes.
+see .ds
+
+section Conditions and repetition
+
+topic .if
+also .elseif, .else, .endif
+syntax
+    .if condition
+        ...
+    .elseif condition
+        ...
+    .else
+        ...
+    .endif
+text
+    Assembles the lines after the first true condition (not 0), or after .else. Comparisons:
+    = <> < > <= >=; && || for and, or.
+example
+        .if SPEED = 2
+        lda #2
+        .else
+        lda #1
+        .endif
+see .ifdef
+
+topic .ifdef
+also .ifndef
+syntax
+    .ifdef name
+    .ifndef name
+text
+    As [[.if]], true when name is (or is not) defined.
+example
+        .ifdef DEBUG
+        dta $55
+        .endif
+see .if, .def
+
+topic .macro
+also .endm, .exitm
+syntax
+    .macro name
+        ...
+    .endm
+text
+    A macro: its lines in place of name, its parameters as :1, :2, ... (:0 how many). .exitm
+    leaves it.
+example
+    .macro addb
+        lda :1
+        clc
+        adc #:2
+        sta :1
+    .endm
+        addb $80, 3
+see .rept, .proc
+
+topic .rept
+also .endr, #
+syntax
+    .rept count
+        ...
+    .endr
+text
+    The lines count times; # is the repetition's number, from 0.
+example
+        .rept 3
+        dta #           ; 0, 1, 2
+        .endr
+see .macro
+
+section Files and checks
+
+topic icl
+also .include
+syntax
+    icl 'file'
+text
+    Assembles another source in this place. The file is found from the source's directory,
+    or an include directory (-i).
+example
+        icl 'text.asm'
+see ins
+
+topic .print
+syntax
+    .print 'text', value, ...
+text
+    Prints its text and values (in hex) while assembling: in the build's output.
+example
+        .print 'end: ', *
+see .error
+
+topic .error
+syntax
+    .error 'text'
+text
+    Stops the assembly with an error of the text, at this line.
+example
+        .if * > $4000
+        .error 'the code is too long'
+        .endif
+see .print
+
+section Pseudo-instructions
+
+topic mva
+also mvx, mvy
+syntax
+    mva source dest
+text
+    Moves a byte through A (mvx through X, mvy through Y): lda source, sta dest. The flags
+    are the load's.
+example
+        mva #5 $80
+        mva $80 $d01a
+see mwa
+
+topic mwa
+also mwx, mwy
+syntax
+    mwa source dest
+text
+    Moves a word (two bytes, the low first) through A: an address or a 16-bit value.
+example
+        mwa #$1234 $82
+        mwa $58 screen  ; the screen's address
+see mva, adw
+
+topic adw
+also sbw, add, sub, adb, sbb
+syntax
+    adw dest #value
+    adw a b dest
+text
+    adw adds to a word (clc, two adc), sbw subtracts (sec, two sbc); with three operands the
+    result goes to dest. adb and sbb do it to a byte; add and sub are adc and sbc with the
+    carry cleared or set first.
+example
+        adw $82 #$10
+        add #2          ; clc, adc #2
+see inw, mwa
+
+topic inw
+also dew
+syntax
+    inw address
+    dew address
+text
+    Increments (inw) or decrements (dew) a word in memory.
+example
+        inw $82
+see adw
+
+topic jeq
+also jne, jcc, jcs, jpl, jmi, jvc, jvs
+syntax
+    jeq label
+text
+    A branch with any reach: the branch itself (beq) when label is near enough, else one of
+    the opposite condition over a JMP to label.
+example
+        jeq start       ; beq start, or bne *+5 and jmp start
+see mva
+
+section Expressions
+
+topic Expressions
+also *, numbers
+text
+    Numbers in decimal, hex ($ff) or binary (%1010); 'a' a character's ATASCII. * is the
+    address of the line. Operators as C's: + - * / % & | ^ ~ << >>, comparisons = <> < > <=
+    >=; [[<]] and [[>]] before a value its low and high bytes.
+example
+        lda #<(screen+40)
+        cpx #%0011
+see <, >
+
+topic <
+syntax
+    <value
+text
+    value's low byte. After lda, ldx, ldy, cmp and the others with an immediate mode, < (and
+    >) make the operand immediate: lda <start is lda #<start.
+example
+        lda #<start
+see >
+
+topic >
+syntax
+    >value
+text
+    value's high byte.
+example
+        lda #>start
+see <

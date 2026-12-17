@@ -1,0 +1,43 @@
+/// pads.z51 — the NES's controllers (two, each a cross and the A, B, Select and Start buttons).
+/// nes_get_pad gives a pad's buttons down now as bits:
+/// `if nes_get_pad(1) & NES_PAD_LEFT != 0 { ... }`.
+
+/// a pad's bits (the cross and A and B as INPUT_'s)
+const NES_PAD_UP = 0x01
+const NES_PAD_DOWN = 0x02
+const NES_PAD_LEFT = 0x04
+const NES_PAD_RIGHT = 0x08
+const NES_PAD_A = 0x10
+const NES_PAD_B = 0x20
+const NES_PAD_SELECT = 0x40
+const NES_PAD_START = 0x80
+
+/// the pad's 8 buttons read from its port (4016h + port) after the strobe, A first: each into
+/// Y's bit 7, until the 1 it started with leaves bit 0 (A, B, Select, Start, Up, Down, Left,
+/// Right from bit 0); then its halves swapped
+asm fn _read_pad(port: byte in X): byte in A {
+    lda #1
+    sta 0x4016
+    lsr a
+    sta 0x4016
+    ldy #0x80
+next:
+    lda 0x4016,x
+    lsr a
+    tya
+    ror a
+    tay
+    bcc next
+    asl a
+    adc #0x80
+    rol a
+    asl a
+    adc #0x80
+    rol a
+    rts
+}
+
+/// pad 1 or 2's buttons down now (NES_PAD_ bits; 0 with none)
+inline fn nes_get_pad(n: byte): byte {
+    return _read_pad(n - 1)
+}

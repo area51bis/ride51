@@ -14,6 +14,17 @@ static Z51Stmt *new_stmt(Z51 *r, int kind, const Z51Token *at)
     return s;
 }
 
+/* s with its { } body, the statement ended; NULL when there is none */
+static Z51Stmt *with_body(Z51 *r, Z51Stmt *s)
+{
+    s->body = z51_block(r);
+    if (!s->body) {
+        return NULL;
+    }
+    z51_end_of_statement(r);
+    return s;
+}
+
 static Z51Stmt *statement(Z51 *r);
 
 void z51_end_of_statement(Z51 *r)
@@ -22,7 +33,7 @@ void z51_end_of_statement(Z51 *r)
         z51_next(r);
         return;
     }
-    if (z51_is_op(&r->tok, '}') || r->tok.kind == Z51_TK_EOF) {
+    if (z51_statement_ends(&r->tok)) {
         return;
     }
     z51_expected(r, "the end of the statement");
@@ -135,12 +146,7 @@ static Z51Stmt *loop_statement(Z51 *r, const Z51Token *t, const char *label)
                 }
             }
         }
-        s->body = z51_block(r);
-        if (!s->body) {
-            return NULL;
-        }
-        z51_end_of_statement(r);
-        return s;
+        return with_body(r, s);
     }
     if (z51_is_word(t, "repeat")) {
         z51_next(r);
@@ -150,12 +156,7 @@ static Z51Stmt *loop_statement(Z51 *r, const Z51Token *t, const char *label)
         if (!s->e) {
             return z51_skip_line(r), NULL;
         }
-        s->body = z51_block(r);
-        if (!s->body) {
-            return NULL;
-        }
-        z51_end_of_statement(r);
-        return s;
+        return with_body(r, s);
     }
     if (z51_is_word(t, "while") || z51_is_word(t, "loop")) {
         z51_next(r);
@@ -167,12 +168,7 @@ static Z51Stmt *loop_statement(Z51 *r, const Z51Token *t, const char *label)
                 return z51_skip_line(r), NULL;
             }
         }
-        s->body = z51_block(r);
-        if (!s->body) {
-            return NULL;
-        }
-        z51_end_of_statement(r);
-        return s;
+        return with_body(r, s);
     }
     /* do */
     z51_next(r);
@@ -222,6 +218,7 @@ static Z51Stmt *when_statement(Z51 *r, const Z51Token *t)
             break;
         }
         Z51Token ct = r->tok;
+        z51_start_statement(r);
         if (z51_is_word(&ct, "else")) {
             z51_next(r);
             if (!z51_expect(r, ':')) {
@@ -277,6 +274,7 @@ static Z51Stmt *statement(Z51 *r)
 {
     Z51Token t = r->tok;
     const char *label = NULL;
+    z51_start_statement(r);
     if (z51_is_name(&t)) {
         Z51Token n = z51_peek(r);
         if (z51_is_op(&n, ':')) {
@@ -365,7 +363,7 @@ static Z51Stmt *statement(Z51 *r)
     if (z51_is_word(&t, "break") || z51_is_word(&t, "continue")) {
         z51_next(r);
         Z51Stmt *s = new_stmt(r, z51_is_word(&t, "break") ? Z51_ST_BREAK : Z51_ST_CONTINUE, &t);
-        if (z51_is_name(&r->tok)) {
+        if (!z51_statement_ends(&r->tok) && z51_is_name(&r->tok)) {
             s->label = z51_ident(r, "a loop's name");
         }
         z51_end_of_statement(r);
@@ -374,7 +372,7 @@ static Z51Stmt *statement(Z51 *r)
     if (z51_is_word(&t, "return")) {
         z51_next(r);
         Z51Stmt *s = new_stmt(r, Z51_ST_RETURN, &t);
-        if (r->tok.kind != Z51_TK_NL && !z51_is_op(&r->tok, '}')) {
+        if (!z51_statement_ends(&r->tok)) {
             s->e = z51_expr(r);
             if (!s->e) {
                 return z51_skip_line(r), NULL;

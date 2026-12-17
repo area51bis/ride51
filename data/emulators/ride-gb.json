@@ -1,0 +1,40 @@
+// ride-gb's settings, commands and menus (D-135); what each does is apps/ride-gb/app's.
+{
+    "screen": { "shader": "lcd" },
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "dmg",
+            "restarts": true, "ide": false,
+            "labels": { "dmg": "&Game Boy", "mgb": "Game Boy &Pocket", "cgb": "Game Boy &Color" }
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [ [ "Cartridges and ZIP archives", "*.gb;*.gbc;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert cartridge", "zip": true,
+                "filters": [ [ "Cartridges and ZIP archives", "*.gb;*.gbc;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.eject": "&Eject"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-", "@machine" ]
+        },
+        { "label": "&Cartridge", "items": [ "cartridge.insert", "cartridge.eject" ] },
+        "options",
+        "view"
+    ]
+}

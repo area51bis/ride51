@@ -129,6 +129,12 @@ char *z51_debug_json(const Z51 *r)
     core_json_writer_init(&w, &out, 2);
     core_json_write_begin_object(&w);
     key(&w, "banked"), core_json_write_bool(&w, z51_has_banks(r));
+    key(&w, "banks_rom"), core_json_write_bool(&w, z51_has_banks(r) && r->profile->banks->rom);
+    int bits = 0;   /* (a bank's bytes: 2^bits) */
+    while (r->profile->banks && 1 << bits < (int)r->profile->banks->size) {
+        bits++;
+    }
+    integer(&w, "bank_bits", bits ? bits : 14);
     integer(&w, "start", z51_start(r));
     files(&w, r);
     types(&w, r);
@@ -152,6 +158,7 @@ char *z51_debug_json(const Z51 *r)
         if (f->far >= 0) {
             integer(&w, "far_low", f->far);
             integer(&w, "far_high", f->far_end);
+            integer(&w, "far_bank", f->far_bank);
         }
         if (f->interrupt) {
             key(&w, "interrupt"), core_json_write_bool(&w, true);

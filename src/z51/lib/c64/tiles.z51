@@ -1,0 +1,65 @@
+/// tiles.z51 — the C64's tiles in its text modes (C64_SCREEN 0 and 1): its 256 characters
+/// (chars.z51), each with its own color (the color RAM's, which a cell showing it takes), the
+/// cells of the screen showing them. In multicolor text (mode 1) a tile's color 8-15 makes its
+/// cell multicolor: double pixels, 00 the background (BGCOL0), 01 and 10 background colors 1 and
+/// 2, 11 its color 0-7; those three the tiles share (imgconv's X_TILE_COLORS: c64_set_background,
+/// c64_set_background_color). imgconv's tiles (Type Tiles: NAME_TILES, NAME_COLORS) are these:
+/// c64_set_tiles(IMG_LEVEL_TILE, &IMG_LEVEL_TILES[0], &IMG_LEVEL_COLORS[0], IMG_LEVEL_COUNT),
+/// then c64_put_tile(x, y, IMG_LEVEL_TILE + 3). A smooth scroll moves the cells and between
+/// them the screen (c64_set_fine_scroll, c64_set_38_columns, c64_set_24_rows).
+import "c64/screen"
+import "c64/chars"
+#include "_modes.inc"
+#if !defined(C64_SCREEN_0) && !defined(C64_SCREEN_1)
+#error "tiles are the text modes' 0 and 1 (C64_SCREEN)"
+#endif
+
+/// each tile's color, which a cell showing it takes
+var _tile_colors: byte[256]
+
+/// n tiles from tile `first` (0-255): their characters, 8 bytes each from `tiles`, and their
+/// colors, a byte each from `colors`
+fn c64_set_tiles(first: byte, tiles: *byte, colors: *byte, n: word) {
+    c64_set_chars(first, tiles, n)
+    for i in 0..<n { _tile_colors[(byte)((word)first + i)] = colors[i] }
+}
+
+/// the cell (x 0-39, y 0-24) shows tile t in its color
+fn c64_put_tile(x: byte, y: byte, t: byte) {
+    var at: word = c64_get_cell_offset(x, y)
+    mem[C64_SCREEN + at] = t
+    mem[C64_COLOR_RAM + at] = _tile_colors[t]
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `tiles`, a row after another, each in its color
+fn c64_put_tiles(x: byte, y: byte, w: byte, h: byte, tiles: *byte) {
+    var at: word = c64_get_cell_offset(x, y)
+    while h != 0 {
+        var s: *byte = (*byte)C64_SCREEN + at
+        var c: *byte = (*byte)C64_COLOR_RAM + at
+        for i in 0..<w {
+            var t = tiles[i]
+            s[i] = t
+            c[i] = _tile_colors[t]
+        }
+        tiles += w
+        at += 40
+        h -= 1
+    }
+}
+
+/// a rectangle of cells from (x, y), w x h, all tile t
+fn c64_fill_tiles(x: byte, y: byte, w: byte, h: byte, t: byte) {
+    var at: word = c64_get_cell_offset(x, y)
+    var color = _tile_colors[t]
+    while h != 0 {
+        var s: *byte = (*byte)C64_SCREEN + at
+        var c: *byte = (*byte)C64_COLOR_RAM + at
+        for i in 0..<w {
+            s[i] = t
+            c[i] = color
+        }
+        at += 40
+        h -= 1
+    }
+}

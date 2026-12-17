@@ -1,0 +1,89 @@
+// GCC for the 68000 (D-149; the format: docs/05 §8): the Mega Drive's programs from 68000
+// assembly (GNU as, as SGDK assembles: the C preprocessor first, Motorola's syntax,
+// registers without '%') and C, linked by GNU ld with the project's md.ld into an ELF image,
+// whose ROM objcopy writes (.bin). The debugger reads the ELF image: its symbols, and the
+// lines of DWARF 3 (-gdwarf-3: the reader's). A library with its own boot (SGDK: the trait
+// own-boot) brings its md.ld and sega.s, and rom_head.c made into the header sega.s takes in
+// (${build}/out/rom_head.bin, found through -I${build}), as SGDK's makefile.gen does.
+{
+    "format": 1,
+    "order": 20,
+    "id": "m68k-elf",
+    "name": "GCC (m68k-elf)",
+    "options": {
+        "common": [
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"]
+        ],
+        "compiler": [
+            "common",
+            "$libraries.compile",
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-g1 -gdwarf-3"],
+            ["build.debugInfo", "full", "-g -gdwarf-3"],
+            ["build.optimize", "none", "-O0"], ["build.optimize", "size", "-Os"],
+            ["build.optimize", "speed", "-O2"],
+            ["build.warnings", "none", "-w"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-Wall -Wextra"],
+            ["build.warningsAsErrors", "true", "-Werror"], ["build.warningsAsErrors", "false", ""],
+            ["tool.m68k-elf.cflags", null, "${item}"]
+        ],
+        "assembler": [
+            "common",
+            "$libraries.compile",
+            ["build.debugInfo", null, "-Wa,-I${build}", "trait:own-boot"],
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-g -gdwarf-3"],
+            ["build.debugInfo", "full", "-g -gdwarf-3"],
+            ["tool.m68k-elf.asflags", null, "${item}"]
+        ]
+    },
+    "profiles": [
+        {
+            "platform": "megadrive",
+            "object": "${objectDir}/${stem}.o",
+            "output": "${build}/${name}.bin",
+            "symbols": "${build}/${name}.elf",
+            "symbolFormat": "elf-symbols",
+            "lines": "${build}/${name}.elf",
+            "lineFormat": "elf-dwarf",
+            "newProject": { "main": "src/main.s", "template": "md-gas.s",
+                            "files": { "md.ld": "md.ld" } },
+            "steps": [
+                { "kind": "compile", "sources": "*.s;*.S", "tool": "m68k-elf",
+                  "command": "${bin}/m68k-elf-gcc${exe} -c -m68000 -x assembler-with-cpp -Wa,--register-prefix-optional,--bitwise-or -MMD -MF ${depfile} -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                // SGDK's header: a C file made into the bytes sega.s includes, not linked
+                { "kind": "compile", "sources": "rom_head.c", "tool": "m68k-elf",
+                  "when": "trait:own-boot", "readBy": "sega.s",
+                  "command": "${bin}/m68k-elf-gcc${exe} -c -m68000 -ffreestanding -MMD -MF ${depfile} -o ${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "then", "tool": "m68k-elf",
+                  "command": "${bin}/m68k-elf-objcopy${exe} -O binary",
+                  "inputs": "${input} ${object}", "object": "${build}/out/rom_head.bin",
+                  "verb": "Making the header of" },
+                { "kind": "compile", "sources": "*.c", "tool": "m68k-elf",
+                  "command": "${bin}/m68k-elf-gcc${exe} -c -m68000 -ffreestanding -MMD -MF ${depfile} -o ${object}",
+                  "options": ["compiler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                // the ELF image (GCC's runtime, libgcc, for what C's code calls), then its ROM
+                { "kind": "link", "tool": "m68k-elf",
+                  "command": "${bin}/m68k-elf-gcc${exe} -m68000 -nostdlib -o ${output}",
+                  "options": [
+                      ["build.debugInfo", null, "-T md.ld", "!trait:own-boot"],
+                      ["build.libraryDirs", null, "-L${item}"],
+                      ["tool.m68k-elf.ldflags", null, "${item}"]
+                  ],
+                  "inputs": "${object}",
+                  "after": [
+                      ["build.libraries", null, "-l${item}"], "$libraries.link",
+                      ["build.debugInfo", null, "-lgcc"]   // always: after the others
+                  ],
+                  "object": "${build}/${name}.elf", "verb": "Linking" },
+                { "kind": "then", "tool": "m68k-elf",
+                  "command": "${bin}/m68k-elf-objcopy${exe} -O binary",
+                  "inputs": "${input} ${output}", "verb": "Making the ROM" }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,111 @@
+// ride-c64's settings, commands and menus (D-135); what each does is apps/ride-c64/app's.
+{
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "pal",
+            "restarts": true, "ide": false,
+            "labels": { "pal": "C64 (&PAL)", "ntsc": "C64 (&NTSC)", "c64c": "C64&C" }
+        },
+        {
+            "id": "drive", "label": "&Drive", "values": "drives", "default": "1541",
+            "restarts": true, "help": "The disk drive, device 8: its DOS among the firmware",
+            "labels": { "1541": "&1541", "1541-ii": "1541-&II", "none": "&None" }
+        },
+        {
+            "id": "fast-load", "label": "&Fast load", "ideDefault": true,
+            "help": "A program loads at once from a tape (each block the KERNAL reads put in memory) or a disk (LOAD's file put in memory), the machine at full speed while the tape turns or the drive's motor runs; or as on the machine"
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [ [ "Programs, tapes, disks, cartridges and ZIP archives",
+                               "*.prg;*.t64;*.tap;*.d64;*.crt;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "tape.new": {
+            "label": "&New...",
+            "file": { "mode": "save", "title": "New tape", "name": "tape.tap",
+                      "filters": [ [ "Tapes", "*.tap" ] ] }
+        },
+        "tape.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert tape", "zip": true,
+                "filters": [ [ "Tapes and ZIP archives", "*.tap;*.zip" ], [ "All files", "*" ] ]
+            }
+        },
+        "tape.play": "&Play",
+        "tape.record": "Re&cord",
+        "tape.rewind": "&Rewind",
+        "tape.browse": "&Browse...",
+        "tape.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save tape as", "name": "tape.tap",
+                      "filters": [ [ "Tapes", "*.tap" ] ] }
+        },
+        "tape.eject": "&Eject",
+        "disk.new": {
+            "label": "&New...",
+            "file": { "mode": "save", "title": "New disk", "name": "disk.d64",
+                      "filters": [ [ "Disks", "*.d64" ] ] }
+        },
+        "disk.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert disk", "zip": true,
+                "filters": [ [ "Disks and ZIP archives", "*.d64;*.zip" ], [ "All files", "*" ] ]
+            }
+        },
+        "disk.eject": "&Eject",
+        "disk.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save disk as", "name": "disk.d64",
+                      "filters": [ [ "Disks", "*.d64" ] ] }
+        },
+        "disk.writeProtect": "&Write protect",
+        "cartridge.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert cartridge", "zip": true,
+                "filters": [ [ "Cartridges and ZIP archives", "*.crt;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.freeze": "&Freeze",
+        "cartridge.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save cartridge as", "name": "cartridge.crt",
+                      "filters": [ [ "Cartridges", "*.crt" ] ] }
+        },
+        "cartridge.eject": "&Eject"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-", "@machine",
+                       "-", "@fast-load" ]
+        },
+        {
+            "label": "&Tape",
+            "items": [ "tape.new", "tape.insert", "-", "tape.play", "tape.record",
+                       "tape.rewind", "tape.browse", "-", "tape.saveAs", "tape.eject" ]
+        },
+        {
+            "label": "&Cartridge",
+            "items": [ "cartridge.insert", "cartridge.freeze", "-", "cartridge.saveAs",
+                       "cartridge.eject" ]
+        },
+        {
+            "label": "&Disk",
+            "items": [ "@drive", "-", "disk.new", "disk.insert", "disk.eject", "disk.saveAs", "-",
+                       "disk.writeProtect" ]
+        },
+        "options",
+        "view"
+    ]
+}

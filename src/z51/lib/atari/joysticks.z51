@@ -1,0 +1,32 @@
+/// joysticks.z51 — the Atari's two joysticks: their directions on the PIA's port A (joystick 1's
+/// the low nibble, joystick 2's the high one), their triggers on GTIA (TRIG0, TRIG1).
+/// atari_get_joystick gives a joystick's directions and trigger down now as bits:
+/// `if atari_get_joystick(1) & ATARI_JOY_LEFT != 0 { ... }`.
+
+/// a joystick's bits (INPUT_'s)
+const ATARI_JOY_UP = 0x01
+const ATARI_JOY_DOWN = 0x02
+const ATARI_JOY_LEFT = 0x04
+const ATARI_JOY_RIGHT = 0x08
+const ATARI_JOY_FIRE = 0x10
+
+/// joystick 1 or 2's bits down now (ATARI_JOY_ bits; 0 with none): its nibble of PORTA, 0 each
+/// line held, inverted; its trigger 0 while pressed
+asm fn atari_get_joystick(n: byte in A): byte in A {
+    tax
+    lda 0xD300
+    cpx #1
+    beq one
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+one:
+    eor #0xFF
+    and #0x0F
+    ldy 0xD00F,x
+    bne done
+    ora #0x10
+done:
+    rts
+}

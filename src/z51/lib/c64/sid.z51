@@ -1,0 +1,189 @@
+/// sid.z51 — the C64's sound: its SID's three voices (0-2), each a waveform (C64_SID_TRIANGLE,
+/// _SAWTOOTH, _PULSE of a width, _NOISE; with C64_SID_SYNC and C64_SID_RING to the voice before)
+/// at a frequency, with an envelope: its attack, decay and release, its sustain level the voice's
+/// volume (0 silent: the gate off, the release); the filter, the volume of all; tunes (notes.z51's)
+/// played on the three. Its registers are at D400h-D41Ch (write only).
+///
+/// The functions write what the SID is to get; c64_sid_update() gives it to the SID and moves
+/// the tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in
+/// its loop; at 60 frames a second (an NTSC C64) the tunes skip one in six, so they keep the
+/// tempo of 50 (the first c64_sid_update measures the TV system: c64_get_tv_system). Frequencies
+/// are a PAL C64's (its 0.985248 MHz: Hz x 17.03), made the same pitch on an NTSC one (1.022727
+/// MHz). A voice starts as a square wave (a pulse of width 2048), its attack, decay and release
+/// the fastest; a tune's note starts its attack again, a volume raised too (the SID's sustain
+/// level only falls while the gate is on).
+
+import "notes"
+import "c64/screen"
+
+/// a voice's waveforms (c64_sid_set_wave), and its links to the voice before it
+const C64_SID_TRIANGLE = 0x10
+const C64_SID_SAWTOOTH = 0x20
+const C64_SID_PULSE = 0x40
+const C64_SID_NOISE = 0x80
+const C64_SID_SYNC = 0x02
+const C64_SID_RING = 0x04
+/// the filter's modes (c64_sid_set_filter), together or alone
+const C64_SID_LOW_PASS = 0x10
+const C64_SID_BAND_PASS = 0x20
+const C64_SID_HIGH_PASS = 0x40
+
+/// the SID's frequency of each note of the octave C1-B1 on a PAL C64 (Hz x 16777216 / 985248)
+const _PERIOD: word[12] = [557, 590, 625, 662, 702, 743, 788, 834, 884, 937, 992, 1051]
+#define _FREQUENCIES
+/// a frequency is doubled while under this
+const _FREQUENCY_LIMIT = 0x8000
+
+/// tunes move on every frame at 50 a second, five in six at 60
+const _EVERY_FRAME = false
+
+inline fn _is_tune_frame(): bool {
+    return _is_tune_frame_at(c64_get_frame_rate() == 50)
+}
+
+/// each voice as the SID gets it at the next c64_sid_update: its frequency, its level (the
+/// sustain's, 0 the gate off), its waveform, pulse width, attack and decay, release; to start
+/// its attack again; the level and the gate last written. The filter's registers, the volume
+/// with the filter's modes
+var _freq: word[3]
+var _level: byte[3]
+var _wave: byte[3] = [C64_SID_PULSE, C64_SID_PULSE, C64_SID_PULSE]
+var _width: word[3] = [2048, 2048, 2048]
+var _ad: byte[3]
+var _release: byte[3]
+var _restart: bool[3]
+var _written: byte[3]
+var _gated: bool[3]
+var _cutoff: word
+var _resonance: byte
+var _mode_volume: byte = 15
+
+#include "tunes.inc"
+
+/// a voice's frequency: a PAL C64's (Hz x 17.03; the same pitch on an NTSC one)
+fn c64_sid_set_frequency(ch: byte, f: word) {
+    _freq[ch] = f
+}
+
+/// a voice's frequency at a note (notes.z51: 60 the middle C; from 24)
+fn c64_sid_set_note(ch: byte, note: byte) {
+    _freq[ch] = _note_period(note)
+}
+
+/// a voice's volume, its sustain level: 0 (silent: the gate off, its release) to 15
+fn c64_sid_set_volume(ch: byte, v: byte) {
+    _volume[ch] = v
+    _level[ch] = v
+}
+
+/// a voice's waveform: C64_SID_TRIANGLE, _SAWTOOTH, _PULSE or _NOISE (two or more together mix
+/// as the SID does), with C64_SID_SYNC or C64_SID_RING (to voice ch - 1, voice 2's for voice 0)
+fn c64_sid_set_wave(ch: byte, wave: byte) {
+    _wave[ch] = wave & 0xFE
+}
+
+/// a pulse's width: 0-4095 (2048 a square)
+fn c64_sid_set_pulse_width(ch: byte, w: word) {
+    _width[ch] = w
+}
+
+/// a voice's attack, decay and release (0-15 each: 2 ms to 8 s, 6 ms to 24 s)
+fn c64_sid_set_envelope(ch: byte, attack: byte, decay: byte, release: byte) {
+    _ad[ch] = attack << 4 | decay & 15
+    _release[ch] = release & 15
+}
+
+/// a voice's attack started again at the next c64_sid_update (a new note on the same level)
+fn c64_sid_restart(ch: byte) {
+    _restart[ch] = true
+}
+
+/// the filter: its cutoff (0-2047), its resonance (0-15), the voices through it (bits 0-2), its
+/// modes (C64_SID_LOW_PASS, _BAND_PASS, _HIGH_PASS; 0 none)
+fn c64_sid_set_filter(cutoff: word, resonance: byte, voices: byte, modes: byte) {
+    _cutoff = cutoff
+    _resonance = resonance << 4 | voices & 7
+    _mode_volume = _mode_volume & 15 | modes & 0x70
+}
+
+/// the volume of all: 0-15 (15 the start's)
+fn c64_sid_set_master_volume(v: byte) {
+    _mode_volume = _mode_volume & 0x70 | v & 15
+}
+
+/// a tune on a voice, from its first note
+fn c64_sid_play(ch: byte, tune: *byte) {
+    _play(ch, tune)
+}
+
+/// whether the voice's tune is still playing
+fn c64_sid_is_playing(ch: byte): bool {
+    return _on[ch]
+}
+
+/// the voice silent (its release), its tune stopped
+fn c64_sid_stop(ch: byte) {
+    _stop(ch)
+}
+
+/// every voice silent, every tune stopped
+fn c64_sid_stop_all() {
+    for ch in 0..2 { _stop(ch) }
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the voices to the SID. Once a frame
+fn c64_sid_update() {
+    _step_tunes()
+    _out()
+}
+
+/// (tunes.inc's) a note's frequency: its attack again; a voice's level
+inline fn _set_tone(ch: byte, f: word) {
+    _freq[ch] = f
+    _restart[ch] = true
+}
+
+inline fn _set_level(ch: byte, v: byte) {
+    _level[ch] = v
+}
+
+/// (a voice's wave is always on)
+inline fn _tone_on(ch: byte) {
+}
+
+/// a PAL frequency made the same pitch on an NTSC C64 (0.96335 times: 1 - 1/32 - 1/256 -
+/// 1/1024)
+fn _on_tv(f: word): word {
+    if c64_get_tv_system() == C64_NTSC { f -= (f >> 5) + (f >> 8) + (f >> 10) }
+    return f
+}
+
+/// the voices to the SID: each one's frequency, pulse width, envelope and control (its gate on
+/// while its level is not 0, off and on again to start its attack), the filter, the volume
+fn _out() {
+    for ch in 0..2 {
+        var at: word = 0xD400 + (word)(ch * 7)
+        var f: word = _on_tv(_freq[ch])
+        mem[at] = lo(f)
+        mem[at + 1] = hi(f)
+        mem[at + 2] = lo(_width[ch])
+        mem[at + 3] = hi(_width[ch])
+        mem[at + 5] = _ad[ch]
+        var v: byte = _level[ch]
+        if v == 0 {
+            mem[at + 4] = _wave[ch]
+            _gated[ch] = false
+        } else {
+            mem[at + 6] = v << 4 | _release[ch]
+            if _restart[ch] || !_gated[ch] || v > _written[ch] { mem[at + 4] = _wave[ch] }
+            mem[at + 4] = _wave[ch] | 1
+            _gated[ch] = true
+        }
+        _written[ch] = v
+        _restart[ch] = false
+    }
+    mem[0xD415] = lo(_cutoff) & 7
+    mem[0xD416] = lo(_cutoff >> 3)
+    mem[0xD417] = _resonance
+    mem[0xD418] = _mode_volume
+}

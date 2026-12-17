@@ -34,7 +34,7 @@
  * A link step's runtime is the files that go with the program (DOS/4GW's
  * DOS4GW.EXE): copied beside it, and into the dist directory with it.
  * A program may be made by the IDE from the toolchain's (a conversion,
- * D-060, D-080): the Spectrum's .trd or .dsk (zx.output) from the .tap
+ * D-060, D-080): the Spectrum's .trd, .dsk or .tzx (zx.output) from the .tap
  * the toolchain builds (fmt_zx_tap_disk: a TR-DOS disk the Pentagon
  * boots, a +3DOS disk the +3's Loader boots), its platform's; or one a
  * profile names (z88dk's CPC disk); ${output} is then the toolchain's
@@ -66,7 +66,10 @@
 enum IDEStepKind {
     IDE_STEP_COMPILE,
     IDE_STEP_LINK,
-    IDE_STEP_PROGRAM
+    IDE_STEP_PROGRAM,
+    IDE_STEP_THEN      /* goes on with the COMPILE, LINK (or THEN) step before it in the
+                          profile: what that one wrote, ${input}, is what this one reads; after
+                          a link, the last writes the program and the others their `object` */
 };
 
 /* How a step knows what a source includes. */
@@ -88,6 +91,16 @@ struct IDEToolchainOption {
     const char *value;
     const char *arguments;   /* words; "" adds none */
     const char *when;
+};
+
+/* A LINK step's file of objects (IDEToolchainStep::list), written by the IDE before it
+ * runs: `head` (NULL: none), a line of `line` per object (${object}), then the words of the
+ * rows `after`, a line each. `file`: where, a template. */
+struct IDEToolchainList {
+    const char               *file;
+    const char               *head;
+    const char               *line;
+    const IDEToolchainOption *after;
 };
 
 struct IDEToolchainStep {
@@ -115,6 +128,17 @@ struct IDEToolchainStep {
      * the profile's lineFormat and the source ("${objectDir}/${stem}.lis": z80asm's listing;
      * asm6f's, which does not name its source); NULL: none. */
     const char               *lines;
+    /* COMPILE, THEN: the file it writes, a template ("${objectDir}/${stem}.ps": a file the
+     * next THEN step reads); NULL: the profile's object. The last step of a chain writes
+     * the object the link takes. */
+    const char               *object;
+    /* LINK: the file of the objects it links (WLA-DX's linkfile), its inputs then naming
+     * it (${list}) once; NULL: the inputs once per object. */
+    const struct IDEToolchainList *list;
+    /* COMPILE: file patterns of the sources whose steps read what its chain makes, instead
+     * of the link (SGDK's rom_head.c made into the header sega.s takes in): its chain is
+     * planned before the others and its last file is one of their inputs; NULL: linked. */
+    const char               *readBy;
 };
 
 /* The places of the libraries' arguments in a step's rows (IDEToolchainOption::setting). */
@@ -163,11 +187,14 @@ struct IDEProgramConversion {
 
 /* What a new project of a profile starts with (New project, D-055): its first source `main`
  * (relative to the project), the text of file `templateFile` (absolute: the catalog's
- * templates/), and the project's settings it needs (a JSON object's text). */
+ * templates/), its other files (`files`: each a path relative to the project and its
+ * template's absolute path, NULL after the last; NULL: none: a linker's configuration), and
+ * the project's settings it needs (a JSON object's text). */
 struct IDEToolchainStarter {
-    const char *main;
-    const char *templateFile;
-    const char *settings;
+    const char        *main;
+    const char        *templateFile;
+    const char *const *files;
+    const char        *settings;
 };
 
 struct IDEToolchain {
@@ -186,6 +213,9 @@ struct IDEToolchain {
     const char                    *lineFormat;
     /* "NAME=template" for every step's tool, after the tool's own; NULL-terminated, or NULL. */
     const char *const             *environment;
+    /* "name=text": what its templates name ${name} ("target=+sms -subtype=gamegear");
+     * NULL-terminated, or NULL. */
+    const char *const             *variables;
     /* PROGRAM: a regular expression (core/regex) of the line that makes a source the one the
      * program starts in (^\s*fn\s+main\s*\( for Z51), the project's sources of the step
      * searched for it; NULL: the project's `main` names it (an assembler's program starts at
@@ -214,6 +244,9 @@ public:
     static bool        inList(const char *list, const char *platform);
     /* The name of platform `id` ("msdos": "MS-DOS"); `id` if unknown. */
     static const char *platformName(const char *id);
+    /* The short name of platform `id` ("zxspectrum": "zx"), as its settings, its Z51
+     * library and its resources' folders (res-zx) have it; `id` if unknown. */
+    static const char *platformShortName(const char *id);
     /* The language id of platform `id`'s assembly ("z80asm", IDELanguages); NULL if unknown. */
     static const char *platformAssembly(const char *id);
     static bool        isPlatform(const char *id);

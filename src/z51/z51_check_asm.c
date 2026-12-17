@@ -36,9 +36,10 @@ const Z51AsmLabel *z51_fn_label(const Z51Fn *f, const char *name)
 
 
 /* An inline fn that only hands its parameters on, as they are and in their order, to a function
- * (a machine's name for a shared one: inline fn zx_ay_stop(ch: byte) { _ay_stop(ch) }): that
- * function, which asm calls in its place (the inline fn has no code); else `s` itself. */
-static Z51Sym *forwarded(Z51 *r, Z51Sym *s)
+ * (a machine's name for a shared one: inline fn zx_ay_stop(ch: byte) { _ay_stop(ch) }), or to
+ * another such inline fn: that function, which asm calls in its place (the inline fn has no
+ * code); else `s` itself. */
+static Z51Sym *forwarded_from(Z51 *r, Z51Sym *s, int depth)
 {
     const Z51Fn *f = s && s->kind == Z51_S_FN ? s->f : NULL;
     const Z51Stmt *b = f && f->is_inline && f->body && f->body->kind == Z51_ST_BLOCK
@@ -60,7 +61,15 @@ static Z51Sym *forwarded(Z51 *r, Z51Sym *s)
     r->unit = f->unit;
     Z51Sym *t = e->sym ? e->sym : z51_lookup(r, e->name);
     r->unit = unit;
+    if (t && t->kind == Z51_S_FN && t->f->is_inline && depth < 8) {
+        t = forwarded_from(r, t, depth + 1);   /* (inline fns calling each other: no end) */
+    }
     return t && t->kind == Z51_S_FN && !t->f->is_inline ? t : s;
+}
+
+static Z51Sym *forwarded(Z51 *r, Z51Sym *s)
+{
+    return forwarded_from(r, s, 0);
 }
 
 /* a label of the function: fn.name */
@@ -174,6 +183,7 @@ static char *rewrite_asm_line(Z51 *r, const char *s, size_t n, int line)
                 Z51Sym *sy = forwarded(r, z51_lookup(r, name));
                 if (sy && sy->kind == Z51_S_FN) {
                     z51_add_call(r->cur, sy->f);
+                    z51_add_asm_call(r->cur, sy->f);
                     if (z51_has_imm(sy->f)) {
                         z51_err_at(r, line, 1,
                                    "%s has imm parameters, which its calls write: call it from "
@@ -181,9 +191,9 @@ static char *rewrite_asm_line(Z51 *r, const char *s, size_t n, int line)
                                    name);
                     }
                 }
-                if (sy && sy->kind == Z51_S_FN && z51_sym_bank(sy) >= 0 &&
-                    z51_sym_bank(sy) != r->ctx_bank) {
-                    sy->f->far = true; /* from another bank: through the call that pages it in */
+                if (sy && sy->kind == Z51_S_FN && z51_far_call(r, sy->f, r->ctx_bank)) {
+                    sy->f->far |= z51_sym_bank(sy) >= 0; /* from another bank: through the call
+                                                            that pages it in */
                     PUTS("@far.");
                     PUTS(sy->label);
                     continue;

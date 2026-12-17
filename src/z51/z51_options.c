@@ -1,7 +1,7 @@
 /*
  * z51/z51_options.c - The compiler's options as a command line writes them
- * (-O, -D, -I, --org, --machine, --code): one reading for z51c's command line and
- * the IDE's analysis, which gives the arguments its builds give z51.
+ * (-O, -D, -I, --org, --machine, --code, --mapper, --pointers): one reading for z51c's
+ * command line and the IDE's analysis, which gives the arguments its builds give z51.
  */
 #include "z51/z51.h"
 
@@ -57,6 +57,22 @@ static bool opt_org(Z51Options *o, const char *v)
     return true;
 }
 
+static bool opt_mapper(Z51Options *o, const char *v)
+{
+    Z51Mapper m;
+    if (!z51_mapper_named(v, &m)) {
+        return false;
+    }
+    o->mapper = (int)m;
+    return true;
+}
+
+static bool opt_pointers(Z51Options *o, const char *v)
+{
+    o->far_pointers = !strcmp(v, "far");
+    return o->far_pointers || !strcmp(v, "near");
+}
+
 static bool opt_code(Z51Options *o, const char *v)
 {
     o->code = !strcmp(v, "rom") ? 1 : !strcmp(v, "ram") ? 0 : -2;
@@ -71,6 +87,7 @@ static const struct {
 } OPTIONS[] = {
     { "--machine", opt_machine }, { "-O", opt_optimize }, { "-D", opt_define },
     { "-I", opt_include },        { "--org", opt_org },         { "--code", opt_code },
+    { "--mapper", opt_mapper },   { "--pointers", opt_pointers },
 };
 
 void z51_options_init(Z51Options *o)
@@ -80,6 +97,7 @@ void z51_options_init(Z51Options *o)
     o->optimize = Z51_OPTIMIZE_BALANCED;
     o->org = -1;
     o->code = -1;
+    o->mapper = -1;
 }
 
 int z51_options_parse(Z51Options *o, int argc, const char *const *argv, int i, char *err,
@@ -114,6 +132,12 @@ int z51_options_parse(Z51Options *o, int argc, const char *const *argv, int i, c
 void z51_options_apply(Z51 *r, const Z51Options *o)
 {
     z51_set_machine(r, o->machine);
+    if (o->mapper >= 0) {
+        z51_set_mapper(r, (Z51Mapper)o->mapper);
+    }
+    if (o->far_pointers) {
+        z51_set_far_pointers(r, true);
+    }
     z51_set_optimize(r, o->optimize);
     if (o->code >= 0) {
         z51_set_code(r, o->code == 1);

@@ -1,14 +1,34 @@
 /// graphics.z51 — points, lines and shapes on the bitmap, the same on every machine that has one
-/// (not the Master System: tiles only). Made of the machine's module (zx/graphics,
-/// cpc/graphics, msx/graphics). It draws in the colors the machine's module set.
+/// (not the Master System, the Game Gear, the NES, the SNES or the Game Boy: tiles only; the
+/// ZX81's its block pixels, 64 x 48). Made of the machine's module (zx/graphics, cpc/graphics,
+/// msx/graphics, c64/graphics: its bitmaps, C64_SCREEN 3 and 4; atari/graphics: its bitmaps,
+/// ATARI_SCREEN 2 and 3; zx81/graphics). It draws in the colors the machine's module set.
 #if ZX
 import "zx/graphics"
 #elif CPC
 import "cpc/graphics"
 #elif MSX
 import "msx/graphics"
+#elif SG_1000
+import "sg/graphics"
+#elif COLECOVISION
+import "coleco/graphics"
 #elif MASTER_SYSTEM
 #error "the Master System has no shapes on the bitmap"
+#elif GAME_GEAR
+#error "the Game Gear has no shapes on the bitmap"
+#elif NES
+#error "the NES has no shapes on the bitmap"
+#elif SNES
+#error "the SNES has no shapes on the bitmap"
+#elif GAME_BOY
+#error "the Game Boy has no shapes on the bitmap"
+#elif C64
+import "c64/graphics"
+#elif ATARI
+import "atari/graphics"
+#elif ZX81
+import "zx81/graphics"
 #endif
 import "screen"
 
@@ -16,24 +36,42 @@ import "screen"
 const DRAW_SET = ZX_DRAW_SET
 #elif CPC
 const DRAW_SET = CPC_DRAW_SET
-#elif MSX
-const DRAW_SET = MSX_DRAW_SET
+#elif MSX || SG_1000 || COLECOVISION
+const DRAW_SET = TMS_DRAW_SET
+#elif C64
+const DRAW_SET = C64_DRAW_SET
+#elif ATARI
+const DRAW_SET = ATARI_DRAW_SET
+#elif ZX81
+const DRAW_SET = ZX81_DRAW_SET
 #endif
 
 #if ZX
 const DRAW_RESET = ZX_DRAW_RESET
 #elif CPC
 const DRAW_RESET = CPC_DRAW_RESET
-#elif MSX
-const DRAW_RESET = MSX_DRAW_RESET
+#elif MSX || SG_1000 || COLECOVISION
+const DRAW_RESET = TMS_DRAW_RESET
+#elif C64
+const DRAW_RESET = C64_DRAW_RESET
+#elif ATARI
+const DRAW_RESET = ATARI_DRAW_RESET
+#elif ZX81
+const DRAW_RESET = ZX81_DRAW_RESET
 #endif
 
 #if ZX
 const DRAW_XOR = ZX_DRAW_XOR
 #elif CPC
 const DRAW_XOR = CPC_DRAW_XOR
-#elif MSX
-const DRAW_XOR = MSX_DRAW_XOR
+#elif MSX || SG_1000 || COLECOVISION
+const DRAW_XOR = TMS_DRAW_XOR
+#elif C64
+const DRAW_XOR = C64_DRAW_XOR
+#elif ATARI
+const DRAW_XOR = ATARI_DRAW_XOR
+#elif ZX81
+const DRAW_XOR = ZX81_DRAW_XOR
 #endif
 
 /// how the next points, lines and shapes are drawn: DRAW_SET, DRAW_RESET or DRAW_XOR
@@ -42,8 +80,14 @@ inline fn set_draw_mode(m: byte) {
     zx_set_draw_mode(m)
 #elif CPC
     cpc_set_draw_mode(m)
-#elif MSX
-    msx_set_draw_mode(m)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_draw_mode(m)
+#elif C64
+    c64_set_draw_mode(m)
+#elif ATARI
+    atari_set_draw_mode(m)
+#elif ZX81
+    zx81_set_draw_mode(m)
 #endif
 }
 
@@ -53,8 +97,14 @@ inline fn get_draw_mode(): byte {
     return zx_get_draw_mode()
 #elif CPC
     return cpc_get_draw_mode()
-#elif MSX
-    return msx_get_draw_mode()
+#elif MSX || SG_1000 || COLECOVISION
+    return tms_get_draw_mode()
+#elif C64
+    return c64_get_draw_mode()
+#elif ATARI
+    return atari_get_draw_mode()
+#elif ZX81
+    return zx81_get_draw_mode()
 #endif
 }
 
@@ -64,8 +114,14 @@ inline fn draw_pixel(x: ScreenX, y: byte) {
     zx_draw_pixel(x, y)
 #elif CPC
     cpc_draw_pixel(x, y)
-#elif MSX
-    msx_draw_pixel(x, y)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_pixel(x, y)
+#elif C64
+    c64_draw_pixel(x, y)
+#elif ATARI
+    atari_draw_pixel(x, y)
+#elif ZX81
+    zx81_draw_pixel(x, y)
 #endif
 }
 
@@ -75,8 +131,14 @@ inline fn get_pixel(x: ScreenX, y: byte): bool {
     return zx_get_pixel(x, y)
 #elif CPC
     return cpc_get_pixel(x, y)
-#elif MSX
-    return msx_get_pixel(x, y)
+#elif MSX || SG_1000 || COLECOVISION
+    return tms_get_pixel(x, y)
+#elif C64
+    return c64_get_pixel(x, y)
+#elif ATARI
+    return atari_get_pixel(x, y)
+#elif ZX81
+    return zx81_get_pixel(x, y)
 #endif
 }
 
@@ -87,8 +149,14 @@ inline fn draw_line(x1: ScreenX, y1: byte, x2: ScreenX, y2: byte) {
     zx_draw_line(x1, y1, x2, y2)
 #elif CPC
     cpc_draw_line(x1, y1, x2, y2)
-#elif MSX
-    msx_draw_line(x1, y1, x2, y2)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_line(x1, y1, x2, y2)
+#elif C64
+    c64_draw_line(x1, y1, x2, y2)
+#elif ATARI
+    atari_draw_line(x1, y1, x2, y2)
+#elif ZX81
+    zx81_draw_line(x1, y1, x2, y2)
 #endif
 }
 
@@ -98,8 +166,14 @@ inline fn draw_rect(x: ScreenX, y: byte, w: ScreenX, h: byte) {
     zx_draw_rect(x, y, w, h)
 #elif CPC
     cpc_draw_rect(x, y, w, h)
-#elif MSX
-    msx_draw_rect(x, y, w, h)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_rect(x, y, w, h)
+#elif C64
+    c64_draw_rect(x, y, w, h)
+#elif ATARI
+    atari_draw_rect(x, y, w, h)
+#elif ZX81
+    zx81_draw_rect(x, y, w, h)
 #endif
 }
 
@@ -109,8 +183,14 @@ inline fn fill_rect(x: ScreenX, y: byte, w: ScreenX, h: byte) {
     zx_fill_rect(x, y, w, h)
 #elif CPC
     cpc_fill_rect(x, y, w, h)
-#elif MSX
-    msx_fill_rect(x, y, w, h)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_fill_rect(x, y, w, h)
+#elif C64
+    c64_fill_rect(x, y, w, h)
+#elif ATARI
+    atari_fill_rect(x, y, w, h)
+#elif ZX81
+    zx81_fill_rect(x, y, w, h)
 #endif
 }
 
@@ -122,8 +202,14 @@ inline fn draw_circle(cx: ScreenX, cy: byte, r: byte) {
     zx_draw_circle(cx, cy, r)
 #elif CPC
     cpc_draw_circle(cx, cy, r)
-#elif MSX
-    msx_draw_circle(cx, cy, r)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_circle(cx, cy, r)
+#elif C64
+    c64_draw_circle(cx, cy, r)
+#elif ATARI
+    atari_draw_circle(cx, cy, r)
+#elif ZX81
+    zx81_draw_circle(cx, cy, r)
 #endif
 }
 
@@ -133,8 +219,14 @@ inline fn draw_xor(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
     zx_draw_xor(x, y, w, h, gfx)
 #elif CPC
     cpc_draw_xor(x, y, w, h, gfx)
-#elif MSX
-    msx_draw_xor(x, y, w, h, gfx)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_xor(x, y, w, h, gfx)
+#elif C64
+    c64_draw_xor(x, y, w, h, gfx)
+#elif ATARI
+    atari_draw_xor(x, y, w, h, gfx)
+#elif ZX81
+    zx81_draw_xor(x, y, w, h, gfx)
 #endif
 }
 
@@ -144,8 +236,14 @@ inline fn draw_or(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
     zx_draw_or(x, y, w, h, gfx)
 #elif CPC
     cpc_draw_or(x, y, w, h, gfx)
-#elif MSX
-    msx_draw_or(x, y, w, h, gfx)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_or(x, y, w, h, gfx)
+#elif C64
+    c64_draw_or(x, y, w, h, gfx)
+#elif ATARI
+    atari_draw_or(x, y, w, h, gfx)
+#elif ZX81
+    zx81_draw_or(x, y, w, h, gfx)
 #endif
 }
 
@@ -155,14 +253,20 @@ inline fn draw_mask(x: ScreenX, y: byte, w: byte, h: byte, gfx: *byte) {
     zx_draw_mask(x, y, w, h, gfx)
 #elif CPC
     cpc_draw_mask(x, y, w, h, gfx)
-#elif MSX
-    msx_draw_mask(x, y, w, h, gfx)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_draw_mask(x, y, w, h, gfx)
+#elif C64
+    c64_draw_mask(x, y, w, h, gfx)
+#elif ATARI
+    atari_draw_mask(x, y, w, h, gfx)
+#elif ZX81
+    zx81_draw_mask(x, y, w, h, gfx)
 #endif
 }
 
 /// the bytes save_rect keeps for each of a rectangle's (the MSX's colors too)
-#if MSX
-const RECT_BYTES = MSX_RECT_BYTES
+#if MSX || SG_1000 || COLECOVISION
+const RECT_BYTES = TMS_RECT_BYTES
 #else
 const RECT_BYTES = 1
 #endif
@@ -174,8 +278,14 @@ inline fn save_rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte) {
     zx_save_rect(x, y, w, h, buf)
 #elif CPC
     cpc_save_rect(x, y, w, h, buf)
-#elif MSX
-    msx_save_rect(x, y, w, h, buf)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_save_rect(x, y, w, h, buf)
+#elif C64
+    c64_save_rect(x, y, w, h, buf)
+#elif ATARI
+    atari_save_rect(x, y, w, h, buf)
+#elif ZX81
+    zx81_save_rect(x, y, w, h, buf)
 #endif
 }
 
@@ -185,8 +295,14 @@ inline fn restore_rect(x: ScreenX, y: byte, w: byte, h: byte, buf: *byte) {
     zx_restore_rect(x, y, w, h, buf)
 #elif CPC
     cpc_restore_rect(x, y, w, h, buf)
-#elif MSX
-    msx_restore_rect(x, y, w, h, buf)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_restore_rect(x, y, w, h, buf)
+#elif C64
+    c64_restore_rect(x, y, w, h, buf)
+#elif ATARI
+    atari_restore_rect(x, y, w, h, buf)
+#elif ZX81
+    zx81_restore_rect(x, y, w, h, buf)
 #endif
 }
 

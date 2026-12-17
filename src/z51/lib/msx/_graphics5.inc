@@ -35,7 +35,7 @@ fn _line(x: word, y: word, long: word, short: word, arg: byte, c: byte, op: byte
 asm fn _pset(x: byte in C, y: byte in B, c: byte in E, op: byte in D) {
     push bc
     call msx_wait_engine
-    call msx_hold_interrupts
+    call tms_hold_interrupts
     ld a,36
     out (0x99),a
     ld a,0x91
@@ -60,13 +60,13 @@ asm fn _pset(x: byte in C, y: byte in B, c: byte in E, op: byte in D) {
     ld a,d
     or 0x50
     out (0x9B),a
-    jp msx_release_interrupts
+    jp tms_release_interrupts
 }
 
 /// the color (E) and the logical operation (D) of the draw mode: the ink, the paper
-/// (MSX_DRAW_RESET) or the ink XORed (MSX_DRAW_XOR)
+/// (TMS_DRAW_RESET) or the ink XORed (TMS_DRAW_XOR)
 asm fn _pen() {
-    ld a,(msx_cell_color)
+    ld a,(tms_cell_color)
     ld e,a
     ld d,0
     ld a,(_mode)
@@ -109,9 +109,9 @@ inline fn _addr5(x: byte, y: byte): word {
 fn _get_pixel5(x: byte, y: byte): bool {
     if y >= _H5 { return false }
     msx_wait_engine()
-    var v: byte = msx_read_vram(_addr5(x, y))
+    var v: byte = tms_read_vram(_addr5(x, y))
     if x & 1 == 0 { v >>= 4 }
-    return (v ^ msx_cell_color) & 15 != 0
+    return (v ^ tms_cell_color) & 15 != 0
 }
 
 /// a line from (x1, y1) to (x2, y2), both ends drawn, each point once: the engine's LINE; one
@@ -236,8 +236,8 @@ var _next: *byte
 /// the pixels a mask's 2 bits take
 const _SEL: byte[4] = [0x00, 0x0F, 0xF0, 0xFF]
 
-/// a graphic `w` bytes wide (`step` bytes a line) at (x, y), each byte `how` (MSX_DRAW_XOR,
-/// MSX_DRAW_SET: OR; 3: masked) into the screen: each line's bytes read, changed and written
+/// a graphic `w` bytes wide (`step` bytes a line) at (x, y), each byte `how` (TMS_DRAW_XOR,
+/// TMS_DRAW_SET: OR; 3: masked) into the screen: each line's bytes read, changed and written
 /// back
 fn _blit5(x: byte, y: byte, w: byte, h: byte, gfx: *byte, step: byte, how: byte) {
     if y >= _H5 || w == 0 || h == 0 { return }
@@ -252,9 +252,9 @@ fn _blit5(x: byte, y: byte, w: byte, h: byte, gfx: *byte, step: byte, how: byte)
     var a: word = _addr5(x, y)
     for line in 0..<h {
         _shift5(gfx, w, odd, how == 3)
-        msx_copy_from_vram(a, &_buf5[0], (word)n)
+        tms_copy_from_vram(a, &_buf5[0], (word)n)
         _pairs5(n)
-        msx_copy_to_vram(a, &_buf5[0], (word)n)
+        tms_copy_to_vram(a, &_buf5[0], (word)n)
         a += 128
         gfx += step
     }
@@ -263,8 +263,8 @@ fn _blit5(x: byte, y: byte, w: byte, h: byte, gfx: *byte, step: byte, how: byte)
 /// _ways for `how`: under the mask's pixels the graphic's, its 1s the ink and its 0s the paper
 /// (unmasked, the mask the graphic: the ink), set (OR, masked) or XORed in
 fn _ways5(how: byte) {
-    var ink: byte = msx_cell_color >> 4
-    var paper: byte = msx_cell_color & 15
+    var ink: byte = tms_cell_color >> 4
+    var paper: byte = tms_cell_color & 15
     for i in 0..15 {
         var sel: byte = _SEL[i >> 2]
         var left: byte = paper
@@ -272,7 +272,7 @@ fn _ways5(how: byte) {
         if i & 2 != 0 { left = ink }
         if i & 1 != 0 { right = ink }
         _ways[i] = ~sel
-        if how == MSX_DRAW_XOR { _ways[i] = 0xFF }
+        if how == TMS_DRAW_XOR { _ways[i] = 0xFF }
         _ways[i + 16] = (left << 4 | right) & sel
     }
 }
@@ -371,9 +371,9 @@ fn _rect5(x: byte, y: byte, w: byte, h: byte, buf: *byte, back: bool) {
     msx_wait_engine()
     for line in 0..<h {
         if back {
-            msx_copy_to_vram(a, buf, (word)n)
+            tms_copy_to_vram(a, buf, (word)n)
         } else {
-            msx_copy_from_vram(a, buf, (word)n)
+            tms_copy_from_vram(a, buf, (word)n)
         }
         buf += n
         a += 128

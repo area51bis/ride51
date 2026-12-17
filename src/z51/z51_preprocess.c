@@ -31,217 +31,99 @@ void z51_add_define(Z51 *r, const char *name, size_t n, bool has_value, int32_t 
     r->defs[r->ndefs++] = (Z51Define){ z51_str_n(r, name, n), has_value, value, u, from, INT_MAX };
 }
 
+/* An expression of the preprocessor's, read with the language's tokens, operators and their
+ * levels (z51_binary_level) and computed as the language computes them (z51_int_op): `names`
+ * its names all defines' (a #define's value: a name the preprocessor does not know is wrong, not
+ * 0) */
 typedef struct {
     Z51 *r;
-    const char *p;
     int line;
-    bool bad;
+    bool bad, names;
 } ppexpr;
 
-static void pp_ws(ppexpr *e)
+static int32_t pp_binary(ppexpr *e, int level);
+
+/* a name after `defined`, in ( ) or not */
+static int32_t pp_defined(ppexpr *e)
 {
-    while (*e->p == ' ' || *e->p == '\t' || *e->p == '\r') {
-        e->p++;
+    Z51 *r = e->r;
+    bool paren = z51_is_op(&r->tok, '(');
+    if (paren) {
+        z51_next(r);
     }
+    Z51Token name = r->tok;
+    e->bad |= name.kind != Z51_TK_ID;
+    z51_next(r);
+    if (paren) {
+        e->bad |= !z51_is_op(&r->tok, ')');
+        z51_next(r);
+    }
+    return name.kind == Z51_TK_ID &&
+           z51_find_define(r, name.s, (size_t)name.n, r->unit, e->line) != NULL;
 }
 
-static int32_t pp_or(ppexpr *e);
 static int32_t pp_unary(ppexpr *e)
 {
-    pp_ws(e);
-    const char *p = e->p;
-    if (*p == '!') {
-        return e->p++, !pp_unary(e);
+    Z51 *r = e->r;
+    Z51Token t = r->tok;
+    if (t.kind == Z51_TK_OP && (t.op == '!' || t.op == '-' || t.op == '~')) {
+        z51_next(r);
+        int32_t v = pp_unary(e);
+        return t.op == '!' ? !v : t.op == '-' ? -v : ~v;
     }
-    if (*p == '-') {
-        return e->p++, -pp_unary(e);
-    }
-    if (*p == '~') {
-        return e->p++, ~pp_unary(e);
-    }
-    if (*p == '(') {
-        e->p++;
-        int32_t v = pp_or(e);
-        pp_ws(e);
-        if (*e->p == ')') {
-            e->p++;
-        } else {
-            e->bad = true;
-        }
+    if (z51_is_op(&t, '(')) {
+        z51_next(r);
+        int32_t v = pp_binary(e, Z51_LEVELS);
+        e->bad |= !z51_is_op(&r->tok, ')');
+        z51_next(r);
         return v;
     }
-    if (isdigit((unsigned char)*p) || *p == '$' || *p == '%') {
-        size_t used;
-        int32_t v;
-        bool fixed;
-        if (!z51_parse_number(p, &used, &v, &fixed) || fixed) {
-            e->bad = true;
-            return 0;
-        }
-        e->p += used;
-        return v;
+    z51_next(r);
+    if (t.kind == Z51_TK_NUM && t.n != -2) {   /* (a number with a point: not the preprocessor's) */
+        return t.num;
     }
-    if (z51_ident_start(*p)) {
-        const char *s = p;
-        while (z51_ident_char(*p)) {
-            p++;
-        }
-        size_t n = (size_t)(p - s);
-        e->p = p;
-        if (n == 7 && !strncmp(s, "defined", 7)) {
-            pp_ws(e);
-            bool paren = *e->p == '(';
-            if (paren) {
-                e->p++;
-            }
-            pp_ws(e);
-            const char *ns = e->p;
-            while (z51_ident_char(*e->p)) {
-                e->p++;
-            }
-            size_t nn = (size_t)(e->p - ns);
-            if (!nn) {
-                e->bad = true;
-            }
-            pp_ws(e);
-            if (paren) {
-                if (*e->p == ')') {
-                    e->p++;
-                } else {
-                    e->bad = true;
-                }
-            }
-            return z51_find_define(e->r, ns, nn, e->r->unit, e->line) != NULL;
-        }
-        if (n == 4 && !strncmp(s, "true", 4)) {
-            return 1;
-        }
-        if (n == 5 && !strncmp(s, "false", 5)) {
-            return 0;
-        }
-        Z51Define *d = z51_find_define(e->r, s, n, e->r->unit, e->line);
-        return d ? (d->has_value ? d->value : 1) : 0;
+    if (t.kind != Z51_TK_ID) {
+        e->bad = true;
+        return 0;
     }
-    e->bad = true;
-    return 0;
+    if (z51_is_word(&t, "defined")) {
+        return pp_defined(e);
+    }
+    if (z51_is_word(&t, "true") || z51_is_word(&t, "false")) {
+        return z51_is_word(&t, "true");
+    }
+    Z51Define *d = z51_find_define(r, t.s, (size_t)t.n, r->unit, e->line);
+    e->bad = e->bad || (e->names && !d);
+    return d ? (d->has_value ? d->value : 1) : 0;
 }
 
+/* the operators of `level` and tighter (precedence climbing on the language's levels) */
 static int32_t pp_binary(ppexpr *e, int level)
 {
-    /* levels: 0 ||, 1 &&, 2 comparisons, 3 |, 4 ^, 5 &, 6 shifts, 7 + -, 8 * / % */
-    if (level > 8) {
-        return pp_unary(e);
-    }
-    int32_t v = pp_binary(e, level + 1);
+    Z51 *r = e->r;
+    int32_t v = pp_unary(e);
     for (;;) {
-        pp_ws(e);
-        const char *p = e->p;
-        int op = 0, len = 1;
-        switch (level) {
-        case 0:
-            if (p[0] == '|' && p[1] == '|') {
-                op = Z51_OP_OROR, len = 2;
-            }
-            break;
-        case 1:
-            if (p[0] == '&' && p[1] == '&') {
-                op = Z51_OP_ANDAND, len = 2;
-            }
-            break;
-        case 2:
-            if (p[0] == '=' && p[1] == '=') {
-                op = Z51_OP_EQ, len = 2;
-            } else if (p[0] == '!' && p[1] == '=') {
-                op = Z51_OP_NE, len = 2;
-            } else if (p[0] == '<' && p[1] == '=') {
-                op = Z51_OP_LE, len = 2;
-            } else if (p[0] == '>' && p[1] == '=') {
-                op = Z51_OP_GE, len = 2;
-            } else if (p[0] == '<' && p[1] != '<') {
-                op = '<';
-            } else if (p[0] == '>' && p[1] != '>') {
-                op = '>';
-            }
-            break;
-        case 3:
-            if (p[0] == '|' && p[1] != '|') {
-                op = '|';
-            }
-            break;
-        case 4:
-            if (p[0] == '^') {
-                op = '^';
-            }
-            break;
-        case 5:
-            if (p[0] == '&' && p[1] != '&') {
-                op = '&';
-            }
-            break;
-        case 6:
-            if (p[0] == '<' && p[1] == '<') {
-                op = Z51_OP_SHL, len = 2;
-            } else if (p[0] == '>' && p[1] == '>') {
-                op = Z51_OP_SHR, len = 2;
-            }
-            break;
-        case 7:
-            if (p[0] == '+' || p[0] == '-') {
-                op = p[0];
-            }
-            break;
-        case 8:
-            if (p[0] == '*' || p[0] == '/' || p[0] == '%') {
-                op = p[0];
-            }
-            break;
-        }
-        if (!op) {
+        Z51Token t = r->tok;
+        int at = t.kind == Z51_TK_OP ? z51_binary_level(t.op) : 0;
+        if (!at || at > level) {
             return v;
         }
-        e->p += len;
-        int32_t w = pp_binary(e, level + 1);
-        switch (op) {
-        case Z51_OP_OROR: v = v || w; break;
-        case Z51_OP_ANDAND: v = v && w; break;
-        case Z51_OP_EQ: v = v == w; break;
-        case Z51_OP_NE: v = v != w; break;
-        case Z51_OP_LE: v = v <= w; break;
-        case Z51_OP_GE: v = v >= w; break;
-        case '<': v = v < w; break;
-        case '>': v = v > w; break;
-        case '|': v |= w; break;
-        case '^': v ^= w; break;
-        case '&': v &= w; break;
-        case Z51_OP_SHL: v = (int32_t)((uint32_t)v << (w & 31)); break;
-        case Z51_OP_SHR: v >>= (w & 31); break;
-        case '+': v += w; break;
-        case '-': v -= w; break;
-        case '*': v *= w; break;
-        case '/':
-        case '%':
-            if (!w) {
-                e->bad = true;
-            } else {
-                v = op == '/' ? v / w : v % w;
-            }
-            break;
-        }
+        z51_next(r);
+        int32_t w = pp_binary(e, at - 1);
+        int64_t out;
+        e->bad |= !z51_int_op(t.op, v, w, &out);
+        v = (int32_t)out;
     }
-}
-static int32_t pp_or(ppexpr *e)
-{
-    return pp_binary(e, 0);
 }
 
-static bool pp_eval(Z51 *r, const char *s, int line, int32_t *v)
+static bool pp_eval(Z51 *r, const char *s, int line, bool names, int32_t *v)
 {
-    ppexpr e = { r, s, line, false };
-    *v = pp_or(&e);
-    pp_ws(&e);
-    if (*e.p && !(e.p[0] == '/' && e.p[1] == '/')) {
-        e.bad = true;
-    }
+    ppexpr e = { r, line, false, names };
+    const char *end = strchr(s, '\n');
+    Z51LexState saved = z51_lex_text(r, s, end ? (size_t)(end - s) : strlen(s), line);
+    *v = pp_binary(&e, Z51_LEVELS);
+    e.bad |= r->tok.kind != Z51_TK_EOF;
+    z51_lex_text_end(r, saved);
     return !e.bad;
 }
 
@@ -293,35 +175,28 @@ static bool pp_quoted(const char *s, char *out, size_t n)
     return *s == '"';
 }
 
-/* after #include "file": its commands, | "cmd" each (D-102), into cmd; their count, or -1 for
- * anything else there */
-static int pp_commands(const char *s, char cmd[][400], int cap)
+/* after #include: `output` and its commands (D-133), into cmd; their count, 0 when it is not
+ * `output` (a file's name), or -1 for anything else after `output` */
+static int pp_output(const char *s, char cmd[][400], int cap)
+{
+    while (*s == ' ' || *s == '\t') {
+        s++;
+    }
+    if (strncmp(s, "output", 6) != 0 || (s[6] != ' ' && s[6] != '\t' && s[6] != '"')) {
+        return 0;
+    }
+    int n = z51_command_list(s + 6, cmd, cap);
+    return n > 0 ? n : -1;
+}
+
+/* after #include "file": nothing more than a comment */
+static bool pp_only_file(const char *s)
 {
     const char *q = strchr(s, '"');
     q = q ? strchr(q + 1, '"') : NULL;
-    if (!q) {
-        return 0;
+    for (q = q ? q + 1 : s; *q == ' ' || *q == '\t' || *q == '\r'; q++) {
     }
-    int n = 0;
-    for (s = q + 1;;) {
-        while (*s == ' ' || *s == '\t' || *s == '\r') {
-            s++;
-        }
-        if (!*s || *s == '\n' || (s[0] == '/' && s[1] == '/')) {
-            return n;
-        }
-        if (*s != '|') {
-            return -1;
-        }
-        for (s++; *s == ' ' || *s == '\t'; s++) {
-        }
-        q = *s == '"' ? strchr(s + 1, '"') : NULL;
-        if (!q || n == cap) {
-            return -1;
-        }
-        snprintf(cmd[n++], 400, "%.*s", (int)(q - s - 1), s + 1);
-        s = q + 1;
-    }
+    return !*q || *q == '\n' || (q[0] == '/' && q[1] == '/');
 }
 
 /* where the next line starts inside a block comment (they nest) */
@@ -417,7 +292,7 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                 bool v = false;
                 if (IS("if")) {
                     int32_t x;
-                    if (active && !pp_eval(r, rest, ul, &x)) {
+                    if (active && !pp_eval(r, rest, ul, false, &x)) {
                         z51_err_at(r, ul, col, "#if: cannot understand %s", rest);
                     } else {
                         v = active && x;
@@ -450,7 +325,7 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                     int32_t x = 0;
                     bool v = false;
                     if (ifs[nif - 1].parent && !ifs[nif - 1].taken) {
-                        if (!pp_eval(r, rest, ul, &x)) {
+                        if (!pp_eval(r, rest, ul, false, &x)) {
                             z51_err_at(r, ul, col, "#elif: cannot understand %s", rest);
                         }
                         v = x != 0;
@@ -490,8 +365,11 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                     }
                     int32_t x = 0;
                     bool has = *v && *v != '\r' && !(v[0] == '/' && v[1] == '/');
-                    if (has && !pp_eval(r, v, ul, &x)) {
-                        z51_err_at(r, ul, col, "#define %.*s: a number or nothing", (int)nn, ns);
+                    if (has && !pp_eval(r, v, ul, true, &x)) {
+                        z51_err_at(r, ul, col,
+                                   "#define %.*s: a number or nothing (of numbers and #defines: "
+                                   "a const or a var is not the preprocessor's)",
+                                   (int)nn, ns);
                     } else {
                         if (z51_find_define(r, ns, nn, u, ul)) {
                             z51_diag_at(r, Z51_D_REDEFINE, ul, col, "%.*s defined again", (int)nn,
@@ -530,15 +408,20 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                 }
             } else if (IS("include")) {
                 char name[400], cmd[Z51_MAX_COMMANDS][400];
-                int ncmds = pp_commands(rest, cmd, Z51_MAX_COMMANDS);
-                if (!pp_quoted(rest, name, sizeof name) || ncmds < 0) {
-                    z51_err_at(r, ul, col, "#include \"file\", or #include \"file\" | \"command\"");
+                int ncmds = pp_output(rest, cmd, Z51_MAX_COMMANDS);
+                if (ncmds < 0 || (ncmds == 0 && (!pp_quoted(rest, name, sizeof name) ||
+                                                 !pp_only_file(rest)))) {
+                    z51_err_at(r, ul, col,
+                               "#include \"file\", or #include output \"command\" | ...");
                 } else {
                     const char *cmds[Z51_MAX_COMMANDS];
                     for (int i = 0; i < ncmds; i++) {
                         cmds[i] = cmd[i];
                     }
-                    int inc = ncmds ? z51_command_output(r, file, name, cmds, ncmds, u, ul, col)
+                    if (ncmds) {
+                        snprintf(name, sizeof name, "%s", cmd[0]);   /* (for its messages) */
+                    }
+                    int inc = ncmds ? z51_command_output(r, file, cmds, ncmds, u, ul, col)
                                     : z51_find_file(r, file, name);
                     bool loop = false;
                     for (int i = 0; i <= depth; i++) {
@@ -554,6 +437,7 @@ static void pp_file(Z51 *r, int u, int file, int depth, int *stack)
                         z51_err_at(r, ul, col, "#include nested too deep");
                     } else {
                         int copy = r->pp_copy;
+                        z51_note_insert(r, file, ln, col, inc, false);
                         r->pp_copy = ++r->ncopies; /* each #include is a copy of the file's lines */
                         pp_file(r, u, inc, depth + 1, stack);
                         r->pp_copy = copy;

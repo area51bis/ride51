@@ -1,5 +1,6 @@
 #include "ide/workspace/IDEProjectSettingsDialog.h"
 
+#include "ide/build/IDEProjectResources.h"
 #include "ide/build/IDEToolchains.h"
 #include "ui/widgets/UIButton.h"
 #include "ui/widgets/UIGrid.h"
@@ -11,14 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { FIELD_CHARS = 40, NAME_CHARS = 32, DESCRIPTION_CHARS = 72, TEXT_MAX = 1024 };
-
-static const char GENERAL_NOTE[] =
-    "The project's own members, the same for every configuration and target. Lists: items "
-    "separated by ';'.";
-static const char PAGES_NOTE[] =
-    "Each value is set here or inherited from where it says; Reset takes back the "
-    "inherited one.";
+enum { FIELD_CHARS = 40, NAME_CHARS = 32, TEXT_MAX = 1024 };
 
 /* ---- Names of entries ---------------------------------------------------------- */
 
@@ -38,13 +32,6 @@ static bool freeName(const IDEProject &project, IDEProjectList list, const char 
         return false;
     }
     return true;
-}
-
-/* "zx48: ZX Spectrum": a target as the lists show it. */
-static void targetText(const IDEProject &project, int target, CoreStrBuf *out)
-{
-    core_strbuf_append_fmt(out, "%s: %s", project.name(IDE_LIST_TARGET, target),
-                           IDEToolchains::platformName(project.targetPlatform(target)));
 }
 
 /* New build configuration, target or run configuration: its name, a target's platform
@@ -83,7 +70,7 @@ public:
         for (i = 0; i < _project.count(list); i++) {
             core_strbuf_clear(&text);
             if (list == IDE_LIST_TARGET) {
-                targetText(_project, i, &text);
+                _project.targetText(i, &text);
             } else {
                 core_strbuf_append_cstr(&text, _project.name(list, i));
             }
@@ -198,10 +185,6 @@ static IDEProjectSettingsDialog::Tab tabOf(int category)
                                           : IDEProjectSettingsDialog::TAB_BUILD;
 }
 
-static const char RUN_NOTE[] =
-    "How the program runs, in the run configuration chosen, over the active build "
-    "configuration and target.";
-
 IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project,
                                                    const int active[IDE_LIST_COUNT],
                                                    IDEPlatformGlobals *globals,
@@ -209,10 +192,9 @@ IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project,
     : UIDialog("Project settings"), _globals(globals), _editor(editor),
       _tabs(new UITabControl()), _platforms(IDEToolchains::platformCount()),
       _pages(new IDESettingsPage *[IDEToolchains::platformCount() * IDE_BUILD_CATEGORY_COUNT]),
-      _codeStyle(new IDECodeStylePage(this)), _name(new UITextInput(TEXT_MAX)),
+      _codeStyle(new IDECodeStylePage()), _resourceTargets(NULL), _name(new UITextInput(TEXT_MAX)),
       _main(new UITextInput(TEXT_MAX)), _sources(new UITextInput(TEXT_MAX)),
-      _resources(new UITextInput(TEXT_MAX)), _dist(new UITextInput(TEXT_MAX)),
-      _description(new UIStaticText(""))
+      _resources(new UITextInput(TEXT_MAX)), _dist(new UITextInput(TEXT_MAX))
 {
     int l, p, c;
     _project.assign(project);
@@ -226,7 +208,6 @@ IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project,
         for (c = 0; c < IDE_BUILD_CATEGORY_COUNT; c++) {
             pageOf(p, c) = new IDESettingsPage((IDESettingCategory)c,
                                                IDEToolchains::platformId(p));
-            pageOf(p, c)->setListener(this);
         }
     }
     for (c = 0; c < IDE_BUILD_CATEGORY_COUNT; c++) {
@@ -235,11 +216,10 @@ IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project,
     _tabs->addTab("&General", makeGeneral());
     _tabs->addTab("&Build", makeBuild());
     _tabs->addTab("&Run", makeRun());
+    _tabs->addTab("R&esources", makeResources());
     _tabs->addTab("Code &Style", _codeStyle);
     _codeStyle->setLayers(&_project.codeStyle(), _editor);
-    _description->setTextSize(DESCRIPTION_CHARS, 2);
     add(_tabs, 1);
-    add(_description);
     addButton(new UIButton("OK", UI_COMMAND_OK))->setDefault(true);
     addButton(new UIButton("Cancel", UI_COMMAND_CANCEL));
     fillSelectors();
@@ -247,7 +227,7 @@ IDEProjectSettingsDialog::IDEProjectSettingsDialog(const IDEProject &project,
     _selectors[IDE_LIST_TARGET]->setSelected(0);
     _selectors[IDE_LIST_RUN]->setSelected(activeIndex(IDE_LIST_RUN));
     showLayers();
-    _description->setText(GENERAL_NOTE);
+    showResources();
 }
 
 IDEProjectSettingsDialog::~IDEProjectSettingsDialog()
@@ -353,6 +333,45 @@ UIWidget *IDEProjectSettingsDialog::makeRun()
     return page;
 }
 
+/* The Target list, and a page each kind of resource (D-156). */
+UIWidget *IDEProjectSettingsDialog::makeResources()
+{
+    UIBox        *page = new UIBox(UI_VERTICAL);
+    UIGrid       *selector = new UIGrid();
+    UITabControl *inner = new UITabControl();
+    int           k;
+    _resourceTargets = new IDEResourceTargetList(_project, activeIndex(IDE_LIST_TARGET));
+    selector->add(new UILabel("&Target:", _resourceTargets), 0, 0);
+    selector->add(_resourceTargets, 0, 1, 1, 1, UI_ALIGN_FILL);
+    selector->setColumnStretch(1, 1);
+    for (k = 0; k < IDE_RESOURCE_KIND_COUNT; k++) {
+        _kindPages[k] = new IDEResourcePages(&_project, (IDEResourceKind)k, "");
+        inner->addTab(IDEProjectResources::kindLabel((IDEResourceKind)k), _kindPages[k]);
+    }
+    page->add(selector);
+    page->add(inner, 1);
+    return page;
+}
+
+void IDEProjectSettingsDialog::selectResources(int index)
+{
+    _resourceTargets->setSelected(index);
+    showResources();
+}
+
+/* Each kind's page edits the layer of whose the Target list chooses. */
+void IDEProjectSettingsDialog::showResources()
+{
+    int              target, k;
+    UIString         name;
+    IDEResourceScope scope = _resourceTargets->chosen(&target, &name);
+    for (k = 0; k < IDE_RESOURCE_KIND_COUNT; k++) {
+        _kindPages[k]->show(scope, target, name.cStr());
+    }
+    fitToContent();   /* a platform's page may have more rows */
+    layout();
+}
+
 int IDEProjectSettingsDialog::activeIndex(IDEProjectList list) const
 {
     return CORE_MAX(_project.find(list, _active[list].cStr()), 0);
@@ -391,7 +410,7 @@ void IDEProjectSettingsDialog::fillSelectors()
         for (i = 0; i < _project.count(list); i++) {
             core_strbuf_clear(&text);
             if (list == IDE_LIST_TARGET) {
-                targetText(_project, i, &text);
+                _project.targetText(i, &text);
             } else {
                 core_strbuf_append_cstr(&text, _project.name(list, i));
             }
@@ -403,6 +422,11 @@ void IDEProjectSettingsDialog::fillSelectors()
         box->setSelected(CORE_CLAMP(was, 0, first + _project.count(list) - 1));
     }
     core_strbuf_fini(&text);
+    if (_resourceTargets) {   /* the targets as they are now (D-156) */
+        _resourceTargets->fill(_project, _project.find(IDE_LIST_TARGET,
+                                                       _active[IDE_LIST_TARGET].cStr()));
+        showResources();
+    }
 }
 
 /* The pages of `tab` become those of `platform`'s settings. */
@@ -427,7 +451,7 @@ void IDEProjectSettingsDialog::showPlatform(Tab tab, const char *platform)
 void IDEProjectSettingsDialog::showLayers()
 {
     const IDESettingsLayer *layers[IDE_ORIGIN_COUNT];
-    IDESettingsLayer       *edited[TAB_CODE_STYLE];
+    IDESettingsLayer       *edited[LAYERED_TABS];
     UIStringList            shared;
     int config = chosen(IDE_LIST_CONFIG), target = chosen(IDE_LIST_TARGET);
     int activeConfig = activeIndex(IDE_LIST_CONFIG), activeTarget = activeIndex(IDE_LIST_TARGET);
@@ -435,7 +459,7 @@ void IDEProjectSettingsDialog::showLayers()
     int t, o, c, l;
 
     _project.targetPlatforms(&shared);
-    for (t = 0; t < TAB_CODE_STYLE; t++) {
+    for (t = 0; t < LAYERED_TABS; t++) {
         int         tabTarget = t == TAB_BUILD ? buildTarget : activeTarget;
         int         tabConfig = t == TAB_BUILD ? config : activeConfig;
         const char *platform = _project.targetPlatform(tabTarget);
@@ -626,14 +650,6 @@ void IDEProjectSettingsDialog::generalChanged(const UIWidget *field)
     }
 }
 
-static const char CODE_STYLE_NOTE[] =
-    "The project's code style, over the IDE's (Settings, Code Style): of every language, or "
-    "of the one chosen.";
-
-static const char *const NOTES[IDEProjectSettingsDialog::TAB_COUNT] = {   /* by Tab */
-    GENERAL_NOTE, PAGES_NOTE, RUN_NOTE, CODE_STYLE_NOTE,
-};
-
 bool IDEProjectSettingsDialog::onNotify(const UINotification &n)
 {
     static void (IDEProjectSettingsDialog::*const ACTIONS[3])(IDEProjectList list) = {
@@ -641,6 +657,10 @@ bool IDEProjectSettingsDialog::onNotify(const UINotification &n)
         &IDEProjectSettingsDialog::removeEntry,
     };
     int l, a;
+    if (n.source == _resourceTargets && n.kind == UI_NOTIFY_CHANGED) {
+        showResources();
+        return true;
+    }
     for (l = 0; l < IDE_LIST_COUNT; l++) {
         if (n.source == _selectors[l] && n.kind == UI_NOTIFY_CHANGED) {
             showLayers();
@@ -658,32 +678,12 @@ bool IDEProjectSettingsDialog::onNotify(const UINotification &n)
         generalChanged(n.source);
         return true;
     }
-    if (n.source == _tabs && n.kind == UI_NOTIFY_CHANGED) {
-        _description->setText(NOTES[CORE_CLAMP(_tabs->current(), 0, TAB_COUNT - 1)]);
-    }
     return UIDialog::onNotify(n);
-}
-
-void IDEProjectSettingsDialog::settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
-                                              const char *problem)
-{
-    UIString text;
-    CORE_UNUSED(page);
-    IDESettingsPage::describe(info, problem, &text);
-    _description->setText(text.cStr());
-}
-
-/* Nothing described once the focus leaves the settings: the note again. */
-void IDEProjectSettingsDialog::settingLeft(IDESettingsPage &page)
-{
-    CORE_UNUSED(page);
-    _description->setText(NOTES[CORE_CLAMP(_tabs->current(), 0, TAB_COUNT - 1)]);
 }
 
 void IDEProjectSettingsDialog::showTab(Tab tab)
 {
     _tabs->setCurrent(tab);
-    _description->setText(NOTES[tab]);
 }
 
 bool IDEProjectSettingsDialog::canEnd(UICommandId result)

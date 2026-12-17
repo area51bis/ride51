@@ -1,0 +1,119 @@
+/// tiles.z51 — the Game Boy's tiles and the cells showing them. A tile is 8 x 8 pixels of 4
+/// colors, 16 bytes: its lines from the top, each 2 bytes (the bit 0 of its pixels, then their
+/// bit 1; bit 7 the pixel on the left). The background's tiles 0-255 and the sprites' 0-255
+/// share half of theirs: the background's 0-127 are its own (9000h), its 128-255 the sprites'
+/// 128-255 (8800h), the sprites' 0-127 their own (8000h). The map's cells and the window's show
+/// the background's (the start-up's LCDC); on the Color a cell's attributes say its palette, its
+/// flips, its tile's bank (gb_set_attribute). Written as screen.z51 tells: waiting for the PPU, or
+/// at once with the screen off.
+import "gb/screen"
+
+/// a cell's attributes on the Color (gb_set_attribute): the palette (0-7) and these
+const GB_TILE_BANK_1 = 0x08
+const GB_TILE_FLIP_X = 0x20
+const GB_TILE_FLIP_Y = 0x40
+const GB_TILE_IN_FRONT = 0x80
+
+/// the background's tile n's address
+fn gb_get_tile_addr(n: byte): word {
+    var a: word = (word)n << 4
+    if n < 128 { a += 0x1000 }
+    return GB_VRAM_TILES + a
+}
+
+/// n tiles from the background's tile `first`, 16 bytes each from `data`
+fn gb_set_tiles(first: byte, data: *byte, n: word) {
+    while n != 0 {
+        var k: word = n
+        if first < 128 && (word)first + k > 128 { k = 128 - (word)first }
+        gb_copy_to_vram(gb_get_tile_addr(first), data, k << 4)
+        data += k << 4
+        first += lo(k)
+        n -= k
+    }
+}
+
+/// n tiles from the sprites' tile `first`, 16 bytes each from `data`
+fn gb_set_sprite_tiles(first: byte, data: *byte, n: word) {
+    gb_copy_to_vram(GB_VRAM_TILES + ((word)first << 4), data, n << 4)
+}
+
+/// a tile's 16 bytes, gb_set_mono_tiles'
+var _tile: byte[16]
+
+/// n of the background's tiles from `first` with two colors (0-3), from 8 bytes each (a bit a
+/// pixel, 1 ink): a font, a picture of one color
+fn gb_set_mono_tiles(first: byte, data: *byte, n: word, ink: byte, paper: byte) {
+    var i0: byte = -(ink & 1)
+    var i1: byte = -(ink >> 1 & 1)
+    var p0: byte = -(paper & 1)
+    var p1: byte = -(paper >> 1 & 1)
+    while n != 0 {
+        for k in 0..7 {
+            var b: byte = data[k]
+            _tile[k * 2] = b & i0 | ~b & p0
+            _tile[k * 2 + 1] = b & i1 | ~b & p1
+        }
+        gb_copy_to_vram(gb_get_tile_addr(first), &_tile[0], 16)
+        first += 1
+        data += 8
+        n -= 1
+    }
+}
+
+/// the cell (x, y) shows a tile
+fn gb_put_tile(x: byte, y: byte, tile: byte) {
+    gb_write_vram(gb_get_name_addr(x, y), tile)
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `tiles`, a row after another
+fn gb_put_tiles(x: byte, y: byte, w: byte, h: byte, tiles: *byte) {
+    while h != 0 {
+        gb_copy_to_vram(gb_get_name_addr(x, y), tiles, (word)w)
+        tiles += w
+        y += 1
+        h -= 1
+    }
+}
+
+/// a rectangle of cells from (x, y), w x h, all one tile
+fn gb_fill_tiles(x: byte, y: byte, w: byte, h: byte, tile: byte) {
+    while h != 0 {
+        gb_fill_vram(gb_get_name_addr(x, y), tile, (word)w)
+        y += 1
+        h -= 1
+    }
+}
+
+/// a rectangle of the window's cells from (x, y), w x h, shows `tiles`, a row after another
+fn gb_put_window_tiles(x: byte, y: byte, w: byte, h: byte, tiles: *byte) {
+    while h != 0 {
+        gb_copy_to_vram(gb_get_window_name_addr(x, y), tiles, (word)w)
+        tiles += w
+        y += 1
+        h -= 1
+    }
+}
+
+/// a rectangle of the window's cells from (x, y), w x h, all one tile
+fn gb_fill_window_tiles(x: byte, y: byte, w: byte, h: byte, tile: byte) {
+    while h != 0 {
+        gb_fill_vram(gb_get_window_name_addr(x, y), tile, (word)w)
+        y += 1
+        h -= 1
+    }
+}
+
+/// a rectangle of cells from (x, y), w x h, with the attributes a (the palette and GB_TILE_'s),
+/// on the Color (the VRAM's bank 1 under the map; nothing on the others)
+fn gb_set_attributes(x: byte, y: byte, w: byte, h: byte, a: byte) {
+    if !gb_is_color() { return }
+    gb_set_vram_bank(1)
+    gb_fill_tiles(x, y, w, h, a)
+    gb_set_vram_bank(0)
+}
+
+/// a cell's attributes (as gb_set_attributes)
+inline fn gb_set_attribute(x: byte, y: byte, a: byte) {
+    gb_set_attributes(x, y, 1, 1, a)
+}

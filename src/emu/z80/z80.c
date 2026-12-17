@@ -92,14 +92,22 @@ CORE_FORCE_INLINE uint8_t fetch(Z80 *z)
 {
     uint16_t address = PC;
     const Z80Page *p = page_of(z, address);
+    uint8_t opcode;
     if (CORE_UNLIKELY(p->hooked)) {
+        /* the read after `access`: it may change what the page holds */
         z->bus.access(z->bus.user, z, Z80_ACCESS_FETCH, address, 0);
+        opcode = p->read[address & Z80_PAGE_MASK];
+        if (z->bus.m1 != NULL) {
+            opcode = z->bus.m1(z->bus.user, z, address, opcode);
+        }
+    } else {
+        opcode = p->read[address & Z80_PAGE_MASK];
     }
     z->t += 4;
     z->m1_end = z->t;
     bump_r(z);
     PC = (uint16_t)(address + 1u);
-    return p->read[address & Z80_PAGE_MASK];
+    return opcode;
 }
 
 CORE_FORCE_INLINE uint8_t rd(Z80 *z, uint16_t address)
@@ -1066,6 +1074,9 @@ static void run_halted(Z80 *z)
     const Z80Page *p = page_of(z, address);
     if (p->hooked) {
         z->bus.access(z->bus.user, z, Z80_ACCESS_FETCH, address, 0);
+        if (z->bus.m1 != NULL) {
+            z->bus.m1(z->bus.user, z, address, p->read[address & Z80_PAGE_MASK]);
+        }
         z->t += 4;
         bump_r(z);
     } else {

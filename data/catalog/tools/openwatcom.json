@@ -12,6 +12,8 @@
     "homeUrl": "https://github.com/open-watcom/open-watcom-v2",
     "program": "wcl",
     "rootVariable": "WATCOM",
+    // its headers: the INCLUDE its compilers are given (D-116)
+    "includesFrom": "env:INCLUDE",
     // binw: PMODE/W's stub
     "environment": [
         "WATCOM=${root}",

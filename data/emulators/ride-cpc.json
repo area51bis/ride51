@@ -1,0 +1,83 @@
+// ride-cpc's settings, commands and menus (D-135); what each does is apps/ride-cpc/app's.
+{
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "6128",
+            "restarts": true, "ide": false,
+            "labels": { "464": "Amstrad CPC &464", "6128": "Amstrad CPC &6128" }
+        },
+        {
+            "id": "crtc", "label": "&CRTC", "default": "model", "restarts": true,
+            "help": "The CRTC type the program runs with (15 §4): CPCs were made with five; a program that changes the CRTC's registers as the picture is drawn may only work on some. Default: the model's (type 0 on the 464, 1 on the 6128)",
+            "values": [ [ "model", "&Default" ], [ "0", "Type &0 (HD6845S / UM6845)" ],
+                        [ "1", "Type &1 (UM6845R)" ], [ "2", "Type &2 (MC6845)" ],
+                        [ "3", "Type &3 (AMS40489)" ], [ "4", "Type &4 (AMS40226)" ] ]
+        },
+        {
+            "id": "fast-load", "label": "&Fast load", "ideDefault": true,
+            "help": "A tape's program loads at once (each block the ROM reads put in memory, the machine at full speed while it loads), or as on the machine, at the tape's speed"
+        },
+        {
+            "id": "drive", "label": "&Drive", "option": false,
+            "values": [ [ "a", "Drive &A" ], [ "b", "Drive &B" ] ]
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [ [ "Snapshots, tapes, disks and ZIP archives",
+                               "*.sna;*.cdt;*.tzx;*.dsk;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "file.saveSnapshot": {
+            "label": "&Save snapshot...",
+            "file": {
+                "mode": "save", "title": "Save snapshot", "name": "snapshot.sna",
+                "filters": [ [ "Snapshots", "*.sna" ] ]
+            }
+        },
+        "tape.play": "&Play",
+        "tape.rewind": "&Rewind",
+        "tape.browse": "&Browse...",
+        "tape.eject": "&Eject",
+        "disk.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert disk", "zip": true,
+                "filters": [ [ "Disks and ZIP archives", "*.dsk;*.zip" ], [ "All files", "*" ] ]
+            }
+        },
+        "disk.eject": "&Eject",
+        "disk.saveAs": {
+            "label": "&Save as...",
+            "file": {
+                "mode": "save", "title": "Save disk as", "name": "disk.dsk",
+                "filters": [ [ "Disks", "*.dsk" ] ]
+            }
+        },
+        "disk.writeProtect": "&Write protect"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "file.saveSnapshot", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-",
+                       "@machine", "@crtc" ]
+        },
+        {
+            "label": "&Tape",
+            "items": [ "tape.play", "tape.rewind", "tape.browse", "tape.eject", "-",
+                       "@fast-load" ]
+        },
+        {
+            "label": "&Disk",
+            "items": [ "@drive", "-", "disk.insert", "disk.eject", "disk.saveAs", "-",
+                       "disk.writeProtect" ]
+        },
+        "options",
+        "view"
+    ]
+}

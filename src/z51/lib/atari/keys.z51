@@ -1,0 +1,105 @@
+/// keys.z51 — the Atari's keyboard read directly: POKEY scans it and gives the key down (KBCODE,
+/// SKSTAT), one at a time, with SHIFT apart; the console keys (START, SELECT, OPTION) are
+/// GTIA's (CONSOL), each on its own. A key is its kind (high byte: 1 the keyboard's, 2 SHIFT,
+/// 10h-40h the console's) and its code (low byte: KBCODE's 0-63). POKEY sees one key of the
+/// keyboard at once: with two down, it sees one of them. BREAK is POKEY's interrupt and RESET
+/// the system's: neither is a key here. ATARI_KEY_ENTER is the RETURN key.
+import "atari/screen"
+
+const ATARI_KEY_L = 0x0100
+const ATARI_KEY_J = 0x0101
+const ATARI_KEY_SEMICOLON = 0x0102
+const ATARI_KEY_K = 0x0105
+const ATARI_KEY_PLUS = 0x0106
+const ATARI_KEY_ASTERISK = 0x0107
+const ATARI_KEY_O = 0x0108
+const ATARI_KEY_P = 0x010A
+const ATARI_KEY_U = 0x010B
+const ATARI_KEY_RETURN = 0x010C
+const ATARI_KEY_ENTER = 0x010C
+const ATARI_KEY_I = 0x010D
+const ATARI_KEY_MINUS = 0x010E
+const ATARI_KEY_EQUALS = 0x010F
+const ATARI_KEY_V = 0x0110
+const ATARI_KEY_HELP = 0x0111
+const ATARI_KEY_C = 0x0112
+const ATARI_KEY_B = 0x0115
+const ATARI_KEY_X = 0x0116
+const ATARI_KEY_Z = 0x0117
+const ATARI_KEY_4 = 0x0118
+const ATARI_KEY_3 = 0x011A
+const ATARI_KEY_6 = 0x011B
+const ATARI_KEY_ESC = 0x011C
+const ATARI_KEY_5 = 0x011D
+const ATARI_KEY_2 = 0x011E
+const ATARI_KEY_1 = 0x011F
+const ATARI_KEY_COMMA = 0x0120
+const ATARI_KEY_SPACE = 0x0121
+const ATARI_KEY_DOT = 0x0122
+const ATARI_KEY_N = 0x0123
+const ATARI_KEY_M = 0x0125
+const ATARI_KEY_SLASH = 0x0126
+const ATARI_KEY_INVERSE = 0x0127
+const ATARI_KEY_R = 0x0128
+const ATARI_KEY_E = 0x012A
+const ATARI_KEY_Y = 0x012B
+const ATARI_KEY_TAB = 0x012C
+const ATARI_KEY_T = 0x012D
+const ATARI_KEY_W = 0x012E
+const ATARI_KEY_Q = 0x012F
+const ATARI_KEY_9 = 0x0130
+const ATARI_KEY_0 = 0x0132
+const ATARI_KEY_7 = 0x0133
+const ATARI_KEY_DELETE = 0x0134
+const ATARI_KEY_8 = 0x0135
+const ATARI_KEY_LESS = 0x0136
+const ATARI_KEY_GREATER = 0x0137
+const ATARI_KEY_F = 0x0138
+const ATARI_KEY_H = 0x0139
+const ATARI_KEY_D = 0x013A
+const ATARI_KEY_CAPS = 0x013C
+const ATARI_KEY_G = 0x013D
+const ATARI_KEY_S = 0x013E
+const ATARI_KEY_A = 0x013F
+const ATARI_KEY_SHIFT = 0x0200
+const ATARI_KEY_START = 0x1000
+const ATARI_KEY_SELECT = 0x2000
+const ATARI_KEY_OPTION = 0x4000
+
+/// POKEY's registers of the keyboard
+const ATARI_KBCODE = 0xD209   // the last key's code (bit 6 SHIFT, bit 7 CONTROL)
+const ATARI_SKSTAT = 0xD20F   // bit 2 0 while a key is down, bit 3 0 while SHIFT is
+
+/// the console keys down now, as the keys' high bytes (START 10h, SELECT 20h, OPTION 40h)
+inline fn _console(): byte {
+    return (~mem[ATARI_CONSOL] & 7) << 4
+}
+
+/// a key down now
+fn atari_is_key_down(k: word): bool {
+    var kind: byte = hi(k)
+    if kind == 1 { return mem[ATARI_SKSTAT] & 4 == 0 && mem[ATARI_KBCODE] & 0x3F == lo(k) }
+    if kind == 2 { return mem[ATARI_SKSTAT] & 8 == 0 }
+    return _console() & kind != 0
+}
+
+/// any key down now (SHIFT alone is none)
+fn atari_is_any_key_down(): bool {
+    return mem[ATARI_SKSTAT] & 4 == 0 || _console() != 0
+}
+
+/// a key down now, 0 with none: the keyboard's, else a console key (START first), else SHIFT
+/// (for a program's "press a key for left")
+fn atari_get_key_down(): word {
+    if mem[ATARI_SKSTAT] & 4 == 0 { return 0x0100 | (word)(mem[ATARI_KBCODE] & 0x3F) }
+    var c: byte = _console()
+    if c != 0 { return (word)(c & (~c + 1)) << 8 }
+    if mem[ATARI_SKSTAT] & 8 == 0 { return ATARI_KEY_SHIFT }
+    return 0
+}
+
+/// waits for every key up, then for one down
+fn atari_wait_key() {
+    while atari_is_any_key_down() { }
+    while !atari_is_any_key_down() { }
+}

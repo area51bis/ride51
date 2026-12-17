@@ -1,0 +1,25 @@
+/// pads.z51 — the SG-1000's joypads (two, each four directions and two buttons; the SC-3000's,
+/// its keyboard's row 7) and its pause button. sg_get_pad gives a pad's buttons down now as bits:
+/// `if sg_get_pad(1) & SG_PAD_LEFT != 0 { ... }`.
+
+#include "sega_pads.inc"
+
+/// a pad's bits
+const SG_PAD_UP = _PAD_UP
+const SG_PAD_DOWN = _PAD_DOWN
+const SG_PAD_LEFT = _PAD_LEFT
+const SG_PAD_RIGHT = _PAD_RIGHT
+const SG_PAD_BUTTON_1 = _PAD_BUTTON_1
+const SG_PAD_BUTTON_2 = _PAD_BUTTON_2
+
+/// pad 1 or 2's buttons down now (SG_PAD_ bits; 0 with none): the SC-3000's keyboard row 7
+/// (its 8255's port C chosen)
+inline fn sg_get_pad(n: byte): byte {
+    return _get_pad(n)
+}
+
+/// whether the pause button (the SC-3000's RESET key) was pressed since the last call (its
+/// interrupt, the NMI, sets a flag the start-up keeps)
+inline fn sg_is_pause_pressed(): bool {
+    return _is_pause_pressed()
+}

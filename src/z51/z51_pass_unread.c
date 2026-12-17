@@ -11,9 +11,35 @@
 
 /* ---------------------------------------------------------------- locals written, never read
  *
- * A local whose every use is LD (x),r (a parameter its function never reads back from memory, an
- * inline fn's copy whose value went on in a register...) needs none of them: they go. Not when the
- * program's own assembly names it. */
+ * A local whose every use is a store (LD (x),r on the Z80; STA, STX, STY, STZ x or x+k on the
+ * 6502) needs none of them (a parameter its function never reads back from memory, an inline fn's
+ * copy whose value went on in a register, a value kept for a second store the peephole fed from
+ * A...): they go. Not when the program's own assembly names it. */
+
+/* whether line l only writes `label` (the Z80 family's LD (label),r; the 6502's stores, a word's
+ * bytes too) */
+static bool only_writes(const Z51 *r, const char *l, const char *label)
+{
+    char x[160], rg[8];
+    int used = 0;
+    if (!z51_m6(r)) {
+        return sscanf(l, "\tld (%159[^)]),%7[a-z]%n", x, rg, &used) == 2 && !l[used] &&
+               !strcmp(x, label);
+    }
+    static const char *const STORES[] = { "\tsta ", "\tstx ", "\tsty ", "\tstz " };
+    size_t n = strlen(label);
+    for (size_t k = 0; k < CORE_ARRAY_COUNT(STORES); k++) {
+        if (!strncmp(l, STORES[k], 5) && !strncmp(l + 5, label, n)) {
+            const char *rest = l + 5 + n;
+            if (*rest == '+') {
+                rest += strspn(rest + 1, "0123456789") + 1;
+            }
+            return !*rest;
+        }
+    }
+    return false;
+}
+
 void z51_unread_pass(Z51 *r)
 {
     Z51Lines L = z51_split_out(r);
@@ -41,10 +67,7 @@ void z51_unread_pass(Z51 *r)
                 if (l[0] != '\t' && strstr(l, "equ")) {
                     continue; /* its place */
                 }
-                char x[160], rg[8];
-                int used = 0;
-                only = !own[j] && sscanf(l, "\tld (%159[^)]),%7[a-z]%n", x, rg, &used) == 2 &&
-                       !l[used] && !strcmp(x, v->label);
+                only = !own[j] && only_writes(r, l, v->label);
                 if (only) {
                     writes[nw++] = j;
                 }
@@ -119,7 +142,6 @@ void z51_locals_pass(Z51 *r)
         }
     }
     if (any) {
-        int was = r->overlay;
         z51_place_frames(r);
         n = 0;
         for (int i = 0; i < r->nfns; i++) {
@@ -145,10 +167,7 @@ void z51_locals_pass(Z51 *r)
                 L.text[q] = core_str_dup(buf);
             }
         }
-        if (r->locals_in_hole) {
-            r->overlay = was; /* (its bytes are where they were) */
-        }
-        for (int i = 0; i < L.n && !r->locals_in_hole; i++) {
+        for (int i = 0; i < L.n; i++) {
             if (L.text[i] && !strncmp(L.text[i], "@locals:\tds ", 12)) {
                 char buf[64];
                 snprintf(buf, sizeof buf, "@locals:\tds %d", r->overlay);

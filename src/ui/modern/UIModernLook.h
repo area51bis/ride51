@@ -72,6 +72,8 @@ public:
     virtual int    scrollBarArrowLength() const { return _scrollArrows ? _scrollBar : 0; }
     virtual int    scrollBarMinThumb() const { return 16; }
     virtual int    progressBarHeight() const { return _line; }
+    virtual int    sliderHeight() const { return _line + 2 * (_ring + 1); }
+    virtual int    sliderThumbWidth() const { return _line + 2 * (_ring + 1); }   /* its ring */
     virtual int    comboArrowWidth() const { return 24; }
     virtual int    treeExpanderX(int depth) const { return 4 + 16 * depth; }
     virtual int    treeExpanderWidth() const { return 16; }
@@ -80,6 +82,7 @@ public:
     virtual int    tabWidth(const UIHotkeyLabel &label) const;
     virtual UIRect tabPageRect(const UIRect &control) const;
     virtual UISize tooltipSize(const UITooltipView &view) const;
+    virtual UISize imageSize(const UITooltipImage &image) const;
     virtual int    completionRowWidth(int textChars, int detailChars) const;
     virtual int    splitterThickness(bool quiet) const
     {
@@ -138,6 +141,8 @@ public:
                                 const UIControlState &state) const;
     virtual void paintProgressBar(UIPaintContext &ctx, const UIRect &r,
                                   const UIProgressView &view) const;
+    virtual void paintSlider(UIPaintContext &ctx, const UIRect &r,
+                             const UISliderView &view) const;
     virtual void paintComboField(UIPaintContext &ctx, const UIRect &r,
                                  const UIComboView &view) const;
     virtual void paintComboArrow(UIPaintContext &ctx, const UIRect &r,
@@ -151,6 +156,7 @@ public:
                                const UITextLineView &view) const;
     virtual int  gutterWidth(int digits, int noteChars) const;
     virtual int  gutterMarkWidth() const;
+    virtual int  gutterFoldWidth() const;
     virtual void paintGutterRow(UIPaintContext &ctx, const UIRect &r,
                                 const UIGutterRowView &view) const;
     virtual void paintScrollCorner(UIPaintContext &ctx, const UIRect &r) const;
@@ -158,6 +164,8 @@ public:
                                  const UITabStripView &view) const;
     virtual void paintTooltip(UIPaintContext &ctx, const UIRect &r,
                               const UITooltipView &view) const;
+    virtual void paintImage(UIPaintContext &ctx, const UIRect &r,
+                            const UITooltipImage &image) const;
     virtual void paintSplitter(UIPaintContext &ctx, const UIRect &r,
                                const UISplitterView &view) const;
     virtual void paintSectionHeader(UIPaintContext &ctx, const UIRect &r,

@@ -1,0 +1,22 @@
+// scroll — the NES's background scroll: the picture moved a pixel a frame across and down by
+// the PPU's scroll, written in the vertical blank; nothing is drawn again.
+
+import "nes/screen"
+import "text"
+
+fn main() {
+    nes_set_palette_color(NES_PALETTE_BACKGROUND, 0x0F)       // the paper's color: black
+    nes_set_palette_color(NES_PALETTE_BACKGROUND + 3, 0x30)   // the ink's color: white
+    for y in 2..<28 by 3 {
+        set_cursor_pos(y & 7, y)
+        print("SCROLLED BY THE PPU\0")
+    }
+    var x: word = 0
+    var y: word = 0
+    loop {
+        halt()
+        nes_set_background_scroll(x, y)
+        x = (x + 1) & 255
+        y = (y + 1) % 240
+    }
+}

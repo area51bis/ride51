@@ -842,9 +842,9 @@ static void rebase(CpcMachine *m)
     m->int_check = m->int_check > done ? m->int_check - done : 0u;
 }
 
-CpcStop cpc_machine_run(CpcMachine *m, EmuTime until)
+EmuStop cpc_machine_run(CpcMachine *m, EmuTime until)
 {
-    CpcStop stop = CPC_STOP_TIME;
+    EmuStop stop = EMU_STOP_TIME;
     emu_watches_rearm(&m->watch);
     while (cpc_machine_now(m) < until) {
         EmuTime end;
@@ -860,9 +860,7 @@ CpcStop cpc_machine_run(CpcMachine *m, EmuTime until)
         why = z80_run(&m->z, limit);
         video_to(m, m->z.t);
         if (why != Z80_STOP_LIMIT) {
-            stop = why == Z80_STOP_MARK ? CPC_STOP_BREAK
-                   : m->watch.hit       ? CPC_STOP_WATCH
-                                        : CPC_STOP_REQUEST;
+            stop = emu_stop_of(why == Z80_STOP_MARK, m->watch.hit);
             break;
         }
         rebase(m);
@@ -871,7 +869,7 @@ CpcStop cpc_machine_run(CpcMachine *m, EmuTime until)
     return stop;
 }
 
-CpcStop cpc_machine_run_frame(CpcMachine *m)
+EmuStop cpc_machine_run_frame(CpcMachine *m)
 {
     return cpc_machine_run(m, cpc_machine_now(m) + CPC_FRAME_TSTATES);
 }
@@ -906,7 +904,7 @@ CoreStatus cpc_machine_insert_tape(CpcMachine *m, const uint8_t *data, size_t si
     if (status != CORE_STATUS_OK) {
         return status;
     }
-    if (!tape.is_tzx) {
+    if (tape.format != TAPE_TZX) {
         tape_close(&tape);
         return core_error_set(error, CORE_STATUS_PARSE_ERROR,
                               "not a CDT (a TZX file): a TAP is the Spectrum's");

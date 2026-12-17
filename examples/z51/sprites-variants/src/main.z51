@@ -1,0 +1,160 @@
+// sprites-variants — the common sprites (D-102) on every machine: a ship moved by player 1's input
+// (O P Q A at the start) and balls bouncing, over a picture where the machine has a bitmap. Their images are
+// the project's resources (ship.png, ball.png: IMG_SHIP, IMG_BALL), each machine's drawn for it
+// (res-zx/ of one color, res-cpc/ in its pens, res-msx/ a color a sprite...), made as it is built
+// (sprites has one of each for every machine).
+// update_sprites() puts every change on the screen once a frame: the Spectrum and the
+// CPC draw them in the bitmap, what is under them kept; the MSX, the Master System, the Game
+// Gear and the Game Boy make them of their sprites, which take turns where more meet on a line
+// than the hardware shows; the C64 of its MOBs, the colors its multicolor images share set once
+// (IMG_SPRITE_COLORS), over its bitmap; the Atari of its players (an image of one color), which
+// take turns where there are more sprites than players, over its multicolor bitmap.
+
+import "res"
+import "sprites"
+import "screen"
+import "text"
+import "input"
+#if !MASTER_SYSTEM && !GAME_GEAR && !GAME_BOY
+import "graphics"
+#endif
+#if ZX
+import "zx/screen"
+#elif CPC
+import "cpc/screen"
+#elif C64
+import "c64/screen"
+import "c64/sprites"
+#elif ATARI
+import "atari/screen"
+#elif MASTER_SYSTEM
+import "sms/screen"
+#elif GAME_GEAR
+import "gg/screen"
+#elif GAME_BOY
+import "gb/screen"
+#endif
+
+const BALLS = 6
+const SHIP_SIZE = 16
+const BALL_SIZE = 8
+const STEP = 2
+
+struct Ball {
+    x: ScreenX
+    y: byte
+    right: bool
+    down: bool
+}
+
+var balls: Ball[BALLS]
+var x: ScreenX = 100
+var y: byte = SCREEN_H - SHIP_SIZE - 16
+/// the frames moved (the examples' test reads it)
+var moves: word
+
+/// the balls at their starts, each its own way; they are sprites 1 to BALLS (the ship, sprite 0,
+/// in front)
+fn start_balls() {
+    for i in 0..<BALLS {
+        var b = &balls[i]
+        b->x = (ScreenX)i * (ScreenX)(SCREEN_W / 8) + 10
+        b->y = i * (SCREEN_H / 8) + 20
+        b->right = i & 1 != 0
+        b->down = i & 2 != 0
+        set_sprite_image(i + 1, &IMG_BALL)
+        show_sprite(i + 1)
+    }
+}
+
+/// each ball a step on, turned back at the screen's edges
+fn move_balls() {
+    for i in 0..<BALLS {
+        var b = &balls[i]
+        if b->right {
+            b->x += 1
+            if b->x >= (ScreenX)(SCREEN_W - BALL_SIZE) { b->right = false }
+        } else {
+            b->x -= 1
+            if b->x == 0 { b->right = true }
+        }
+        if b->down {
+            b->y += 1
+            if b->y >= SCREEN_H - BALL_SIZE { b->down = false }
+        } else {
+            b->y -= 1
+            if b->y <= 8 { b->down = true }
+        }
+        set_sprite_pos(i + 1, b->x, b->y)
+    }
+}
+
+/// the ship moved by player 1's input, kept on the screen
+fn move_ship() {
+    var pad = get_input(1)
+    if pad & INPUT_LEFT != 0 && x >= (ScreenX)STEP { x -= (ScreenX)STEP }
+    if pad & INPUT_RIGHT != 0 && x <= (ScreenX)(SCREEN_W - SHIP_SIZE - STEP) { x += (ScreenX)STEP }
+    if pad & INPUT_UP != 0 && y >= 8 + STEP { y -= STEP }
+    if pad & INPUT_DOWN != 0 && y <= SCREEN_H - SHIP_SIZE - STEP { y += STEP }
+    set_sprite_pos(0, x, y)
+}
+
+/// what is under the sprites: circles and lines where there is a bitmap; the title
+fn picture() {
+#if !MASTER_SYSTEM && !GAME_GEAR && !GAME_BOY
+    var r: byte = 10
+    while r < 90 {
+        draw_circle((ScreenX)(SCREEN_W / 2), 100, r)
+        r += 16
+    }
+    for i in 0..<8 {
+        var gx = (ScreenX)i * (ScreenX)(SCREEN_W / 8)
+        draw_line(gx, 20, gx, SCREEN_H - 1)
+    }
+#endif
+    set_cursor_pos(0, 0)
+#if MASTER_SYSTEM || GAME_GEAR || SG_1000
+    print("Pad 1: move\0")
+#elif COLECOVISION
+    print("Stick: move\0")
+#elif C64
+    print("Joystick 2: move\0")
+#elif ATARI
+    print("Joystick 1: move\0")
+#elif GAME_BOY
+    print("Pad: move\0")
+#else
+    print("OPQA: move\0")
+#endif
+}
+
+fn main() {
+#if ZX
+    zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLUE, bright: true })
+    zx_set_border(ZX_BLUE)
+#elif CPC
+    cpc_set_pen(2)                      // the picture in cyan (the ship's yellow and red: 1, 3)
+#elif MASTER_SYSTEM
+    sms_set_tms_palette()
+#elif GAME_GEAR
+    gg_set_tms_palette()
+#elif GAME_BOY
+    gb_set_grays()
+#elif C64
+    c64_set_mob_colors(IMG_SPRITE_COLORS[0], IMG_SPRITE_COLORS[1])
+#endif
+    clear_screen()
+    picture()
+    load_image(&IMG_SHIP)
+    load_image(&IMG_BALL)
+    set_sprite_image(0, &IMG_SHIP)
+    show_sprite(0)
+    start_balls()
+    loop {
+        halt()
+        update_sprites()
+        move_ship()
+        move_balls()
+        moves += 1
+    }
+}

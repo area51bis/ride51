@@ -34,7 +34,7 @@
 
 CORE_EXTERN_C_BEGIN
 
-#define RDP_VERSION 7
+#define RDP_VERSION 9
 
 typedef struct RdpAddress {
     uint8_t  space;
@@ -65,12 +65,14 @@ typedef struct RdpRegister {
     uint8_t     kind;    /* RdpRegisterKind */
 } RdpRegister;
 
-/* A named field of a register (a flag). */
+/* A named field of a register (a flag). `views`: bit n for view n; 0: every view (a
+ * target of one CPU). */
 typedef struct RdpFlag {
     const char *name;
     uint8_t     reg;
     uint8_t     bit;
     uint8_t     width;
+    uint8_t     views;
 } RdpFlag;
 
 /* A named part of a register, as a view shows it: AX is EAX's bits 0-15,
@@ -88,11 +90,19 @@ typedef struct RdpField {
 
 /* A way to show the registers (real mode's 16-bit names, the 386's 32-bit
  * ones): a debugger starts with the first whose flag has `value` (or that
- * says RDP_ALWAYS); the user may choose another. At most 8. */
+ * says RDP_ALWAYS); the user may choose another. At most 8.
+ *
+ * Several CPUs (version 8: the Mega Drive's 68000 and Z80): each view is
+ * one CPU's (`cpu`; 0 the target's own, named by RdpDescription.cpu, the
+ * others by their views' names); the registers of all of them are in one
+ * list. A CPU's code is in a space of its own, where its view's CODE
+ * pointer points: a stop's position says which CPU stopped; a goal says
+ * which CPU it steps. */
 typedef struct RdpView {
     const char *name;
     uint8_t     flag;    /* index in the flags, or RDP_ALWAYS */
     uint8_t     value;
+    uint8_t     cpu;
 } RdpView;
 
 typedef enum RdpPointerKind {
@@ -200,6 +210,102 @@ typedef struct RdpDescription {
     unsigned           pointer_count;
 } RdpDescription;
 
+/* The CPUs of a description: 1 + its views' highest `cpu`. */
+CORE_INLINE unsigned rdp_cpu_count(const RdpDescription *d)
+{
+    unsigned i, count = 1;
+    for (i = 0; i < d->view_count; i++) {
+        if (d->views[i].cpu + 1u > count) {
+            count = d->views[i].cpu + 1u;
+        }
+    }
+    return count;
+}
+
+/* Whether a flag or a pointer whose `views` they are is in view `view`. */
+CORE_INLINE bool rdp_in_view(uint8_t views, unsigned view)
+{
+    return views == 0 || views == RDP_ALWAYS || ((views >> view) & 1u) != 0;
+}
+
+/* The CPU whose code is in space `space` (a view of it has its CODE pointer there); 0 when
+ * none says. */
+CORE_INLINE unsigned rdp_cpu_of_space(const RdpDescription *d, unsigned space)
+{
+    unsigned p, v;
+    for (p = 0; p < d->pointer_count; p++) {
+        if (d->pointers[p].kind != RDP_POINT_CODE || d->pointers[p].space != space) {
+            continue;
+        }
+        for (v = 0; v < d->view_count; v++) {
+            if (rdp_in_view(d->pointers[p].views, v)) {
+                return d->views[v].cpu;
+            }
+        }
+    }
+    return 0;
+}
+
+/* The bits `bit`..`bit + width - 1` of register `reg` of `values`. */
+CORE_INLINE uint64_t rdp_register_bits(const RdpValue *values, unsigned reg, unsigned bit,
+                                       unsigned width)
+{
+    uint64_t mask = width >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << width) - 1u;
+    return (rdp_value_u64(&values[reg]) >> bit) & mask;
+}
+
+/* The view CPU `cpu`'s registers `values` (`count`) are in: the first of its views whose
+ * flag has its value, or that is always; else its first; 0 when it has none. */
+CORE_INLINE unsigned rdp_default_view(const RdpDescription *d, const RdpValue *values,
+                                      unsigned count, unsigned cpu)
+{
+    unsigned i, first = d->view_count;
+    for (i = 0; i < d->view_count; i++) {
+        const RdpView *v = &d->views[i];
+        const RdpFlag *f = v->flag < d->flag_count ? &d->flags[v->flag] : NULL;
+        if (v->cpu != cpu) {
+            continue;
+        }
+        first = first < i ? first : i;
+        if (v->flag == RDP_ALWAYS ||
+            (f != NULL && f->reg < count &&
+             rdp_register_bits(values, f->reg, f->bit, f->width) == v->value)) {
+            return i;
+        }
+    }
+    return first < d->view_count ? first : 0u;
+}
+
+/* The first pointer of kind `kind` in view `view`, or -1. */
+CORE_INLINE int rdp_pointer_of(const RdpDescription *d, unsigned kind, unsigned view)
+{
+    unsigned i;
+    for (i = 0; i < d->pointer_count; i++) {
+        if (d->pointers[i].kind == kind && rdp_in_view(d->pointers[i].views, view)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* Where pointer `index` points with the registers `values` (`count`); false when its
+ * registers are not among them. */
+CORE_INLINE bool rdp_pointer_address(const RdpDescription *d, unsigned index,
+                                     const RdpValue *values, unsigned count, RdpAddress *out)
+{
+    const RdpPointer *p = &d->pointers[index];
+    unsigned bits = p->space < d->space_count ? d->spaces[p->space].offset_bits : 16u;
+    uint64_t mask = bits >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << bits) - 1u;
+    if (p->offset >= count || (p->segment != RDP_NO_REGISTER && p->segment >= count)) {
+        return false;
+    }
+    out->space = p->space;
+    out->segment = p->segment != RDP_NO_REGISTER ? (uint32_t)rdp_value_u64(&values[p->segment])
+                                                 : 0u;
+    out->offset = (p->base + rdp_value_u64(&values[p->offset])) & mask;
+    return true;
+}
+
 /* ---- Breakpoints -------------------------------------------------------------- */
 
 typedef enum RdpBreakKind {
@@ -278,6 +384,7 @@ typedef struct RdpGoal {
     RdpGoalKind     kind;
     const RdpRange *ranges;
     unsigned        range_count;
+    unsigned        cpu;          /* the CPU stepped (RdpView.cpu); 0: the target's own */
 } RdpGoal;
 
 typedef enum RdpStop {

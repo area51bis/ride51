@@ -22,8 +22,8 @@
  * a number typed that is not one, or out of its range, is kept as typed
  * and shows "not valid" too.
  *
- * The description of the setting whose row has the focus, and why its
- * value is not valid, are told to a listener (the dialog shows them).
+ * Each control's tooltip is its setting's description; "not valid"'s is
+ * why.
  * A page whose layer may not give its settings (a run configuration's
  * takes run.* only) shows the values and is disabled.
  *
@@ -41,13 +41,8 @@ class IDESettingsPage;
 class IDESettingsPageListener {
 public:
     virtual ~IDESettingsPageListener();
-    /* The row of `info` took the focus; `problem`: why the layer's value
-     * is not valid ("" if it is). */
-    virtual void settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
-                                const char *problem) = 0;
-    /* The focus left the page's rows (to another row, settingFocused follows): what
-     * described the setting goes. */
-    virtual void settingLeft(IDESettingsPage &page) = 0;
+    /* A value of the layer was changed or reset (a preview follows it). Default: nothing. */
+    virtual void settingChanged(IDESettingsPage &page);
 };
 
 class IDESettingsPage : public UIGrid {
@@ -63,18 +58,20 @@ public:
     int                find(const char *key) const;
 
     void setListener(IDESettingsPageListener *listener) { _listener = listener; }
-    /* What a dialog says of the setting focused: its description, or why the layer's value
-     * is not valid. */
-    static void describe(const IDESettingInfo &info, const char *problem, UIString *out);
     /* Edits `layer` (NULL: none; the page is then disabled, as it is when
      * `editable` is false) over `inherited`, the resolution of the layers
      * below; `origins` names each origin `inherited` may give (not copied). */
     void setLayer(IDESettingsLayer *layer, bool editable, const IDEResolvedConfig *inherited,
                   const char *const *origins);
 
+    /* Shows or hides row `row` (a setting not for what the layer is: a resource's of the set
+     * only). */
+    void            showRow(int row, bool shown);
+    bool            rowShown(int row) const;
     /* For tests and the dialog: a row's control, origin text and Reset. */
     UIWidget       *control(int row) const;
     const UIString &originText(int row) const;
+    const UIString &originTooltip(int row) const;
     UIWidget       *resetButton(int row) const;
     /* The value the row shows, as the layer would take it (JSON text). */
     void            shownValue(int row, CoreStrBuf *out) const;
@@ -96,7 +93,7 @@ public:
     static bool readNumber(const char *text, long *out);
 
 private:
-    class Cell;
+    class Origin;
     struct Row;
 
     IDESettingCategory       _category;
@@ -111,10 +108,9 @@ private:
     void addSetting(const IDESettingInfo &info);
     void show(int row);
     void changed(int row);
-    void focused(int row);
-    void left();
     int  rowOf(const UIWidget *w) const;
     bool layerValue(int row, const CoreJsonValue **value, CoreError *why) const;
+    void setOrigin(int row, const char *origin);
 
     IDESettingsPage(const IDESettingsPage &);
     IDESettingsPage &operator=(const IDESettingsPage &);

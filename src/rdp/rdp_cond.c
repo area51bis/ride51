@@ -71,13 +71,13 @@ static bool reg(Machine *m)
 
 static bool load(Machine *m)
 {
-    uint64_t space, size, is_signed;
+    uint64_t space, size, flags;
     int64_t address;
     uint8_t bytes[8];
     RdpAddress at;
     uint64_t v = 0;
     unsigned i;
-    if (!take(m, 1, &space) || !take(m, 1, &size) || !take(m, 1, &is_signed) || size == 0 ||
+    if (!take(m, 1, &space) || !take(m, 1, &size) || !take(m, 1, &flags) || size == 0 ||
         size > 8 || !pop(m, &address)) {
         return false;
     }
@@ -87,10 +87,10 @@ static bool load(Machine *m)
     if (!m->target->read_memory(m->target->user, &at, bytes, (uint32_t)size)) {
         return false;
     }
-    for (i = (unsigned)size; i > 0; i--) {
-        v = v << 8 | bytes[i - 1];
+    for (i = 0; i < (unsigned)size; i++) {
+        v = v << 8 | bytes[flags & RDP_LOAD_BIG ? i : (unsigned)size - 1 - i];
     }
-    if (is_signed && size < 8 && (v >> (size * 8 - 1) & 1)) {
+    if ((flags & RDP_LOAD_SIGNED) && size < 8 && (v >> (size * 8 - 1) & 1)) {
         v |= ~mask((unsigned)size * 8);
     }
     return push(m, (int64_t)v);

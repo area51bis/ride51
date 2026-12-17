@@ -1,5 +1,5 @@
-# The ZX Spectrum's hardware (D-091): its ports, memory, screen, system variables and ROM
-# routines, as programs use them; checked against zx51 (src/emu/zx). The format:
+# ZX Spectrum's hardware (D-091): its ports, memory, screen, system variables and ROM
+# routines, as programs use them; checked against ride-zx (src/emu/zx). The format:
 # ide/help/IDEHelpBook.h.
 book ZX Spectrum hardware
 shelf ZX Spectrum
@@ -8,10 +8,10 @@ platforms zxspectrum
 languages z80asm z51 c
 ignorecase
 text
-    The ZX Spectrum's hardware, for programs that talk to it straight:
+    ZX Spectrum's hardware, for programs that talk to it straight:
 
     - the ULA's port: border, beeper, tape and keyboard;
-    - the 128K's paging and its AY sound chip;
+    - 128K paging and its AY sound chip;
     - the Kempston joystick;
     - the memory and the screen;
     - the system variables the ROM keeps, and the ROM's routines.

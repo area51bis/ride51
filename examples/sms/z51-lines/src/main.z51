@@ -1,0 +1,33 @@
+// lines — the Master System's line interrupt: every 4 lines the interrupt fn moves the background
+// sideways by a wave's step, so the text waves; the frame's interrupt starts the wave again, a
+// step on each time.
+
+import "sms/screen"
+import "sms/tiles"
+import "text"
+
+const WAVE: byte[16] = [0, 2, 4, 5, 6, 5, 4, 2, 0, 254, 252, 251, 250, 251, 252, 254]
+
+var band: byte
+var phase: byte
+
+interrupt fn lines() {
+    if sms_is_line_interrupt() {
+        band++
+        sms_set_vdp_register(8, WAVE[(band + phase) & 15])
+    } else {                            // the frame's: the next one from the top
+        band = 0
+        phase++
+        sms_set_vdp_register(8, WAVE[phase & 15])
+    }
+}
+
+fn main() {
+    sms_set_tms_palette()
+    for y in 4..<20 {
+        set_cursor_pos(6, y)
+        print("LINE INTERRUPTS\0")
+    }
+    sms_set_line_interrupt(4)
+    loop { halt() }
+}

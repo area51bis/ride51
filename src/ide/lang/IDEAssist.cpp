@@ -1,6 +1,7 @@
 #include "ide/lang/IDEAssist.h"
 
 #include "core/path.h"
+#include "ide/lang/IDEDocImage.h"
 #include "ide/lang/IDEHeaders.h"
 #include "ui/text/UINameMatch.h"
 
@@ -529,8 +530,12 @@ void IDEAssist::describe(const IDESymbolRef *refs, int count, UITooltipContent *
     out->clear();
     out->code.set(d.signature[0] ? d.signature : d.name);
     for (i = 0; i < count; i++) {
-        if (refs[i]->doc[0]) {
-            out->text.set(refs[i]->doc);
+        if (refs[i]->doc[0]) {   /* its image under the text */
+            CoreStrBuf text;
+            core_strbuf_init(&text);
+            ideDocSplitImage(refs[i]->doc, &text, &out->image);
+            out->text.set(core_strbuf_cstr(&text));
+            core_strbuf_fini(&text);
             break;
         }
     }

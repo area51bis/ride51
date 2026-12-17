@@ -1,9 +1,12 @@
-// snake — a snake of colored cells: player 1's input steers it (input: O P Q A at the start),
-// each fruit makes it longer, and the edge or its own body ends the game. The board is an array
-// of the screen's cells (COLUMNS x ROWS); a cell is drawn by clearing it in its color.
-// The same source for the ZX Spectrum, the Amstrad CPC, the MSX and the Master System: only the
-// imports and the colors are behind #if, the Spectrum's and the MSX's papers, the CPC's pens, the
-// Master System's tiles of one color (its cells show tiles: no keyboard, a button starts).
+// snake — a snake of colored cells: player 1's input steers it (input: O P Q A at the start), each
+// fruit makes it longer, and the edge or its own body ends the game. The board is an array of the
+// screen's cells (COLUMNS x ROWS); a cell is drawn by clearing it in its color. The same source for
+// the ZX Spectrum, the Amstrad CPC, the MSX, the Master System, the Game Gear, the C64 and the
+// Atari: only the imports and the colors are behind #if, the Spectrum's and the MSX's papers, the
+// CPC's pens, the Master System's and the Game Gear's tiles of one color (its cells show tiles: no
+// keyboard, a button starts), the C64's solid character in each cell's color (joystick 2 steers,
+// its fire starts), the Atari's characters of their own shapes in the screen's one color
+// (joystick 1).
 
 #if ZX
 import "zx/screen"
@@ -11,14 +14,28 @@ import "zx/screen"
 import "cpc/screen"
 #elif MSX
 import "msx/screen"
+#elif SG_1000
+import "sg/screen"
 #elif MASTER_SYSTEM
 import "sms/screen"
 import "sms/text"
 import "sms/tiles"
+#elif GAME_GEAR
+import "gg/screen"
+import "gg/text"
+import "gg/tiles"
+#elif C64
+import "c64/screen"
+import "c64/text"
+import "c64/chars"
+#elif ATARI
+import "atari/screen"
+import "atari/text"
+import "atari/chars"
 #endif
 import "screen"
 import "text"
-#if !MASTER_SYSTEM
+#if !MASTER_SYSTEM && !GAME_GEAR && !SG_1000 && !C64 && !ATARI
 import "keys"
 #endif
 import "input"
@@ -31,14 +48,22 @@ enum Dir { up, down, left, right }
 const FLOOR = 0                         // pens: 0 black, 1 the text's, 2 green, 3 red
 const SNAKE = 2
 const FRUIT = 3
-#elif MSX
-const FLOOR = MSX_BLACK                     // papers
-const SNAKE = MSX_LIGHT_GREEN
-const FRUIT = MSX_MEDIUM_RED
-#elif MASTER_SYSTEM
+#elif MSX || SG_1000
+const FLOOR = TMS_BLACK                     // papers
+const SNAKE = TMS_LIGHT_GREEN
+const FRUIT = TMS_MEDIUM_RED
+#elif MASTER_SYSTEM || GAME_GEAR
 const FLOOR = 1                         // tiles, each of one color (main makes them)
 const SNAKE = 2
 const FRUIT = 3
+#elif C64
+const FLOOR = C64_BLACK                 // the cells' colors, of a solid character
+const SNAKE = C64_LIGHT_GREEN
+const FRUIT = C64_RED
+#elif ATARI
+const FLOOR = 0                         // the cells' characters (one color: the screen's)
+const SNAKE = 1
+const FRUIT = 2
 #else
 const FLOOR = ZX_BLACK                     // papers
 const SNAKE = ZX_GREEN
@@ -47,8 +72,14 @@ const FRUIT = ZX_RED
 const RING = 200                        // the most cells the snake can have
 
 var board: byte[COLUMNS * ROWS]         // FLOOR, SNAKE or FRUIT
-#if MASTER_SYSTEM
+#if MASTER_SYSTEM || GAME_GEAR
 const NO_PIXELS: byte[8] = [0, 0, 0, 0, 0, 0, 0, 0]   // a tile all paper
+#elif C64
+const SOLID = 1                                       // a character all ink
+const SOLID_PIXELS: byte[8] = [255, 255, 255, 255, 255, 255, 255, 255]
+#elif ATARI
+const SHAPES: byte[16] = [0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E,   // the snake's
+                          0x18, 0x3C, 0x7E, 0xFF, 0xFF, 0x7E, 0x3C, 0x18]   // the fruit's
 #endif
 var body: word[RING]                    // its cells, a ring; body[head] is its head
 var head: byte
@@ -63,19 +94,34 @@ fn cell(cx: byte, cy: byte): word {
     return (word)cy * COLUMNS + (word)cx
 }
 
-#if MASTER_SYSTEM
+#if MASTER_SYSTEM || GAME_GEAR
 /// a rectangle of cells shows what (its tile)
 fn fill(x: byte, y: byte, w: byte, h: byte, what: byte) {
+#if GAME_GEAR
+    gg_fill_tiles(x, y, w, h, (word)what)
+#else
     sms_fill_tiles(x, y, w, h, (word)what)
+#endif
+}
+#elif C64
+/// a rectangle of cells shows the solid character in what's color
+fn fill(x: byte, y: byte, w: byte, h: byte, what: byte) {
+    c64_set_color(what)
+    c64_fill_chars(x, y, w, h, SOLID)
+}
+#elif ATARI
+/// a rectangle of cells shows what (its character)
+fn fill(x: byte, y: byte, w: byte, h: byte, what: byte) {
+    atari_fill_chars(x, y, w, h, what)
 }
 #else
 /// the colors a cell is cleared in, and the text's
 fn use_color(what: byte) {
 #if CPC
     cpc_set_background_pen(what)
-#elif MSX
-    msx_set_ink(MSX_WHITE)
-    msx_set_paper(what)
+#elif MSX || SG_1000
+    tms_set_ink(TMS_WHITE)
+    tms_set_paper(what)
 #else
     zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: what, bright: what != FLOOR })
 #endif
@@ -172,15 +218,31 @@ fn main() {
     cpc_set_pen_color(2, CPC_BRIGHT_GREEN)
     cpc_set_pen_color(3, CPC_BRIGHT_RED)
     cpc_set_border(CPC_BLACK)
-#elif MSX
-    msx_set_border(MSX_BLACK)
+#elif MSX || SG_1000
+    tms_set_border(TMS_BLACK)
 #elif MASTER_SYSTEM
+    sms_set_tms_palette()
     sms_set_border(SMS_BLACK)
     sms_set_mono_tiles(FLOOR, &NO_PIXELS[0], 1, SMS_BLACK, SMS_BLACK)
     sms_set_mono_tiles(SNAKE, &NO_PIXELS[0], 1, SMS_LIGHT_GREEN, SMS_LIGHT_GREEN)
     sms_set_mono_tiles(FRUIT, &NO_PIXELS[0], 1, SMS_MEDIUM_RED, SMS_MEDIUM_RED)
     sms_set_ink(SMS_WHITE)
     sms_set_paper(SMS_BLACK)
+#elif GAME_GEAR
+    gg_set_tms_palette()
+    gg_set_mono_tiles(FLOOR, &NO_PIXELS[0], 1, GG_BLACK, GG_BLACK)
+    gg_set_mono_tiles(SNAKE, &NO_PIXELS[0], 1, GG_LIGHT_GREEN, GG_LIGHT_GREEN)
+    gg_set_mono_tiles(FRUIT, &NO_PIXELS[0], 1, GG_MEDIUM_RED, GG_MEDIUM_RED)
+    gg_set_ink(GG_WHITE)
+    gg_set_paper(GG_BLACK)
+#elif C64
+    c64_set_border(C64_BLACK)
+    c64_set_chars(SOLID, &SOLID_PIXELS[0], 1)
+#elif ATARI
+    atari_set_chars(SNAKE, &SHAPES[0], 2)
+    atari_set_paper(0xC2)                   // a dark green: the characters' hue too
+    atari_set_ink(ATARI_LIGHT_GREEN)        // (their luminance)
+    atari_set_border(0xC2)
 #else
     zx_set_border(ZX_BLACK)
 #endif
@@ -190,7 +252,18 @@ fn main() {
         put(body[i], SNAKE)
     }
     head = 2
-#if MASTER_SYSTEM
+#if C64 || ATARI
+#if C64
+    c64_set_ink(C64_WHITE)
+    set_cursor_pos((COLUMNS - 23) / 2, 0)
+    print("Joystick 2: FIRE starts\0")
+#else
+    set_cursor_pos((COLUMNS - 23) / 2, 0)
+    print("Joystick 1: FIRE starts\0")
+#endif
+    while get_input(1) != 0 { halt() }      // every button up, then one down
+    while get_input(1) & INPUT_BUTTON_1 == 0 { halt() }
+#elif MASTER_SYSTEM || GAME_GEAR || SG_1000
     set_cursor_pos((COLUMNS - 15) / 2, 0)
     print("A button starts\0")
     while get_input(1) != 0 { halt() }      // every button up, then one down
@@ -218,10 +291,17 @@ fn main() {
     over = true
 #if CPC
     cpc_set_border(CPC_RED)
-#elif MSX
-    msx_set_border(MSX_MEDIUM_RED)
+#elif MSX || SG_1000
+    tms_set_border(TMS_MEDIUM_RED)
 #elif MASTER_SYSTEM
     sms_set_border(SMS_MEDIUM_RED)
+#elif GAME_GEAR
+    gg_set_palette_color(GG_BLACK, gg_get_rgb(10, 0, 0))   // no border: the floor turns red
+#elif C64
+    c64_set_border(C64_RED)
+#elif ATARI
+    atari_set_border(ATARI_RED)
+    atari_set_paper(0x32)                   // the floor too
 #else
     zx_set_border(ZX_RED)
 #endif

@@ -6,6 +6,10 @@
  * changed it), as it is or inverted (INVERSE, the cursor); attributes are
  * ignored. Cells that match no character read as '?'; a blank cell is a
  * space. 127 is the ROM's copyright sign.
+ *
+ * The ZX81's (D-146) is read from its display file (D_FILE), not its
+ * picture: its characters as ASCII (inverse ones as they are, the
+ * graphics '#', a code with bit 6 set '?').
  */
 #ifndef EMU_ZX_ZX_TEXT_H
 #define EMU_ZX_ZX_TEXT_H

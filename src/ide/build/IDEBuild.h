@@ -9,7 +9,10 @@
  * the link runs only if every compile succeeded. After a good build the
  * IDE makes the program of the toolchain's when the plan says so (the
  * Spectrum's TR-DOS disk of its tape: only when the tape is newer), and
- * the program and the resources are copied into `dist` (what changed). The
+ * the program and the resources are copied into `dist` (what changed).
+ * Before the steps, Z51's resources' module (D-143) is written in the
+ * build's directory when its text changed (the compiler's dependencies
+ * see its time). The
  * listener hears, on the UI thread, every line of the build's output,
  * each with its severity and the diagnostic it made or explains
  * (IDEDiagnostics), all the steps' together:
@@ -105,7 +108,8 @@ private:
     UIString             _source;
     UIString             _dist;
     UIString             _program;
-    UIStringList         _resources;
+    UIStringList         _copyFrom;   /* the resources copied into dist, and where */
+    UIStringList         _copyTo;
     UIStringList         _includeDirs;   /* absolute: where MASM includes are found */
     CoreStrBuf           _partial;       /* the tool's line not yet complete */
     IDEBuildState        _state;
@@ -116,7 +120,11 @@ private:
     bool                 _failed;        /* a step failed */
     UIString             _failure;       /* why the first step failed without diagnostics */
     bool                 _planned;       /* the plan was made: the record is the build's */
-    int                  _built, _upToDate;
+    int                  _built, _upToDate;   /* steps, a chain's THEN steps not counted */
+    UIStringList         _written;       /* the files this build wrote: steps' outputs, the
+                                            program converted */
+    int                  _previous;      /* how the step before ended (STEP_*, IDEBuild.cpp):
+                                            a THEN step goes on with it */
     int                  _lines;
     uint64_t             _startNs;
     uint64_t             _durationNs;
@@ -127,6 +135,7 @@ private:
     void next();
     bool runStep(const IDEPlannedStep &step);
     void stepDone(const IDEPlannedStep &step);
+    bool writeList(const IDEPlannedStep &step, CoreError *err);
     bool made(UIString *why) const;
     bool convert(UIString *why);
     bool copyToDist(UIString *why);

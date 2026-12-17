@@ -1,0 +1,27 @@
+// palette — the CPC's mode 0: 16 pens, each one of 27 colors. Bars drawn once in pens 1-15;
+// then only the pens' colors change, and the bars move along with no drawing.
+
+import "cpc/screen"
+import "cpc/graphics"
+
+const COLORS: byte[15] = [
+    CPC_RED, CPC_BRIGHT_RED, CPC_ORANGE, CPC_BRIGHT_YELLOW, CPC_YELLOW, CPC_LIME,
+    CPC_BRIGHT_GREEN, CPC_GREEN, CPC_SEA_GREEN, CPC_CYAN, CPC_BRIGHT_CYAN, CPC_SKY_BLUE,
+    CPC_BRIGHT_BLUE, CPC_PINK, CPC_MAGENTA]
+
+fn main() {
+    for p in 1..15 {
+        cpc_set_pen(p)
+        cpc_fill_rect((p - 1) * 10 + 5, 0, 10, 200)
+    }
+    var turn: byte = 0
+    loop {
+        halt()
+        halt()
+        halt()
+        for p in 1..15 {
+            cpc_set_pen_color(p, COLORS[(p + turn) % 15])
+        }
+        turn = (turn + 1) % 15
+    }
+}

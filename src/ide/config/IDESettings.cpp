@@ -244,7 +244,8 @@ static const char *const ORIGIN_NAMES[IDE_ORIGIN_COUNT] = {
 };
 
 IDEResolvedConfig::IDEResolvedConfig()
-    : _entries(new Entry[IDESettingsSchema::count()]), _editor(false), _editorOrigins(0)
+    : _entries(new Entry[IDESettingsSchema::count()]), _use(IDE_USE_BUILD), _editorOrigins(0),
+      _everyTarget(0)
 {
     int i;
     core_arena_init(&_arena, LAYER_BLOCK);
@@ -266,7 +267,7 @@ const char *IDEResolvedConfig::originName(IDESettingOrigin origin)
     return ORIGIN_NAMES[origin];
 }
 
-void IDEResolvedConfig::start(const char *platform, bool editor, unsigned editorOrigins)
+void IDEResolvedConfig::start(const char *platform, IDESettingUse use, unsigned editorOrigins)
 {
     int i;
 
@@ -275,11 +276,11 @@ void IDEResolvedConfig::start(const char *platform, bool editor, unsigned editor
     _platform.set(platform);
     _shared.clear();
     _problems.clear();
-    _editor = editor;
+    _use = use;
     _editorOrigins = editorOrigins;
     for (i = 0; i < IDESettingsSchema::count(); i++) {
         Entry &e = _entries[i];
-        bool   resolved = IDESettingsSchema::isEditorCategory(e.info->category) == editor &&
+        bool   resolved = IDESettingsSchema::useOf(e.info->category) == use &&
                         IDESettingsSchema::appliesTo(*e.info, platform);
         e.value = resolved ? IDESettingsSchema::defaultValue(*e.info, platform, &_arena) : NULL;
         e.origin = IDE_ORIGIN_DEFAULT;
@@ -291,7 +292,7 @@ void IDEResolvedConfig::resolve(const char *platform,
                                 const UIStringList *shared)
 {
     int i;
-    start(platform, false, 0);
+    start(platform, IDE_USE_BUILD, 0);
     if (shared) {
         _shared.assign(*shared);
     }
@@ -306,7 +307,24 @@ void IDEResolvedConfig::resolveEditor(const IDESettingsLayer *const *layers, int
                                       unsigned editorOrigins)
 {
     int i;
-    start("", true, editorOrigins);
+    start("", IDE_USE_EDITOR, editorOrigins);
+    for (i = 1; i < count; i++) {
+        if (layers[i]) {
+            take(*layers[i], i);
+        }
+    }
+}
+
+void IDEResolvedConfig::resolveResource(const char *platform,
+                                        const IDESettingsLayer *const *layers, int count,
+                                        unsigned everyTarget, const UIStringList *shared)
+{
+    int i;
+    start(platform, IDE_USE_RESOURCE, 0);
+    _everyTarget = everyTarget;
+    if (shared) {
+        _shared.assign(*shared);
+    }
     for (i = 1; i < count; i++) {
         if (layers[i]) {
             take(*layers[i], i);
@@ -349,13 +367,36 @@ static CoreJsonValue *appended(CoreArena *arena, const CoreJsonValue &below,
     return list;
 }
 
+/* Whether the layer of `origin` is one every target shares (the editor's: none). */
+bool IDEResolvedConfig::sharedLayer(int origin) const
+{
+    return _use == IDE_USE_RESOURCE ? origin >= 1 && origin < 32 && (_everyTarget & (1u << origin))
+           : _use == IDE_USE_BUILD
+               ? origin == IDE_ORIGIN_PROJECT || origin == IDE_ORIGIN_CONFIG ||
+                     origin == IDE_ORIGIN_RUN
+               : false;
+}
+
 /* Whether a key of another platform, `info`'s, comes from a layer every target shares
  * (`origin`) and belongs to the platform of another of the project's targets. */
 bool IDEResolvedConfig::sharedKey(const IDESettingInfo &info, int origin) const
 {
-    bool sharedLayer = origin == IDE_ORIGIN_PROJECT || origin == IDE_ORIGIN_CONFIG ||
-                       origin == IDE_ORIGIN_RUN;
-    return !_editor && sharedLayer && info.platform && _shared.find(info.platform) >= 0;
+    return sharedLayer(origin) && info.platform && _shared.find(info.platform) >= 0;
+}
+
+/* Whether a value not this platform's (a choice of others: an image's Type "background", the
+ * SNES's) comes from a layer every target shares and is that of another of the project's
+ * targets' platform. */
+bool IDEResolvedConfig::sharedValue(const IDESettingInfo &info, int origin,
+                                    const CoreJsonValue &value) const
+{
+    int i;
+    for (i = 0; sharedLayer(origin) && i < _shared.count(); i++) {
+        if (IDESettingsSchema::check(info, _shared.at(i).cStr(), value, NULL)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool IDEResolvedConfig::refused(const IDESettingInfo *info, const char *key, int origin,
@@ -363,19 +404,26 @@ bool IDEResolvedConfig::refused(const IDESettingInfo *info, const char *key, int
 {
     if (!info) {
         core_strbuf_append_fmt(why, "unknown setting %s (kept, not used)", key);
-    } else if (IDESettingsSchema::isEditorCategory(info->category) != _editor) {
-        core_strbuf_append_fmt(why,
-                               _editor ? "%s is not an editor's setting (not used)"
-                                       : "%s is the editor's: Settings, Code Style (not used)",
-                               key);
+    } else if (IDESettingsSchema::useOf(info->category) != _use) {
+        /* by what is resolved and what the key is for */
+        static const char *const WRONG[IDE_USE_COUNT][IDE_USE_COUNT] = {
+            { NULL, "%s is the editor's: Settings, Code Style (not used)",
+              "%s is a resource's: its Properties (not used)" },
+            { "%s is not an editor's setting (not used)", NULL,
+              "%s is not an editor's setting (not used)" },
+            { "%s is not a resource's property (not used)",
+              "%s is not a resource's property (not used)", NULL },
+        };
+        core_strbuf_append_fmt(why, WRONG[_use][IDESettingsSchema::useOf(info->category)], key);
     } else if (!IDESettingsSchema::appliesTo(*info, _platform.cStr())) {
         if (sharedKey(*info, origin)) {
             return true;   /* another target's: not used here, and nothing wrong */
         }
         core_strbuf_append_fmt(why, "%s is a setting of other platforms (not used)", key);
-    } else if (!_editor && origin == IDE_ORIGIN_RUN && !IDESettingsSchema::isRunKey(key)) {
+    } else if (_use == IDE_USE_BUILD && origin == IDE_ORIGIN_RUN &&
+               !IDESettingsSchema::isRunKey(key)) {
         core_strbuf_append_fmt(why, "a run configuration cannot give %s (not used)", key);
-    } else if (_editor && info->category == IDE_CATEGORY_EDITOR &&
+    } else if (_use == IDE_USE_EDITOR && info->category == IDE_CATEGORY_EDITOR &&
                (_editorOrigins & (1u << origin)) == 0) {
         core_strbuf_append_fmt(why,
                                "%s is the IDE's own (Settings ▸ Editor), not a code style's "
@@ -404,7 +452,9 @@ void IDEResolvedConfig::take(const IDESettingsLayer &layer, int origin)
         if (refused(info, key, origin, &why)) {
             /* told below */
         } else if (!IDESettingsSchema::check(*info, _platform.cStr(), value, &err)) {
-            core_strbuf_append_fmt(&why, "%s (not used)", err.message);
+            if (!sharedValue(*info, origin, value)) {   /* (another target's: nothing wrong) */
+                core_strbuf_append_fmt(&why, "%s (not used)", err.message);
+            }
         } else {
             e->value = IDESettingsSchema::isList(info->type) && e->value
                            ? appended(&_arena, *e->value, value)

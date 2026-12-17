@@ -12,18 +12,42 @@
 
 #define COPIER_HEADER 512u
 #define KOREAN_VOTES  2u          /* writes to A000h that make a ROM Korean */
+#define DAHJEE_VOTES  10u         /* writes to its RAM that make a ROM Dahjee's (more than) */
+
+#define NO_REGS { false, false, false }, { 0, 0, 0 }, { 0, 1, 2 }, 0
 
 const SmsMapperInfo sms_mappers[SMS_MAPPER_COUNT] = {
     /* id, label, the registers and their addresses, start-up banks, fixed; the RAM: control,
-     * its bits (on, bank), where, how much */
-    { "none", "no mapper", { false, false, false }, { 0, 0, 0 }, { 0, 1, 2 }, 0,
-      0, 0, 0, 0, 0 },
+     * its bits (on, bank), its window below C000h, its size, at C000h (its byte, the mirror's
+     * mask), battery */
+    { "none", "no mapper", NO_REGS, 0, 0, 0, 0, 0, 0, 0, 0, false },
     { "sega", "Sega", { true, true, true }, { 0xFFFD, 0xFFFE, 0xFFFF }, { 0, 1, 2 }, 0x400,
-      0xFFFC, 0x08, 0x04, 0x8000, 0x8000 },
+      0xFFFC, 0x08, 0x04, 0x8000, 0xC000, 0x8000, 0, 0, true },
     { "codemasters", "Codemasters", { true, true, true }, { 0x0000, 0x4000, 0x8000 }, { 0, 1, 0 },
-      0, 0x4000, 0x80, 0, 0xA000, 0x2000 },
+      0, 0x4000, 0x80, 0, 0xA000, 0xC000, 0x2000, 0, 0, true },
     { "korean", "Korean", { false, false, true }, { 0, 0, 0xA000 }, { 0, 1, 2 }, 0,
-      0, 0, 0, 0, 0 },
+      0, 0, 0, 0, 0, 0, 0, 0, false },
+    { "castle", "The Castle", NO_REGS, 0, 0, 0, 0x8000, 0xA000, 0x2000, 0, 0, false },
+    { "othello", "Othello", NO_REGS, 0, 0, 0, 0x8000, 0xA000, 0x0800, 0, 0, false },
+    { "basic", "BASIC Level 3", NO_REGS, 0, 0, 0, 0x8000, 0xC000, 0x8000, 0x4000, 0x3FFF,
+      false },
+    { "music", "Music Editor", NO_REGS, 0, 0, 0, 0x8000, 0xA000, 0x2800, 0x2000, 0x07FF,
+      false },
+    { "dahjee-a", "Dahjee A", NO_REGS, 0, 0, 0, 0x2000, 0x4000, 0x2400, 0x2000, 0x03FF, false },
+    { "dahjee-b", "Dahjee B", NO_REGS, 0, 0, 0, 0, 0, 0x2000, 0, 0x1FFF, false },
+    { "megacart", "MegaCart", NO_REGS, 0, 0, 0, 0, 0, 0, 0, 0, false },
+};
+
+/* The texts that tell the SG-1000's and SC-3000's cartridges with RAM (MAME's sega8_slot). */
+static const struct {
+    SmsMapper   mapper;
+    uint16_t    at;
+    const char *text;
+} SIGNED[] = {
+    { SMS_MAPPER_CASTLE, 0x1CC3, "ASCII 1986" },
+    { SMS_MAPPER_BASIC, 0x6A20, "SC-3000 BASIC Level 3 ver 1.0" },
+    { SMS_MAPPER_MUSIC, 0x0841, "PIANO" },
+    { SMS_MAPPER_MUSIC, 0x0841, "music" },
 };
 
 static unsigned round_banks(size_t size)
@@ -108,7 +132,7 @@ bool sms_cart_write(SmsCart *cart, uint16_t address, uint8_t value)
     const SmsMapperInfo *info = &sms_mappers[cart->mapper];
     bool taken = false;
     unsigned i;
-    if (info->ram_size != 0 && address == info->control) {
+    if (info->control != 0 && address == info->control) {
         cart->control = value;
         cart->ram_used |= (value & info->ram_on) != 0;
         value &= (uint8_t)~info->ram_on;        /* a bank's register too: the rest its bank */
@@ -135,26 +159,41 @@ bool sms_cart_watches(const SmsCart *cart, unsigned slot)
     return false;
 }
 
-/* Whether the RAM shows at `address` now. */
-static bool ram_at(const SmsCart *cart, const SmsMapperInfo *info, uint16_t address)
+/* Whether the RAM is on now (always, without a control register). */
+static bool ram_shown(const SmsCart *cart, const SmsMapperInfo *info)
 {
-    return info->ram_size != 0 && (cart->control & info->ram_on) && address >= info->ram_at &&
-           address < 0xC000u;
+    return info->ram_size != 0 && (info->control == 0 || (cart->control & info->ram_on));
 }
 
-/* The RAM's window as a 16 KB page's base (its bank chosen). */
-static uint8_t *ram_base(SmsCart *cart, const SmsMapperInfo *info)
+/* Whether the RAM shows at `address` (below C000h) now. */
+static bool ram_at(const SmsCart *cart, const SmsMapperInfo *info, uint16_t address)
+{
+    return ram_shown(cart, info) && address >= info->ram_at && address < info->ram_end;
+}
+
+/* The mask of the RAM's offsets in its window: a RAM smaller than it mirrored. */
+static uint16_t window_mask(const SmsMapperInfo *info)
+{
+    unsigned size = CORE_MIN(CORE_MIN((unsigned)info->ram_size, SMS_BANK_SIZE),
+                             (unsigned)(info->ram_end - info->ram_at));
+    return (uint16_t)(size - 1u);
+}
+
+/* Address `address`'s byte of the RAM's window as a 16 KB page's base (its bank chosen). */
+static uint8_t *ram_base(SmsCart *cart, const SmsMapperInfo *info, uint16_t address)
 {
     size_t bank = (info->ram_bank & cart->control) ? SMS_BANK_SIZE : 0u;
-    return sms_cart_ram(cart) + bank - (info->ram_at & (SMS_BANK_SIZE - 1u));
+    return sms_cart_ram(cart) + bank + ((address - info->ram_at) & window_mask(info)) -
+           (address & (SMS_BANK_SIZE - 1u));
 }
 
 const uint8_t *sms_cart_slot(SmsCart *cart, unsigned slot, uint8_t **ram)
 {
     const SmsMapperInfo *info = &sms_mappers[cart->mapper];
+    uint16_t start = (uint16_t)(slot * SMS_BANK_SIZE);
     *ram = NULL;
-    if (!sms_cart_split(cart, slot) && ram_at(cart, info, (uint16_t)(slot * SMS_BANK_SIZE))) {
-        *ram = ram_base(cart, info);
+    if (!sms_cart_split(cart, slot) && ram_at(cart, info, start)) {
+        *ram = ram_base(cart, info, start);
         return *ram;
     }
     return cart->rom + (size_t)(cart->bank[slot] & cart->bank_mask) * SMS_BANK_SIZE;
@@ -176,8 +215,14 @@ long sms_cart_rom_offset(const SmsCart *cart, uint16_t address)
 bool sms_cart_split(const SmsCart *cart, unsigned slot)
 {
     const SmsMapperInfo *info = &sms_mappers[cart->mapper];
-    return (info->ram_at & (SMS_BANK_SIZE - 1u)) != 0 && (info->ram_at >> 14) == slot &&
-           (cart->control & info->ram_on);
+    unsigned start = slot * SMS_BANK_SIZE, end = start + SMS_BANK_SIZE;
+    bool whole;
+    if (!ram_shown(cart, info) || info->ram_at >= end || info->ram_end <= start) {
+        return false;
+    }
+    whole = info->ram_at <= start && info->ram_end >= end &&
+            window_mask(info) == SMS_BANK_SIZE - 1u;
+    return !whole;
 }
 
 const uint8_t *sms_cart_half(SmsCart *cart, uint16_t address, uint8_t **ram)
@@ -186,10 +231,20 @@ const uint8_t *sms_cart_half(SmsCart *cart, uint16_t address, uint8_t **ram)
     unsigned slot = address >> 14;
     *ram = NULL;
     if (ram_at(cart, info, address)) {
-        *ram = ram_base(cart, info);
+        *ram = ram_base(cart, info, address);
         return *ram;
     }
     return cart->rom + (size_t)(cart->bank[slot] & cart->bank_mask) * SMS_BANK_SIZE;
+}
+
+uint8_t *sms_cart_high(SmsCart *cart, uint16_t address)
+{
+    const SmsMapperInfo *info = &sms_mappers[cart->mapper];
+    if (info->high_mask == 0 || !ram_shown(cart, info)) {
+        return NULL;
+    }
+    return sms_cart_ram(cart) + info->high_at + (address & info->high_mask) -
+           (address & (SMS_BANK_SIZE - 1u));
 }
 
 /* Codemasters' header at 7FE0h: its checksum at 7FE6h and the checksum's complement (to
@@ -218,9 +273,57 @@ static unsigned korean_writes(const uint8_t *data, size_t size)
     return votes;
 }
 
+/* Dahjee's RAM cartridges (MAME's): 2000h-3FFFh empty (FFh) and more than DAHJEE_VOTES
+ * writes (LD (nn),A) to it or D000h-FFFFh, type B if more to the latter. */
+static SmsMapper dahjee(const uint8_t *data, size_t size)
+{
+    unsigned low = 0, high = 0;
+    size_t i;
+    if (size < 0x8000u) {
+        return SMS_MAPPER_NONE;
+    }
+    for (i = 0x2000u; i < 0x4000u; i++) {
+        if (data[i] != 0xFFu) {
+            return SMS_MAPPER_NONE;
+        }
+    }
+    for (i = 0; i + 2u < 0x8000u; i++) {
+        unsigned at = core_get_le16(data + i + 1u);
+        if (data[i] == 0x32u) {
+            low += at >= 0x2000u && at < 0x4000u;
+            high += at >= 0xD000u;
+        }
+    }
+    if (low + high <= DAHJEE_VOTES) {
+        return SMS_MAPPER_NONE;
+    }
+    return high > low ? SMS_MAPPER_DAHJEE_B : SMS_MAPPER_DAHJEE_A;
+}
+
+/* A cartridge with RAM told by its text (SIGNED), or SMS_MAPPER_NONE. */
+static SmsMapper signed_rom(const uint8_t *data, size_t size)
+{
+    size_t i;
+    for (i = 0; i < CORE_ARRAY_COUNT(SIGNED); i++) {
+        size_t n = strlen(SIGNED[i].text);
+        if (size >= SIGNED[i].at + n && memcmp(data + SIGNED[i].at, SIGNED[i].text, n) == 0) {
+            return SIGNED[i].mapper;
+        }
+    }
+    return SMS_MAPPER_NONE;
+}
+
 SmsMapper sms_cart_guess(const uint8_t *data, size_t size)
 {
+    SmsMapper found;
     skip_copier(&data, &size);
+    found = signed_rom(data, size);
+    if (found == SMS_MAPPER_NONE) {
+        found = dahjee(data, size);
+    }
+    if (found != SMS_MAPPER_NONE) {
+        return found;
+    }
     if (codemasters_header(data, size)) {
         return SMS_MAPPER_CODEMASTERS;
     }
@@ -228,6 +331,13 @@ SmsMapper sms_cart_guess(const uint8_t *data, size_t size)
         return SMS_MAPPER_KOREAN;
     }
     return size > SMS_PLAIN_MAX ? SMS_MAPPER_SEGA : SMS_MAPPER_NONE;
+}
+
+#define COLECO_PLAIN_MAX 0x8000u   /* a ColecoVision's cartridge without banks: 8000h-FFFFh */
+
+SmsMapper sms_cart_guess_coleco(size_t size)
+{
+    return size > COLECO_PLAIN_MAX ? SMS_MAPPER_MEGACART : SMS_MAPPER_NONE;
 }
 
 SmsMapper sms_mapper_find(const char *id)

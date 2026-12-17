@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "rgbds-pad",
+  "settings": {
+    "toolchain": "rgbds"
+  },
+  "targets": {
+    "gb": {
+      "platform": "gb",
+      "settings": {}
+    }
+  }
+}

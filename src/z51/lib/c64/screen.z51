@@ -1,0 +1,522 @@
+/// screen.z51 — the C64's screen: the VIC-II's 40 x 25 cells of 8 x 8 pixels (320 x 200) inside
+/// its border, each showing a character (chars.z51) in its own color (the color RAM's), on the
+/// background's color; 8 sprites over them (sprites.z51). Its registers by "Mapping the
+/// Commodore 64"'s names (F1 on one: the help's C64 hardware).
+///
+/// The start-up gives the VIC-II the RAM's last 16 KB (C000h-FFFFh, CIA 2's bank 0): the screen
+/// at C000h (C64_SCREEN, the sprites' pointers its last 8 bytes), the characters at C800h
+/// (C64_CHARS, 256 of 8 bytes), sprite shapes from C000h in blocks of 64 bytes (16-31 at
+/// C400h-C7FFh; 64-127 at D000h-DFFFh, under the I/O; 128-254 at E000h-FFBFh), a bitmap at E000h
+/// (C64_BITMAP, over shapes 128-252); all cleared at the start, the color RAM white, the border
+/// and the background black, the screen shown. BASIC and the KERNAL are switched out: the
+/// program has the RAM from 0801h to BFFFh, and the zero page.
+///
+/// The screen starts in the mode C64_SCREEN says (the project's define, D-085): 0 text (the
+/// default), 1 multicolor text, 2 extended color text, 3 the bitmap (320 x 200: each cell's two
+/// colors in the screen's byte at C000h, its 1s the high nibble's, its 0s the low one's; the
+/// bitmap's cells white on black at the start), 4 the multicolor bitmap (160 x 200, pixels twice
+/// as wide, each of 4 pens: 0 the background, 1 a cell's high nibble, 2 its low one, 3 its color
+/// RAM; white, red and cyan on black at the start). The library's text and graphics are compiled
+/// for the modes the program has (C64_SCREEN_n: `any`, or more with -D C64_SCREEN_3...): on a
+/// bitmap, text is drawn into it and each cell printed or cleared takes the colors set (the
+/// bitmap's: the color set and the paper, c64_set_background; the multicolor one's: the pens'
+/// colors, c64_set_pen_color). A program with more than one asks the mode as it runs
+/// (c64_set_mode).
+#include "_modes.inc"
+
+/// the VIC-II's registers ("Mapping the Commodore 64"'s names)
+const C64_SP0X = 0xD000         // sprite 0's x (then y, sprite 1's x...)
+const C64_MSIGX = 0xD010        // the sprites' x bit 8
+const C64_SCROLY = 0xD011       // control 1: raster bit 8, modes, screen on, 25 rows, y scroll
+const C64_RASTER = 0xD012
+const C64_SPENA = 0xD015        // the sprites shown
+const C64_SCROLX = 0xD016       // control 2: multicolor, 40 columns, x scroll
+const C64_YXPAND = 0xD017
+const C64_VMCSB = 0xD018        // the screen's and the characters' places
+const C64_VICIRQ = 0xD019
+const C64_IRQMASK = 0xD01A
+const C64_SPBGPR = 0xD01B       // sprites behind the foreground
+const C64_SPMC = 0xD01C         // multicolor sprites
+const C64_XXPAND = 0xD01D
+const C64_SPSPCL = 0xD01E       // sprite-sprite collisions
+const C64_SPBGCL = 0xD01F       // sprite-background collisions
+const C64_EXTCOL = 0xD020       // the border's color
+const C64_BGCOL0 = 0xD021       // the background's color (BGCOL1-BGCOL3 after it)
+const C64_SPMC0 = 0xD025        // the multicolor sprites' colors 01 and 11
+const C64_SPMC1 = 0xD026
+const C64_SP0COL = 0xD027       // sprite 0's color (then sprite 1's...)
+
+/// the VIC-II's memory, as the start-up places it
+const C64_SCREEN = 0xC000
+const C64_SPRITE_POINTERS = 0xC3F8
+const C64_CHARS = 0xC800
+const C64_BITMAP = 0xE000
+const C64_COLOR_RAM = 0xD800
+
+/// the colors
+const C64_BLACK = 0
+const C64_WHITE = 1
+const C64_RED = 2
+const C64_CYAN = 3
+const C64_PURPLE = 4
+const C64_GREEN = 5
+const C64_BLUE = 6
+const C64_YELLOW = 7
+const C64_ORANGE = 8
+const C64_BROWN = 9
+const C64_LIGHT_RED = 10
+const C64_DARK_GREY = 11
+const C64_GREY = 12
+const C64_LIGHT_GREEN = 13
+const C64_LIGHT_BLUE = 14
+const C64_LIGHT_GREY = 15
+
+/// the cells
+const C64_COLUMNS = 40
+const C64_ROWS = 25
+/// the screen's pixels across and down (the sprites')
+const C64_SCREEN_W: word = 320
+const C64_SCREEN_H: byte = 200
+
+#if C64_SCREENS > 1
+/// the screen's mode now (c64_set_mode sets it)
+#if C64_SCREEN == 4
+var c64_current_screen_mode: byte = 4
+#elif C64_SCREEN == 3
+var c64_current_screen_mode: byte = 3
+#elif C64_SCREEN == 2
+var c64_current_screen_mode: byte = 2
+#elif C64_SCREEN == 1
+var c64_current_screen_mode: byte = 1
+#else
+var c64_current_screen_mode: byte
+#endif
+#endif
+
+/// the mode's pixels across (graphics.z51's, the common layer's): 320, the multicolor bitmap's
+/// 160; and text's columns: 40, the multicolor bitmap's 20 (its characters 16 x 8 pixels, two
+/// cells). With the multicolor bitmap and another mode, the mode's: c64_set_mode sets them
+#if defined(_C64_MULTI) && C64_SCREENS > 1
+#if C64_SCREEN == 4
+var C64_BITMAP_W: word = 160
+var C64_TEXT_COLUMNS: byte = 20
+#else
+var C64_BITMAP_W: word = 320
+var C64_TEXT_COLUMNS: byte = 40
+#endif
+#elif defined(_C64_MULTI)
+const C64_BITMAP_W: word = 160
+const C64_TEXT_COLUMNS = 20
+#else
+const C64_BITMAP_W: word = 320
+const C64_TEXT_COLUMNS = 40
+#endif
+
+/// the screen's modes (c64_set_mode)
+const C64_MODE_TEXT = 0               // characters of 8 x 8, one color each on the background
+const C64_MODE_MULTICOLOR_TEXT = 1    // a character whose color is 8-15: 4 x 8 double pixels
+const C64_MODE_EXTENDED_COLOR = 2     // 64 characters, 4 backgrounds (a code's bits 7-6)
+const C64_MODE_BITMAP = 3             // 320 x 200, two colors a cell (the screen's nibbles)
+const C64_MODE_MULTICOLOR_BITMAP = 4  // 160 x 200, four colors a cell
+
+/// the TV systems (c64_get_tv_system)
+const C64_PAL = 0
+const C64_NTSC = 1
+
+/// the color the cells get from c64_clear_screen, c64_put_char, text...: the color RAM's (the
+/// bitmap's 1s, the multicolor bitmap's pen 1)
+var c64_color: byte = C64_WHITE
+/// the background's color: on the bitmap, the 0s of the cells cleared or printed from then on
+var c64_paper: byte = C64_BLACK
+#if defined(_C64_MULTI)
+/// the multicolor bitmap's pens 2 and 3: their colors in the cells cleared or printed from then on
+var c64_pen_color2: byte = C64_RED
+var c64_pen_color3: byte = C64_CYAN
+#endif
+
+/// whether the screen is a bitmap (C64_MODE_BITMAP, C64_MODE_MULTICOLOR_BITMAP) now
+inline fn c64_is_bitmap(): bool {
+#if defined(_C64_BOTH)
+    return c64_current_screen_mode >= C64_MODE_BITMAP
+#elif defined(_C64_BITMAP_ONLY)
+    return true
+#else
+    return false
+#endif
+}
+
+/// whether the screen is the multicolor bitmap now
+inline fn c64_is_multicolor_bitmap(): bool {
+#if !defined(_C64_MULTI)
+    return false
+#elif C64_SCREENS == 1
+    return true
+#else
+    return c64_current_screen_mode == C64_MODE_MULTICOLOR_BITMAP
+#endif
+}
+
+/// the cells' color for what comes (c64_put_char, c64_clear_screen, text's ink)
+fn c64_set_color(c: byte) {
+    c64_color = c
+}
+
+/// a bitmap cell's byte on the screen for what comes: the color set over the paper (the
+/// multicolor bitmap's: pens 1 and 2's colors)
+inline fn c64_get_cell_colors(): byte {
+#if defined(_C64_BITMAPS)
+    if c64_is_multicolor_bitmap() { return c64_color << 4 | c64_pen_color2 }
+    return c64_color << 4 | c64_paper
+#elif defined(_C64_MULTI)
+    return c64_color << 4 | c64_pen_color2
+#else
+    return c64_color << 4 | c64_paper
+#endif
+}
+
+/// the border's color
+fn c64_set_border(c: byte) {
+    mem[C64_EXTCOL] = c
+}
+
+/// the background's color (BGCOL0): behind every character; on the bitmap, the 0s of the cells
+/// cleared or printed from then on
+fn c64_set_background(c: byte) {
+    mem[C64_BGCOL0] = c
+    c64_paper = c
+}
+
+#if defined(_C64_MULTI)
+/// the multicolor bitmap's pen p's color (0-3): 0 the background's (c64_set_background), 1 the
+/// color set's (c64_set_color), 2 and 3 their own; the cells cleared or printed from then on take
+/// pens 1-3's (c64_fill_cell_colors: others')
+fn c64_set_pen_color(p: byte, c: byte) {
+    when p {
+        0: c64_set_background(c)
+        1: c64_color = c
+        2: c64_pen_color2 = c
+        3: c64_pen_color3 = c
+    }
+}
+#endif
+
+/// background color i (1-3): multicolor text's 01 and 10 pixels (1, 2), extended color's
+/// backgrounds (1-3)
+fn c64_set_background_color(i: byte, c: byte) {
+    mem[C64_BGCOL0 + (word)i] = c
+}
+
+/// SCROLY's, SCROLX's and VMCSB's values of each mode (the screen on, 25 rows, 40 columns)
+const _SCROLY: byte[5] = [0x1B, 0x1B, 0x5B, 0x3B, 0x3B]
+const _SCROLX: byte[5] = [0x08, 0x18, 0x08, 0x08, 0x18]
+const _VMCSB: byte[5] = [0x02, 0x02, 0x02, 0x08, 0x08]
+
+/// the screen's mode (C64_MODE_): the screen shown, its fine scroll 0 (text's characters at
+/// C800h, a bitmap's pixels at E000h and its colors on the screen at C000h). The library's text
+/// and graphics are for the modes the program has (C64_SCREEN_n)
+fn c64_set_mode(m: byte) {
+    mem[C64_SCROLY] = _SCROLY[m]
+    mem[C64_SCROLX] = _SCROLX[m]
+    mem[C64_VMCSB] = _VMCSB[m]
+#if C64_SCREENS > 1
+    c64_current_screen_mode = m
+#endif
+#if defined(_C64_MULTI) && C64_SCREENS > 1
+    if m == C64_MODE_MULTICOLOR_BITMAP {
+        C64_BITMAP_W = 160
+        C64_TEXT_COLUMNS = 20
+    } else {
+        C64_BITMAP_W = 320
+        C64_TEXT_COLUMNS = 40
+    }
+#endif
+}
+
+/// the screen shown, or only the border's color (the VIC-II then leaves the processor all its
+/// cycles: no badlines)
+fn c64_set_screen_visible(on: bool) {
+    if on {
+        mem[C64_SCROLY] = mem[C64_SCROLY] & 0x7F | 0x10
+    } else {
+        mem[C64_SCROLY] = mem[C64_SCROLY] & 0x6F
+    }
+}
+
+/// the screen moved right x (0-7) and down y (0-7) pixels: a smooth scroll's steps between
+/// moving the cells
+fn c64_set_fine_scroll(x: byte, y: byte) {
+    mem[C64_SCROLX] = mem[C64_SCROLX] & 0xF8 | x & 7
+    mem[C64_SCROLY] = mem[C64_SCROLY] & 0x78 | y & 7
+}
+
+/// 38 columns (true: a column of border more at each side, where a sideways scroll's new column
+/// comes in) or 40
+fn c64_set_38_columns(on: bool) {
+    if on {
+        mem[C64_SCROLX] = mem[C64_SCROLX] & 0xF7
+    } else {
+        mem[C64_SCROLX] = mem[C64_SCROLX] | 0x08
+    }
+}
+
+/// 24 rows (true: half a row of border more at the top and the bottom) or 25
+fn c64_set_24_rows(on: bool) {
+    if on {
+        mem[C64_SCROLY] = mem[C64_SCROLY] & 0x77
+    } else {
+        mem[C64_SCROLY] = mem[C64_SCROLY] & 0x7F | 0x08
+    }
+}
+
+/// the line the VIC-II draws now (0-311 PAL, 0-262 NTSC; the screen's top 51)
+asm fn c64_get_raster(): word in AX {
+again:
+    lda 0xD011
+    ldx 0xD012
+    cmp 0xD011
+    bne again
+    asl a
+    txa
+    ldx #0
+    bcc low
+    inx
+low:
+    rts
+}
+
+/// raster interrupts besides the frame's (line 251): their lines (the IRQ's, when the program
+/// sets them), how many, the one the interrupt fn runs for (0 the frame's, 1-n the lines')
+var c64_raster_lines: byte[8]
+var c64_raster_count: byte
+var c64_raster_split: byte
+
+/// the interrupt fn run at n lines too (at most 8, in order, 0-250: the screen's rows from 51),
+/// c64_raster_split telling which (1-n; 0 the frame's): colors and scroll changed from a line on
+/// with no waiting; from the next frame
+fn c64_set_raster_splits(lines: *byte, n: byte) {
+    c64_raster_count = 0                // (the frame's alone meanwhile)
+    c64_raster_split = 0
+    for i in 0..<n { c64_raster_lines[i] = lines[i] }
+    c64_raster_count = n
+}
+
+/// the line c64_wait_raster waits for: its low byte, and its bit 8 as D011's bit 7
+var _raster_line: byte[2]
+
+/// until the VIC-II draws line `line` (a raster split's place, from the program): a loop of 11
+/// cycles, so a line is not missed while a bad line takes 40 of its 63
+asm fn c64_wait_raster(line: word in AX) {
+    sta _raster_line
+    txa
+    beq high
+    lda #0x80
+high:
+    sta _raster_line+1
+again:
+    lda 0xD012
+    cmp _raster_line
+    bne again
+    lda 0xD011
+    and #0x80
+    cmp _raster_line+1
+    bne again
+    rts
+}
+
+/// the TV system once measured; 255 before
+var _tv: byte = 255
+
+/// the TV system (C64_PAL, C64_NTSC), measured the first time (a frame and a bit): whether the
+/// VIC-II reaches line 311 (PAL's last; NTSC's is 262)
+asm fn c64_get_tv_system(): byte in A {
+    lda _tv
+    bpl known
+top:
+    bit 0xD011
+    bmi top
+low:
+    bit 0xD011
+    bpl low
+high:
+    lda 0xD012
+    cmp #0x37
+    beq pal
+    bit 0xD011
+    bmi high
+    lda #1
+    bne set
+pal:
+    lda #0
+set:
+    sta _tv
+known:
+    rts
+}
+
+/// frames a second: 50 (PAL) or 60 (NTSC)
+inline fn c64_get_frame_rate(): byte {
+    if c64_get_tv_system() == C64_NTSC { return 60 }
+    return 50
+}
+
+/// each row's first cell, from the screen's start (0, 40, 80... 960)
+const C64_ROW_OFFSETS: word[25] = [0, 40, 80, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480,
+                                   520, 560, 600, 640, 680, 720, 760, 800, 840, 880, 920, 960]
+
+/// every cell character 0 in the color set (c64_set_color); on a bitmap every pixel 0, the
+/// cells in the colors set (c64_get_cell_colors; the multicolor bitmap's pen 3 too)
+fn c64_clear_screen() {
+#if !defined(_C64_TEXT_ONLY)
+    if c64_is_bitmap() {
+        _fill_bitmap(0)
+        _fill(C64_SCREEN, c64_get_cell_colors())
+#if defined(_C64_MULTI)
+        if c64_is_multicolor_bitmap() { _fill(C64_COLOR_RAM, c64_pen_color3) }
+#endif
+        return
+    }
+#endif
+#if !defined(_C64_BITMAP_ONLY)
+    _fill(C64_SCREEN, 0)
+    _fill(C64_COLOR_RAM, c64_color)
+#endif
+}
+
+/// v in the bitmap's 8000 bytes (E000h-FF3Fh)
+asm fn _fill_bitmap(v: byte in A) {
+    ldy #0
+    sty @r0
+    ldx #0xE0
+    stx @r0+1
+    ldx #31
+page:
+    sta (@r0),y
+    iny
+    bne page
+    inc @r0+1
+    dex
+    bne page
+last:
+    sta (@r0),y
+    iny
+    cpy #64
+    bne last
+    rts
+}
+
+/// v in the 1000 bytes from `at` (the screen's, the color RAM's)
+asm fn _fill(at: word in AX, v: byte in Y) {
+    sta @r0
+    stx @r0+1
+    tya
+    ldy #0
+    ldx #3
+page:
+    sta (@r0),y
+    iny
+    bne page
+    inc @r0+1
+    dex
+    bne page
+last:
+    sta (@r0),y
+    iny
+    cpy #232
+    bne last
+    rts
+}
+
+/// the whole screen up a row of cells (characters and colors); the last row character 0 in the
+/// color set (on a bitmap, its pixels 0 in the colors set)
+fn c64_scroll_up() {
+#if !defined(_C64_TEXT_ONLY)
+    if c64_is_bitmap() {
+        _up_bitmap()
+        _up(C64_SCREEN, c64_get_cell_colors())
+#if defined(_C64_MULTI)
+        if c64_is_multicolor_bitmap() { _up(C64_COLOR_RAM, c64_pen_color3) }
+#endif
+        return
+    }
+#endif
+#if !defined(_C64_BITMAP_ONLY)
+    _up(C64_SCREEN, 0)
+    _up(C64_COLOR_RAM, c64_color)
+#endif
+}
+
+/// the bitmap's 7680 bytes from E140h to E000h, its last row's 320 0
+asm fn _up_bitmap() {
+    ldy #0
+    sty @r0
+    lda #0x40
+    sta @r2
+    lda #0xE0
+    sta @r0+1
+    lda #0xE1
+    sta @r2+1
+    ldx #30
+page:
+    lda (@r2),y
+    sta (@r0),y
+    iny
+    bne page
+    inc @r0+1
+    inc @r2+1
+    dex
+    bne page
+    tya
+clear:
+    sta 0xFE00,y
+    iny
+    bne clear
+clear2:
+    sta 0xFF00,y
+    iny
+    cpy #64
+    bne clear2
+    rts
+}
+
+/// the 960 bytes from at + 40 to `at`, the last 40 v
+asm fn _up(at: word in AX, v: byte in Y) {
+    sta @r0
+    stx @r0+1
+    clc
+    adc #40
+    sta @r2
+    txa
+    adc #0
+    sta @r2+1
+    tya
+    pha
+    ldx #3
+    ldy #0
+page:
+    lda (@r2),y
+    sta (@r0),y
+    iny
+    bne page
+    inc @r0+1
+    inc @r2+1
+    dex
+    bne page
+rest:
+    lda (@r2),y
+    sta (@r0),y
+    iny
+    cpy #192
+    bne rest
+    pla
+clear:
+    sta (@r0),y
+    iny
+    cpy #232
+    bne clear
+    rts
+}
+
+/// the bitmap's 8000 bytes 0 (every pixel its cell's paper), its colors kept
+fn c64_clear_bitmap() {
+    _fill_bitmap(0)
+}

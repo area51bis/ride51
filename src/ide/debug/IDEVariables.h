@@ -25,7 +25,8 @@
  * over ranges of its code (IDEUnwind), each saying where the return
  * address and the caller's frame register are.
  *
- * Values are read little-endian (the Z80's and the x86's order); numbers
+ * Values are read in the target's order: little-endian (the Z80's, the
+ * 6502's, the x86's) or big-endian (the 68000's: setBigEndian); numbers
  * are shown as a C long long holds them.
  * Ownership: owns its tables and texts. Thread-safety: UI thread only.
  */
@@ -193,6 +194,7 @@ public:
 
     /* ---- Reading (the symbol readers) ---- */
     void        setLanguage(IDELanguage language) { _language = language; }
+    void        setBigEndian(bool big) { _big = big; }
     const char *keep(const char *text, size_t length);
     int         addType(const IDEType &type);   /* its index */
     IDEType    &editType(int i);
@@ -234,6 +236,8 @@ public:
     int                 functionNamed(const char *name) const;
     /* The unwinding row of `function` at `at`, or NULL. */
     const IDEUnwind    *unwindAt(int function, const RdpAddress &at) const;
+    /* Whether values are big-endian (the 68000's). */
+    bool                bigEndian() const { return _big; }
     /* Whether `v`'s register holds it at `at` (always without a range). */
     static bool         inRegister(const IDEVariable &v, const RdpAddress &at);
     /* A field's bytes from its struct's (`size` of them): a bit field's bits as a number
@@ -268,6 +272,7 @@ private:
     int         _membersOf;
     int         _lastScope;
     IDELanguage _language;
+    bool        _big;
 
     void formatInto(int type, const uint8_t *bytes, size_t size, int depth, IDEValueFormat as,
                     CoreStrBuf *out) const;
@@ -286,6 +291,13 @@ bool   ideFloatKind(unsigned size, CoreFloatKind *out);
  * it, exactly (core_float_format: every digit of the 387's 64-bit mantissa it needs): 1.5,
  * -0.1, 100, 1e+30, 3.1415926535897932385, inf, nan. */
 void ideFormatFloat(const uint8_t *bytes, unsigned size, CoreStrBuf *out);
+
+/* `n` bytes (at most 8 count) as a number, big-endian or little-endian. */
+uint64_t ideBytesNumber(const uint8_t *bytes, unsigned n, bool big);
+/* `v` as `n` bytes (zeros past 8), big-endian or little-endian. */
+void     ideNumberBytes(uint64_t v, unsigned n, bool big, uint8_t *bytes);
+/* `n` bytes in little-endian order (reversed when `big`): a real for the host's formats. */
+void     ideLittleBytes(const uint8_t *bytes, unsigned n, bool big, uint8_t *out);
 
 /* A 64-bit number in decimal (C++98 has no long long to print one with). */
 void ideAppendNumber(uint64_t magnitude, bool negative, CoreStrBuf *out);

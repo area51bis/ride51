@@ -2,7 +2,7 @@
  * emu/dos/dos_config.c - CONFIG.SYS (07 §7, D-019, D-059): what the boot
  * reads from it, and the edits of its memory managers' lines.
  *
- * The file is a host file (dos51's config/dos51/CONFIG.SYS) shown as
+ * The file is a host file (ride-dos's config/ride-dos/CONFIG.SYS) shown as
  * C:\CONFIG.SYS. Its lines, by keyword (the table below; any case, blanks
  * around '='; REM and ';' are remarks):
  *   DEVICE= / DEVICEHIGH=  HIMEM.SYS (XMS), EMM386.EXE [RAM | NOEMS] (the
@@ -22,7 +22,7 @@
  * command in CONFIG.SYS", "Error in CONFIG.SYS line N"), and so is a
  * driver it cannot load ("Bad or missing ..."); the boot goes on.
  *
- * Without the file the DOS boots as its configuration says (dos51: HIMEM,
+ * Without the file the DOS boots as its configuration says (ride-dos: HIMEM,
  * EMM386 RAM, the DPMI host, upper memory for LH); with it, only what the
  * file loads (no HIMEM line: no XMS; no EMM386 line: real mode; FILES=8),
  * unless the configuration fixes the memory managers (memory_fixed).
@@ -479,7 +479,7 @@ CoreStatus dos_config_set_memory(const char *path, DosEmmMode emm, bool without_
         core_strbuf_append_cstr(&out, "DOS=UMB\r\nFILES=40\r\n");   /* a new file */
     }
     {
-        CoreStrBuf dir;   /* config/dos51/ is made when it is first written */
+        CoreStrBuf dir;   /* config/ride-dos/ is made when it is first written */
         core_strbuf_init(&dir);
         core_strbuf_append_str(&dir, core_path_parent(core_str_from_cstr(path)));
         status = plat_dir_create_all(core_strbuf_cstr(&dir), err);

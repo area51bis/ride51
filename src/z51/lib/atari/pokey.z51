@@ -1,0 +1,113 @@
+/// pokey.z51 — the Atari's sound: POKEY's four channels (0-3), each a divider of a clock (AUDF)
+/// and a distortion and volume (AUDC); tunes (notes.z51's) played on channels 0-2. Its registers
+/// are at D200h-D208h (write only).
+///
+/// atari_pokey_set_note, _set_volume and the tunes write what POKEY is to get;
+/// atari_pokey_update() gives it to POKEY and moves the tunes on. It is called once a frame: from
+/// the program's interrupt fn, or after halt() in its loop; at 60 frames a second (NTSC) the
+/// tunes skip one in six, so they keep the tempo of 50. The notes are pure tones on the 64 kHz
+/// clock (AUDF 0-255: from B2, 125 Hz; a lower note sounds an octave up, or two), an NTSC
+/// Atari's pitch (a PAL one's 0.9% lower). Channel 3 is the program's (atari_pokey_set_channel).
+import "notes"
+import "atari/screen"
+
+/// POKEY's registers of sound
+const ATARI_AUDF1 = 0xD200        // channel 0's divider (AUDC1 after it, then channels 1-3)
+const ATARI_AUDC1 = 0xD201        // its distortion (bits 7-5) and volume (bits 3-0)
+const ATARI_AUDCTL = 0xD208       // the clocks, the channels joined, the filters
+const ATARI_SKCTL = 0xD20F
+
+/// the distortions (AUDC's bits 7-5)
+const ATARI_POKEY_PURE = 0xA0
+const ATARI_POKEY_NOISE = 0x80    // the 17-bit noise
+const ATARI_POKEY_BUZZ = 0xC0     // the 4-bit noise
+
+/// each note's divider of C1-B1 on the 64 kHz clock (63921 / (2 x Hz)): halved an octave up
+const _PERIOD: word[12] = [977, 922, 871, 822, 776, 732, 691, 652, 616, 581, 548, 518]
+
+/// tunes move on every frame at 50 a second, five in six at 60
+const _EVERY_FRAME = false
+
+inline fn _is_tune_frame(): bool {
+    return _is_tune_frame_at(atari_get_frame_rate() == 50)
+}
+
+/// each channel as POKEY gets it at the next atari_pokey_update: its divider (1-256, AUDF + 1),
+/// its volume (0 silent), its distortion
+var _divider: word[3]
+var _level: byte[3]
+var _distortion: byte[3] = [ATARI_POKEY_PURE, ATARI_POKEY_PURE, ATARI_POKEY_PURE]
+
+#include "tunes.inc"
+
+/// a channel's divider at a note (notes.z51: 60 the middle C; from 24)
+fn atari_pokey_set_note(ch: byte, note: byte) {
+    _divider[ch] = _note_period(note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+fn atari_pokey_set_volume(ch: byte, v: byte) {
+    _volume[ch] = v
+    _level[ch] = v
+}
+
+/// a channel's distortion: ATARI_POKEY_PURE (the start's), _NOISE, _BUZZ, or AUDC's bits 7-5
+fn atari_pokey_set_distortion(ch: byte, d: byte) {
+    _distortion[ch] = d & 0xE0
+}
+
+/// any channel's AUDF and AUDC (channel 3's, which the tunes leave), at once
+fn atari_pokey_set_channel(ch: byte, audf: byte, audc: byte) {
+    mem[ATARI_AUDF1 + (word)(ch << 1)] = audf
+    mem[ATARI_AUDC1 + (word)(ch << 1)] = audc
+}
+
+/// a tune on a channel (0-2), from its first note
+fn atari_pokey_play(ch: byte, tune: *byte) {
+    _play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+fn atari_pokey_is_playing(ch: byte): bool {
+    return _on[ch]
+}
+
+/// the channel silent, its tune stopped
+fn atari_pokey_stop(ch: byte) {
+    _stop(ch)
+}
+
+/// every channel silent (channel 3's too), every tune stopped
+fn atari_pokey_stop_all() {
+    for ch in 0..2 { _stop(ch) }
+    mem[ATARI_AUDC1 + 6] = 0
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), channels 0-2 to POKEY. Once a frame
+fn atari_pokey_update() {
+    _step_tunes()
+    for ch in 0..2 {
+        var d: word = _divider[ch]
+        while d > 256 { d >>= 1 }
+        var at: word = ATARI_AUDF1 + (word)(ch << 1)
+        mem[at] = lo(d - 1)
+        if _level[ch] == 0 {
+            mem[at + 1] = 0
+        } else {
+            mem[at + 1] = _distortion[ch] | _level[ch]
+        }
+    }
+}
+
+/// (tunes.inc's) a note's divider; a channel's level
+inline fn _set_tone(ch: byte, d: word) {
+    _divider[ch] = d
+}
+
+inline fn _set_level(ch: byte, v: byte) {
+    _level[ch] = v
+}
+
+/// (a channel's tone is always on)
+inline fn _tone_on(ch: byte) {
+}

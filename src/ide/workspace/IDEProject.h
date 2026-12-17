@@ -5,8 +5,15 @@
  * The project's own members are checked when it is read: `name` (default:
  * the directory's name), `sources` (default ["./src"], directories) and
  * `resources` (default the contents of ./res: as cp takes them,
- * IDEResources), lists; `main` (the file whole-program tools start from,
- * none by default); `dist` (default "./dist", inside the project's
+ * IDEResources; an object among them is the properties of a resource
+ * file, D-143: {"file": "res/ship.png", "settings": {...}, "platforms":
+ * {"snes": {...}}, "targets": {"pal": {...}}}), lists; `resourceKinds`
+ * (D-156: each kind's properties, the defaults of its resources, by the
+ * kind's id: {"image": {"settings": ..., "platforms": ..., "targets":
+ * ...}});
+ * `main`
+ * (the file whole-program tools start from, none by default); `dist`
+ * (default "./dist", inside the project's
  * directory); `settings` (an object); three named lists (IDEProjectList):
  *   - `configs`, the build configurations (an object, each an object of
  *     settings; `debug` and `release` when the file has none): how it is
@@ -38,7 +45,8 @@
  * validName() takes, since a target's and a build configuration's are
  * directories under build/ and all of them name commands of the Project
  * menu. A build configuration renamed or removed takes the targets' own
- * settings for it along.
+ * settings for it along; a target renamed or removed, the resources' and
+ * the kinds' properties for it.
  *
  * Limits: one program per project (D-053: `programs` later); no per-file
  * settings; a renamed or removed target or build configuration leaves its
@@ -48,8 +56,26 @@
 #ifndef IDE_WORKSPACE_PROJECT_H
 #define IDE_WORKSPACE_PROJECT_H
 
+#include "ide/build/IDEProjectResources.h"
 #include "ide/config/IDEEditorLayers.h"
 #include "ide/config/IDESettings.h"
+
+/* Whose a resource's properties are (D-143): every target's, a platform's, a target's. */
+enum IDEResourceScope {
+    IDE_SCOPE_ALL,
+    IDE_SCOPE_PLATFORM,
+    IDE_SCOPE_TARGET,
+    IDE_SCOPE_COUNT
+};
+
+/* Where a resource's properties come from (D-156), resolveResource's origins: the defaults,
+ * its kind's of each scope, then its own of each scope. */
+enum {
+    IDE_RESOURCE_ORIGIN_DEFAULT,
+    IDE_RESOURCE_ORIGIN_KIND,
+    IDE_RESOURCE_ORIGIN_FILE = IDE_RESOURCE_ORIGIN_KIND + IDE_SCOPE_COUNT,
+    IDE_RESOURCE_ORIGIN_COUNT = IDE_RESOURCE_ORIGIN_FILE + IDE_SCOPE_COUNT
+};
 
 /* The project's named lists. */
 enum IDEProjectList {
@@ -121,8 +147,37 @@ public:
 
     /* Target `target`'s platform. */
     const char             *targetPlatform(int target) const;
+    /* "zx48: ZX Spectrum": target `target` as the lists show it, appended to `out`. */
+    void                    targetText(int target, CoreStrBuf *out) const;
     /* The platforms of the targets, each once, appended to `out`. */
     void                    targetPlatforms(UIStringList *out) const;
+    /* A resource's properties (D-143), by its file as the project names it (relative to its
+     * directory, '/' between folders: "res/ship.png"): those of `scope`, of the platform or
+     * the target `name` (a platform's short name, "snes"; a target's name); made empty
+     * when it has none. */
+    IDESettingsLayer       &resourceLayer(const char *file, IDEResourceScope scope,
+                                          const char *name);
+    /* The same, or NULL when it has none. */
+    const IDESettingsLayer *findResourceLayer(const char *file, IDEResourceScope scope,
+                                              const char *name) const;
+    /* A kind's properties (D-156), the defaults of its resources, as a file's. */
+    IDESettingsLayer       &kindLayer(IDEResourceKind kind, IDEResourceScope scope,
+                                      const char *name);
+    const IDESettingsLayer *findKindLayer(IDEResourceKind kind, IDEResourceScope scope,
+                                          const char *name) const;
+    /* The files with properties (resourceLayer). */
+    int                     resourceCount() const { return (int)_resourceEntries.count; }
+    const char             *resourceFile(int index) const;
+    /* The properties of the file `from`, and of those under it (a folder), become those of
+     * `to` (NULL: removed), both as the project names them; false if none had any. */
+    bool moveResources(const char *from, const char *to);
+    /* The properties of a resource of kind `kind`, the file `file` (NULL: the kind's alone),
+     * for target `target` (D-156): the defaults, then its kind's every target's, its
+     * platform's, its target's, then its own the same way (IDE_RESOURCE_ORIGIN_*). With
+     * `edited` >= 0 only the layers before that origin count: what that layer is over. */
+    void resolveResource(IDEResourceKind kind, const char *file, int target,
+                         IDEResolvedConfig *out, int edited = -1) const;
+
     /* Target `target`'s own settings for build configuration `config`; made empty
      * when it has none. */
     IDESettingsLayer       &targetConfig(int target, int config);
@@ -167,6 +222,8 @@ private:
     IDESettingsLayer _settings;
     IDEEditorLayers  _codeStyle;
     CoreArray        _lists[IDE_LIST_COUNT];   /* Named*, by IDEProjectList */
+    CoreArray        _resourceEntries;         /* Named*: a resource's properties, by file */
+    CoreArray        _resourceKinds;           /* Named*: a kind's properties, by its id */
     unsigned         _given;     /* bit per MEMBERS entry: the file had it */
     IDESettingsLayer _extra;     /* members it does not know, kept */
 
@@ -175,6 +232,14 @@ private:
     Named *addNamed(CoreArray *list, const char *name);
     Named *named(IDEProjectList list, int index) const;
     static int findNamed(const CoreArray &list, const char *name);
+    const CoreArray *ownersOf(IDEProjectList list, int which) const;
+    IDESettingsLayer &ownLayer(Named *entry, IDEResourceScope scope, const char *name);
+    static const IDESettingsLayer *findOwnLayer(const Named *entry, IDEResourceScope scope,
+                                                const char *name);
+    bool readProperties(const CoreJsonValue &v, Named *entry, const char *own,
+                        CoreError *err);
+    static bool hasProperties(const Named &r);
+    static void writeProperties(CoreJsonWriter *w, const Named &r);
     static void copyNamed(CoreArray *to, const CoreArray &from);
     static void copyInto(Named *to, const Named &from, const char *source);
     bool fail(CoreError *err, const CoreJsonValue &at, const char *why) const;
@@ -183,6 +248,8 @@ private:
     bool readName(const CoreJsonValue &v, CoreError *err);
     bool readSources(const CoreJsonValue &v, CoreError *err);
     bool readResources(const CoreJsonValue &v, CoreError *err);
+    bool readResource(const CoreJsonValue &v, CoreError *err);
+    bool readResourceKinds(const CoreJsonValue &v, CoreError *err);
     bool readMain(const CoreJsonValue &v, CoreError *err);
     bool readDist(const CoreJsonValue &v, CoreError *err);
     bool readSettings(const CoreJsonValue &v, CoreError *err);
@@ -194,6 +261,7 @@ private:
     void writeName(CoreJsonWriter *w) const;
     void writeSources(CoreJsonWriter *w) const;
     void writeResources(CoreJsonWriter *w) const;
+    void writeResourceKinds(CoreJsonWriter *w) const;
     void writeMain(CoreJsonWriter *w) const;
     void writeDist(CoreJsonWriter *w) const;
     void writeSettings(CoreJsonWriter *w) const;
@@ -202,6 +270,7 @@ private:
     void writeRuns(CoreJsonWriter *w) const;
     void writeCodeStyle(CoreJsonWriter *w) const;
     static void writeMembers(CoreJsonWriter *w, void *user);
+    static void writeOwn(CoreJsonWriter *w, const char *key, const CoreArray &own);
 
     IDEProject(const IDEProject &);
     IDEProject &operator=(const IDEProject &);

@@ -1,0 +1,281 @@
+/// sprites.z51 — the C64's hardware sprites, the VIC-II's 8 MOBs ("movable object blocks"): each
+/// 24 x 21 pixels in its own color (or 12 x 21 double pixels in multicolor: 01 and 11 the colors
+/// all multicolor sprites share, 10 its own), 0 what is behind; twice as wide or tall, in front
+/// of the characters or behind them; the lower number in front. A MOB shows a shape: 63 bytes (3
+/// a line, bit 7 of the first the pixel on the left) in a block of 64 the VIC-II sees, its
+/// number the block's from C000h (screen.z51: 16-31, 64-127, 128-254 but in a bitmap mode).
+///
+/// A MOB's x and y are the VIC-II's: x 0-511, y 0-255, the screen's top left corner at (24, 50);
+/// the registers are written at once, so a MOB moves as it is drawn: move them after halt()
+/// (the frame's interrupt comes under the screen).
+///
+/// The sprites made of them (D-102: images of shapes, shown or hidden, c64_update_sprites once
+/// a frame) take the MOBs from 0 on.
+import "c64/screen"
+
+const C64_MOB_COUNT = 8
+/// the VIC-II's place of the screen's top left corner, for a MOB's x and y
+const C64_MOB_LEFT = 24
+const C64_MOB_TOP = 50
+
+/// the interrupts held and the I/O switched out (the RAM at D000h-DFFFh): the flags before
+asm fn _io_out(): byte in A {
+    php
+    pla
+    sei
+    ldx #0x34
+    stx 0x01
+    rts
+}
+
+/// the I/O back, the flags as before (_io_out's)
+asm fn _io_in(flags: byte in A) {
+    ldx #0x35
+    stx 0x01
+    pha
+    plp
+    rts
+}
+
+/// shape `block`'s 63 bytes from `data` (blocks 64-127 lie under the I/O: it is switched out
+/// meanwhile, the interrupts held)
+fn c64_set_shape(block: byte, data: *byte) {
+    var p: *byte = (*byte)C64_SCREEN + ((word)block << 6)
+    var flags: byte = _io_out()
+    for i in 0..62 { p[i] = data[i] }
+    _io_in(flags)
+}
+
+/// n shapes from `block`, 64 bytes each from `data` (63 and one unused, as imgconv makes them)
+fn c64_set_shapes(block: byte, data: *byte, n: byte) {
+    while n != 0 {
+        c64_set_shape(block, data)
+        block += 1
+        data += 64
+        n -= 1
+    }
+}
+
+/// the bit of each MOB
+const _BIT: byte[8] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]
+
+/// MOB s's place: x 0-511, y 0-255 (the VIC-II's: the screen from (24, 50))
+fn c64_move_mob(s: byte, x: word, y: byte) {
+    var b: byte = _BIT[s]
+    mem[C64_SP0X + (word)(s << 1)] = lo(x)
+    mem[C64_SP0X + 1 + (word)(s << 1)] = y
+    if hi(x) != 0 {
+        mem[C64_MSIGX] = mem[C64_MSIGX] | b
+    } else {
+        mem[C64_MSIGX] = mem[C64_MSIGX] & ~b
+    }
+}
+
+/// MOB s's shape (its block)
+fn c64_set_mob_shape(s: byte, block: byte) {
+    mem[C64_SPRITE_POINTERS + (word)s] = block
+}
+
+/// MOB s's own color
+fn c64_set_mob_color(s: byte, c: byte) {
+    mem[C64_SP0COL + (word)s] = c
+}
+
+/// MOB s shown at (x, y) (the VIC-II's) with shape `block` in color c
+fn c64_put_mob(s: byte, x: word, y: byte, block: byte, c: byte) {
+    c64_move_mob(s, x, y)
+    c64_set_mob_shape(s, block)
+    c64_set_mob_color(s, c)
+    mem[C64_SPENA] = mem[C64_SPENA] | _BIT[s]
+}
+
+/// a bit of a register, MOB s's, set or clear
+fn _mob_bit(reg: word, s: byte, on: bool) {
+    if on {
+        mem[reg] = mem[reg] | _BIT[s]
+    } else {
+        mem[reg] = mem[reg] & ~_BIT[s]
+    }
+}
+
+/// MOB s shown or hidden
+fn c64_show_mob(s: byte, on: bool) {
+    _mob_bit(C64_SPENA, s, on)
+}
+
+/// MOB s multicolor (its shape's bit pairs: 01 SPMC0, 10 its color, 11 SPMC1) or not
+fn c64_set_mob_multicolor(s: byte, on: bool) {
+    _mob_bit(C64_SPMC, s, on)
+}
+
+/// MOB s twice as wide, twice as tall
+fn c64_set_mob_expand(s: byte, wide: bool, tall: bool) {
+    _mob_bit(C64_XXPAND, s, wide)
+    _mob_bit(C64_YXPAND, s, tall)
+}
+
+/// MOB s behind the characters' foreground (their 1 pixels; multicolor's 10 and 11) or in front
+fn c64_set_mob_behind(s: byte, on: bool) {
+    _mob_bit(C64_SPBGPR, s, on)
+}
+
+/// the colors every multicolor MOB shares: its 01 pixels' and its 11 pixels'
+fn c64_set_mob_colors(c01: byte, c11: byte) {
+    mem[C64_SPMC0] = c01
+    mem[C64_SPMC1] = c11
+}
+
+/// the MOBs that met another since the last call (a bit each; the VIC-II's register, cleared by
+/// the read)
+fn c64_get_mob_collisions(): byte {
+    return mem[C64_SPSPCL]
+}
+
+/// the MOBs that met the characters' foreground since the last call
+fn c64_get_mob_background_collisions(): byte {
+    return mem[C64_SPBGCL]
+}
+
+/// every MOB hidden
+fn c64_hide_all_mobs() {
+    mem[C64_SPENA] = 0
+}
+
+// ---- The sprites (D-102): images made of the MOBs
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+
+/// an image made of MOBs: `w` by `h` shapes of 24 x 21 (side by side, then down), their blocks
+/// from `block` on (by rows), their bytes at `data` (64 each), set there by c64_load_image; in
+/// `color`, multicolor or not
+struct C64Image {
+    w: byte
+    h: byte
+    block: byte
+    data: *byte
+    color: byte
+    multicolor: bool
+}
+
+/// a sprite: what the program set (x and y the VIC-II's)
+struct _Sprite {
+    shown: bool
+    image: *C64Image
+    x: word
+    y: byte
+}
+
+var _spr: _Sprite[SPRITES]
+/// the sprite whose pieces come first (the turns: it moves on while the MOBs are too few),
+/// whether the turns are taken
+var _first: byte
+var _turns: bool = true
+
+/// the MOBs' registers as the update makes them: x, y, shape, color; the bits of x's ninth,
+/// shown, multicolor; MOBs taken
+var _mx: byte[8]
+var _my: byte[8]
+var _shape: byte[8]
+var _color: byte[8]
+var _msb: byte
+var _ena: byte
+var _mc: byte
+var _k: byte
+
+/// image img's shapes into their blocks
+fn c64_load_image(img: *C64Image) {
+    c64_set_shapes(img->block, img->data, img->w * img->h)
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn c64_set_sprite_image(s: byte, img: *C64Image) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y) of the screen (0-319, 0-199); its pieces past the right
+/// edge or the bottom are not shown
+fn c64_set_sprite_pos(s: byte, x: word, y: byte) {
+    _spr[s].x = x + C64_MOB_LEFT
+    _spr[s].y = y + C64_MOB_TOP
+}
+
+/// sprite s shown (its image set, and loaded, first)
+fn c64_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn c64_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites always in their order: more pieces than MOBs, those after are left out (the
+/// default: they take turns, a frame each)
+fn c64_set_sprites_no_turns() {
+    _turns = false
+    _first = 0
+}
+
+/// sprite p's pieces into the MOBs from _k, those on the screen, while there are MOBs; whether
+/// one was left out
+fn _pieces(p: *_Sprite): bool {
+    var img: *C64Image = p->image
+    var y: byte = p->y
+    var block: byte = img->block
+    for row in 0..<img->h {
+        if y >= C64_MOB_TOP + C64_SCREEN_H { return false }
+        var x: word = p->x
+        var b: byte = block
+        for col in 0..<img->w {
+            if x >= C64_MOB_LEFT + C64_SCREEN_W { break }
+            if _k == C64_MOB_COUNT { return true }
+            var bit: byte = _BIT[_k]
+            _mx[_k] = lo(x)
+            _my[_k] = y
+            _shape[_k] = b
+            _color[_k] = img->color
+            if hi(x) != 0 { _msb |= bit }
+            if img->multicolor { _mc |= bit }
+            _ena |= bit
+            _k += 1
+            b += 1
+            x += 24
+        }
+        block += img->w
+        if y > 255 - 21 { return false }
+        y += 21
+    }
+    return false
+}
+
+/// the sprites on the screen as the program left them: their pieces in the MOBs from 0, sprite
+/// 0's first (in front), the rest hidden; with turns, while the MOBs were too few, the first
+/// sprite moves on a frame each. The MOBs are the sprites': c64_put_mob on one of them lasts
+/// until the next update.
+fn c64_update_sprites() {
+    _k = 0
+    _msb = 0
+    _ena = 0
+    _mc = 0
+    var out: bool = false
+    var s: byte = _first
+    for n in 0..<SPRITES {
+        if _spr[s].shown && _pieces(&_spr[s]) { out = true }
+        s += 1
+        if s == SPRITES { s = 0 }
+    }
+    if _turns && out {
+        _first += 1
+        if _first == SPRITES { _first = 0 }
+    }
+    for k in 0..<_k {
+        mem[C64_SP0X + (word)(k << 1)] = _mx[k]
+        mem[C64_SP0X + 1 + (word)(k << 1)] = _my[k]
+        mem[C64_SPRITE_POINTERS + (word)k] = _shape[k]
+        mem[C64_SP0COL + (word)k] = _color[k]
+    }
+    mem[C64_MSIGX] = _msb
+    mem[C64_SPMC] = _mc
+    mem[C64_SPENA] = _ena
+}

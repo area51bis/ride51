@@ -1,0 +1,168 @@
+/// text.z51 — text on the C64's screen, at the cursor in the cells (print, numbers): 40 x 25
+/// (the multicolor bitmap's 20 x 25, each character 16 x 8 pixels: its 1s pen 1, the ink).
+/// The characters are characters 32-127 (chars.z51's), made the first time one is printed from a
+/// font (RIDE51's 8 x 8 one, or c64_set_font's: 96 characters of 8 bytes, from the space): a
+/// character's code is its ASCII code. Each cell printed takes the ink (c64_set_ink: the color
+/// set, screen.z51's c64_set_color); the paper is the background's color, the whole screen's
+/// (c64_set_paper), on the bitmap each cell printed's (C64_SCREEN 3: the characters drawn into
+/// it, and text at any pixel, c64_print_px). Tall and big characters (c64_print_tall,
+/// c64_print_big) are characters from C64_BIG_TEXT_CHARS (128-255), each character's made the
+/// first time it is printed so and kept
+/// (2 a tall one, 4 a big one; when they are all taken they are taken again from the first). The
+/// cursor (c64_set_cursor_pos) is where the next character goes. Past the last row the screen
+/// scrolls (c64_scroll_up) or the text goes on at the top.
+import "c64/screen"
+import "c64/chars"
+import "strings"
+#include "_modes.inc"
+#if !defined(_C64_TEXT_ONLY)
+import "c64/graphics"
+#endif
+
+/// the text's rows (its columns: screen.z51's C64_TEXT_COLUMNS)
+const C64_TEXT_ROWS = 25
+
+/// (tile_text.inc's: the cells, the first ink (white), its calls; a cell's own color)
+#define _COLUMNS_FN
+inline fn _columns(): byte {
+    return C64_TEXT_COLUMNS
+}
+const _ROWS = C64_TEXT_ROWS
+const _START_INK = C64_WHITE
+#define _CELL_COLORS
+
+inline fn _set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    c64_set_chars(lo(first), data, n)
+}
+
+inline fn _put_tile(x: byte, y: byte, tile: word) {
+    c64_put_char(x, y, lo(tile))
+}
+
+inline fn _scroll_up() {
+    c64_scroll_up()
+}
+
+inline fn _cell_ink(c: byte) {
+    c64_set_color(c)
+}
+
+inline fn _cell_paper(c: byte) {
+    c64_set_background(c)
+}
+
+#include "tile_text.inc"
+
+/// the tall and big characters' first character
+const C64_BIG_TEXT_CHARS = _BIG_TEXT_TILES
+
+/// another font: 96 characters of 8 bytes, from the space (32)
+inline fn c64_set_font(f: *byte) {
+    _set_font(f)
+}
+
+/// the characters' color (0-15): the cells printed next
+inline fn c64_set_ink(c: byte) {
+    _set_ink(c)
+}
+
+/// the color behind them: the background's, the whole screen's (on the bitmap, the cells printed
+/// next)
+inline fn c64_set_paper(c: byte) {
+    _set_paper(c)
+}
+
+/// the 8 bytes of a character in the font (from its top line)
+inline fn c64_get_char_gfx(c: byte): *byte {
+    return _get_char_gfx(c)
+}
+
+/// where the next character goes: column x (0-39; 0-19 on the multicolor bitmap), row y (0-24)
+/// from the top left
+inline fn c64_set_cursor_pos(x: byte, y: byte) {
+    _set_cursor_pos(x, y)
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with c64_set_scroll); \n goes to the next row
+inline fn c64_print_char(c: byte) {
+    _print_char(c)
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+inline fn c64_set_scroll(on: bool) {
+    _set_scroll(on)
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn c64_print(s: *byte, n: byte = LEN_Z) {
+    _print(s, n)
+}
+
+/// a number in decimal
+inline fn c64_print_num(n: word) {
+    _print_num(n)
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: c64_print_digits(120, 5) is 00120
+inline fn c64_print_digits(n: word, count: byte) {
+    _print_digits(n, count)
+}
+
+/// a byte in hexadecimal, two digits
+inline fn c64_print_hex(b: byte) {
+    _print_hex(b)
+}
+
+/// a word in hexadecimal, four digits
+inline fn c64_print_hex_word(w: word) {
+    _print_hex_word(w)
+}
+
+/// a text twice as tall, at the cell (x, y): it takes rows y and y + 1
+inline fn c64_print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_tall(x, y, s, n)
+}
+
+/// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
+inline fn c64_print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_big(x, y, s, n)
+}
+
+#if !defined(_C64_TEXT_ONLY)
+/// a text at any pixel of the bitmap (x 0-319, y 0-199; the multicolor one's x 0-159, its 1s in
+/// graphics.z51's pen), its 1s over it (OR); the cells' colors are not touched. n characters, or
+/// (LEN_Z) up to its 0, as c64_print
+fn c64_print_px(x: word, y: byte, s: *byte, n: byte = LEN_Z) {
+    _px_text(x, y, s, n, false)
+}
+
+/// the same with XOR: printed again at the same place, it is gone
+fn c64_print_px_xor(x: word, y: byte, s: *byte, n: byte = LEN_Z) {
+    _px_text(x, y, s, n, true)
+}
+
+#if defined(_C64_MULTI)
+#define _GFX_MULTI
+#endif
+
+/// (bitmap_text.inc's: the graphics' calls)
+inline fn _multi(): bool {
+    return c64_is_multicolor_bitmap()
+}
+
+inline fn _pen_bits(): byte {
+    return c64_get_pen_bits()
+}
+
+inline fn _draw(x: word, y: byte, w: byte, g: *byte, xor: bool) {
+    if xor {
+        c64_draw_xor(x, y, w, 8, g)
+    } else {
+        c64_draw_or(x, y, w, 8, g)
+    }
+}
+
+#include "bitmap_text.inc"
+#endif

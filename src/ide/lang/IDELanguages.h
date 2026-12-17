@@ -4,12 +4,12 @@
  * services the editor asks of it: its lexer, which colors the text (one
  * lexer driven by descriptors, IDESpecLexer), and for C and C++ the
  * analysis of what names mean (IDECAnalysis, D-046), which also
- * completes, documents and finds the declarations of names (D-047);
- * folds and diagnostics join this interface with the phases that make
- * them.
+ * completes, documents and finds the declarations of names (D-047), and
+ * the blocks that fold (its lexer's, D-119); diagnostics join this
+ * interface with the phase that makes them.
  *
  * Languages now: plain text, C, C++, x86 assembly (NASM and MASM syntax),
- * Z80 assembly (SjASMPlus, z88dk), 6502 assembly (asm6f, ca65; its
+ * Z80 assembly (SjASMPlus, z88dk), 6502 assembly (asm6f, ca65, MADS; its
  * instructions m6502isa's), Z51 (its analysis by its own compiler,
  * IDEZ51Analysis), DOS batch, INI (also CONFIG.SYS) and JSON. BASIC comes
  * with its phase.
@@ -37,6 +37,9 @@ public:
     virtual const char        *patterns() const = 0;
     /* What colors its text; NULL for plain text. */
     virtual const UITextLexer *lexer() const = 0;
+    /* What finds the blocks that fold (D-119): brackets, block comments, directives; NULL
+     * for a language without them. */
+    virtual const UITextFolder *folder() const = 0;
     /* A new analysis of what names mean in a document (the caller owns
      * it); NULL for a language without one. */
     virtual IDEDocumentAnalysis *createAnalysis() const = 0;

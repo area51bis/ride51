@@ -1,0 +1,381 @@
+/// screen.z51 — the NES's screen: the PPU's 32 x 30 cells of 8 x 8 pixels (256 x 240; a TV
+/// hides about 8 lines at the top and at the bottom), each showing a tile of 4 colors
+/// (tiles.z51) in one of the 4 background palettes, chosen for each 2 x 2 cells (the
+/// attributes); 64 sprites over them (sprites.z51). The start-up clears the PPU's memory (every
+/// tile's pixels color 0, every cell tile 0) and shows the screen; the palettes are the
+/// program's (nes_set_palette).
+///
+/// The PPU's memory: the tiles at 0000h (the background's, 256) and 1000h (the sprites', 256),
+/// 16 bytes each; the nametable (each cell's tile) at 2000h, its attributes at 23C0h; the
+/// palettes at 3F00h (the background's 4 x 4 colors, then the sprites').
+///
+/// It can be written only while the PPU does not draw (D-131): by default these functions put
+/// what they write in a queue that the start-up's NMI writes in the next frame's blank, waiting
+/// for frames when it is full (some 100 bytes a frame). While the screen is blank
+/// (nes_set_screen_visible(false)), or with the queue off (nes_set_vram_queue(false)), they
+/// write at once: blank, the PPU takes any amount (load the tiles and the screen so, then show
+/// it). Not from the interrupt fn.
+
+/// the PPU's registers
+const NES_PPU_CTRL = 0x2000
+const NES_PPU_MASK = 0x2001
+const NES_PPU_STATUS = 0x2002
+const NES_OAM_ADDR = 0x2003
+const NES_PPU_SCROLL = 0x2005
+const NES_PPU_ADDR = 0x2006
+const NES_PPU_DATA = 0x2007
+const NES_OAM_DMA = 0x4014
+
+/// the PPU's memory
+const NES_VRAM_TILES = 0x0000
+const NES_VRAM_SPRITE_TILES = 0x1000
+const NES_VRAM_NAMES = 0x2000
+const NES_VRAM_ATTRIBUTES = 0x23C0
+const NES_VRAM_PALETTE = 0x3F00
+
+/// the palettes' first colors (nes_set_palette_color): 4 palettes of 4 each
+const NES_PALETTE_BACKGROUND = 0
+const NES_PALETTE_SPRITES = 16
+
+/// the cells
+const NES_COLUMNS = 32
+const NES_ROWS = 30
+/// the screen's pixels across and down
+const NES_SCREEN_W: word = 256
+const NES_SCREEN_H: byte = 240
+
+/// the TV systems (nes_get_tv_system): the NTSC NES's and the Famicom's, the PAL NES's, the
+/// Dendy's (PAL's 50 frames, its CPU nearly NTSC's)
+const NES_NTSC = 0
+const NES_PAL = 1
+const NES_DENDY = 2
+
+/// the PPU's control and mask, its scroll: the NMI writes them each frame (D-131)
+var nes_ppu_ctrl: byte = 0x88
+var nes_ppu_mask: byte = 0x1E
+var nes_scroll_x: byte
+var nes_scroll_y: byte
+/// the PPU's status as the NMI read it, the last frame's: bit 6 sprite 0 met the background,
+/// bit 5 a line had more than 8 sprites
+var nes_ppu_status: byte
+
+/// the queue the NMI writes to the PPU (D-131): entries of the address (its high byte first;
+/// bit 7 a fill, bit 6 down a column), a count, then the bytes (a fill's one); the bytes used,
+/// their cost (in the NMI's time, by 8 cycles, as its code takes them with every page crossed: an
+/// entry copied 9 and 2 a byte, filled 10 and 9 cycles a byte), the lock held while an entry is
+/// added. A frame's blank has 2273 cycles: the NMI's start some 51, the sprites' DMA 526; the
+/// budget's 1600 leave some 90 to spare
+const _QUEUE_SIZE = 128
+const _BUDGET = 200
+var nes_vram_queue: byte[_QUEUE_SIZE]
+var nes_vram_queued: byte
+var nes_vram_cost: byte
+var nes_vram_lock: byte
+var _queue_off: bool
+/// the attributes as written (the PPU's cannot be read while it draws)
+var _attributes: byte[64]
+
+/// the queue off: the writes at once, whether the PPU draws or not (the program writes when it
+/// may, from its own NMI code); on again: the default (D-131)
+fn nes_set_vram_queue(on: bool) {
+    _queue_off = !on
+}
+
+/// whether a write goes to the PPU at once: the screen blank, or the queue off
+fn nes_is_vram_direct(): bool {
+    return _queue_off || nes_ppu_mask & 0x18 == 0
+}
+
+/// the screen shown (the start's) or blank (black): blank, the PPU's memory is written at once,
+/// any amount. Shown again from the next frame.
+fn nes_set_screen_visible(on: bool) {
+    if on {
+        nes_ppu_mask = 0x1E
+    } else {
+        nes_ppu_mask = 0
+        mem[NES_PPU_MASK] = 0
+    }
+}
+
+/// the TV system once measured; 255 before
+var _tv: byte = 255
+
+/// the TV system (NES_NTSC, NES_PAL, NES_DENDY), measured the first time (two frames at most:
+/// the NMI held meanwhile, a frame of it missed): the CPU's cycles between two of the PPU's
+/// blanks, 12 a count (NTSC 29780: 9 x 256 and some; PAL 33247: 10; Dendy 35464: 11; twice as
+/// many when the PPU's flag was read as it rose, missed). From the interrupt fn too.
+asm fn nes_get_tv_system(): byte in A {
+    lda _tv
+    bpl known
+    lda nes_ppu_ctrl
+    and #0x7F
+    sta 0x2000
+    bit 0x2002
+wait:
+    bit 0x2002
+    bpl wait
+    ldx #0
+    ldy #0
+count:
+    inx
+    bne same
+    iny
+same:
+    bit 0x2002
+    bpl count
+    lda nes_ppu_ctrl
+    sta 0x2000
+    tya
+    cmp #16
+    bcc one
+    lsr a
+one:
+    sec
+    sbc #9
+    cmp #3
+    bcc keep
+    lda #NES_NTSC
+keep:
+    sta _tv
+known:
+    rts
+}
+
+/// the frames a second (the NMI, halt()): 60, or 50 on a PAL NES or a Dendy (measured the first
+/// time: nes_get_tv_system)
+inline fn nes_get_frame_rate(): byte {
+    if nes_get_tv_system() == NES_NTSC { return 60 }
+    return 50
+}
+
+// ---- the PPU's memory, at once ----
+
+/// the PPU's address for its data port
+asm fn _set_address(a: word in AX) {
+    bit 0x2002
+    stx 0x2006
+    sta 0x2006
+    rts
+}
+
+/// v written rest + 256 * pages times to the data port
+asm fn _fill_direct(v: byte in A, pages: byte in X, rest: byte in Y) {
+    cpy #0
+    beq pages
+rest:
+    sta 0x2007
+    dey
+    bne rest
+pages:
+    cpx #0
+    beq done
+page:
+    sta 0x2007
+    dey
+    bne page
+    dex
+    bne page
+done:
+    rts
+}
+
+/// n bytes (1-256: 0 is 256) from src to the data port
+asm fn _copy_direct(src: word in AX, n: byte in Y) {
+    sta @ptr
+    stx @ptr+1
+    tya
+    tax
+    ldy #0
+loop:
+    lda (@ptr),y
+    sta 0x2007
+    iny
+    dex
+    bne loop
+    rts
+}
+
+// ---- the queue ----
+
+/// room in the queue for an entry of `size` bytes and `cost`: its first byte's index, the queue
+/// locked (_add unlocks it); it waits for frames while the queue is full
+fn _room(size: byte, cost: byte): byte {
+    while true {
+        nes_vram_lock += 1
+        if size <= _QUEUE_SIZE - nes_vram_queued && cost <= _BUDGET - nes_vram_cost {
+            nes_vram_cost += cost
+            return nes_vram_queued
+        }
+        nes_vram_lock -= 1
+        halt()
+    }
+    return 0
+}
+
+/// the entry's header at i: the address (flags in its high byte), the count
+fn _header(i: byte, a: word, flags: byte, n: byte) {
+    nes_vram_queue[i] = hi(a) | flags
+    nes_vram_queue[i + 1] = lo(a)
+    nes_vram_queue[i + 2] = n
+}
+
+/// the entry that ends before `end` added: the NMI writes it in the next frame
+fn _add(end: byte) {
+    nes_vram_queued = end
+    nes_vram_lock -= 1
+}
+
+/// the last copy queued: its header's index, its end's, its flags, the PPU's address after it
+/// (a copy from there with the same flags goes on in it while it ends the queue: no header)
+var _last: byte
+var _last_end: byte
+var _last_flags: byte
+var _next: word
+
+/// n bytes (1-64) from src, queued (down a column: 32 bytes on each): in the last copy when they
+/// follow it, else an entry of their own
+fn _queue_copy(a: word, src: *byte, n: byte, down: bool) {
+    var flags: byte = 0
+    var step: word = (word)n
+    if down {
+        flags = 0x40
+        step = (word)n * 32
+    }
+    nes_vram_lock += 1
+    var end: byte = nes_vram_queued
+    if end != 0 && end == _last_end && flags == _last_flags && a == _next &&
+       n <= _QUEUE_SIZE - end && n + n <= _BUDGET - nes_vram_cost {
+        nes_vram_cost += n + n
+        nes_vram_queue[_last + 2] += n
+    } else {
+        nes_vram_lock -= 1
+        _last = _room(n + 3, 9 + n + n)
+        _header(_last, a, flags, n)
+        end = _last + 3
+    }
+    copy(&nes_vram_queue[end], src, (word)n)
+    _last_end = end + n
+    _last_flags = flags
+    _next = a + step
+    _add(end + n)
+}
+
+// ---- writing ----
+
+/// n bytes of the PPU's memory from `a` all v
+fn nes_fill_vram(a: word, v: byte, n: word) {
+    if nes_is_vram_direct() {
+        _set_address(a)
+        _fill_direct(v, hi(n), lo(n))
+        return
+    }
+    while n != 0 {
+        var part: byte = lo(min(n, 128))
+        var i: byte = _room(4, 10 + part + (part + 7) / 8)
+        _header(i, a, 0x80, part)
+        nes_vram_queue[i + 3] = v
+        _add(i + 4)
+        a += (word)part
+        n -= (word)part
+    }
+}
+
+/// n bytes from `src` to the PPU's memory at `a` (down a column when `down`: 32 bytes on each)
+fn nes_copy_to_vram(a: word, src: *byte, n: word, down: bool = false) {
+    if nes_is_vram_direct() {
+        if down { mem[NES_PPU_CTRL] = nes_ppu_ctrl | 4 }
+        _set_address(a)
+        while n > 256 {
+            _copy_direct((word)src, 0)
+            src += 256
+            n -= 256
+        }
+        if n != 0 {
+            _copy_direct((word)src, lo(n))
+        }
+        mem[NES_PPU_CTRL] = nes_ppu_ctrl
+        return
+    }
+    while n != 0 {
+        var part: byte = lo(min(n, 64))
+        _queue_copy(a, src, part, down)
+        if down { a += (word)part * 32 } else { a += (word)part }
+        src += part
+        n -= (word)part
+    }
+}
+
+/// a byte of the PPU's memory (queued as a copy: the next byte's goes on in it)
+fn nes_write_vram(a: word, v: byte) {
+    if nes_is_vram_direct() {
+        _set_address(a)
+        mem[NES_PPU_DATA] = v
+        return
+    }
+    _queue_copy(a, &v, 1, false)
+}
+
+// ---- the palettes ----
+
+/// color i of the palettes (0-15 the background's, 16-31 the sprites') as one of the NES's 64
+/// (0Fh black, 30h white)
+fn nes_set_palette_color(i: byte, c: byte) {
+    nes_write_vram(NES_VRAM_PALETTE + (word)(i & 31), c)
+}
+
+/// n colors of the palettes from color i, from `colors`
+fn nes_set_palette(i: byte, colors: *byte, n: byte) {
+    nes_copy_to_vram(NES_VRAM_PALETTE + (word)(i & 31), colors, (word)n)
+}
+
+// ---- the cells ----
+
+/// the row shown at the top (nes_scroll_up's), nes_get_name_addr's row 0
+var _top_row: byte
+
+/// the nametable's address of cell (x, y): x 0-31, y 0-29 from the row at the top
+fn nes_get_name_addr(x: byte, y: byte): word {
+    y += _top_row
+    if y >= NES_ROWS { y -= NES_ROWS }
+    return NES_VRAM_NAMES | (word)y << 5 | (word)x
+}
+
+/// the nametable's 2 x 2 cells at (x, y) (x 0-15, y 0-14: in 16 x 16 pixels, from its first row)
+/// in background palette p (0-3)
+fn nes_set_attribute(x: byte, y: byte, p: byte) {
+    var i: byte = (y >> 1) * 8 + (x >> 1)
+    var shift: byte = (y & 1) * 4 + (x & 1) * 2
+    _attributes[i] = _attributes[i] & ~(3 << shift) | (p & 3) << shift
+    nes_write_vram(NES_VRAM_ATTRIBUTES + (word)i, _attributes[i])
+}
+
+/// every cell tile 0, every attribute palette 0 (the tiles are kept; the start's tile 0 is all
+/// color 0)
+fn nes_clear_screen() {
+    clear(_attributes, 0)
+    nes_fill_vram(NES_VRAM_NAMES, 0, 1024)
+}
+
+/// the cells up a row by the scroll: row 0 leaves at the top, row 29 comes in at the bottom,
+/// cleared (the attributes move with the cells: they are the nametable's)
+fn nes_scroll_up() {
+    _top_row += 1
+    if _top_row == NES_ROWS { _top_row = 0 }
+    nes_scroll_y = _top_row * 8
+    nes_fill_vram(nes_get_name_addr(0, NES_ROWS - 1), 0, NES_COLUMNS)
+}
+
+/// the picture moved: the screen's top left at (x, y) of the nametables' (x 0-511, y 0-479;
+/// with one nametable, as NROM's vertical mirroring has it, x past 255 shows it again); the
+/// cells' rows from the nametable's first again
+fn nes_set_background_scroll(x: word, y: word) {
+    var table: byte = lo(x >> 8) & 1
+    if y >= 240 {
+        y -= 240
+        table |= 2
+    }
+    _top_row = 0
+    nes_scroll_x = lo(x)
+    nes_scroll_y = lo(y)
+    nes_ppu_ctrl = nes_ppu_ctrl & 0xFC | table
+}

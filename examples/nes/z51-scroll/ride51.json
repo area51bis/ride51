@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-scroll",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "nes": {
+      "platform": "nes",
+      "settings": {}
+    }
+  }
+}

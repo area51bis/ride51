@@ -64,8 +64,28 @@
  * while the selections are still those it left (a move or an edit forgets
  * them).
  *
+ * Code folding (D-119, IntelliJ's): with a language's folder (setFolder),
+ * the blocks it finds can be folded (UICodeFolds): the gutter's last
+ * column marks where each starts (setShowFoldingOutline), a click there
+ * folds or unfolds it; a folded block shows as "..." after its first
+ * line, and its lines are skipped by the cursor's moves. Expand and
+ * Collapse (UI_COMMAND_EXPAND_REGION, UI_COMMAND_COLLAPSE_REGION) act on
+ * the block at the cursor (Collapse: the innermost unfolded one around
+ * it, the cursor going to its first line's end), Expand all and Collapse
+ * all (UI_COMMAND_EXPAND_ALL_REGIONS, UI_COMMAND_COLLAPSE_ALL_REGIONS) on
+ * every one. A cursor put in folded lines (a search, a jump, an edit)
+ * unfolds them. A press on a folded line's number selects its block.
+ *
+ * Inline expansions (D-121): a language's insertions (setInserts: what an
+ * #include or an embed puts in) are marked in the same column; a click
+ * there, or Expand on its line, opens the text it puts in after the line
+ * (UITextInserts), read-only on its own background, colored by the lexer
+ * when it is source; Collapse closes it. Those open follow the language
+ * (each insertion's text again, gone when it is no longer there).
+ *
  * Limits: one font; no wrapping. Sized for source code (D-040): tens of
- * thousands of lines.
+ * thousands of lines. Folds and expansions are not kept when the document
+ * closes; an expansion's lines are not selected, searched or copied.
  * Ownership: as UITextArea. Thread-safety: UI thread only.
  */
 #ifndef UI_WIDGETS_CODE_EDITOR_H
@@ -74,7 +94,9 @@
 #include "ui/UITooltips.h"
 #include "ui/text/UIChangedLines.h"
 #include "ui/text/UICodeAssist.h"
+#include "ui/text/UICodeFolds.h"
 #include "ui/text/UICodeScan.h"
+#include "ui/text/UITextInserts.h"
 #include "ui/text/UILineStates.h"
 #include "ui/text/UITextLexer.h"
 #include "ui/text/UITextNames.h"
@@ -125,6 +147,19 @@ public:
     void               setNames(const UITextNames *names);
     const UITextNames *names() const { return _names; }
     void               namesChanged() { invalidate(); }
+    /* Finds the blocks that fold with `folder` (not owned; NULL: none), from the lexer's
+     * tokens; every block unfolds. */
+    void                setFolder(const UITextFolder *folder);
+    const UITextFolder *folder() const { return _folder; }
+    /* The fold markers in the gutter (folding stays: the commands). */
+    void                setShowFoldingOutline(bool show);
+    bool                showFoldingOutline() const { return _foldingOutline; }
+    /* The blocks, brought up to the text. */
+    const UICodeFolds  &folds();
+    /* Folds or unfolds the block that starts on `line` (from 0), or else opens or closes its
+     * insertion; false when it has neither. */
+    bool                toggleFold(int line);
+
     /* Lines whose lexer state is known (measurements, tests). */
     int                lexedLines() const { return _states.known(); }
 
@@ -193,6 +228,28 @@ public:
     const LineProblems *problems() const { return _problems; }
     /* The messages of the problems at `pos`, a line each, into `out`; false: none there. */
     bool                problemsAt(UITextPos pos, UIString *out) const;
+
+    /* What lines put in from elsewhere (an #include's file), shown after them on demand. */
+    class LineInserts {
+    public:
+        virtual ~LineInserts();
+        /* The text `line` (from 0, its text `lineText`) puts in, and whether it is source (in
+         * the editor's language); false: none, or `line` is not as it was. */
+        virtual bool lineInsert(int line, CoreStr lineText, CoreStr *text,
+                                bool *source) const = 0;
+        /* The problems of line `index` (from 0) of the text `line` puts in, by begin, as
+         * LineProblems'; none by default. */
+        virtual int     insertProblemCount(int line, int index) const;
+        virtual Problem insertProblem(int line, int index, int i) const;
+    };
+    /* `inserts` (not owned; NULL: none); those open shown again from them. */
+    void                setInserts(const LineInserts *inserts);
+    const UITextInserts &inserts() const { return _inserts; }
+    /* The cursor at `line`'s start, line `index` of its insertion opened, in the middle of the
+     * view and marked (the selection's colors) until the cursor moves or the text changes (a
+     * jump to a name declared there: the cursor does not go into an insertion); false:
+     * `line` puts in none. */
+    bool                showInserted(int line, int index);
 
     /* `listener` (not owned; NULL: none). With one, the gutter shows its
      * marks' column even while line numbers are hidden. */
@@ -296,6 +353,12 @@ protected:
     virtual void lineColors(int line, int columns, CoreArray *out);
     virtual void lineGuides(int line, CoreArray *guides, CoreArray *braces, int *margin);
     virtual void onTextChanged(const UITextChange &change);
+    virtual bool foldedAfter(int line) const;
+    virtual void showCursors();
+    virtual int  insertedColumns() const;
+    virtual void insertedColors(int row, CoreStr text, int columns, CoreArray *out);
+    virtual void insertedProblems(int row, CoreStr text, CoreArray *out);
+    virtual void insertedStyle(int row, UITextLineView &v) const;
 
 private:
     struct ContextGroup {
@@ -312,6 +375,14 @@ private:
     const UITextLexer *_lexer;
     const UITextNames *_names;
     mutable UILineStates _states;   /* a cache: also read by const queries */
+    const UITextFolder *_folder;
+    UICodeFolds        _folds;
+    bool               _foldingOutline;
+    UITextInserts      _inserts;    /* over _folds */
+    const LineInserts *_lineInserts;
+    mutable int        _markLine;   /* showInserted's line, -1: none (once the cursor moves) */
+    int                _markIndex;
+    UITextPos          _markCursor;   /* the cursor then */
     CoreArray          _tokens;   /* UIToken: of a line being painted */
     CoreArray          _kinds;    /* uint8_t per byte: of a line being painted */
     CoreArray          _highlights;   /* LineHighlight */
@@ -343,6 +414,9 @@ private:
     /* The kind of every byte of `line` (`text`) into `out` (none without a lexer); with
      * `names`, a name's as its meaning colors it. */
     void lineKinds(int line, CoreStr text, bool names, CoreArray *out);
+    void tokenKinds(CoreStr text, CoreArray *out) const;
+    void columnRoles(CoreStr text, const uint8_t *kind, bool inactive, int columns,
+                     CoreArray *out) const;
     /* Finds the matched braces again if the cursor or the text changed. */
     void updateBraces();
     /* UICodeKinds: the lexer's kinds, for UICodeScan. */
@@ -357,6 +431,22 @@ private:
     /* The selections become `count` of `list`, its last the primary. */
     void setSelections(const UITextSelection *list, int count);
     bool hasAssist() const { return _assist != NULL; }
+    /* Folding: the commands, whether it folds, the fold marker of `line`. */
+    bool canFold() const { return _folds.enabled() || _lineInserts != NULL; }
+    bool showsFolds() const { return _foldingOutline && canFold(); }
+    /* The text `line` puts in (NULL inserts or none: false). */
+    bool lineInsert(int line, CoreStr *text, bool *source) const;
+    /* Opens or closes `line`'s insertion; false: it has none. */
+    bool toggleInsert(int line, bool open);
+    void expandRegion();
+    void collapseRegion();
+    void expandAllRegions();
+    void collapseAllRegions();
+    /* After folding: the rows again, `top` (the view's before) first in the view again, the
+     * primary cursor out of hidden lines (to the end of its row's line; the other cursors
+     * go) and then shown, only if it moved. */
+    void foldsChanged(const ViewTop &top);
+    UIGutterFold foldMark(int line) const;
     bool canComplete() const { return _assist != NULL && !readOnly(); }
     bool always() const { return true; }
     void openParameterInfo() { updateParameterInfo(true); }
@@ -386,9 +476,15 @@ private:
     /* What a tooltip at `pos` tells: the problems there, then the name's documentation;
      * the bytes [*begin, *end) of the line it is about. False: nothing. */
     bool tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *end) const;
+    /* tipAt's of inserted row `row` at display column `column`: [*begin, *end) its display
+     * columns. */
+    bool insertedTipAt(int row, int column, UITooltipContent *out, int *begin, int *end) const;
     bool expressionAt(UITextPos pos, UIString *out, int *begin, int *end) const;
     /* Problem `i` of `line` as display columns. */
     UIProblemSpan problemSpan(int line, int i) const;
+    /* The messages of the problems of inserted row `row` at display column `column`, a line
+     * each, into `out`; false: none there. */
+    bool insertedProblemsAt(int row, int column, UIString *out) const;
     void closeParameterInfo();
 };
 

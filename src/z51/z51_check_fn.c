@@ -11,6 +11,44 @@
 /* ---------------------------------------------------------------- functions */
 
 /* where each parameter and the result go */
+bool z51_m6_sig_regs(const Z51 *r, const Z51Param *ps, int n, int *regs)
+{
+    static const int BYTES[] = { Z51_R_A, Z51_R_X, Z51_R_Y };
+    int used = 0;
+    for (int pass = 0; pass < 2; pass++) {   /* the words, then the bytes */
+        for (int i = 0; i < n; i++) {
+            bool far = z51_is_far(r, ps[i].type), w = far || z51_word_like(r, ps[i].type);
+            if (w != (pass == 0)) {
+                continue;
+            }
+            regs[i] = Z51_R_NONE;
+            for (int k = 0; k < (w ? 1 : 3) && !regs[i]; k++) {
+                int reg = far ? Z51_R_AXY : w ? Z51_R_AX : BYTES[k];
+                if (!(used & z51_reg_mask(reg))) {
+                    regs[i] = reg, used |= z51_reg_mask(reg);
+                }
+            }
+            if (!regs[i]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool z51_m6_via(const Z51 *r, const Z51Fn *f)
+{
+    if (!z51_m6(r) || !f->addressed || f->is_asm) {
+        return false;
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (!f->params[i].reg) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void z51_place_params(Z51 *r, Z51Fn *f)
 {
     int used = 0;
@@ -52,7 +90,9 @@ void z51_place_params(Z51 *r, Z51Fn *f)
             p->reg = Z51_R_NONE;
             continue;
         }
-        if (z51_word_like(r, p->type) != z51_reg_is_word(p->reg)) {
+        if (z51_is_far(r, p->type) ? p->reg != Z51_R_AXY
+                                   : p->reg == Z51_R_AXY ||
+                                         z51_word_like(r, p->type) != z51_reg_is_word(p->reg)) {
             z51_err_at(r, p->line, p->col, "%s does not go in %s", z51_atn(r, p->type),
                        z51_reg_names[p->reg]);
             continue;
@@ -62,10 +102,18 @@ void z51_place_params(Z51 *r, Z51Fn *f)
         }
         used |= z51_reg_mask(p->reg);
     }
+    int regs[Z51_MAX_PARAMS];
+    if (z51_m6(r) && f->is_sig &&
+        z51_m6_sig_regs(r, f->params, f->nparams, regs)) {
+        for (int i = 0; i < f->nparams; i++) {
+            f->params[i].reg = regs[i];
+        }
+    }
     for (int i = 0; i < f->nparams; i++) {
         Z51Param *p = &f->params[i];
-        if (p->reg || f->is_inline || p->imm) {
-            continue; /* inline: each one straight into its copy; imm: in the code */
+        if (p->reg || f->is_inline || p->imm || z51_m6(r)) {
+            continue; /* inline: each one straight into its copy; imm: in the code; the 6502's:
+                         the caller writes them in memory */
         }
         static const int bytes[] = { Z51_R_A, Z51_R_B, Z51_R_C, Z51_R_D, Z51_R_E },
                          words[] = { Z51_R_HL, Z51_R_DE, Z51_R_BC };
@@ -99,13 +147,17 @@ void z51_place_params(Z51 *r, Z51Fn *f)
         if (f->is_inline) {
             f->rreg = Z51_R_NONE;
         }
+        bool m6 = z51_m6(r);   /* (a bool in A, a word in A and X) */
+        bool far = z51_is_far(r, f->rtype);   /* (A, X and its bank in Y: D-142) */
         if (!f->rreg) {
-            f->rreg = f->rtype == Z51_T_BOOL       ? Z51_F_CARRY
-                      : z51_word_like(r, f->rtype) ? Z51_R_HL
-                                                   : Z51_R_A;
+            f->rreg = f->rtype == Z51_T_BOOL && !m6 ? Z51_F_CARRY
+                      : far                         ? Z51_R_AXY
+                      : z51_word_like(r, f->rtype)  ? (m6 ? Z51_R_AX : Z51_R_HL)
+                                                    : Z51_R_A;
         }
         bool good =
-            z51_word_like(r, f->rtype)
+            far ? f->rreg == Z51_R_AXY
+            : z51_word_like(r, f->rtype)
                 ? z51_reg_is_word(f->rreg)
                 : z51_reg_is_byte(f->rreg) || (f->rtype == Z51_T_BOOL && f->rreg >= Z51_F_CARRY);
         if (!good) {
@@ -210,15 +262,219 @@ static void topo(Z51Fn *f, Z51Fn **order, int *n)
     order[(*n)++] = f;
 }
 
+/* An asm fn whose parameters all come in registers: no locals of its own (what it keeps in
+ * memory is its own business). */
+static bool no_locals(const Z51Fn *f)
+{
+    if (!f->is_asm) {
+        return false;
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (!f->params[i].reg) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* f and what it calls used; an inline fn's calls are its callers' (z51_inline_calls: each
+ * call's body's, a way not taken calling nothing) */
 static void mark_reach(Z51Fn *f, int bit)
 {
     if (f->reach & bit) {
         return;
     }
     f->reach |= bit;
-    for (int i = 0; i < f->ncalls; i++) {
+    for (int i = 0; i < f->ncalls && !f->is_inline; i++) {
         mark_reach(f->calls[i], bit);
     }
+}
+
+/* what the program uses: from main (a module read on its own: every function of its file), the
+ * interrupt, and what an address in a global's first value names */
+static void mark_used(Z51 *r, const Z51Sym *m)
+{
+    for (int i = 0; i < r->nfns; i++) {
+        r->fns[i]->reach = 0;
+    }
+    for (int i = 0; i < r->nfns && !m && r->module_allowed; i++) {
+        Z51Fn *f = r->fns[i];
+        if (f->unit == 0 && !f->is_inline && !f->is_sig && !f->interrupt && !f->irq_of) {
+            mark_reach(f, 1);
+        }
+    }
+    if (m && m->kind == Z51_S_FN) {
+        mark_reach(m->f, 1);
+    }
+    if (r->interrupt) {
+        mark_reach(r->interrupt, 2);
+    }
+    for (int i = 0; i < r->nfns; i++) {
+        if (r->fns[i]->addressed && !r->fns[i]->reach && !r->fns[i]->is_inline) {
+            mark_reach(r->fns[i], 1);
+        }
+    }
+}
+
+/* ---- the interrupt's copies ---------------------------------------------------------------- */
+
+/* memory a function's code uses that the interrupt would share: its frame, the inline fns'
+ * locals it gets copies of, the 6502's temporaries */
+static bool own_memory(Z51 *r, const Z51Fn *f)
+{
+    bool any = f->nlocals || z51_m6(r);
+    for (int k = 0; k < f->ncalls && !any; k++) {
+        any = f->calls[k]->is_inline && f->calls[k]->nlocals;
+    }
+    return any;
+}
+
+static Z51Fn *for_interrupt(Z51Fn *f)
+{
+    return f->irq_copy ? f->irq_copy : f;
+}
+
+/* the copies' need: a function called from both with memory of its own, or calling one that has
+ * a copy (an inline fn's locals are each caller's; a signature's calls are pointers') */
+static bool find_shared(Z51 *r)
+{
+    bool any = false;
+    for (bool more = true; more;) {
+        more = false;
+        for (int i = 0; i < r->nfns; i++) {
+            Z51Fn *f = r->fns[i];
+            if (f->irq_copy || f->reach != 3 || f->is_inline || f->is_sig || no_locals(f)) {
+                continue;
+            }
+            bool want = own_memory(r, f);
+            for (int k = 0; k < f->ncalls && !want; k++) {
+                want = f->calls[k]->irq_copy != NULL;
+            }
+            if (want) {
+                f->irq_copy = z51_alloc(r, sizeof *f->irq_copy);
+                more = any = true;
+            }
+        }
+    }
+    return any;
+}
+
+/* what cannot have its copy: asm (written once; a call in it goes where it says), a call
+ * through a pointer (it holds the program's address) */
+static void refuse_shared(Z51 *r)
+{
+    for (int i = 0; i < r->nfns; i++) {
+        Z51Fn *f = r->fns[i];
+        r->unit = f->unit;
+        if (f->irq_copy && (f->is_asm || f->has_asm)) {
+            z51_err_at(r, f->s->line, f->s->col,
+                       "%s is called from the interrupt and from the program, and its asm is "
+                       "there once: its locals would be shared",
+                       f->s->name);
+            continue;
+        }
+        if (!(f->reach & 2)) {
+            continue;
+        }
+        for (int k = 0; k < f->nasm_calls; k++) {
+            if (f->asm_calls[k]->irq_copy) {
+                z51_err_at(r, f->s->line, f->s->col,
+                           "%s's asm, which the interrupt runs, calls %s, which the program "
+                           "calls too: its locals would be shared",
+                           f->s->name, f->asm_calls[k]->s->name);
+            }
+        }
+        for (int k = 0; k < f->ncalls && f->is_sig; k++) {
+            Z51Fn *g = f->calls[k];
+            if (g->irq_copy) {
+                r->unit = g->unit;
+                z51_err_at(r, g->s->line, g->s->col,
+                           "%s is called through a pointer from the interrupt, and from the "
+                           "program: its locals would be shared",
+                           g->s->name);
+            }
+        }
+    }
+}
+
+/* f's copy for the interrupt: its own label and locals, its calls to the others' copies */
+static void make_copy(Z51 *r, Z51Fn *f)
+{
+    Z51Fn *c = f->irq_copy;
+    *c = *f;
+    c->irq_copy = NULL, c->irq_of = f;
+    c->s = z51_alloc(r, sizeof *c->s);
+    *c->s = *f->s;
+    c->s->f = c, c->s->label = z51_strf(r, "@i.%s", f->s->label);
+    c->calls = NULL, c->ncalls = c->capcalls = 0;
+    c->locals = NULL, c->nlocals = c->caplocals = 0;
+    c->asm_refs = NULL, c->nasm_refs = c->capasm_refs = 0;
+    c->asm_calls = NULL, c->nasm_calls = c->capasm_calls = 0;
+    c->labels = NULL, c->nlabels = c->caplabels = 0;
+    c->inl_of = c->inl_as = NULL, c->ninl = c->capinl = 0;
+    c->inl_calls = NULL, c->ninl_calls = c->capinl_calls = 0;
+    c->addressed = false, c->reach = 0, c->m6_far = 0, c->mark = 0;
+    r->cur = c;
+    for (int k = 0; k < f->nlocals; k++) {
+        Z51Sym *x = z51_alloc(r, sizeof *x);
+        *x = *f->locals[k];
+        z51_add_local(r, x);
+        for (int q = 0; q < f->nparams; q++) {
+            if (f->params[q].var == f->locals[k]) {
+                c->params[q].var = x;
+            }
+        }
+    }
+    for (int k = 0; k < f->ncalls; k++) {
+        z51_add_call(c, for_interrupt(f->calls[k]));
+    }
+    for (int k = 0; k < f->ninl_calls; k++) {   /* (the same calls: hands_on_to) */
+        c->inl_calls = z51_grow(c->inl_calls, &c->capinl_calls, c->ninl_calls + 1,
+                                sizeof *c->inl_calls);
+        c->inl_calls[c->ninl_calls++] = f->inl_calls[k];
+    }
+    c->body = z51_interrupt_body(r, f->body, f->locals, c->locals, f->nlocals);
+    r->cur = NULL;
+}
+
+/* each function called from the program and from the interrupt with memory of its own (or a
+ * call to one that has) made twice: the interrupt and what only it calls call the copies, as
+ * the 6502's runtime has its own (@i...); whether any was made */
+static bool interrupt_copies(Z51 *r)
+{
+    if (!find_shared(r)) {
+        return false;
+    }
+    refuse_shared(r);
+    if (r->nerrors) {
+        return false;
+    }
+    int n = r->nfns;
+    for (int i = 0; i < n; i++) {
+        Z51Fn *f = r->fns[i];
+        if (f->irq_copy) {
+            make_copy(r, f);
+            r->fns = z51_grow(r->fns, &r->capfns, r->nfns + 1, sizeof *r->fns);
+            r->fns[r->nfns++] = f->irq_copy;
+        }
+    }
+    for (int i = 0; i < n; i++) {   /* the interrupt's own */
+        Z51Fn *g = r->fns[i];
+        bool calls_copy = false;
+        for (int k = 0; k < g->ncalls; k++) {
+            calls_copy |= g->calls[k]->irq_copy != NULL;
+        }
+        if (g->reach != 2 || g->is_inline || g->is_sig || !calls_copy) {
+            continue;
+        }
+        if (g->body) {
+            g->body = z51_interrupt_body(r, g->body, NULL, NULL, 0);
+        }
+        for (int k = 0; k < g->ncalls; k++) {
+            g->calls[k] = for_interrupt(g->calls[k]);
+        }
+    }
+    return true;
 }
 
 /* the frames of the functions the program uses (their locals with a place: not nomem); the
@@ -246,8 +502,9 @@ void z51_place_frames(Z51 *r)
             v->off = f->frame;
             f->frame += v->nomem ? 0 : z51_size_of(r, v->type);
         }
-        if (f->recursive) {
-            f->frame = (f->frame + 1) & ~1; /* saved and restored word by word */
+        if (f->recursive && !z51_m6(r)) {
+            f->frame = (f->frame + 1) & ~1; /* saved and restored word by word (the 6502's byte
+                                               by byte) */
         }
         f->frame_off = 0;
     }
@@ -309,8 +566,8 @@ bool z51_init_ok(Z51 *r, const Z51Node *e)
 static bool hands_on_to(const Z51Fn *x, const Z51Fn *f, int depth)
 {
     for (int i = 0; i < x->ninl_calls; i++) {
-        const Z51Node *e = x->inl_calls[i];
-        if (e->sym->f == f && !z51_hands_on(e)) {
+        const Z51Node *e = x->inl_calls[i];   /* (one that came to a number: no longer a call) */
+        if (e->kind == Z51_N_CALL && e->sym->f == f && !z51_hands_on(e)) {
             return false;
         }
     }
@@ -411,7 +668,7 @@ void z51_check_asserts(Z51 *r)
         char *src = z51_alloc(r, pad + n + 1);
         memset(src, ' ', pad), memcpy(src + pad, a->text, n);
         r->unit = a->unit, r->cur = NULL, r->nscope = 0, r->ctx_bank = -1;
-        r->lx = (Z51LexState){ src, 0, pad + n, a->line, 0, false };
+        r->lx = (Z51LexState){ src, 0, pad + n, a->line, 0 };
         z51_next(r);
         Z51Node *e = z51_expr(r);
         if (!e) {
@@ -432,6 +689,19 @@ void z51_check_asserts(Z51 *r)
     }
 }
 
+/* a global's align (a power of two) */
+static void check_align(Z51 *r, Z51Sym *s)
+{
+    if (s->align_e && z51_check_expr(r, s->align_e)) {
+        int32_t v = s->align_e->kind == Z51_N_NUM ? s->align_e->value : 0;
+        if (v < 1 || v > 0x8000 || (v & (v - 1))) {
+            z51_err_at(r, s->align_e->line, s->align_e->col, "align takes a power of two");
+        } else {
+            s->align = v;
+        }
+    }
+}
+
 void z51_check_program(Z51 *r)
 {
     z51_optimize_place(r);
@@ -446,7 +716,7 @@ void z51_check_program(Z51 *r)
         }
     }
     /* the banks first: what is in them decides what can be named where */
-    bool told48 = false;
+    bool told48 = false, told_ram = false;
     for (int i = 0; i < r->nbds; i++) {
         Z51BankDecl *bd = r->bds[i];
         r->unit = bd->unit, r->cur = NULL, r->nscope = 0, r->ctx_bank = -1;
@@ -457,18 +727,31 @@ void z51_check_program(Z51 *r)
         const Z51Banks *banks = r->profile->banks;
         if (!banks) {
             if (!told48) {
-                z51_err_at(r, bd->line, bd->col, "this program is for the %s, which has no banks",
-                           r->profile->name);
+                if (r->profile->mapper) {   /* (NROM) */
+                    z51_err_at(r, bd->line, bd->col,
+                               "an NROM cartridge has no banks: choose a mapper (--mapper uxrom, "
+                               "mmc1 or mmc3)");
+                } else {
+                    z51_err_at(r, bd->line, bd->col,
+                               "this program is for the %s, which has no banks", r->profile->name);
+                }
             }
             told48 = true;
         } else if (b < banks->first || b > banks->last) {
             z51_err_at(r, bd->e->line, bd->e->col, "%s's banks are %d to %d", banks->machine,
                        banks->first, banks->last);
-        } else if (banks->always >> b & 1) {
+        } else if (b < 8 && banks->always >> b & 1) {
             z51_err_at(
                 r, bd->e->line, bd->e->col,
                 "bank %d is the memory at %s, always there: what goes there needs no bank { }",
                 (int)b, b == 2 ? "8000h" : "4000h (with the screen)");
+        } else if (banks->rom && r->profile->rom_org >= 0 && !r->in_rom) {
+            if (!told_ram) {
+                z51_err_at(r, bd->line, bd->col,
+                           "%s's banks are its ROM, as the program's code with --code rom: "
+                           "bank { } needs it there", banks->machine);
+            }
+            told_ram = true;
         } else {
             bd->bank = (int)b, r->banks = true;
         }
@@ -479,9 +762,21 @@ void z51_check_program(Z51 *r)
         bool ok;
         if (s->kind == Z51_S_CONST) {
             z51_const_value(r, s, &ok);
+            if (s->align_e && s->type >= 0 && !z51_is_agg(r, s->type)) {
+                z51_err_at(r, s->align_e->line, s->align_e->col,
+                           "%s is a number: align takes a const with data (an array, a struct)",
+                           s->name);
+            } else if (s->readonly) {
+                check_align(r, s);
+            }
         }
         if (s->kind != Z51_S_VAR) {
             continue;
+        }
+        if (z51_sym_bank(s) >= 0 && r->profile->banks->rom) {
+            z51_err_at(r, s->line, s->col,
+                       "%s is in a bank of %s, its ROM: a variable there cannot change (a "
+                       "const, or a var outside the bank)", s->name, r->profile->banks->machine);
         }
         if (s->type >= 0) {
             z51_layout(r, s->type);
@@ -494,7 +789,7 @@ void z51_check_program(Z51 *r)
                         s->type = Z51_T_BYTE;
                     }
                 }
-                if (z51_no_struct_copy(r, s->e, s->type) &&
+                if (z51_no_agg_copy(r, s->e, s->type) &&
                     z51_coerce(r, s->e, s->type, s->name)) {
                     if (!z51_init_ok(r, s->e)) {
                         z51_err_at(r, s->e->line, s->e->col,
@@ -523,19 +818,12 @@ void z51_check_program(Z51 *r)
                     "with banks, %04Xh-%04Xh is the bank paged in: %s goes in a bank { } to be "
                     "there",
                     (unsigned)r->profile->banks->window,
-                    (unsigned)r->profile->banks->window + 0x3FFFu, s->name);
+                    (unsigned)r->profile->banks->window + r->profile->banks->size - 1u, s->name);
             } else {
                 s->at = true, s->addr = s->at_e->value;
             }
         }
-        if (s->align_e && z51_check_expr(r, s->align_e)) {
-            int32_t v = s->align_e->kind == Z51_N_NUM ? s->align_e->value : 0;
-            if (v < 1 || v > 0x8000 || (v & (v - 1))) {
-                z51_err_at(r, s->align_e->line, s->align_e->col, "align takes a power of two");
-            } else {
-                s->align = v;
-            }
-        }
+        check_align(r, s);
     }
     for (int i = 0; i < r->nfns; i++) {
         Z51Fn *f = r->fns[i];
@@ -650,9 +938,9 @@ void z51_check_program(Z51 *r)
             continue;
         }
         Z51Fn *sg = z51_sig_fn(r, f->sig_type, f->addr_line, f->addr_col);
-        bool same = f->rreg == sg->rreg;
-        for (int k = 0; k < f->nparams && same; k++) {
-            same = f->params[k].reg == sg->params[k].reg;
+        bool same = f->rreg == sg->rreg, m6 = z51_m6(r);
+        for (int k = 0; k < f->nparams && same; k++) {   /* (the 6502's in memory: f.@via) */
+            same = f->params[k].reg == sg->params[k].reg || (m6 && !f->params[k].reg);
         }
         if (!same) {
             z51_err_at(
@@ -665,15 +953,12 @@ void z51_check_program(Z51 *r)
         z51_add_call(sg, f);
     }
     r->cur = NULL, r->nscope = 0, r->unit = 0, r->ctx_bank = -1;
+    if (!r->nerrors) {
+        z51_inline_calls(r);
+    }
     Z51Sym *m = z51_lookup(r, "main");
     if ((!m || m->kind != Z51_S_FN) && r->module_allowed) {
         m = NULL; /* a module read on its own: every function of its file, as if called */
-        for (int i = 0; i < r->nfns; i++) {
-            if (r->fns[i]->unit == 0 && !r->fns[i]->is_inline && !r->fns[i]->is_sig &&
-                !r->fns[i]->interrupt) {
-                mark_reach(r->fns[i], 1);
-            }
-        }
     } else if (!m || m->kind != Z51_S_FN) {
         z51_err_file(r, r->units[0].file, 1, 1, "no main function: the program starts there");
     } else if (m->f->nparams || m->f->rtype != Z51_T_VOID) {
@@ -715,28 +1000,9 @@ void z51_check_program(Z51 *r)
                        "an interrupt fn goes outside bank { }: it may come with any bank paged in");
         }
     }
-    if (m && m->kind == Z51_S_FN) {
-        mark_reach(m->f, 1);
-    }
-    if (r->interrupt) {
-        mark_reach(r->interrupt, 2);
-    }
-    for (int i = 0; i < r->nfns;
-         i++) { /* an address in a global's first value: its code is there */
-        if (r->fns[i]->addressed && !r->fns[i]->reach && !r->fns[i]->is_inline) {
-            mark_reach(r->fns[i], 1);
-        }
-    }
-    for (int i = 0; i < r->nfns; i++) {
-        if (r->fns[i]->reach == 3 && !r->fns[i]->is_inline &&
-            !r->fns[i]->is_sig) { /* (an inline fn's locals are each caller's) */
-            Z51Fn *f = r->fns[i];
-            r->unit = f->unit;
-            z51_err_at(
-                r, f->s->line, f->s->col,
-                "%s is called from the interrupt and from the program: its locals would be shared",
-                f->s->name);
-        }
+    mark_used(r, m);
+    if (interrupt_copies(r)) {
+        mark_used(r, m);
     }
     for (int i = 0; i < r->nfns; i++) {
         Z51Fn *f = r->fns[i];

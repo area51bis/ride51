@@ -1,8 +1,9 @@
 /// tunes.inc — tunes (notes.z51's) played on three channels of a sound chip, the same on every
 /// chip: the text its module includes. The module has _PERIOD (the chip's period of each note of
-/// the octave C1-B1), _EVERY_FRAME (true: tunes move on every frame; else when _is_tune_frame()
-/// says: 50 times a second on every machine), and the channel's _set_tone(ch, period),
-/// _set_level(ch, volume) and _tone_on(ch).
+/// C1-B1; _FREQUENCIES defined: its frequency, the SID's and the DSP's, doubled while under
+/// _FREQUENCY_LIMIT), _EVERY_FRAME (true: tunes move on
+/// every frame; else when _is_tune_frame() says: 50 times a second on every machine), and the
+/// channel's _set_tone(ch, period), _set_level(ch, volume) and _tone_on(ch).
 
 /// each channel's volume (the chip's set_volume): its tune's notes are played with it
 var _volume: byte[3] = { 15 }
@@ -71,6 +72,19 @@ fn _is_tune_frame_at(fifty: bool): bool {
     return false
 }
 
+#ifdef _FREQUENCIES
+/// the chip's frequency of a note from 24 (C1): twice as much an octave up, while it fits (a
+/// higher note sounds an octave down, or two)
+inline fn _note_period(note: byte): word {
+    var octave: byte = (note - NOTE_C1) / 12
+    var f: word = _PERIOD[(note - NOTE_C1) % 12]
+    while octave != 0 && f < _FREQUENCY_LIMIT {
+        f <<= 1
+        octave -= 1
+    }
+    return f
+}
+#else
 /// the chip's period of a note from 24 (C1), rounded
 inline fn _note_period(note: byte): word {
     var octave: byte = (note - NOTE_C1) / 12
@@ -78,3 +92,4 @@ inline fn _note_period(note: byte): word {
     if octave == 0 { return p }
     return ((p >> (octave - 1)) + 1) >> 1     // (halved once more, rounded)
 }
+#endif

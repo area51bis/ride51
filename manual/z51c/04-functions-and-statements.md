@@ -28,7 +28,10 @@ fn beep_ok(freq: word, ms: byte = 10) { ... }   // a default value
   its parameters and result go where the code that uses it needs them.
 - `inline fn` is copied into each call. When its body is one call or
   one returned expression, the arguments go straight where its parameters
-  are used: nothing is copied into them.
+  are used: nothing is copied into them. A parameter given a number (one
+  the body does not change) is that number in the copy: what it decides
+  is decided while compiling (`if`, `when`), and only the way taken goes
+  in.
 - **Recursion** needs no keyword: the compiler finds it. A function in a
   cycle of calls saves its locals around the calls that can come back to
   it (locals are not on the stack otherwise); the editor shows it.
@@ -107,7 +110,7 @@ No parentheses; the braces are always written. A condition is a `bool`:
 ```
 loop { ... }                  // for ever (break leaves it)
 while x < 10 { ... }
-do { ... } while is_key_down(KEY_SPACE)   // 'while' on the line of '}'
+do { ... } while is_key_down(KEY_SPACE)
 repeat 8 { ... }              // 8 times; repeat 0 is 256 times
 ```
 

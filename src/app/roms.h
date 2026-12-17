@@ -13,8 +13,14 @@
 #define APP_ROMS_H
 
 #include "core/status.h"
+#include "core/str.h"
 
 CORE_EXTERN_C_BEGIN
+
+/* The folder of program `program`'s ROMs appended to `dir`: `given` (its --rom-dir) when not
+ * NULL, else config/<program>/roms. */
+CoreStatus app_rom_dir(const char *given, const char *program, CoreStrBuf *dir,
+                       CoreError *err);
 
 /* The file of folder `dir` (not its subfolders) of `size` bytes whose SHA-1 is one of `sha1s`
  * (lowercase, a space apart), whatever its name, read whole into `*data` (core_free it).

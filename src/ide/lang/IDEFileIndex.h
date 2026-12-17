@@ -43,6 +43,8 @@ struct IDEDefinition {
     int         parent;      /* members: their type's definition; -1 */
     int         function;    /* parameters and locals: their function's; -1 */
     bool        body;        /* a function or a type with its body here */
+    int         inserted;    /* shown in the text its line puts in (D-121: a Z51 #include's
+                              * file): its line there, from 1; 0: none */
 
     /* A parameter or a local variable (not seen outside its function). */
     bool isLocal() const { return kind == UI_TOKEN_LOCAL || kind == UI_TOKEN_PARAMETER; }

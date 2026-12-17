@@ -84,14 +84,14 @@ void ideZ80asmLineName(const char *file, size_t length, int line, UIString *out)
 /* ---- The map ------------------------------------------------------------------ */
 
 /* z88dk's banked sections (its crt's BANK_n, D-110) are at their bank's number << 16 plus
- * the CPU's address, the bank 16 KB of the target's banks (the 128K's, a cartridge's ROM);
- * the CPC's number is its RAM configuration (C4h-C7h: banks 4-7; C0h: the CPU's 64 KB). */
+ * the CPU's address, the bank 16 KB of the target's banks (IDESymbols::codeBankSpace: the
+ * 128K's, a cartridge's ROM); the CPC's number is its RAM configuration (C4h-C7h: banks 4-7;
+ * C0h: the CPU's 64 KB), the others' the bank's. */
 static const struct {
-    const char *platform, *space;
+    const char *platform;
     unsigned    plain;   /* the number of the CPU's own memory */
-} BANKED[] = {
-    { "zx", "bank", 0x00 }, { "cpc", "bank", 0xC0 }, { "msx", "rom", 0x00 },
-    { "sms", "rom", 0x00 },
+} PLAIN[] = {
+    { "cpc", 0xC0 },
 };
 
 enum { BANK_BITS = 14 };
@@ -105,14 +105,11 @@ struct Banks {
     {
         const RdpDescription *d = s.target();
         size_t                i;
-        space.space = -1;
-        space.pageBits = BANK_BITS;
-        space.offsetBits = 0;
+        space = s.codeBankSpace(BANK_BITS, true);   /* (the MSX's a MegaROM's) */
         plain = 0;
-        for (i = 0; d != NULL && d->platform != NULL && i < CORE_ARRAY_COUNT(BANKED); i++) {
-            if (strcmp(d->platform, BANKED[i].platform) == 0) {
-                space = s.bankSpace(BANKED[i].space, BANK_BITS);
-                plain = BANKED[i].plain;
+        for (i = 0; d != NULL && d->platform != NULL && i < CORE_ARRAY_COUNT(PLAIN); i++) {
+            if (strcmp(d->platform, PLAIN[i].platform) == 0) {
+                plain = PLAIN[i].plain;
             }
         }
     }

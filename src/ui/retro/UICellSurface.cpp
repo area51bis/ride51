@@ -51,8 +51,6 @@ void UICellSurface::present(PlatWindow *window)
         clearMargins(fb, _cells.cols() * unitWidth(), _cells.rows() * unitHeight(), &dirty);
         _marginsPending = false;
     }
-    if (dirty.count > 0) {
-        plat_window_present(window, static_cast<PlatRect *>(dirty.data), dirty.count);
-    }
+    show(window, static_cast<PlatRect *>(dirty.data), dirty.count);
     core_array_fini(&dirty);
 }

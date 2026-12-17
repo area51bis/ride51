@@ -1,0 +1,94 @@
+// PVSnesLib (D-138; the format: docs/05 §8): its tools run one by one as its snes_rules
+// would. A C source goes through 816-tcc (the 65816's assembler, WLA-DX's syntax), 816-opt
+// (its optimizer), constify (its constants into the ROM) and wla-65816 (an object); an
+// assembler source (*.asm) through wla-65816. wlalink links the objects and the library's
+// (crt0_snes, libc, libm, libtcc, of the memory map and speed chosen) from a linkfile into
+// the cartridge. Every assembler source and C's include the project's hdr.asm (its memory
+// map, its header and vectors; a new project's from the template), found where the tools
+// run: the project's directory. The debugger reads wlalink's WLA symbol file (-S): the
+// names; and the listing it writes beside each object assembled with -i (-g): its lines (a C
+// source's: the assembler 816-tcc wrote for it, in the object directory; 816-tcc writes no
+// lines of C). Not the symbol file's lines (-A): wlalink 5.22 numbers them wrongly.
+{
+    "format": 1,
+    "order": 50,
+    "id": "pvsneslib",
+    "name": "PVSnesLib",
+    "options": {
+        "c": [
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"],
+            ["build.warnings", "none", "-w"], ["build.warnings", "default", ""],
+            ["build.warnings", "all", "-Wall"],
+            ["build.warningsAsErrors", "true", "-Werror"],
+            ["build.warningsAsErrors", "false", ""],
+            ["tool.pvsneslib.map", "LoROM", ""], ["tool.pvsneslib.map", "HiROM", "-H"],
+            ["tool.pvsneslib.speed", "SlowROM", ""], ["tool.pvsneslib.speed", "FastROM", "-F"],
+            ["tool.pvsneslib.cflags", null, "${item}"]
+        ],
+        // hdr.asm's HIROM and FASTROM; the library's code is built with -d -s -x
+        "assembler": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-i"],
+            ["build.debugInfo", "full", "-i"],
+            ["build.defines", null, "-D ${item}"],
+            ["build.includeDirs", null, "-I ${item}"],
+            ["tool.pvsneslib.map", "LoROM", ""], ["tool.pvsneslib.map", "HiROM", "-D HIROM"],
+            ["tool.pvsneslib.speed", "SlowROM", ""],
+            ["tool.pvsneslib.speed", "FastROM", "-D FASTROM"],
+            ["tool.pvsneslib.asmflags", null, "${item}"]
+        ]
+    },
+    "object": "${objectDir}/${stem}.obj",
+    "includes": ["${root}/pvsneslib/include", "${root}/devkitsnes/include"],
+    "profiles": [
+        {
+            "platform": "snes",
+            "output": "${build}/${name}.sfc",
+            "symbols": "${build}/${name}.sym",
+            "symbolFormat": "wla-symbols",
+            "lineFormat": "wla-listing",
+            "newProject": { "main": "src/main.c", "template": "snes-hello.c",
+                            "files": { "hdr.asm": "snes-pvsneslib-hdr.asm" } },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "pvsneslib",
+                  "command": "${bin}/816-tcc${exe} -I${root}/pvsneslib/include -I${root}/devkitsnes/include -c -o ${object}",
+                  "object": "${objectDir}/${stem}.ps",
+                  "options": ["c"], "inputs": "${source}", "dependencies": "scan",
+                  "lines": "${objectDir}/${stem}.lst", "verb": "Compiling" },
+                { "kind": "then", "tool": "pvsneslib",
+                  "command": "${root}/devkitsnes/tools/816-opt${exe} -q -i ${input} -o ${object}",
+                  "object": "${objectDir}/${stem}.asp", "when": "build.optimize=!none",
+                  "verb": "Optimizing" },
+                { "kind": "then", "tool": "pvsneslib",
+                  "command": "${root}/devkitsnes/tools/constify${exe} -q ${source} ${input} ${object}",
+                  "object": "${objectDir}/${stem}.asm", "verb": "Moving the constants of" },
+                { "kind": "then", "tool": "pvsneslib",
+                  "command": "${bin}/wla-65816${exe} -d -s -x -o ${object}",
+                  "options": ["assembler"], "inputs": "${input}", "dependencies": "scan",
+                  "verb": "Assembling" },
+                { "kind": "compile", "sources": "*.asm", "tool": "pvsneslib",
+                  "command": "${bin}/wla-65816${exe} -d -s -x -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "scan",
+                  "lines": "${objectDir}/${stem}.lst", "verb": "Assembling" },
+                // -d: sections nobody uses left out; -c: the library's names defined twice
+                // allowed, as snes_rules does; -S: the symbol file beside the cartridge; -g:
+                // each object's listing beside it; the linkfile: the objects, then the
+                // library's
+                { "kind": "link", "tool": "pvsneslib",
+                  "command": "${bin}/wlalink${exe} -d -c",
+                  "options": [["build.debugInfo", "none", ""],
+                              ["build.debugInfo", "lines", "-S -g"],
+                              ["build.debugInfo", "full", "-S -g"],
+                              ["tool.pvsneslib.ldflags", null, "${item}"]],
+                  "list": {
+                      "file": "${objects}/linkfile", "head": "[objects]", "line": "${object}",
+                      "after": [
+                          ["tool.pvsneslib.map", null, "${root}/pvsneslib/lib/${tool.pvsneslib.map}_${tool.pvsneslib.speed}/crt0_snes.obj ${root}/pvsneslib/lib/${tool.pvsneslib.map}_${tool.pvsneslib.speed}/libc.obj ${root}/pvsneslib/lib/${tool.pvsneslib.map}_${tool.pvsneslib.speed}/libm.obj ${root}/pvsneslib/lib/${tool.pvsneslib.map}_${tool.pvsneslib.speed}/libtcc.obj"]
+                      ]
+                  },
+                  "inputs": "${list} ${output}",
+                  "verb": "Linking" }
+            ]
+        }
+    ]
+}

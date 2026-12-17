@@ -36,7 +36,7 @@ static void find_pages(EmuWatches *w)
 {
     uint32_t size = 1u << w->page_shift;
     unsigned i, page;
-    w->pages = 0;
+    memset(w->pages, 0, sizeof w->pages);
     for (i = 0; i < w->count; i++) {
         const EmuWatch *x = &w->list[i];
         for (page = 0; page < w->page_count; page++) {
@@ -47,7 +47,7 @@ static void find_pages(EmuWatches *w)
                 continue;
             }
             if (x->first <= start + size - 1u && x->last >= start) {
-                w->pages |= 1u << page;
+                w->pages[page >> 5] |= 1u << (page & 31u);
             }
         }
     }
@@ -86,7 +86,7 @@ static void met(EmuWatches *w, unsigned i)
     }
 }
 
-void emu_watches_memory(EmuWatches *w, uint16_t address, uint8_t access, bool rom)
+void emu_watches_memory(EmuWatches *w, uint32_t address, uint8_t access, bool rom)
 {
     uint32_t page_ram = w->ram_at[address >> w->page_shift];
     uint32_t mask = (1u << w->page_shift) - 1u;
@@ -104,7 +104,7 @@ void emu_watches_memory(EmuWatches *w, uint16_t address, uint8_t access, bool ro
     }
 }
 
-void emu_watches_port(EmuWatches *w, uint16_t port, uint8_t access)
+void emu_watches_port(EmuWatches *w, uint32_t port, uint8_t access)
 {
     unsigned i;
     for (i = 0; i < w->count; i++) {

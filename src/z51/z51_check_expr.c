@@ -177,7 +177,7 @@ bool z51_is_bitfield(const Z51 *r, const Z51Node *e)
 }
 
 /* a signed type's bits as a number */
-static int32_t sval(int32_t v, int t)
+int32_t z51_signed_value(int32_t v, int t)
 {
     if (t == Z51_T_SBYTE) {
         return (int8_t)v;
@@ -198,9 +198,9 @@ static double num_value(const Z51Node *e)
         return e->real;
     }
     if (z51_is_fixed(e->type)) {
-        return sval(e->value, e->type) / 256.0;
+        return z51_signed_value(e->value, e->type) / 256.0;
     }
-    return sval(e->value, e->type);
+    return z51_signed_value(e->value, e->type);
 }
 
 static void make_real(Z51Node *e, double v)
@@ -524,6 +524,21 @@ void z51_add_call(Z51Fn *from, Z51Fn *to)
     from->calls[from->ncalls++] = to;
 }
 
+void z51_add_asm_call(Z51Fn *from, Z51Fn *to)
+{
+    if (!from) {
+        return;
+    }
+    for (int i = 0; i < from->nasm_calls; i++) {
+        if (from->asm_calls[i] == to) {
+            return;
+        }
+    }
+    from->asm_calls = z51_grow(from->asm_calls, &from->capasm_calls, from->nasm_calls + 1,
+                               sizeof *from->asm_calls);
+    from->asm_calls[from->nasm_calls++] = to;
+}
+
 /* what is in a bank is there only while that bank is paged in: code in the same bank names it */
 bool z51_bank_visible(Z51 *r, const Z51Sym *s, int line, int col)
 {
@@ -538,10 +553,18 @@ bool z51_bank_visible(Z51 *r, const Z51Sym *s, int line, int col)
     return false;
 }
 
-/* a call into another bank pages the caller's out: no address of the caller's bank may go along */
+bool z51_far_call(const Z51 *r, const Z51Fn *f, int from)
+{
+    int to = z51_fn_bank(f);
+    return (to >= 0 && to != from) ||
+           (to < 0 && from >= 0 && !f->is_inline && z51_banks_apart(r));
+}
+
+/* a call into another bank pages the caller's out: no address of the caller's bank may go along
+ * (with far pointers every bank is there, the pointer has its bank: D-142) */
 void z51_far_args(Z51 *r, Z51Node *e, const Z51Fn *f, bool addr)
 {
-    if (!e) {
+    if (!e || r->far_ptrs) {
         return;
     }
     if (e->kind == Z51_N_NAME && addr && e->sym && z51_sym_bank(e->sym) >= 0) {
@@ -794,36 +817,92 @@ static bool fold_binary(Z51 *r, Z51Node *e, int t)
         make_real(e, v);
         return true;
     }
-    int64_t x = sval(a->value, a->type), y = sval(b->value, b->type), v = 0;
+    int64_t x = z51_signed_value(a->value, a->type), y = z51_signed_value(b->value, b->type), v = 0;
     bool fx = z51_is_fixed(t) && !e->value; /* fix * fix (not fix * a whole number) */
-    switch (op) {
-    case '+': v = x + y; break;
-    case '-': v = x - y; break;
-    case '*': v = fx ? x * y / 256 : x * y; break; /* toward 0, as the Z80 routine */
-    case '/':
-    case '%':
-        if (!y) {
-            z51_err_at(r, e->line, e->col, "division by zero");
-            return false;
-        }
-        v = op == '%' ? x % y : fx ? x * 256 / y : x / y;
-        break;
-    case '&': v = x & y; break;
-    case '|': v = x | y; break;
-    case '^': v = x ^ y; break;
-    case Z51_OP_SHL: v = y >= 32 ? 0 : x << y; break;
-    case Z51_OP_SHR: v = y >= 32 ? (x < 0 ? -1 : 0) : x >> y; break;
-    case Z51_OP_EQ: v = x == y; break;
-    case Z51_OP_NE: v = x != y; break;
-    case '<': v = x < y; break;
-    case Z51_OP_LE: v = x <= y; break;
-    case '>': v = x > y; break;
-    case Z51_OP_GE: v = x >= y; break;
-    case Z51_OP_ANDAND: v = x && y; break;
-    case Z51_OP_OROR: v = x || y; break;
+    if (fx && (op == '*' || op == '/') && y) {   /* toward 0, as the Z80 routine */
+        v = op == '*' ? x * y / 256 : x * 256 / y;
+    } else if (!z51_int_op(op, x, y, &v)) {
+        z51_err_at(r, e->line, e->col, "division by zero");
+        return false;
     }
     make_num(r, e, (int32_t)v, t);
     return true;
+}
+
+bool z51_int_op(int op, int64_t x, int64_t y, int64_t *v)
+{
+    switch (op) {
+    case '+': *v = x + y; break;
+    case '-': *v = x - y; break;
+    case '*': *v = x * y; break;
+    case '/':
+    case '%':
+        if (!y) {
+            return false;
+        }
+        *v = op == '%' ? x % y : x / y;
+        break;
+    case '&': *v = x & y; break;
+    case '|': *v = x | y; break;
+    case '^': *v = x ^ y; break;
+    case Z51_OP_SHL: *v = y >= 32 ? 0 : x << y; break;
+    case Z51_OP_SHR: *v = y >= 32 ? (x < 0 ? -1 : 0) : x >> y; break;
+    case Z51_OP_EQ: *v = x == y; break;
+    case Z51_OP_NE: *v = x != y; break;
+    case '<': *v = x < y; break;
+    case Z51_OP_LE: *v = x <= y; break;
+    case '>': *v = x > y; break;
+    case Z51_OP_GE: *v = x >= y; break;
+    case Z51_OP_ANDAND: *v = x && y; break;
+    case Z51_OP_OROR: *v = x || y; break;
+    default: *v = 0; break;
+    }
+    return true;
+}
+
+/* !x, -x, ~x of a number made a number */
+static void fold_unary(Z51 *r, Z51Node *e)
+{
+    const Z51Node *a = e->a;
+    if (e->op == '!') {
+        make_num(r, e, !a->value, Z51_T_BOOL);
+    } else if (a->type == Z51_T_REAL) {
+        make_real(e, -a->real);
+    } else {
+        int32_t v = e->op == '-' ? -z51_signed_value(a->value, a->type) : ~a->value;
+        make_num(r, e, v, a->type);
+    }
+}
+
+/* e, checked, made a number when what it is made of is one (an inline fn's constant arguments
+ * put in its body: z51_inline_body); whether it is one now. Real numbers, pointers and what
+ * would be an error are left as they are */
+bool z51_fold_known(Z51 *r, Z51Node *e)
+{
+    Z51Node *a = e->a, *b = e->b;
+    if (e->kind == Z51_N_NUM) {
+        return e->type != Z51_T_REAL;
+    }
+    if (!a || a->kind != Z51_N_NUM || a->type == Z51_T_REAL || z51_is_ptr(r, e->type)) {
+        return false;
+    }
+    switch (e->kind) {
+    case Z51_N_BIN:
+        if (!b || b->kind != Z51_N_NUM || b->type == Z51_T_REAL || z51_is_ptr(r, a->type) ||
+            ((e->op == '/' || e->op == '%') && !b->value)) {
+            return false;
+        }
+        return fold_binary(r, e, e->type);
+    case Z51_N_UN:   fold_unary(r, e); return true;
+    case Z51_N_WIDEN: {
+        int to = e->type;
+        *e = *a;
+        widen_to(r, e, to, false);
+        return true;
+    }
+    case Z51_N_CAST: make_num(r, e, a->value, e->type); return true;
+    default:         return false;
+    }
 }
 
 static bool check_binary(Z51 *r, Z51Node *e)
@@ -1029,7 +1108,7 @@ static bool convert(Z51 *r, Z51Node *e, Z51Node *x, int to)
             }
             return make_num(r, e, round_real(x->real), to), true;
         }
-        int32_t v = sval(x->value, from);
+        int32_t v = z51_signed_value(x->value, from);
         if (!z51_is_fixed(from) && z51_is_fixed(to) && z51_size_of(r, from) != 2) {
             v *= 256; /* a byte: the integer part */
         }
@@ -1040,7 +1119,8 @@ static bool convert(Z51 *r, Z51Node *e, Z51Node *x, int to)
         return e->type = to, true; /* (built-in code: 0 / 1) */
     }
     e->type = to;
-    if (z51_size_of(r, from) == z51_size_of(r, to)) { /* the same bits */
+    if (z51_size_of(r, from) == z51_size_of(r, to) ||
+        (z51_is_far(r, from) && to == Z51_T_WORD)) { /* the same bits (a far pointer's address) */
         Z51Node *c = z51_copy_node(r, x); /* (x keeps its type: an operation is done as its own) */
         int line = e->line, col = e->col;
         memset(e, 0, sizeof *e);
@@ -1075,11 +1155,77 @@ static bool address_arg(Z51 *r, Z51Node *x, const char *what)
     return z51_coerce(r, x, Z51_T_WORD, what);
 }
 
+/* What copy(a, b) copies of x: an array or a struct, or what a pointer points to when it is one;
+ * -1 when it is neither */
+static int copied_type(Z51 *r, const Z51Node *x)
+{
+    if (z51_is_agg(r, x->type)) {
+        return x->type;
+    }
+    if (x->type != Z51_T_NULL && z51_is_ptr(r, x->type) &&
+        z51_is_agg(r, z51_ty(r, x->type)->elem)) {
+        return z51_ty(r, x->type)->elem;
+    }
+    return -1;
+}
+
+/* copy(a, b): b's array or struct into a's (or through pointers to them), the size their type's;
+ * made copy(&a, &b, sizeof) */
+static bool check_copy_sized(Z51 *r, Z51Node *e)
+{
+    int t[2];
+    for (int k = 0; k < 2; k++) {
+        Z51Node *x = e->args[k];
+        if (!z51_check_expr(r, x)) {
+            return false;
+        }
+        t[k] = copied_type(r, x);
+        if (t[k] < 0) {
+            z51_err_at(r, x->line, x->col, "copy(a, b) copies an array or a struct (or through "
+                       "pointers to them); else copy(a, b, count)");
+            return false;
+        }
+        if (z51_is_agg(r, x->type) && !z51_is_place(r, x)) {
+            z51_err_at(r, x->line, x->col, "this %s has no address",
+                       z51_kind_of(r, x->type) == Z51_TY_STRUCT ? "struct" : "array");
+            return false;
+        }
+    }
+    if (!z51_same_type(r, t[0], t[1])) {
+        z51_err_at(r, e->line, e->col, "copy(a, b) of a %s and a %s: copy(a, b, count)",
+                   z51_tn(r, t[0]), z51_tn(r, t[1]));
+        return false;
+    }
+    Z51Node *args[3];
+    for (int k = 0; k < 2; k++) {
+        Z51Node *x = args[k] = e->args[k];
+        if (z51_is_agg(r, x->type)) {
+            wrap_node(r, x, z51_kind_of(r, x->type) == Z51_TY_ARRAY ? Z51_N_DECAY : Z51_N_ADDR,
+                      Z51_T_WORD);
+        } else {
+            x->type = Z51_T_WORD;
+        }
+    }
+    args[2] = z51_num(r, z51_size_of(r, t[0]), Z51_T_WORD);
+    e->args = z51_node_list(r, args, 3), e->nargs = 3;
+    e->builtin = Z51_B_COPY, e->type = Z51_T_VOID;
+    return true;
+}
+
+/* whether in() and out() are there, by Z51Cpu */
+static const bool PORTS[] = { true, false, false, false };
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(PORTS) == Z51_CPU_COUNT, ports_by_cpu);
+
 static bool check_builtin(Z51 *r, Z51Node *e, int id)
 {
     int bi = 0;
     while (builtins[bi].id != id) {
         bi++;
+    }
+    if ((id == Z51_B_IN || id == Z51_B_OUT) && !PORTS[r->profile->cpu]) {
+        z51_err_at(r, e->line, e->col, "%s(): %s has no ports (its hardware is in the memory)",
+                   builtins[bi].name, r->profile->name);
+        return false;
     }
     if (id == Z51_B_SIZEOF) {
         int t = e->to;
@@ -1145,6 +1291,9 @@ static bool check_builtin(Z51 *r, Z51Node *e, int id)
                    z51_cast_text(r, e->name, e->nargs == 1 ? e->args[0] : NULL));
         return false;
     }
+    if (id == Z51_B_COPY && e->nargs == 2) {
+        return check_copy_sized(r, e);
+    }
     if (e->nargs != builtins[bi].nargs) {
         z51_err_at(r, e->line, e->col, "%s takes %d value%s, not %d", e->name, builtins[bi].nargs,
                    builtins[bi].nargs == 1 ? "" : "s", e->nargs);
@@ -1172,6 +1321,14 @@ static bool check_builtin(Z51 *r, Z51Node *e, int id)
     }
     Z51Node *x = e->nargs ? e->args[0] : NULL;
     switch (id) {
+    case Z51_B_EI:
+        if (r->profile->family == Z51_ZX81_FAMILY) {
+            z51_err_at(r, e->line, e->col,
+                       "ei(): on the ZX81 the interrupt is the ROM's display's alone (the "
+                       "interrupt fn runs once a frame without it)");
+            return false;
+        }
+        break;
     case Z51_B_LEN:
         if (z51_kind_of(r, x->type) != Z51_TY_ARRAY) {
             z51_err_at(r, x->line, x->col, "len() is for arrays");
@@ -1206,7 +1363,8 @@ static bool check_builtin(Z51 *r, Z51Node *e, int id)
             e->type = Z51_T_SBYTE;
         }
         if (x->kind == Z51_N_NUM) {
-            make_num(r, e, id == Z51_B_INT ? sval(x->value, x->type) >> 8 : x->value & 0xFF,
+            make_num(r, e,
+                     id == Z51_B_INT ? z51_signed_value(x->value, x->type) >> 8 : x->value & 0xFF,
                      e->type);
         }
         break;
@@ -1233,7 +1391,7 @@ static bool check_builtin(Z51 *r, Z51Node *e, int id)
 
 /* min / max of values known only at run time: of the wider type of the two (a number without a
  * type takes the other's), the smaller or the larger, signed ones as such */
-static bool check_minmax(Z51 *r, Z51Node *e)
+static bool check_minmax(Z51 *r, Z51Node *e, int builtin)
 {
     int t = -1;
     for (int i = 0; i < 2; i++) {
@@ -1257,7 +1415,7 @@ static bool check_minmax(Z51 *r, Z51Node *e)
             return false;
         }
     }
-    e->builtin = strcmp(e->name, "min") ? Z51_B_MAX : Z51_B_MIN;
+    e->builtin = builtin;
     e->type = t;
     return true;
 }
@@ -1296,15 +1454,59 @@ static bool check_run_time_fn(Z51 *r, Z51Node *e)
 }
 
 /* sin, cos, sqrt, abs, min, max: computed by the compiler when it knows the values (real numbers
- * exist only there), else at run time */
-static bool check_real_fn(Z51 *r, Z51Node *e)
+ * exist only there), else at run time. Each: its values, what the compiler computes (NaN: out of
+ * its domain), whether whole numbers give a whole number, min's and max's at run time. */
+static double fold_sin(const double *v)
 {
-    bool one = strcmp(e->name, "min") && strcmp(e->name, "max");
-    if (e->nargs != (one ? 1 : 2)) {
-        z51_err_at(r, e->line, e->col, "%s takes %d value%s", e->name, one ? 1 : 2, one ? "" : "s");
+    return sin(v[0]);
+}
+
+static double fold_cos(const double *v)
+{
+    return cos(v[0]);
+}
+
+static double fold_sqrt(const double *v)
+{
+    return v[0] < 0 ? NAN : sqrt(v[0]);
+}
+
+static double fold_abs(const double *v)
+{
+    return fabs(v[0]);
+}
+
+static double fold_min(const double *v)
+{
+    return v[0] < v[1] ? v[0] : v[1];
+}
+
+static double fold_max(const double *v)
+{
+    return v[0] > v[1] ? v[0] : v[1];
+}
+
+
+static const struct RealFn {
+    const char *name;
+    int nargs;
+    double (*fold)(const double *v);
+    bool whole;   /* whole numbers in, a whole number out */
+    int minmax;   /* min's and max's builtin at run time (0: the others, RUN_TIME_FNS) */
+} REAL_FNS[] = {
+    { "sin", 1, fold_sin, false, 0 },          { "cos", 1, fold_cos, false, 0 },
+    { "sqrt", 1, fold_sqrt, false, 0 },        { "abs", 1, fold_abs, true, 0 },
+    { "min", 2, fold_min, true, Z51_B_MIN },   { "max", 2, fold_max, true, Z51_B_MAX },
+};
+
+static bool check_real_fn(Z51 *r, Z51Node *e, const struct RealFn *fn)
+{
+    if (e->nargs != fn->nargs) {
+        z51_err_at(r, e->line, e->col, "%s takes %d value%s", e->name, fn->nargs,
+                   fn->nargs == 1 ? "" : "s");
         return false;
     }
-    bool whole = true, known = true;
+    bool whole = fn->whole, known = true;
     double v[2];
     for (int i = 0; i < e->nargs; i++) {
         if (!z51_check_expr(r, e->args[i])) {
@@ -1314,34 +1516,19 @@ static bool check_real_fn(Z51 *r, Z51Node *e)
         known &= x->kind == Z51_N_NUM &&
                  (z51_is_number(x->type) || x->type == Z51_T_INT || x->type == Z51_T_REAL);
     }
-    if (!known && !one) {
-        return check_minmax(r, e);
-    }
     if (!known) {
-        return check_run_time_fn(r, e);
+        return fn->minmax ? check_minmax(r, e, fn->minmax) : check_run_time_fn(r, e);
     }
     for (int i = 0; i < e->nargs; i++) {
-        Z51Node *x = e->args[i];
-        v[i] = num_value(x);
-        whole &= x->type == Z51_T_INT;
+        v[i] = num_value(e->args[i]);
+        whole &= e->args[i]->type == Z51_T_INT;
     }
-    double out;
-    if (!strcmp(e->name, "sin")) {
-        out = sin(v[0]);
-    } else if (!strcmp(e->name, "cos")) {
-        out = cos(v[0]);
-    } else if (!strcmp(e->name, "sqrt")) {
-        if (v[0] < 0) {
-            z51_err_at(r, e->line, e->col, "sqrt of %g", v[0]);
-            return false;
-        }
-        out = sqrt(v[0]);
-    } else if (!strcmp(e->name, "abs")) {
-        out = fabs(v[0]);
-    } else {
-        out = !strcmp(e->name, "min") ? (v[0] < v[1] ? v[0] : v[1]) : (v[0] > v[1] ? v[0] : v[1]);
+    double out = fn->fold(v);
+    if (isnan(out)) {
+        z51_err_at(r, e->line, e->col, "%s of %g", e->name, v[0]);
+        return false;
     }
-    if (whole && strcmp(e->name, "sin") && strcmp(e->name, "cos") && strcmp(e->name, "sqrt")) {
+    if (whole) {
         make_num(r, e, (int32_t)out, Z51_T_INT);
     } else {
         make_real(e, out);
@@ -1374,8 +1561,11 @@ Z51Fn *z51_sig_fn(Z51 *r, int sig, int line, int col)
         if (!f->params[i].reg) {
             z51_err_at(r, line, col,
                        "%s: a function reached through a pointer takes what fits in registers "
-                       "(bytes in A B C D E, words in HL DE BC)",
-                       z51_tn(r, sig));
+                       "(%s)",
+                       z51_tn(r, sig),
+                       r->far_ptrs ? "bytes in A X Y, a word in AX, a far pointer in AXY"
+                       : z51_m6(r) ? "bytes in A X Y, a word in AX"
+                                   : "bytes in A B C D E, words in HL DE BC");
             break;
         }
     }
@@ -1434,16 +1624,12 @@ static bool check_call(Z51 *r, Z51Node *e)
         e->a = n;
         return check_icall(r, e);
     }
-    static const char *reals[] = { "sin", "cos", "sqrt", "abs", "min", "max", NULL };
-    for (int i = 0; !s && reals[i]; i++) {
-        if (!strcmp(e->name, reals[i])) {
-            return check_real_fn(r, e);
+    for (size_t i = 0; !s && i < CORE_ARRAY_COUNT(REAL_FNS); i++) {
+        if (!strcmp(e->name, REAL_FNS[i].name)) {
+            return check_real_fn(r, e, &REAL_FNS[i]);
         }
     }
     if (!s) {
-        if (!strcmp(e->name, "sizeof")) {
-            return check_builtin(r, e, Z51_B_SIZEOF);
-        }
         for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
             if (!strcmp(builtins[i].name, e->name)) {
                 return check_builtin(r, e, builtins[i].id);
@@ -1513,8 +1699,8 @@ static bool check_call(Z51 *r, Z51Node *e)
             p->imm_seen = true;
         }
     }
-    if (z51_fn_bank(f) >= 0 && z51_fn_bank(f) != r->ctx_bank) {
-        f->far = true;
+    if (z51_far_call(r, f, r->ctx_bank)) {
+        f->far |= z51_fn_bank(f) >= 0;
         for (int i = 0; i < e->nargs; i++) {
             z51_far_args(r, e->args[i], f, false);
         }
@@ -1757,7 +1943,7 @@ bool z51_check_expr(Z51 *r, Z51Node *e)
             }
             e->type = Z51_T_BOOL;
             if (a->kind == Z51_N_NUM) {
-                make_num(r, e, !a->value, Z51_T_BOOL);
+                fold_unary(r, e);
             }
             return true;
         }
@@ -1768,11 +1954,7 @@ bool z51_check_expr(Z51 *r, Z51Node *e)
         }
         e->type = a->type;
         if (a->kind == Z51_N_NUM) {
-            if (a->type == Z51_T_REAL) {
-                make_real(e, -a->real);
-            } else {
-                make_num(r, e, e->op == '-' ? -sval(a->value, a->type) : ~a->value, a->type);
-            }
+            fold_unary(r, e);
         }
         return true;
     }

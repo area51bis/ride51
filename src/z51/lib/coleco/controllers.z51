@@ -1,0 +1,82 @@
+/// controllers.z51 — the ColecoVision's two controllers, each a stick with two buttons (left and
+/// right) and a keypad of 12 keys. coleco_get_controller gives the stick and the buttons down now
+/// as bits: `if coleco_get_controller(1) & COLECO_STICK_LEFT != 0 { ... }`; coleco_get_keypad
+/// the key held. Both are read through ports FCh (controller 1) and FFh (controller 2), in the
+/// mode port 80h (the keypads) or C0h (the sticks) chose; they leave the sticks' chosen.
+
+/// the bits of coleco_get_controller
+const COLECO_STICK_UP = 0x01
+const COLECO_STICK_DOWN = 0x02
+const COLECO_STICK_LEFT = 0x04
+const COLECO_STICK_RIGHT = 0x08
+const COLECO_BUTTON_LEFT = 0x10
+const COLECO_BUTTON_RIGHT = 0x20
+
+/// coleco_get_keypad's keys: 0-9, * and #; none
+const COLECO_KEY_STAR = 10
+const COLECO_KEY_HASH = 11
+const COLECO_KEY_NONE = 0xFF
+
+/// the stick's bits (up, right, down, left: 1 down) as COLECO_STICK_'s
+const _STICK: byte[16] = [0x00, 0x01, 0x08, 0x09, 0x02, 0x03, 0x0A, 0x0B,
+                          0x04, 0x05, 0x0C, 0x0D, 0x06, 0x07, 0x0E, 0x0F]
+
+/// the keypad's code (bits 0-3) as its key (two keys at once: COLECO_KEY_NONE, or one of them)
+const _KEYS: byte[16] = [0xFF, 8, 4, 5, 0xFF, 7, 11, 2, 0xFF, 10, 0, 9, 3, 1, 6, 0xFF]
+
+/// controller 1 or 2's stick and buttons down now (COLECO_STICK_ and COLECO_BUTTON_ bits; 0
+/// with none)
+asm fn coleco_get_controller(n: byte in A): byte in A {
+    ld c,0xFC
+    dec a
+    jr z,one
+    ld c,0xFF
+one:
+    out (0x80),a        ; the keypads: the right button in bit 6
+    in a,(c)
+    cpl
+    and 0x40
+    ld b,a
+    out (0xC0),a        ; the sticks: the left button in bit 6
+    in a,(c)
+    cpl
+    ld e,a
+    and 0x0F
+    ld hl,_STICK
+    add a,l
+    ld l,a
+    adc a,h
+    sub l
+    ld h,a
+    ld a,(hl)
+    bit 6,e
+    jr z,left
+    or COLECO_BUTTON_LEFT
+left:
+    bit 6,b
+    ret z
+    or COLECO_BUTTON_RIGHT
+    ret
+}
+
+/// the key held on controller 1 or 2's keypad: 0-9, COLECO_KEY_STAR or COLECO_KEY_HASH;
+/// COLECO_KEY_NONE with none
+asm fn coleco_get_keypad(n: byte in A): byte in A {
+    ld c,0xFC
+    dec a
+    jr z,one
+    ld c,0xFF
+one:
+    out (0x80),a        ; the keypads
+    in a,(c)
+    out (0xC0),a        ; the sticks again
+    and 0x0F
+    ld hl,_KEYS
+    add a,l
+    ld l,a
+    adc a,h
+    sub l
+    ld h,a
+    ld a,(hl)
+    ret
+}

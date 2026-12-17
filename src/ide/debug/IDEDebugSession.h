@@ -2,9 +2,9 @@
  * ide/debug/IDEDebugSession.h - A program run in its platform's emulator,
  * and debugged through the RIDE51 debug protocol (D-050, 08 §3).
  *
- * The emulators are separate programs, described here as data: for each
- * platform, the program (found beside the IDE's) and its arguments to run
- * a program, and to run it for a debugger. Debugging, the emulator says on
+ * The emulators are separate programs beside the IDE's (IDEEmulators: for
+ * each platform, the program and its arguments to run a program and to run
+ * it for a debugger, and the settings it takes). Debugging, the emulator says on
  * its output "<name>: debug port N" and waits; the session connects with
  * the token it gave, learns the target's description and where the
  * program was loaded (MODULE: the symbols are moved there; their banked
@@ -25,7 +25,7 @@
  * to also when the program only runs (it goes on at once from its first
  * instruction: not debugging, no stop is told).
  *
- * Limits: MS-DOS (dos51) and the Spectrum 48K and 128K (zx51: a snapshot,
+ * Limits: MS-DOS (ride-dos) and the Spectrum 48K and 128K (ride-zx: a snapshot,
  * or a tape that the model's ROM loads); one session at a time.
  * Ownership: owns the emulator's process, the connection and the symbols.
  * Thread-safety: UI thread only.
@@ -121,9 +121,12 @@ public:
     bool              conditionError() const { return _conditionError; }
     const RdpAddress &position() const { return _position; }
     int               exitCode() const { return _exitCode; }
+    /* The CPU shown and stepped (RdpView.cpu: the Mega Drive's Z80 is 1): the one that
+     * stopped, or the one chosen; choosing another while stopped moves the position to where
+     * its code is (false if it cannot be read). */
+    unsigned          cpu() const { return _cpu; }
+    bool              selectCpu(unsigned cpu);
 
-    /* Where the emulators are (default: beside this program). */
-    void setEmulatorDir(const char *dir) { _emulatorDir.set(dir); }
     /* Without the emulator's window (tests, machines without a display). */
     void setHeadless(bool headless) { _headless = headless; }
     /* Without the emulator's sound (tests). */
@@ -141,7 +144,7 @@ public:
      * IDEProcessRun::splitArguments. */
     void setProgramArguments(const char *text);
     /* The settings the next start runs with: the emulator's arguments
-     * that follow from them (zx.machine: zx51 --machine). */
+     * that follow from them (zx.machine: ride-zx --machine). */
     void setSettings(const IDEResolvedConfig &config);
     /* Whether the MODULE event moves the symbols to the program's base (by default); not for a
      * DOS extender's program, whose objects are found later (IDEExtender). */
@@ -180,7 +183,7 @@ private:
                           _programArguments, _settingArguments;
     UIStringList          _objects, _sources;
     UIStringList          _sourcePrefixes, _sourceRoots;
-    UIString              _token, _emulatorDir;
+    UIString              _token;
     CoreStrBuf            _line;   /* the emulator's line not yet complete */
     IDEDebugState         _state;
     RdpStop               _stop;
@@ -188,6 +191,7 @@ private:
     uint32_t              _stopHits;
     bool                  _conditionError;
     RdpAddress            _position;
+    unsigned              _cpu;
     int                   _exitCode;
     unsigned              _stops;
     AppTimerId            _timer;

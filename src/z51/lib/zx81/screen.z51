@@ -1,0 +1,115 @@
+/// screen.z51 — the ZX81's screen: 32 x 24 cells, each a character of the ROM's 64 (codes 0-63,
+/// white on black with 128 added: inverse). The display file (D_FILE) is the program's, expanded:
+/// a NEWLINE, then each row's 32 characters and its NEWLINE. Its block characters (codes 0-7 and
+/// 128-135: a cell's four quarters) are graphics.z51's pixels, 64 x 48.
+///
+/// In SLOW mode (the default) the ROM shows the screen and the program runs only while it is in
+/// its margins, about a quarter of the time; in FAST mode (zx81_fast) the program has all of it
+/// and nothing is shown until zx81_slow. IX and IY are the ROM's and the interrupts are held:
+/// the program's interrupt fn runs once a frame in SLOW mode, through the display's IX.
+
+/// the screen's block pixels: x 0-63, y 0-47
+const ZX81_SCREEN_W: word = 64
+const ZX81_SCREEN_H: byte = 48
+type Zx81ScreenX = byte
+
+/// the ZX81's system variables the library reads
+const ZX81_FRAMES = 0x4034      // counts down once a frame (SLOW mode), bit 15 always set
+const ZX81_CDFLAG = 0x403B      // bit 6: SLOW mode
+
+/// a cell's character: column x (0-31), row y (0-23) from the top left
+asm fn zx81_get_cell_addr(x: byte in C, y: byte in B): *byte in HL {
+    ld l,b
+    ld h,0
+    ld d,h
+    ld e,b
+    add hl,hl
+    add hl,hl
+    add hl,hl
+    add hl,hl
+    add hl,hl
+    add hl,de           ; y * 33
+    ld e,c
+    add hl,de
+    ld de,@zx81.dfile+1
+    add hl,de
+    ret
+}
+
+/// a character (a ZX81 code: 0-63, inverse 128-191) into the cell (x, y)
+inline fn zx81_put_char(x: byte, y: byte, c: byte) {
+    *zx81_get_cell_addr(x, y) = c
+}
+
+/// the character in the cell (x, y)
+inline fn zx81_get_char(x: byte, y: byte): byte {
+    return *zx81_get_cell_addr(x, y)
+}
+
+/// every cell a space (the text's cursor stays: text.z51)
+asm fn zx81_clear_screen() {
+    ld hl,@zx81.dfile+1
+    ld c,24
+row:
+    ld b,32
+    xor a
+cell:
+    ld (hl),a
+    inc hl
+    djnz cell
+    inc hl              ; (its NEWLINE)
+    dec c
+    jr nz,row
+    ret
+}
+
+/// a rectangle of cells cleared: w x h spaces from the cell (x, y)
+fn zx81_clear_rect(x: byte, y: byte, w: byte, h: byte) {
+    zx81_fill_chars(x, y, w, h, 0)
+}
+
+/// a rectangle of cells, w x h from the cell (x, y), all the character c
+fn zx81_fill_chars(x: byte, y: byte, w: byte, h: byte, c: byte) {
+    if w == 0 { return }
+    var p: *byte = zx81_get_cell_addr(x, y)
+    repeat h {
+        fill(p, c, (word)w)
+        p += 33
+    }
+}
+
+/// the whole screen up a row of cells; the last row spaces
+asm fn zx81_scroll_up() {
+    ld hl,@zx81.dfile+34
+    ld de,@zx81.dfile+1
+    ld bc,759           ; rows 1-23 (their NEWLINEs where they were)
+    ldir
+    ld b,32             ; DE: row 23's first cell
+    xor a
+cell:
+    ld (de),a
+    inc de
+    djnz cell
+    ret
+}
+
+/// FAST mode: the program has the whole of the processor's time, nothing is shown (nor counted:
+/// no frames for halt() and the interrupt fn)
+asm fn zx81_fast() {
+    jp 0x0F23           ; FAST
+}
+
+/// SLOW mode: the screen shown, the program running in its margins (the interrupt fn once a
+/// frame again)
+asm fn zx81_slow() {
+    call 0x0F2B         ; SLOW: its frame's part done, the display next
+    ifdef @hook
+    ld ix,@hook         ; the start-up's display, which calls the interrupt fn
+    endif
+    ret
+}
+
+/// whether the screen is shown (SLOW mode)
+inline fn zx81_is_slow(): bool {
+    return *(*byte)ZX81_CDFLAG & 0x40 != 0
+}

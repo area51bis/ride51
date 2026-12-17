@@ -308,7 +308,7 @@ struct Reader {
     {
         for (size_t i = 0; i < syms.count; i++) {
             const Sym *x = CORE_ARRAY_AT(&syms, Sym, i);
-            if (!x->label || x->value > 0xFFFFu || x->name.len == 0) {
+            if (!x->label || x->value > 0xFFFFFFu || x->name.len == 0) {   /* 65816 */
                 continue;
             }
             RdpAddress at = place(x->seg, x->value);

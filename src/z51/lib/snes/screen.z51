@@ -1,0 +1,742 @@
+/// screen.z51 — the SNES's screen: the start's mode 1, its first background: 32 x 28 cells of
+/// 8 x 8 pixels (256 x 224), each showing a tile of 16 colors (tiles.z51) in one of the 8
+/// background palettes, flipped or in front as its cell says; 128 sprites over them
+/// (sprites.z51). The other modes and backgrounds, and the layers shown, by the program
+/// (snes_set_mode, snes_set_bg_map...). The start-up clears the VRAM and the CGRAM, and when the
+/// program uses this module sets mode 1, the background's places and the sprites', shows the
+/// background and the sprites. The palettes are the program's (snes_set_palette).
+///
+/// The VRAM (64 KB, by words of 16 bits): the background's tiles from word 0000h (1024 of 16
+/// words), the sprites' from 4000h (512), the background's cells at 7C00h (32 x 32 words: the
+/// screen's 28 rows and 4 more). The CGRAM: 256 colors of 15 bits (snes_get_rgb), 0-127 the
+/// background's 8 palettes, 128-255 the sprites'.
+///
+/// The VRAM and the CGRAM can be written only while the PPU does not draw: by default these
+/// functions put what they write in a queue that the start-up's NMI gives them by DMA in the
+/// next frame's blank (up to some 4 KB a frame; what comes from the ROM is not copied into the
+/// queue), waiting for frames when it is full. With the screen in forced blank
+/// (snes_set_screen_visible(false)), or with the queue off (snes_set_vram_queue(false)), they
+/// write at once (by DMA, channel 1): blank, the PPU takes any amount. Not from the interrupt fn.
+
+/// the PPU's registers
+const SNES_INIDISP = 0x2100
+const SNES_OBSEL = 0x2101
+const SNES_BGMODE = 0x2105
+const SNES_MOSAIC = 0x2106
+const SNES_BG1SC = 0x2107
+const SNES_BG12NBA = 0x210B
+const SNES_BG34NBA = 0x210C
+const SNES_BG1HOFS = 0x210D
+const SNES_BG1VOFS = 0x210E
+const SNES_VMAIN = 0x2115
+const SNES_VMADD = 0x2116
+const SNES_VMDATA = 0x2118
+const SNES_CGADD = 0x2121
+const SNES_CGDATA = 0x2122
+const SNES_TM = 0x212C
+const SNES_TS = 0x212D
+const SNES_CGWSEL = 0x2130
+const SNES_CGADSUB = 0x2131
+const SNES_COLDATA = 0x2132
+const SNES_STAT77 = 0x213E
+/// the 5A22's
+const SNES_NMITIMEN = 0x4200
+const SNES_MDMAEN = 0x420B
+const SNES_HDMAEN = 0x420C
+const SNES_HVBJOY = 0x4212
+
+/// the VRAM's places (words)
+const SNES_VRAM_TILES: word = 0x0000
+const SNES_VRAM_SPRITE_TILES: word = 0x4000
+const SNES_VRAM_CELLS: word = 0x7C00
+
+/// the CGRAM's palettes' first colors
+const SNES_PALETTE_BACKGROUND = 0
+const SNES_PALETTE_SPRITES = 128
+
+/// the cells
+const SNES_COLUMNS = 32
+const SNES_ROWS = 28
+const _MAP_ROWS = 32
+/// the screen's pixels across and down
+const SNES_SCREEN_W: word = 256
+const SNES_SCREEN_H: byte = 224
+
+/// INIDISP as the NMI writes it each frame: bit 7 forced blank, bits 0-3 the brightness (15)
+var snes_inidisp: byte = 0x0F
+/// each background's scroll, the NMI's each frame for those the program moves (its V one less:
+/// the PPU shows the background's line 1 at the top)
+var snes_bg1_hofs: word
+var snes_bg1_vofs: word = 0x03FF
+var snes_bg2_hofs: word
+var snes_bg2_vofs: word = 0x03FF
+var snes_bg3_hofs: word
+var snes_bg3_vofs: word = 0x03FF
+var snes_bg4_hofs: word
+var snes_bg4_vofs: word = 0x03FF
+/// STAT77 as the NMI read it, the last frame's: bit 7 a line had more than 34 sprites' tiles,
+/// bit 6 more than 32 sprites
+var snes_ppu_status: byte
+
+/// the queue the NMI gives the PPU by DMA: entries of a kind (bit 0 down a column: 32 words on
+/// each; bit 1 a fill of a word: a count of words; bit 2 the CGRAM's: the address a color; bit 3
+/// the bytes copied after the entry; bits 4 and 5 only the words' low or high bytes: mode 7's
+/// map and tiles, a word each), the address (VRAM words), the count of bytes, the source
+/// (the queue's own bytes after the entry, or the ROM's); the bytes used, the DMA's bytes (a frame's blank takes
+/// some 5800: the sprites' 544, the budget's 4096), the lock held while an entry is added
+const _QUEUE_SIZE = 192
+/// an entry's bytes before its copied ones (with far pointers its source's bank too)
+#if FAR_POINTERS
+const _HEADER = 8
+#else
+const _HEADER = 7
+#endif
+const _BUDGET: word = 4096
+var snes_vram_queue: byte[_QUEUE_SIZE]
+var snes_vram_queued: byte
+var snes_vram_cost: word
+var snes_vram_lock: byte
+var _queue_off: bool
+
+/// the entries' kinds
+const _DOWN = 1
+const _FILL = 2
+const _CGRAM = 4
+const _COPIED = 8
+const _LOW = 16
+const _HIGH = 32
+
+/// the addresses n bytes of a kind's write take (VRAM words, or CGRAM bytes)
+inline fn _step(kind: byte, n: word): word {
+    if kind & (_CGRAM | _LOW | _HIGH) != 0 { return n }
+    if kind & _DOWN != 0 { return n << 4 }
+    return n >> 1
+}
+
+/// the queue off: the writes at once, whether the PPU draws or not (the program writes when it
+/// may, from its own NMI code); on again: the default
+fn snes_set_vram_queue(on: bool) {
+    _queue_off = !on
+}
+
+/// whether a write goes to the PPU at once: forced blank, or the queue off
+fn snes_is_vram_direct(): bool {
+    return _queue_off || snes_inidisp & 0x80 != 0
+}
+
+/// the screen shown (the start's) or in forced blank (black): blank, the VRAM and the CGRAM are
+/// written at once, any amount. Shown again from the next frame.
+fn snes_set_screen_visible(on: bool) {
+    if on {
+        snes_inidisp &= 0x7F
+    } else {
+        snes_inidisp |= 0x80
+        mem[SNES_INIDISP] = snes_inidisp
+    }
+}
+
+/// the screen's brightness: 0 (black) to 15 (the start's), from the next frame
+fn snes_set_brightness(b: byte) {
+    snes_inidisp = snes_inidisp & 0x80 | b & 15
+}
+
+/// a color of the CGRAM from its red, green and blue (0-31 each)
+inline fn snes_get_rgb(r: byte, g: byte, b: byte): word {
+    return (word)(b & 31) << 10 | (word)(g & 31) << 5 | (word)(r & 31)
+}
+
+/// the frames a second (the NMI, halt()): 60, or 50 on a PAL SNES (5A22's STAT78's bit 4)
+fn snes_get_frame_rate(): byte {
+    if mem[0x213F] & 0x10 != 0 { return 50 }
+    return 60
+}
+
+// ---- the backgrounds and the layers ----
+// Written at once, as the PPU's registers take them: the change shows from the line the PPU
+// draws next (in forced blank or the interrupt fn, from the next frame's top). The cells'
+// functions (snes_put_tile...) write the start's map, BG1's at 7C00h, in mode 1.
+
+/// the layers: snes_set_main_layers, snes_set_sub_layers
+const SNES_LAYER_BG1 = 1
+const SNES_LAYER_BG2 = 2
+const SNES_LAYER_BG3 = 4
+const SNES_LAYER_BG4 = 8
+const SNES_LAYER_SPRITES = 16
+
+/// a background's map in cells across and down: snes_set_bg_map
+const SNES_MAP_32X32 = 0
+const SNES_MAP_64X32 = 1
+const SNES_MAP_32X64 = 2
+const SNES_MAP_64X64 = 3
+
+/// BGMODE as written: the mode (bits 0-2), BG3 in front (bit 3), a background's tiles of
+/// 16 x 16 (bits 4-7, BG1 to BG4); BG12NBA and BG34NBA: each background's tiles' place
+var _bgmode: byte = 1
+var _bgnba: byte[2]
+/// each background's map: its VRAM word, its size (SNES_MAP_...)
+var _bg_map: word[4] = [SNES_VRAM_CELLS, 0, 0, 0]
+var _bg_size: byte[4]
+
+/// the backgrounds' mode, 0-7: 0 four backgrounds of 4 colors; 1 (the start's) BG1 and BG2 of
+/// 16, BG3 of 4; 2 BG1 and BG2 of 16 by columns; 3 BG1 of 256 colors, BG2 of 16; 4 BG1 of 256,
+/// BG2 of 4, by columns; 5 and 6 hi-res (512 pixels across); 7 one background turned and
+/// scaled
+fn snes_set_mode(mode: byte) {
+    _bgmode = _bgmode & 0xF8 | mode & 7
+    mem[SNES_BGMODE] = _bgmode
+}
+
+/// the backgrounds `layers` (SNES_LAYER_BG1-BG4) drawn in blocks of size x size pixels (1-16:
+/// 1 none), each block its top left pixel's color; from the next line
+fn snes_set_mosaic(size: byte, layers: byte) {
+    mem[SNES_MOSAIC] = (size - 1) << 4 | layers & 0x0F
+}
+
+/// mode 1: BG3's cells in front (their priority bit set) of everything, the sprites too
+fn snes_set_bg3_in_front(on: bool) {
+    _bgmode &= 0xF7
+    if on { _bgmode |= 0x08 }
+    mem[SNES_BGMODE] = _bgmode
+}
+
+/// background bg's (1-4) cells of 16 x 16 pixels (4 tiles: n, n + 1, n + 16, n + 17), or of
+/// 8 x 8 (the start's)
+fn snes_set_bg_tile_size(bg: byte, large: bool) {
+    var bit: byte = 0x08 << bg
+    _bgmode &= ~bit
+    if large { _bgmode |= bit }
+    mem[SNES_BGMODE] = _bgmode
+}
+
+/// background bg's (1-4) map at VRAM word a (a multiple of 400h), of size cells (SNES_MAP_...:
+/// 32 x 32 a page of 1024 words, the others two or four pages one after another)
+fn snes_set_bg_map(bg: byte, a: word, size: byte) {
+    mem[SNES_BG1SC - 1 + (word)bg] = hi(a) & 0xFC | size & 3
+    _bg_map[bg - 1] = a & 0xFC00
+    _bg_size[bg - 1] = size & 3
+}
+
+/// the VRAM word of background bg's (1-4) map cell (x, y): x and y 0-63 on a map of 64 cells
+/// across or down (its pages: 32 x 32 each), else 0-31 (round it past them)
+fn snes_get_bg_cell_addr(bg: byte, x: byte, y: byte): word {
+    var s: byte = _bg_size[bg - 1]
+    var a: word = _bg_map[bg - 1] | (word)(y & 31) << 5 | (word)(x & 31)
+    if x & 32 != 0 && s & SNES_MAP_64X32 != 0 { a += 0x400 }
+    if y & 32 != 0 && s & SNES_MAP_32X64 != 0 {
+        if s & SNES_MAP_64X32 != 0 { a += 0x800 } else { a += 0x400 }
+    }
+    return a
+}
+
+/// n cells of background bg's (1-4) map from (x, y) down show `cells` (the cells that come in
+/// when it scrolls sideways): round the map, past its last row to row 0
+fn snes_put_bg_column(bg: byte, x: byte, y: byte, cells: *word, n: byte) {
+    var last: byte = 31
+    if _bg_size[bg - 1] & SNES_MAP_32X64 != 0 { last = 63 }
+    while n != 0 {   /* (a page's rows at a time) */
+        var k: byte = 32 - (y & 31)
+        if k > n { k = n }
+        snes_copy_to_vram(snes_get_bg_cell_addr(bg, x, y), (*byte)cells, (word)k << 1, true)
+        cells += k
+        y = (y + k) & last
+        n -= k
+    }
+}
+
+/// a rectangle of background bg's (1-4) map from (x, y), w x h cells, shows `cells`, a row after
+/// another (imgconv --background's NAME_MAP, NAME_W x NAME_H): round the map's edges
+fn snes_put_bg_map(bg: byte, x: byte, y: byte, w: byte, h: byte, cells: *word) {
+    var last: byte = 31
+    if _bg_size[bg - 1] & SNES_MAP_32X64 != 0 { last = 63 }
+    while h != 0 {
+        snes_put_bg_row(bg, x, y, cells, w)
+        cells += w
+        y = (y + 1) & last
+        h -= 1
+    }
+}
+
+/// n cells of background bg's (1-4) map from (x, y) across show `cells` (the cells that come
+/// in when it scrolls up or down): round the map, past its last column to column 0
+fn snes_put_bg_row(bg: byte, x: byte, y: byte, cells: *word, n: byte) {
+    var last: byte = 31
+    if _bg_size[bg - 1] & SNES_MAP_64X32 != 0 { last = 63 }
+    while n != 0 {   /* (a page's columns at a time) */
+        var k: byte = 32 - (x & 31)
+        if k > n { k = n }
+        snes_copy_to_vram(snes_get_bg_cell_addr(bg, x, y), (*byte)cells, (word)k << 1)
+        cells += k
+        x = (x + k) & last
+        n -= k
+    }
+}
+
+/// background bg's (1-4) tiles from VRAM word a (a multiple of 1000h)
+fn snes_set_bg_tile_base(bg: byte, a: word) {
+    var i: byte = (bg - 1) >> 1
+    if bg & 1 != 0 {
+        _bgnba[i] = _bgnba[i] & 0xF0 | hi(a) >> 4
+    } else {
+        _bgnba[i] = _bgnba[i] & 0x0F | hi(a) & 0xF0
+    }
+    mem[SNES_BG12NBA + (word)i] = _bgnba[i]
+}
+
+/// background bg's (1-4) picture moved: the screen's top left at (x, y) of its map's pixels
+/// (round it past its edges), from the next frame; a constant bg makes the NMI write only that
+/// background's (BG1's cells' rows stay as snes_scroll_up left them)
+inline fn snes_set_bg_scroll(bg: byte, x: word, y: word) {
+    when bg {
+        1: {
+            snes_bg1_hofs = x & 0x03FF
+            snes_bg1_vofs = y - 1 & 0x03FF
+        }
+        2: {
+            snes_bg2_hofs = x & 0x03FF
+            snes_bg2_vofs = y - 1 & 0x03FF
+        }
+        3: {
+            snes_bg3_hofs = x & 0x03FF
+            snes_bg3_vofs = y - 1 & 0x03FF
+        }
+        else: {
+            snes_bg4_hofs = x & 0x03FF
+            snes_bg4_vofs = y - 1 & 0x03FF
+        }
+    }
+}
+
+/// the layers shown on the main screen (SNES_LAYER_...: the start's BG1 and the sprites)
+fn snes_set_main_layers(layers: byte) {
+    mem[SNES_TM] = layers
+}
+
+/// the layers on the sub screen, which color math adds to the main screen or takes from it
+fn snes_set_sub_layers(layers: byte) {
+    mem[SNES_TS] = layers
+}
+
+// ---- color math ----
+// The main screen's layers chosen have the sub screen's picture (its layers, the fixed color
+// where it has none) or the fixed color added to their colors, or taken from them, the result
+// halved or not: shadows, light, see-through water, fades to a color.
+
+/// color math's layers (SNES_LAYER_..., the backdrop too): snes_set_color_math
+const SNES_LAYER_BACKDROP = 32
+
+/// color math's modes: added or taken, halved, with the sub screen or the fixed color
+const SNES_MATH_ADD = 0
+const SNES_MATH_SUBTRACT = 0x80
+const SNES_MATH_HALF = 0x40
+const SNES_MATH_SUB_SCREEN = 2
+
+var _cgwsel: byte
+
+/// color math on the main screen's layers (SNES_LAYER_...; 0: none, the start's) by mode
+/// (SNES_MATH_...: the fixed color added, by default)
+fn snes_set_color_math(layers: byte, mode: byte) {
+    _cgwsel = _cgwsel & 0xF0 | mode & SNES_MATH_SUB_SCREEN
+    mem[SNES_CGWSEL] = _cgwsel
+    mem[SNES_CGADSUB] = mode & 0xC0 | layers & 0x3F
+}
+
+/// the fixed color (snes_get_rgb's; the start's black): color math's, and the sub screen's
+/// where it has no layer
+fn snes_set_fixed_color(c: word) {
+    mem[SNES_COLDATA] = lo(c) & 31 | 0x20
+    mem[SNES_COLDATA] = (byte)(c >> 5) & 31 | 0x40
+    mem[SNES_COLDATA] = hi(c) >> 2 & 31 | 0x80
+}
+
+// ---- windows ----
+// Two windows, each the columns from its left edge to its right (on every line: HDMA writing
+// the edges, register SNES_WH0 on, makes shapes). A layer's area is window 1, window 2, either
+// outside instead of inside, both joined; the layers chosen lose their pixels there on the main
+// screen, the sub screen. The color window: where color math makes the main screen black, where
+// there is no color math.
+
+const SNES_WH0 = 0x26
+
+/// a layer's area (snes_set_layer_windows, snes_set_color_window): window 1, 2 (inside, or
+/// outside), both joined by SNES_WINDOW_OR (the start's), _AND, _XOR or _XNOR
+const SNES_WINDOW_1 = 2
+const SNES_WINDOW_1_OUTSIDE = 3
+const SNES_WINDOW_2 = 8
+const SNES_WINDOW_2_OUTSIDE = 12
+const SNES_WINDOW_OR = 0
+const SNES_WINDOW_AND = 0x10
+const SNES_WINDOW_XOR = 0x20
+const SNES_WINDOW_XNOR = 0x30
+
+/// where the color window applies: snes_set_color_window
+const SNES_REGION_NEVER = 0
+const SNES_REGION_OUTSIDE = 1
+const SNES_REGION_INSIDE = 2
+const SNES_REGION_ALWAYS = 3
+
+/// the windows' registers: W12SEL, W34SEL, WOBJSEL, WH0-WH3, WBGLOG, WOBJLOG, TMW, TSW
+var _window_regs: byte[13] @ 0x2123
+var _wsel: byte[3]
+var _wlog: byte[2]
+
+/// window w (1 or 2): the columns from left to right (left past right: none)
+fn snes_set_window(w: byte, left: byte, right: byte) {
+    var i: byte = w * 2
+    _window_regs[(word)i + 1] = left
+    _window_regs[(word)i + 2] = right
+}
+
+/// area a's window (0-3 the backgrounds, 4 the sprites, 5 the color window): its 4 bits in
+/// W12SEL/W34SEL/WOBJSEL, its 2 in WBGLOG/WOBJLOG
+fn _set_window_area(a: byte, mode: byte) {
+    var k: byte = a >> 1
+    var sel: byte = mode & 15
+    var keep: byte = 0xF0
+    if a & 1 != 0 {
+        sel = sel << 4
+        keep = 0x0F
+    }
+    var v: byte = _wsel[k] & keep | sel
+    _wsel[k] = v
+    _window_regs[k] = v
+    k = a >> 2
+    var log: byte = mode >> 4 & 3
+    var lkeep: byte = 0xFC
+    var n: byte = a & 3
+    while n != 0 {
+        log = log << 2
+        lkeep = lkeep << 2 | 3
+        n -= 1
+    }
+    v = _wlog[k] & lkeep | log
+    _wlog[k] = v
+    _window_regs[(word)k + 7] = v
+}
+
+/// the area (SNES_WINDOW_...; 0: none, the start's) of the layers (SNES_LAYER_BG1 to _SPRITES)
+fn snes_set_layer_windows(layers: byte, mode: byte) {
+    for a in 0..4 {
+        if layers & 1 != 0 { _set_window_area(a, mode) }
+        layers = layers >> 1
+    }
+}
+
+/// the layers (SNES_LAYER_...) whose areas hide their pixels on the main screen (none at the
+/// start)
+fn snes_set_main_window_layers(layers: byte) {
+    _window_regs[11] = layers
+}
+
+/// the same on the sub screen
+fn snes_set_sub_window_layers(layers: byte) {
+    _window_regs[12] = layers
+}
+
+/// the color window's area (SNES_WINDOW_...), where color math makes the main screen black
+/// (SNES_REGION_..., the start's never) and where there is no color math (the start's never,
+/// once snes_set_color_math is called)
+fn snes_set_color_window(mode: byte, black: byte, no_math: byte) {
+    _set_window_area(5, mode)
+    _cgwsel = _cgwsel & 0x0F | black << 6 | (no_math & 3) << 4
+    mem[SNES_CGWSEL] = _cgwsel
+}
+
+// ---- HDMA: channels 2-7 ----
+// A channel started writes a PPU register (or 2, or 4 one after another) in each line's
+// horizontal blank, from a table: its entries a count of lines (1-127; bit 7 set: a value each
+// of those lines, clear: one value, then the register left so), then the values (a value is
+// the bytes the mode writes); a count of 0 ends it. Indirect, an entry is the count then the
+// address of its values, in the table's bank. The tables of bank 0 (the ROM's, the RAM's), or
+// with far pointers any bank's. Channels 0 and 1 are the library's DMA.
+
+/// the modes: a value's bytes and the registers they go to (reg, reg + 1...): 1 byte to 1
+/// register; 2 bytes to 2; 2 bytes to 1 register twice (a scroll); 4 bytes to 2 registers twice
+/// each; 4 bytes to 4. SNES_HDMA_INDIRECT added: the table's entries point at the values
+const SNES_HDMA_1 = 0
+const SNES_HDMA_2 = 1
+const SNES_HDMA_1_TWICE = 2
+const SNES_HDMA_2_TWICE = 3
+const SNES_HDMA_4 = 4
+const SNES_HDMA_INDIRECT = 0x40
+
+/// the channels the NMI starts each frame (HDMAEN): bit n channel n
+var snes_hdma_on: byte
+
+/// a DMA channel's registers (43n0h-43nFh): the mode, the PPU's register, the source (A bus)
+/// and its bank, the count (an HDMA's indirect address) and the indirect values' bank, then
+/// HDMA's own
+struct SnesDmaChannel {
+    mode: byte
+    reg: byte
+    src: word
+    bank: byte
+    count: word
+    ibank: byte
+    hdma: byte[8]
+}
+var snes_dma: SnesDmaChannel[8] @ 0x4300
+
+/// channel ch (2-7) set to write register reg (21xxh: its low byte) by mode (SNES_HDMA_...)
+/// from table; set it stopped (a started one changes from the line it is drawing)
+fn snes_set_hdma(ch: byte, reg: byte, mode: byte, table: *byte) {
+#if FAR_POINTERS
+    var bank: byte = ((*byte)&table)[2]
+#else
+    var bank: byte = 0
+#endif
+    snes_dma[ch].mode = mode
+    snes_dma[ch].reg = reg
+    snes_dma[ch].src = (word)table
+    snes_dma[ch].bank = bank
+    snes_dma[ch].ibank = bank
+}
+
+/// channel ch (2-7) started from the next frame's top, each frame
+inline fn snes_start_hdma(ch: byte) {
+    snes_hdma_on |= 1 << ch
+}
+
+/// channel ch (2-7) stopped from the next frame
+inline fn snes_stop_hdma(ch: byte) {
+    snes_hdma_on &= ~(1 << ch)
+}
+
+// ---- at once: DMA channel 1 ----
+
+/// the kind's write at once: n bytes from src (a fill: n words of the word at src)
+fn _write_now(kind: byte, a: word, src: word, n: word) {
+    snes_vram_lock += 1   // (the NMI leaves the PPU's addresses)
+    if kind & _CGRAM != 0 {
+        mem[SNES_CGADD] = lo(a)
+        _dma(0x00, 0x22, src, n)
+    } else if kind & (_LOW | _HIGH) != 0 {
+        var high: byte = (kind & _HIGH) >> 5
+        mem[SNES_VMAIN] = high << 7       // (the address on after the byte written)
+        _vram_address(a)
+        _dma(0x00, 0x18 + high, src, n)
+    } else if kind & _FILL != 0 {
+        mem[SNES_VMAIN] = kind & _DOWN
+        _vram_address(a)
+        _dma(0x08, 0x18, src, n)
+        mem[SNES_VMAIN] = 0x80 | kind & _DOWN
+        _vram_address(a)
+        _dma(0x08, 0x19, src + 1, n)
+    } else {
+        mem[SNES_VMAIN] = 0x80 | kind & _DOWN
+        _vram_address(a)
+        _dma(0x01, 0x18, src, n)
+    }
+    snes_vram_lock -= 1
+}
+
+fn _vram_address(a: word) {
+    mem[SNES_VMADD] = lo(a)
+    mem[SNES_VMADD + 1] = hi(a)
+}
+
+#if FAR_POINTERS
+/// the source's bank (D-142: a far pointer's; the RAM's in every bank of the program's)
+var _src_bank: byte
+#endif
+
+/// channel 1: its mode and B-bus register, n bytes from src (bank 0; with far pointers
+/// _src_bank)
+fn _dma(mode: byte, reg: byte, src: word, n: word) {
+    mem[0x4310] = mode
+    mem[0x4311] = reg
+    mem[0x4312] = lo(src)
+    mem[0x4313] = hi(src)
+#if FAR_POINTERS
+    mem[0x4314] = _src_bank
+#else
+    mem[0x4314] = 0
+#endif
+    mem[0x4315] = lo(n)
+    mem[0x4316] = hi(n)
+    mem[SNES_MDMAEN] = 2
+}
+
+// ---- the queue ----
+
+/// room in the queue for an entry of `size` bytes and `cost`: its first byte's index, the queue
+/// locked (_add unlocks it); it waits for frames while the queue is full
+fn _room(size: byte, cost: word): byte {
+    while true {
+        snes_vram_lock += 1
+        if size <= _QUEUE_SIZE - snes_vram_queued && cost <= _BUDGET - snes_vram_cost {
+            snes_vram_cost += cost
+            return snes_vram_queued
+        }
+        snes_vram_lock -= 1
+        halt()
+    }
+    return 0
+}
+
+/// the entry's header at i
+fn _header(i: byte, kind: byte, a: word, n: word, src: word) {
+    snes_vram_queue[i] = kind
+    snes_vram_queue[i + 1] = lo(a)
+    snes_vram_queue[i + 2] = hi(a)
+    snes_vram_queue[i + 3] = lo(n)
+    snes_vram_queue[i + 4] = hi(n)
+    snes_vram_queue[i + 5] = lo(src)
+    snes_vram_queue[i + 6] = hi(src)
+#if FAR_POINTERS
+    snes_vram_queue[i + 7] = _src_bank   // (the queue's own bytes: the RAM's in every bank)
+#endif
+}
+
+/// the entry that ends before `end` added: the NMI writes it in the next frame
+fn _add(end: byte) {
+    snes_vram_queued = end
+    snes_vram_lock -= 1
+}
+
+/// the last copy queued into the queue's bytes: its header's index, its end's, its kind, the
+/// address after it (a copy there of the same kind goes on in it while it ends the queue)
+var _last: byte
+var _last_end: byte
+var _last_kind: byte
+var _next: word
+
+/// n bytes (2-64, even; the CGRAM's and the low or high bytes' any) from src in RAM, copied
+/// into the queue: in the last copy when they follow it, else an entry of their own
+fn _queue_copy(kind: byte, a: word, src: *byte, n: byte) {
+    kind |= _COPIED
+    var step: word = _step(kind, (word)n)
+    snes_vram_lock += 1
+    var end: byte = snes_vram_queued
+    if end != 0 && end == _last_end && kind == _last_kind && a == _next &&
+       n <= _QUEUE_SIZE - end && (word)n <= _BUDGET - snes_vram_cost {
+        snes_vram_cost += (word)n
+        var count: word = word(snes_vram_queue[_last + 4], snes_vram_queue[_last + 3]) + (word)n
+        snes_vram_queue[_last + 3] = lo(count)
+        snes_vram_queue[_last + 4] = hi(count)
+    } else {
+        snes_vram_lock -= 1
+        _last = _room(n + _HEADER, (word)n + 16)
+        end = _last + _HEADER
+        _header(_last, kind, a, (word)n, (word)&snes_vram_queue[end])
+    }
+    copy(&snes_vram_queue[end], src, (word)n)
+    _last_end = end + n
+    _last_kind = kind
+    _next = a + step
+    _add(end + n)
+}
+
+/// the kind's write of n bytes from src: at once, or queued (the ROM's as they are, the RAM's
+/// copied 64 bytes at a time)
+fn _write(kind: byte, a: word, src: *byte, n: word) {
+#if FAR_POINTERS
+    _src_bank = ((*byte)&src)[2]
+#endif
+    if snes_is_vram_direct() {
+        _write_now(kind, a, (word)src, n)
+        return
+    }
+    if (word)src >= 0x8000 {   // (the ROM's: with far pointers any bank's)
+        while n != 0 {
+            var part: word = min(n, 2048)
+            var i: byte = _room(_HEADER, part + 16)
+            _header(i, kind, a, part, (word)src)
+            _add(i + _HEADER)
+            a += _step(kind, part)
+            src += part
+            n -= part
+        }
+        return
+    }
+    while n != 0 {
+        var part: byte = lo(min(n, 64))
+        _queue_copy(kind, a, src, part)
+        a += _step(kind, (word)part)
+        src += part
+        n -= (word)part
+    }
+}
+
+// ---- writing ----
+
+/// n words of the VRAM from word `a` all v
+fn snes_fill_vram(a: word, v: word, n: word) {
+    if snes_is_vram_direct() {
+        _write_now(_FILL, a, (word)&v, n)
+        return
+    }
+    while n != 0 {
+        var part: word = min(n, 1024)
+        var i: byte = _room(_HEADER + 2, part + part + 32)
+        _header(i, _FILL, a, part, (word)&snes_vram_queue[i + _HEADER])
+        snes_vram_queue[i + _HEADER] = lo(v)
+        snes_vram_queue[i + _HEADER + 1] = hi(v)
+        _add(i + _HEADER + 2)
+        a += part
+        n -= part
+    }
+}
+
+/// n bytes (even) from `src` to the VRAM from word `a` (down a column when `down`: a word on each
+/// row of 32)
+fn snes_copy_to_vram(a: word, src: *byte, n: word, down: bool = false) {
+    var kind: byte = 0
+    if down { kind = _DOWN }
+    _write(kind, a, src, n)
+}
+
+/// the low bytes (VMDATAL) or the high ones (VMDATAH) of n VRAM words from word `a`, n bytes
+/// from src: mode 7's map and tiles (mode7.z51)
+fn snes_copy_bytes_to_vram(a: word, src: *byte, n: word, high: bool) {
+    var kind: byte = _LOW
+    if high { kind = _HIGH }
+    _write(kind, a, src, n)
+}
+
+/// a word of the VRAM (queued as a copy: the next word's goes on in it)
+fn snes_write_vram(a: word, v: word) {
+    _write(0, a, (*byte)&v, 2)
+}
+
+// ---- the palettes ----
+
+/// color i of the CGRAM (0-127 the background's palettes, 128-255 the sprites')
+fn snes_set_palette_color(i: byte, c: word) {
+    _write(_CGRAM, (word)i, (*byte)&c, 2)
+}
+
+/// n colors of the CGRAM from color i, from `colors`
+fn snes_set_palette(i: byte, colors: *word, n: byte) {
+    _write(_CGRAM, (word)i, (*byte)colors, (word)n << 1)
+}
+
+// ---- the cells ----
+
+/// the map's row shown at the top (snes_scroll_up's), snes_get_cell_addr's row 0
+var _top_row: byte
+
+/// the VRAM's word of cell (x, y): x 0-31, y 0-31 from the row at the top
+fn snes_get_cell_addr(x: byte, y: byte): word {
+    return SNES_VRAM_CELLS | (word)((y + _top_row) & 31) << 5 | (word)x
+}
+
+/// every cell tile 0 in palette 0 (the tiles are kept; the start's tile 0 is all color 0)
+fn snes_clear_screen() {
+    snes_fill_vram(SNES_VRAM_CELLS, 0, 1024)
+}
+
+/// the cells up a row by the scroll: row 0 leaves at the top, row 27 comes in at the bottom,
+/// cleared
+fn snes_scroll_up() {
+    _top_row = (_top_row + 1) & 31
+    snes_bg1_vofs = ((word)_top_row << 3) - 1 & 0x03FF
+    snes_fill_vram(snes_get_cell_addr(0, SNES_ROWS - 1), 0, SNES_COLUMNS)
+}
+
+/// the picture moved: the screen's top left at (x, y) of the map's 256 x 256 pixels (round it
+/// past its edges); the cells' rows from the map's first again
+fn snes_set_background_scroll(x: word, y: word) {
+    _top_row = 0
+    snes_bg1_hofs = x & 0x03FF
+    snes_bg1_vofs = y - 1 & 0x03FF
+}

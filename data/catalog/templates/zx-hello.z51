@@ -1,4 +1,4 @@
-// A Z51 program for the Spectrum (14-z51-language.md).
+// A Z51 program for Spectrum (14-z51-language.md).
 
 import "zx/screen"
 import "zx/text"

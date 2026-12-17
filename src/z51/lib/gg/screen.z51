@@ -1,0 +1,186 @@
+/// screen.z51 — the Game Gear's screen, its VDP in mode 4 as the Master System's, its LCD showing
+/// 20 x 18 cells of 8 x 8 pixels (160 x 144) of the VDP's 32 x 24, each showing a tile of 16
+/// colors (tiles.z51), and 64 sprites over them (sprites.z51). Its colors are two palettes of 16,
+/// each color one of 4096 (4 bits of red, green and blue): the background's (0-15) and the
+/// sprites' (16-31), the program's: the start-up sets none (gg_set_tms_palette gives both the
+/// TMS9918's colors, the names below, the Master System's). The start-up clears the VRAM (every
+/// cell tile 0, every tile's pixels color 0) and shows the screen, its interrupt once a frame
+/// (60 a second).
+///
+/// The VRAM: the tiles from 0000h (32 bytes each; the sprites' from 2000h, tile 256), the
+/// names (each cell's tile, 2 bytes) at 3800h, the sprites' attributes at 3F00h.
+
+#include "mode4.inc"
+
+/// the TMS9918's colors, as gg_set_tms_palette sets both palettes
+const GG_TRANSPARENT = 0
+const GG_BLACK = 1
+const GG_MEDIUM_GREEN = 2
+const GG_LIGHT_GREEN = 3
+const GG_DARK_BLUE = 4
+const GG_LIGHT_BLUE = 5
+const GG_DARK_RED = 6
+const GG_CYAN = 7
+const GG_MEDIUM_RED = 8
+const GG_LIGHT_RED = 9
+const GG_DARK_YELLOW = 10
+const GG_LIGHT_YELLOW = 11
+const GG_DARK_GREEN = 12
+const GG_MAGENTA = 13
+const GG_GRAY = 14
+const GG_WHITE = 15
+
+/// the palettes' first colors (gg_set_palette_color)
+const GG_PALETTE_BACKGROUND = 0
+const GG_PALETTE_SPRITES = 16
+
+/// the VRAM's tables
+const GG_VRAM_TILES = _VRAM_TILES
+const GG_VRAM_SPRITE_TILES = _VRAM_SPRITE_TILES
+const GG_VRAM_NAMES = _VRAM_NAMES
+const GG_VRAM_SPRITES = _VRAM_SPRITES
+
+/// the cells the LCD shows
+const GG_COLUMNS = _COLUMNS
+const GG_ROWS = _ROWS
+/// the LCD's pixels across and down
+const GG_SCREEN_W: word = 160
+const GG_SCREEN_H: byte = 144
+
+/// the VDP's ports (its data, its control and status)
+const GG_VDP_DATA = _VDP_DATA
+const GG_VDP_CONTROL = _VDP_CONTROL
+
+#include "vdp.inc"
+
+/// the interrupts held (A and F changed); gg_release_interrupts gives them back as they were (one
+/// at a time: not nested). P/V read twice: an NMOS Z80 (the Game Gear's) gives
+/// P/V 0 when it takes an interrupt during LD A,I
+inline fn gg_hold_interrupts() {
+    _hold_interrupts()
+}
+
+inline fn gg_release_interrupts() {
+    _release_interrupts()
+}
+
+/// a VDP register
+inline fn gg_set_vdp_register(r: byte, v: byte) {
+    _set_vdp_register(r, v)
+}
+
+/// the VDP's address for writing, then a byte at a time on its data port (with the interrupts
+/// held)
+inline fn gg_set_vram_write(a: word) {
+    _set_vram_write(a)
+}
+
+/// the VDP's address for reading (the interrupts held): the VDP reads the byte ahead, so it waits
+inline fn gg_set_vram_read(a: word) {
+    _set_vram_read(a)
+}
+
+/// a VRAM byte
+inline fn gg_write_vram(a: word, v: byte) {
+    _write_vram(a, v)
+}
+
+/// a VRAM byte's value
+inline fn gg_read_vram(a: word): byte {
+    return _read_vram(a)
+}
+
+/// n VRAM bytes from `a` all v (each write 41 T-states after the last: the VDP's slots in the
+/// display, the Game Gear's)
+inline fn gg_fill_vram(a: word, v: byte, n: word) {
+    _fill_vram(a, v, n)
+}
+
+/// n bytes from `src` to the VRAM at `a`
+inline fn gg_copy_to_vram(a: word, src: *byte, n: word) {
+    _copy_to_vram(a, src, n)
+}
+
+/// n bytes of the VRAM at `a` to `dst`
+inline fn gg_copy_from_vram(a: word, dst: *byte, n: word) {
+    _copy_from_vram(a, dst, n)
+}
+
+/// (sprites.z51's) the sprites' size bits of VDP register 1, the screen shown
+inline fn gg_set_sprite_bits(size_bits: byte) {
+    _set_sprite_bits(size_bits)
+}
+
+/// a color of the 4096 (each of red, green, blue 0-15)
+inline fn gg_get_rgb(r: byte, g: byte, b: byte): word {
+    return (word)(b & 15) << 8 | (word)((g & 15) << 4 | (r & 15))
+}
+
+/// color i of the palettes (0-15 the background's, 16-31 the sprites') as rgb (gg_get_rgb): its
+/// two bytes in the CRAM, which changes when the second is written
+asm fn gg_set_palette_color(i: byte in L, rgb: word in DE) {
+    call gg_hold_interrupts
+    ld a,l
+    add a,a
+    out (GG_VDP_CONTROL),a
+    ld a,0xC0
+    out (GG_VDP_CONTROL),a
+    ld a,e
+    out (GG_VDP_DATA),a
+    ld a,d
+    jr next
+next:
+    out (GG_VDP_DATA),a
+    jp gg_release_interrupts
+}
+
+/// n colors of the palettes from color i, from `colors` (gg_get_rgb's)
+asm fn gg_set_palette(i: byte in L, colors: *word in DE, n: byte in B) {
+    call gg_hold_interrupts
+    ld a,l
+    add a,a
+    out (GG_VDP_CONTROL),a
+    ld a,0xC0
+    out (GG_VDP_CONTROL),a
+    ex de,hl
+    sla b               ; two bytes a color
+    ld c,GG_VDP_DATA
+    otir
+    jp gg_release_interrupts
+}
+
+#include "mode4_screen.inc"
+
+/// the TMS9918's 16 colors in the Game Gear's (the start-up's table, there when
+/// gg_set_tms_palette is used)
+asm fn _tms_colors(): *word in HL {
+    ld hl,@vdp.tms
+    ret
+}
+
+/// both palettes the TMS9918's colors, the names above (GG_BLACK...)
+fn gg_set_tms_palette() {
+    gg_set_palette(GG_PALETTE_BACKGROUND, _tms_colors(), 16)
+    gg_set_palette(GG_PALETTE_SPRITES, _tms_colors(), 16)
+}
+
+/// the screen shown (the start's) or blank: blank, the VRAM may be written at any speed (more
+/// tiles in a frame)
+inline fn gg_set_screen_visible(on: bool) {
+    _set_screen_visible(on)
+}
+
+/// every cell the LCD shows tile 0 (the tiles are kept; the start's tile 0 is all color 0)
+inline fn gg_clear_screen() {
+    _clear_screen()
+}
+
+/// the frames a second (the interrupts, halt()): the Game Gear's 60
+inline fn gg_get_frame_rate(): byte {
+    return 60
+}
+
+/// every cell the LCD shows up a row (their tiles and flags); the last row tile 0
+inline fn gg_scroll_up() {
+    _scroll_up()
+}

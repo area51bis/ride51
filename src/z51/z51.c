@@ -18,6 +18,7 @@ Z51 *z51_create(Z51AsmReader reader, void *user)
     r->unit = -1;
     z51_set_machine(r, Z51_ZX48);
     r->ctx_bank = -1;
+    r->told_line = -1;
     z51_init_types(r);
     return r;
 }
@@ -32,6 +33,7 @@ void z51_destroy(Z51 *r)
         core_free(r->files[i].text);
         core_free(r->files[i].line_at);
         core_free(r->files[i].inactive);
+        core_free(r->files[i].input);
     }
     for (int i = 0; i < r->nunits; i++) {
         core_free(r->units[i].pp);
@@ -42,6 +44,7 @@ void z51_destroy(Z51 *r)
         core_free(r->fns[i]->calls);
         core_free(r->fns[i]->locals);
         core_free(r->fns[i]->asm_refs);
+        core_free(r->fns[i]->asm_calls);
         core_free(r->fns[i]->labels);
         core_free(r->fns[i]->inl_of);
         core_free(r->fns[i]->inl_as);
@@ -52,6 +55,7 @@ void z51_destroy(Z51 *r)
     }
     core_free(r->paths);
     core_free(r->files);
+    core_free(r->inserts);
     core_free(r->units);
     core_free(r->msgs);
     core_free(r->allows);
@@ -66,6 +70,8 @@ void z51_destroy(Z51 *r)
     core_free(r->datas);
     core_free(r->out);
     core_free(r->map);
+    core_free(r->pieces);
+    core_free(r->holes);
     core_free(r->lines);
     core_free(r->dtypes);
     core_free(r->dmap);
@@ -121,6 +127,21 @@ void z51_set_machine(Z51 *r, Z51Machine machine)
     default_org(r);
 }
 
+void z51_set_mapper(Z51 *r, Z51Mapper mapper)
+{
+    r->mapper_elsewhere = r->profile->family != Z51_NES_FAMILY;
+    if (!r->mapper_elsewhere) {
+        r->profile = z51_nes_profile(mapper);
+        default_org(r);
+    }
+}
+
+void z51_set_far_pointers(Z51 *r, bool far)
+{
+    r->far_elsewhere = far && r->profile->family != Z51_SNES_FAMILY;
+    r->far_ptrs = far && !r->far_elsewhere;
+}
+
 void z51_set_code(Z51 *r, bool rom)
 {
     r->in_rom = rom;
@@ -137,6 +158,22 @@ void z51_add_path(Z51 *r, const char *dir)
 {
     r->paths = (char **)z51_grow(r->paths, &r->cappaths, r->npaths + 1, sizeof *r->paths);
     r->paths[r->npaths++] = core_str_dup(dir);
+}
+
+void z51_add_library(Z51 *r, const char *dir)
+{
+    z51_add_path(r, dir);
+    r->nlibrary++;
+}
+
+int z51_path_count(const Z51 *r)
+{
+    return r->npaths;
+}
+
+const char *z51_path_at(const Z51 *r, int i)
+{
+    return r->paths[i];
 }
 
 void z51_define(Z51 *r, const char *name, bool has_value, int32_t value)
@@ -275,6 +312,44 @@ size_t z51_file_count(const Z51 *r)
 const char *z51_file_name(const Z51 *r, int i)
 {
     return i >= 0 && i < r->nfiles ? r->files[i].path : "";
+}
+
+const char *z51_file_text(const Z51 *r, int i, size_t *length)
+{
+    bool ok = i >= 0 && i < r->nfiles;
+    *length = ok ? r->files[i].len : 0;
+    return ok ? r->files[i].text : "";
+}
+
+void z51_note_insert(Z51 *r, int file, int line, int col, int inserted, bool embed)
+{
+    for (int i = 0; i < r->ninserts; i++) {
+        if (r->inserts[i].file == file && r->inserts[i].line == line) {
+            return; /* a file #included twice: its lines read twice */
+        }
+    }
+    r->inserts = z51_grow(r->inserts, &r->capinserts, r->ninserts + 1, sizeof *r->inserts);
+    r->inserts[r->ninserts++] = (Z51Insert){ file, line, col, inserted, embed };
+}
+
+size_t z51_insert_count(const Z51 *r)
+{
+    return (size_t)r->ninserts;
+}
+
+const Z51Insert *z51_insert_at(const Z51 *r, size_t i)
+{
+    return i < (size_t)r->ninserts ? &r->inserts[i] : NULL;
+}
+
+const Z51Insert *z51_inserted_by(const Z51 *r, int i)
+{
+    for (int k = 0; k < r->ninserts; k++) {
+        if (r->inserts[k].inserted == i) {
+            return &r->inserts[k];
+        }
+    }
+    return NULL;
 }
 
 bool z51_line_inactive(const Z51 *r, int file, int line)

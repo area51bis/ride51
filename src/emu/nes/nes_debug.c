@@ -82,12 +82,6 @@ static const RdpDescription DESCRIPTION = {
     m6502_debug_pointers, (unsigned)CORE_ARRAY_COUNT(m6502_debug_pointers),
 };
 
-static const RdpDescription *describe(void *user)
-{
-    (void)user;
-    return &DESCRIPTION;
-}
-
 /* ---- Registers -------------------------------------------------------------- */
 
 /* The PPU's registers written as the CPU writes them: each one's address (0: read only),
@@ -221,8 +215,9 @@ static bool write_memory(void *user, const RdpAddress *at, const uint8_t *data, 
 
 /* Between what the CPU sees and the RAM, the PRG ROM and the cartridge's RAM, as they are
  * paged now (rdp_translate: the CPU's address `a` there). */
-static bool memory_to_ram(const void *machine, uint32_t a, uint32_t *out)
+static bool memory_to_ram(const void *machine, unsigned space, uint32_t a, uint32_t *out)
 {
+    (void)space;
     CORE_UNUSED(machine);
     *out = a & (NES_RAM_SIZE - 1u);
     return a < RAM_END;
@@ -246,16 +241,18 @@ static bool low_rom(const NesMachine *m, uint32_t a)
     return m->cart.low_rom && a >= SRAM_START && a < PRG_START;
 }
 
-static bool memory_to_prg(const void *machine, uint32_t a, uint32_t *out)
+static bool memory_to_prg(const void *machine, unsigned space, uint32_t a, uint32_t *out)
 {
+    (void)space;
     const NesMachine *m = (const NesMachine *)machine;
     bool low = low_rom(m, a);
     *out = low ? (m->cart.low_bank + (a - SRAM_START)) & m->cart.prg_mask : slot_offset(m, a);
     return m->cart.prg != NULL && (low || (a >= PRG_START && !ram_slot(m, a)));
 }
 
-static bool memory_to_sram(const void *machine, uint32_t a, uint32_t *out)
+static bool memory_to_sram(const void *machine, unsigned space, uint32_t a, uint32_t *out)
 {
+    (void)space;
     const NesMachine *m = (const NesMachine *)machine;
     bool high = a >= PRG_START;
     *out = high ? slot_offset(m, a) : (m->cart.low_bank + (a - SRAM_START)) & m->cart.ram_mask;
@@ -277,14 +274,14 @@ static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAdd
 
 /* ---- The machine for the common part --------------------------------------------- */
 
-static uint8_t op_peek(void *machine, uint16_t address)
+static uint8_t op_peek(void *machine, uint32_t address)
 {
-    return nes_machine_peek((const NesMachine *)machine, address);
+    return nes_machine_peek((const NesMachine *)machine, (uint16_t)address);
 }
 
-static void op_set_breakpoint(void *machine, uint16_t address, bool on)
+static void op_set_breakpoint(void *machine, uint32_t address, bool on)
 {
-    nes_machine_set_breakpoint((NesMachine *)machine, address, on);
+    nes_machine_set_breakpoint((NesMachine *)machine, (uint16_t)address, on);
 }
 
 static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
@@ -292,27 +289,29 @@ static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
     nes_machine_set_watches((NesMachine *)machine, list, count);
 }
 
-static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
+static EmuStop op_run(void *machine, EmuTime until)
 {
-    NesMachine *m = (NesMachine *)machine;
-    EmuTime span = one ? 1u : m->model->master_hz / 1000u;
-    unsigned watch;
-    switch (nes_machine_run(m, nes_machine_now(m) + span)) {
-    case NES_STOP_BREAK:
-        return RDP_STOP_BREAK;
-    case NES_STOP_WATCH:
-        if (!nes_machine_watch_hit(m, &watch)) {
-            return RDP_STOP_NONE;
-        }
-        info->breakpoint = (int)watch;
-        return RDP_STOP_BREAK;
-    default:
-        return RDP_STOP_NONE;
-    }
+    return nes_machine_run((NesMachine *)machine, until);
+}
+
+static EmuTime op_now(const void *machine)
+{
+    return nes_machine_now((const NesMachine *)machine);
+}
+
+static EmuTime op_per_second(const void *machine)
+{
+    return ((const NesMachine *)machine)->model->master_hz;
+}
+
+static bool op_watch_hit(const void *machine, unsigned *watch)
+{
+    return nes_machine_watch_hit((const NesMachine *)machine, watch);
 }
 
 static const CpuDebugOps OPS = {
-    op_peek, op_set_breakpoint, op_set_watches, op_execute
+    op_peek, op_set_breakpoint, op_set_watches, op_run, op_now, op_per_second, op_watch_hit,
+    NULL
 };
 
 /* ---- Object ------------------------------------------------------------------- */
@@ -326,7 +325,7 @@ NesDebug *nes_debug_create(NesMachine *m)
     d->m6502.base.banks.space = NES_SPACE_RAM;
     d->m6502.base.banks.count = 1;
     d->m6502.base.banks.size = NES_RAM_SIZE;
-    t->describe = describe;
+    d->m6502.base.description = &DESCRIPTION;
     t->read_registers = read_registers;
     t->write_register = write_register;
     t->read_memory = read_memory;

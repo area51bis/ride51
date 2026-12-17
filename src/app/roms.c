@@ -3,6 +3,7 @@
  */
 #include "app/roms.h"
 
+#include "app/dirs.h"
 #include "core/alloc.h"
 #include "core/checksum.h"
 #include "core/path.h"
@@ -56,10 +57,26 @@ CoreStatus app_rom_find(const char *dir, size_t size, const char *sha1s, char **
     s.found = NULL;
     *data = NULL;
     if (plat_dir_list(dir, check_file, &s, NULL) != CORE_STATUS_OK || s.found == NULL) {
+        bool kb = size >= 1024u && size % 1024u == 0;
         return core_error_set(err, CORE_STATUS_NOT_FOUND,
-                              "not in %s (a file of %zu KB, SHA-1 %.40s)", dir, size / 1024u,
-                              sha1s);
+                              "not in %s (a file of %zu %s, SHA-1 %.40s)", dir,
+                              kb ? size / 1024u : size, kb ? "KB" : "bytes", sha1s);
     }
     *data = s.found;
     return CORE_STATUS_OK;
+}
+
+CoreStatus app_rom_dir(const char *given, const char *program, CoreStrBuf *dir,
+                       CoreError *err)
+{
+    CoreStatus status;
+    if (given != NULL) {
+        core_strbuf_append_cstr(dir, given);
+        return CORE_STATUS_OK;
+    }
+    status = app_dir(APP_DIR_CONFIG, program, dir, err);
+    if (status == CORE_STATUS_OK) {
+        core_path_append(dir, CORE_STR_LIT("roms"));
+    }
+    return status;
 }

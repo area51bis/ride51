@@ -1,0 +1,27 @@
+// splits — the C64's raster interrupts: the interrupt fn runs at three lines of the screen and
+// at the frame's end (split 0: the top band's), each time writing the background's color, so
+// the screen has four bands; the program meanwhile only counts and prints, it never waits for a
+// line. (A function the program calls is not called from the interrupt too: the register.)
+
+import "c64/screen"
+import "text"
+
+const LINES: byte[3] = [99, 147, 195]   // the bands' first lines (the screen's from 51)
+const COLORS: byte[4] = [C64_BLUE, C64_RED, C64_GREEN, C64_PURPLE]
+
+interrupt fn split() {
+    mem[C64_BGCOL0] = COLORS[c64_raster_split]
+}
+
+fn main() {
+    mem[C64_BGCOL0] = COLORS[0]
+    c64_set_raster_splits(&LINES[0], 3)
+    set_cursor_pos(10, 2)
+    print("RASTER INTERRUPTS\0")
+    var n: word = 0
+    loop {
+        set_cursor_pos(17, 12)
+        print_num(n)
+        n++
+    }
+}

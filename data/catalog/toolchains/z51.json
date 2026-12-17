@@ -41,7 +41,7 @@
                       ["zx.machine", "pentagon", "--machine zx128"],
                       ["zx.machine", "inves", "--machine zx48"],
                       // a disk is a .tap, the IDE's disk of it
-                      ["zx.output", "sna", ""], ["zx.output", "tap", ""],
+                      ["zx.output", "sna", ""], ["zx.output", "tap", ""], ["zx.output", "tzx", ""],
                       ["zx.output", "trd", ""], ["zx.output", "dsk", ""],
                       ["zx.org", null, "--org ${item}"]
                   ],
@@ -64,7 +64,7 @@
                       ["cpc.machine", "6128", "--machine cpc6128"],
                       ["cpc.mode", "0", "-D CPC_MODE=0"], ["cpc.mode", "1", "-D CPC_MODE=1"],
                       ["cpc.mode", "2", "-D CPC_MODE=2"],
-                      // the modes it may change to as it runs (cpc_/msx_set_screen_mode)
+                      // the modes it may change to as it runs (cpc_/tms_set_screen_mode)
                       ["cpc.mode0", "true", "-D CPC_MODE_0"], ["cpc.mode0", "false", ""],
                       ["cpc.mode1", "true", "-D CPC_MODE_1"], ["cpc.mode1", "false", ""],
                       ["cpc.mode2", "true", "-D CPC_MODE_2"], ["cpc.mode2", "false", ""],
@@ -129,6 +129,185 @@
                       "common",
                       ["sms.code", "rom", "--code rom"], ["sms.code", "ram", "--code ram"]
                   ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The Game Gear's (D-118): a 32 KB cartridge as the Master System's, its code in the
+            // ROM or copied to the RAM (gg.code). Both models run the same program.
+            "platform": "gg",
+            "output": "${build}/${name}.gg",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "gg-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine gg --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["gg.code", "rom", "--code rom"], ["gg.code", "ram", "--code ram"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The SG-1000's and the SC-3000's (D-124): a cartridge of up to 48 KB, its code in the
+            // ROM (1 or 2 KB of RAM); the model chooses the library (the SC-3000's keyboard) and
+            // the screen mode it starts in, and those it may change to, the TMS9918's.
+            "platform": "sg1000",
+            "output": "${build}/${name}.sg",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "sg1000-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["sg1000.machine", "sg1000", "--machine sg1000"],
+                      ["sg1000.machine", "sc3000", "--machine sc3000"],
+                      ["sg1000.machine", "sc3000-pal", "--machine sc3000"],
+                      ["sg1000.screen", "0", "-D SG_SCREEN=0"], ["sg1000.screen", "1", "-D SG_SCREEN=1"],
+                      ["sg1000.screen", "2", "-D SG_SCREEN=2"], ["sg1000.screen", "3", "-D SG_SCREEN=3"],
+                      ["sg1000.screen0", "true", "-D SG_SCREEN_0"], ["sg1000.screen0", "false", ""],
+                      ["sg1000.screen1", "true", "-D SG_SCREEN_1"], ["sg1000.screen1", "false", ""],
+                      ["sg1000.screen2", "true", "-D SG_SCREEN_2"], ["sg1000.screen2", "false", ""],
+                      ["sg1000.screen3", "true", "-D SG_SCREEN_3"], ["sg1000.screen3", "false", ""]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The ColecoVision's (D-128): a cartridge from 8000h of up to 32 KB, its code in the
+            // ROM (1 KB of RAM); the screen mode it starts in, and those it may change to, the
+            // TMS9918's.
+            "platform": "coleco",
+            "output": "${build}/${name}.col",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "coleco-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine coleco --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["coleco.screen", "0", "-D COLECO_SCREEN=0"], ["coleco.screen", "1", "-D COLECO_SCREEN=1"],
+                      ["coleco.screen", "2", "-D COLECO_SCREEN=2"], ["coleco.screen", "3", "-D COLECO_SCREEN=3"],
+                      ["coleco.screen0", "true", "-D COLECO_SCREEN_0"], ["coleco.screen0", "false", ""],
+                      ["coleco.screen1", "true", "-D COLECO_SCREEN_1"], ["coleco.screen1", "false", ""],
+                      ["coleco.screen2", "true", "-D COLECO_SCREEN_2"], ["coleco.screen2", "false", ""],
+                      ["coleco.screen3", "true", "-D COLECO_SCREEN_3"], ["coleco.screen3", "false", ""]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The NES's (D-129): the 6502, an NROM cartridge (32 KB of PRG at 8000h, the tiles
+            // in the CHR RAM), 2 KB of RAM; an iNES file.
+            "platform": "nes",
+            "output": "${build}/${name}.nes",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "nes-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine nes --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      // the cartridge (D-134): NROM, or a mapper's banks for bank { }
+                      ["nes.mapper", "nrom", ""], ["nes.mapper", "uxrom", "--mapper uxrom"],
+                      ["nes.mapper", "mmc1", "--mapper mmc1"], ["nes.mapper", "mmc3", "--mapper mmc3"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The C64's (D-139): the 6510, a PRG in the RAM from 080Dh (10 SYS2061 before it),
+            // BASIC and the KERNAL switched out; the same program on every model.
+            "platform": "c64",
+            "output": "${build}/${name}.prg",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "c64-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine c64 --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["c64.screen", "0", "-D C64_SCREEN=0"], ["c64.screen", "1", "-D C64_SCREEN=1"],
+                      ["c64.screen", "2", "-D C64_SCREEN=2"], ["c64.screen", "3", "-D C64_SCREEN=3"],
+                      ["c64.screen", "4", "-D C64_SCREEN=4"],
+                      ["c64.screen0", "true", "-D C64_SCREEN_0"], ["c64.screen0", "false", ""],
+                      ["c64.screen3", "true", "-D C64_SCREEN_3"], ["c64.screen3", "false", ""],
+                      ["c64.screen4", "true", "-D C64_SCREEN_4"], ["c64.screen4", "false", ""]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The SNES's (D-141): the 65816 in native mode, a LoROM cartridge of 32 KB, the
+            // work RAM's first 8 KB; a .sfc with its header.
+            "platform": "snes",
+            "output": "${build}/${name}.sfc",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "snes-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine snes --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      // the pointers (D-142): 2 bytes, or 3 with their bank
+                      ["snes.pointers", "near", ""], ["snes.pointers", "far", "--pointers far"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The ZX81's (D-146): 16 KB, a .p that LOAD runs (line 10's REM the program from
+            // 4082h, line 20 its RAND USR); IX and IY the ROM's display's.
+            "platform": "zx81",
+            "output": "${build}/${name}.p",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "zx81-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine zx81 --deps ${depfile} -o ${output}",
+                  "options": ["common"],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The Atari's (D-150): an XL/XE's 6502, a XEX loaded from 2000h, the OS ROM and
+            // BASIC switched out; the same program on the 800XL, the 65XE, the 130XE and the XEGS.
+            "platform": "atari",
+            "output": "${build}/${name}.xex",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "atari-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine atari --deps ${depfile} -o ${output}",
+                  "options": [
+                      "common",
+                      ["atari.screen", "0", "-D ATARI_SCREEN=0"],
+                      ["atari.screen", "1", "-D ATARI_SCREEN=1"],
+                      ["atari.screen", "2", "-D ATARI_SCREEN=2"],
+                      ["atari.screen", "3", "-D ATARI_SCREEN=3"],
+                      ["atari.screen0", "true", "-D ATARI_SCREEN_0"], ["atari.screen0", "false", ""],
+                      ["atari.screen1", "true", "-D ATARI_SCREEN_1"], ["atari.screen1", "false", ""],
+                      ["atari.narrowText", "true", "-D ATARI_NARROW_TEXT"],
+                      ["atari.narrowText", "false", ""],
+                      ["atari.screen2", "true", "-D ATARI_SCREEN_2"], ["atari.screen2", "false", ""],
+                      ["atari.screen3", "true", "-D ATARI_SCREEN_3"], ["atari.screen3", "false", ""]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
+            ]
+        },
+        {
+            // The Game Boy's (D-154): the SM83, a cartridge of 32 KB with its header (it runs on
+            // the Color too); the work RAM's variables and stack.
+            "platform": "gb",
+            "output": "${build}/${name}.gb",
+            "includes": ["${root}/data/z51/lib/common", "${root}/data/z51/lib"],
+            "newProject": { "main": "src/main.z51", "template": "gb-hello.z51" },
+            "steps": [
+                { "kind": "program", "sources": "*.z51", "tool": "z51",
+                  "command": "${bin}/z51c${exe} --machine gb --deps ${depfile} -o ${output}",
+                  "options": ["common"],
                   "inputs": "${source}", "dependencies": "make", "verb": "Compiling" }
             ]
         }

@@ -147,6 +147,10 @@ static void do_org(Z51Asm *a, const char *rest, int mode)
 {
     int32_t v;
     CORE_UNUSED(mode);
+    if (a->displaced) {
+        Z51_ASM_ERROR(a, "ORG in DISP: ENT first");
+        return;
+    }
     if (z51_asm_known(a, rest, &v, "ORG")) {
         if (v < 0 || v > 0xFFFF) {
             Z51_ASM_ERROR(a, "ORG %d is outside memory", (int)v);
@@ -155,6 +159,38 @@ static void do_org(Z51Asm *a, const char *rest, int mode)
         a->line_pc = a->pc;
         a->pc_wrapped = false;
     }
+}
+
+/* DISP a: what follows assembled for address a (its labels, $, branches), its bytes where the
+ * address is, until ENT (another CPU's code copied to its memory: the SPC700's). */
+static void do_disp(Z51Asm *a, const char *rest, int mode)
+{
+    int32_t v;
+    CORE_UNUSED(mode);
+    if (a->displaced) {
+        Z51_ASM_ERROR(a, "DISP in DISP: ENT first");
+        return;
+    }
+    if (z51_asm_known(a, rest, &v, "DISP")) {
+        if (v < 0 || v > 0xFFFF) {
+            Z51_ASM_ERROR(a, "DISP %d is outside memory", (int)v);
+            return;
+        }
+        a->displaced = true;
+        a->disp = v - (int32_t)a->pc;
+    }
+}
+
+static void do_ent(Z51Asm *a, const char *rest, int mode)
+{
+    CORE_UNUSED(mode);
+    if (*z51_asm_skip_space(rest)) {
+        Z51_ASM_ERROR(a, "ENT takes nothing");
+    } else if (!a->displaced) {
+        Z51_ASM_ERROR(a, "ENT without DISP");
+    }
+    a->displaced = false;
+    a->disp = 0;
 }
 
 /* ---- Files ----------------------------------------------------------------------------------- */
@@ -270,7 +306,9 @@ static void do_device(Z51Asm *a, const char *rest, int mode)
     const char *s = z51_asm_skip_space(ops[0]);
     size_t len = strlen(s);
     int32_t ramtop = Z51_ASM_RAMTOP;
+    const Z51AsmBanked *banked;
     int device;
+    bool zx;
     CORE_UNUSED(mode);
     while (len && isspace((unsigned char)s[len - 1])) {
         len--;
@@ -279,21 +317,22 @@ static void do_device(Z51Asm *a, const char *rest, int mode)
         a->device = 0;
         return;
     }
-    device = z51_asm_same_word(s, len, "zxspectrum48")    ? 48 :
-             z51_asm_same_word(s, len, "zxspectrum128")   ? 128 :
-             z51_asm_same_word(s, len, "amstradcpc6128") ? Z51_ASM_CPC6128 : 0;
-    if (!device || n > 2 || (device == Z51_ASM_CPC6128 && n > 1)) {
+    banked = z51_asm_banked_named(s, len);
+    device = z51_asm_same_word(s, len, "zxspectrum48") ? 48 : banked ? banked->id : 0;
+    zx = device == 48 || device == 128;
+    if (!device || n > 2 || (!zx && n > 1)) {
         Z51_ASM_ERROR(a, "DEVICE %s: only ZXSPECTRUM48 or ZXSPECTRUM128 [, ramtop], "
-                         "AMSTRADCPC6128, or NONE",
+                         "AMSTRADCPC6128, SEGAMAPPER, MSXASCII16, MSXMAPPER, NESBANKS, "
+                         "SNESLOROM or NONE",
                       z51_asm_skip_space(rest));
         return;
     }
-    if (device == Z51_ASM_CPC6128) {   /* the CPC's 64K, nothing in it; pages at 4000h */
+    if (banked && a->final) {
+        a->banked = banked;
+    }
+    if (!zx) {   /* a 64K with nothing in it; pages in the device's window */
         a->device = device;
-        a->bank = 1;
-        if (a->final) {
-            a->device6128 = true;
-        }
+        a->bank = banked->start;
         return;
     }
     if (n == 2 && !z51_asm_known(a, ops[1], &ramtop, "DEVICE's RAMTOP")) {
@@ -307,9 +346,6 @@ static void do_device(Z51Asm *a, const char *rest, int mode)
     a->ramtop_seen = (uint16_t)ramtop;
     a->device = device;
     a->bank = 0;
-    if (device == 128 && a->final) {
-        a->device128 = true;
-    }
     if (a->final && !a->zx_ready) {
         z51_asm_zx_init_memory(a);
         a->zx_ready = true;
@@ -318,29 +354,29 @@ static void do_device(Z51Asm *a, const char *rest, int mode)
 
 enum { BANK_PAGE, BANK_SLOT };
 
-/* PAGE n: bank n in the slot that changes: slot 3 (C000h) on the 128K, slot 1 (4000h) on the
- * 6128 (its own 1, or the extra 4-7). */
+/* PAGE n: bank n in the device's window, the slot that changes: slot 3 (C000h) on the 128K,
+ * slot 1 (4000h) on the 6128 (its own 1, or the extra 4-7), slot 2 (8000h) on the Sega
+ * mapper. */
 static void do_bank(Z51Asm *a, const char *rest, int mode)
 {
     const char *what = mode == BANK_PAGE ? "PAGE" : "SLOT";
-    bool cpc = a->device == Z51_ASM_CPC6128;
+    const Z51AsmBanked *d = z51_asm_banked(a->device);
     int32_t v;
-    if (a->device != 128 && !cpc) {
-        Z51_ASM_ERROR(a, "%s needs DEVICE ZXSPECTRUM128 or AMSTRADCPC6128", what);
+    if (!d) {
+        Z51_ASM_ERROR(a, "%s needs DEVICE ZXSPECTRUM128, AMSTRADCPC6128, SEGAMAPPER, "
+                         "MSXASCII16, MSXMAPPER, NESBANKS or SNESLOROM", what);
         return;
     }
     if (!z51_asm_known(a, rest, &v, what)) {
         return;
     }
-    if (mode == BANK_PAGE && cpc && v != 1 && (v < 4 || v > 7)) {
-        Z51_ASM_ERROR(a, "PAGE %d: at 4000h the 6128 has its bank 1 or the extra 4 to 7", (int)v);
-    } else if (mode == BANK_PAGE && (v < 0 || v > 7)) {
-        Z51_ASM_ERROR(a, "PAGE %d: the 128K has banks 0 to 7", (int)v);
+    if (mode == BANK_PAGE && (v < 0 || v >= Z51_BANK_COUNT || !z51_asm_page_ok(d, (int)v))) {
+        Z51_ASM_ERROR(a, "PAGE %d: %s", (int)v, d->pages);
     } else if (mode == BANK_PAGE) {
         a->bank = (int)v;
-    } else if (v != (cpc ? 1 : 3)) {
-        Z51_ASM_ERROR(a, "SLOT %d: only slot %d (%s) changes its bank", (int)v, cpc ? 1 : 3,
-                      cpc ? "4000h" : "C000h");
+    } else if (v != d->slot) {
+        Z51_ASM_ERROR(a, "SLOT %d: only slot %d (%04Xh) changes its bank", (int)v, d->slot,
+                      (unsigned)d->window);
     }
 }
 
@@ -409,6 +445,43 @@ static void do_save(Z51Asm *a, const char *rest, int mode)
     }
 }
 
+/* CPU Z80 / 6502 / 65816 / SPC700 / SM83: the instructions that follow. */
+static void do_cpu(Z51Asm *a, const char *rest, int mode)
+{
+    static const struct {
+        const char *name;
+        Z51AsmCpu   cpu;
+    } CPUS[] = { { "z80", Z51_ASM_Z80 },
+                 { "6502", Z51_ASM_6502 },
+                 { "65816", Z51_ASM_65816 },
+                 { "spc700", Z51_ASM_SPC700 },
+                 { "sm83", Z51_ASM_SM83 } };
+    const char *s = z51_asm_skip_space(rest);
+    size_t n = strlen(s);
+    CORE_UNUSED(mode);
+    while (n && isspace((unsigned char)s[n - 1])) {
+        n--;
+    }
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(CPUS); i++) {
+        if (z51_asm_same_word(s, n, CPUS[i].name)) {
+            a->cpu = CPUS[i].cpu;
+            return;
+        }
+    }
+    Z51_ASM_ERROR(a, "CPU %.*s: only Z80, 6502, 65816, SPC700 or SM83", (int)n, s);
+}
+
+/* A8, A16, I8, I16: the 65816's immediates' widths from here on (ca65's .a8...). */
+static void do_widths(Z51Asm *a, const char *rest, int mode)
+{
+    unsigned bit = mode == 'a' || mode == 'A' ? W65816ISA_M8 : W65816ISA_X8;
+    if (*z51_asm_skip_space(rest)) {
+        Z51_ASM_ERROR(a, "%s takes nothing", bit == W65816ISA_M8 ? "A8/A16" : "I8/I16");
+        return;
+    }
+    a->widths = mode == 'a' || mode == 'i' ? a->widths | bit : a->widths & ~bit;
+}
+
 /* ---- The table ------------------------------------------------------------------------------- */
 
 static const struct {
@@ -433,6 +506,10 @@ static const struct {
     { "around", do_around, 0 },
     { "savesna", do_save, Z51_ASM_OUTPUT_SNA },
     { "savebin", do_save, Z51_ASM_OUTPUT_BIN },
+    { "cpu", do_cpu, 0 },
+    { "disp", do_disp, 0 },               { "ent", do_ent, 0 },
+    { "a8", do_widths, 'a' },             { "a16", do_widths, 'A' },
+    { "i8", do_widths, 'i' },             { "i16", do_widths, 'I' },
     { "end", do_end, 0 }
 };
 

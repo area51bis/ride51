@@ -2,11 +2,14 @@
 
 #include "ui/text/UITextColumns.h"
 
+#include <string.h>
+
 UITextArea::UITextArea(int maxChars)
     : UITextEdit(maxChars, true), _vbar(new UIScrollBar(UI_VERTICAL)),
       _hbar(new UIScrollBar(UI_HORIZONTAL)), _down(this, this), _across(this, this),
-      _reveal(false), _center(false), _barsWhenNeeded(false), _showV(true), _showH(true),
-      _whitespaces(false)
+      _reveal(false), _center(false), _centerBelow(0), _barsWhenNeeded(false), _showV(true),
+      _showH(true),
+      _whitespaces(false), _rows(NULL)
 {
     core_array_init(&_decoded, sizeof(uint32_t));
     core_array_init(&_marks, sizeof(int));
@@ -60,7 +63,7 @@ void UITextArea::placeBars()
     int bar = l ? l->scrollBarThickness() : 1;
     bool v = true, h = true;
     if (_barsWhenNeeded && l) {
-        int high = lineCount() * lineHeight(), wide = (_widths.widest() + 1) * charWidth();
+        int high = rowCount() * lineHeight(), wide = (widest() + 1) * charWidth();
         int w = rect().w - gutterWidth();
         v = high > rect().h;
         h = wide > w - (v ? bar : 0);
@@ -156,7 +159,7 @@ int UITextArea::visibleColumns() const
 
 int UITextArea::firstLine() const
 {
-    return _down.position() / lineHeight();
+    return lineOf(CORE_MIN(_down.position() / lineHeight(), rowCount() - 1));
 }
 
 int UITextArea::firstColumn() const
@@ -167,6 +170,79 @@ int UITextArea::firstColumn() const
 void UITextArea::onTextChanged(const UITextChange &change)
 {
     _widths.update(buffer(), change, editor().tabWidth());
+}
+
+void UITextArea::setRows(const UITextRows *rows)
+{
+    _rows = rows;
+    mutableEditor().setRows(rows);
+    rowsChanged();
+}
+
+void UITextArea::rowsChanged()
+{
+    syncBars();
+    invalidate();
+}
+
+UITextArea::ViewTop UITextArea::viewTop() const
+{
+    ViewTop top;
+    int     lh = lineHeight(), row = CORE_MIN(_down.position() / lh, rowCount() - 1);
+    top.line = lineOf(CORE_MAX(row, 0));
+    top.offset = _down.position() - rowOf(top.line) * lh;
+    return top;
+}
+
+void UITextArea::keepView(const ViewTop &top)
+{
+    int line = CORE_CLAMP(top.line, 0, lineCount() - 1), row = rowOf(line);
+    syncBars();
+    _down.jumpTo(CORE_MAX(row * lineHeight() + (lineOf(row) == line ? top.offset : 0), 0));
+}
+
+void UITextArea::insertedStyle(int row, UITextLineView &v) const
+{
+    CORE_UNUSED(row);
+    v.fg = UI_ROLE_EDITOR_FG;
+    v.bg = UI_ROLE_EDITOR_INSERTED;
+    v.selFg = UI_ROLE_EDITOR_SELECTED_FG;
+    v.selBg = UI_ROLE_EDITOR_SELECTED_BG;
+}
+
+int UITextArea::widest()
+{
+    return CORE_MAX(_widths.widest(), insertedColumns());
+}
+
+int UITextArea::insertedColumns() const
+{
+    return 0;
+}
+
+void UITextArea::insertedColors(int row, CoreStr text, int columns, CoreArray *out)
+{
+    CORE_UNUSED(row);
+    CORE_UNUSED(text);
+    CORE_UNUSED(columns);
+    CORE_UNUSED(out);
+}
+
+void UITextArea::insertedProblems(int row, CoreStr text, CoreArray *out)
+{
+    CORE_UNUSED(row);
+    CORE_UNUSED(text);
+    CORE_UNUSED(out);
+}
+
+bool UITextArea::foldedAfter(int line) const
+{
+    CORE_UNUSED(line);
+    return false;
+}
+
+void UITextArea::showCursors()
+{
 }
 
 void UITextArea::remeasure()
@@ -184,8 +260,8 @@ void UITextArea::syncBars()
     placeBars();
     r = textRect();
     int lh = lineHeight(), cw = charWidth();
-    _down.setMaximum(lineCount() * lh - r.h);
-    _across.setMaximum((_widths.widest() + 1) * cw - r.w);
+    _down.setMaximum(rowCount() * lh - r.h);
+    _across.setMaximum((widest() + 1) * cw - r.w);
     _vbar->setRange(0, _down.maximum(), CORE_MAX(r.h, 1));
     _hbar->setRange(0, _across.maximum(), CORE_MAX(r.w, 1));
     _vbar->setStep(lh);
@@ -203,7 +279,7 @@ void UITextArea::scrollerMoved(UIScroller &scroller)
 void UITextArea::scrollTo(int line, int column)
 {
     syncBars();
-    _down.jumpTo(line * lineHeight());
+    _down.jumpTo(rowOf(line) * lineHeight());
     _across.jumpTo(column * charWidth());
 }
 
@@ -228,14 +304,17 @@ static void bringIntoView(UIScroller &scroller, int start, int len, int view, bo
  * the cursor is brought into view once laid out. */
 void UITextArea::reveal(bool smooth)
 {
-    int line = cursor().line, column = editor().column(cursor());
+    int row, column;
     UIRect r = textRect();
+    showCursors();
+    row = rowOf(cursor().line);
+    column = editor().column(cursor());
     _reveal = !look() || r.empty();
     if (_reveal) {
         return;
     }
     syncBars();   /* the text may have grown */
-    bringIntoView(_down, line * lineHeight(), lineHeight(), r.h, smooth);
+    bringIntoView(_down, row * lineHeight(), lineHeight(), r.h, smooth);
     bringIntoView(_across, column * charWidth(), charWidth(), r.w, smooth);
 }
 
@@ -244,10 +323,13 @@ void UITextArea::scrollToCursor()
     reveal(true);
 }
 
-void UITextArea::centerCursor()
+void UITextArea::centerCursor(int below)
 {
     UIRect r = textRect();
-    int    lh = lineHeight(), y = cursor().line * lh, top = _down.target();
+    int    lh = lineHeight(), y, top = _down.target();
+    showCursors();
+    y = (rowOf(cursor().line) + below) * lh;
+    _centerBelow = below;
     _center = !look() || r.empty();
     if (_center) {
         _reveal = true;   /* once laid out */
@@ -260,30 +342,30 @@ void UITextArea::centerCursor()
     bringIntoView(_across, editor().column(cursor()) * charWidth(), charWidth(), r.w, false);
 }
 
+int UITextArea::rowAt(int y) const
+{
+    int h = textRect().h, lh = lineHeight(), top = _down.position();
+    return y < 0 ? top / lh - 1 : y >= h ? (top + h) / lh : (top + y) / lh;
+}
+
+int UITextArea::columnAt(int x) const
+{
+    int w = textRect().w, cw = charWidth(), left = _across.position();
+    x -= textRect().x;
+    return x < 0 ? left / cw - 1 : x >= w ? (left + w) / cw : (left + x) / cw;
+}
+
 UITextPos UITextArea::positionAt(int x, int y) const
 {
-    UIRect r = textRect();
-    int lh = lineHeight(), cw = charWidth();
-    int top = _down.position(), left = _across.position();
-    int line, column;
-
-    x -= r.x;
-    line = y < 0      ? top / lh - 1
-         : y >= r.h   ? (top + r.h) / lh
-                      : (top + y) / lh;
-    column = x < 0    ? left / cw - 1
-           : x >= r.w ? (left + r.w) / cw
-                      : (left + x) / cw;
-
-    line = CORE_CLAMP(line, 0, lineCount() - 1);
-    return editor().atColumn(line, CORE_MAX(column, 0));
+    int row = CORE_CLAMP(rowAt(y), 0, rowCount() - 1);
+    return editor().atColumn(lineOf(row), CORE_MAX(columnAt(x), 0));
 }
 
 UIRect UITextArea::cellRect(UITextPos pos) const
 {
     int lh = lineHeight(), cw = charWidth();
     return UIRect(textRect().x + editor().column(pos) * cw - _across.position(),
-                  pos.line * lh - _down.position(), cw, lh);
+                  rowOf(pos.line) * lh - _down.position(), cw, lh);
 }
 
 UIPoint UITextArea::contextMenuPoint() const
@@ -299,7 +381,7 @@ void UITextArea::layout()
         reveal(false);   /* shown already there, not sliding */
     }
     if (_center) {
-        centerCursor();
+        centerCursor(_centerBelow);
     }
 }
 
@@ -309,7 +391,11 @@ void UITextArea::layout()
  * to `columns` columns (those shown). */
 void UITextArea::decodeLine(int line, int columns)
 {
-    CoreStr text = buffer().line(line);
+    decodeText(buffer().line(line), columns);
+}
+
+void UITextArea::decodeText(CoreStr text, int columns)
+{
     int     tab = editor().tabWidth();
     size_t  i = 0;
 
@@ -340,13 +426,8 @@ void UITextArea::decodeLine(int line, int columns)
     }
 }
 
-void UITextArea::colorBlanks(UITextLineView *v)
+UIRole *UITextArea::ownColors(UITextLineView *v)
 {
-    UIRole *roles;
-    size_t  i;
-    if (_blanks.count == 0) {
-        return;
-    }
     if (!v->colors) {
         UIRole *fill;
         int     k;
@@ -357,10 +438,41 @@ void UITextArea::colorBlanks(UITextLineView *v)
         }
         v->colors = fill;
     }
-    roles = CORE_ARRAY_DATA(&_colors, UIRole);
+    return CORE_ARRAY_DATA(&_colors, UIRole);
+}
+
+void UITextArea::colorBlanks(UITextLineView *v)
+{
+    UIRole *roles;
+    size_t  i;
+    if (_blanks.count == 0) {
+        return;
+    }
+    roles = ownColors(v);
     for (i = 0; i < _blanks.count; i++) {
         roles[*CORE_ARRAY_AT(&_blanks, int, i)] = UI_ROLE_EDITOR_WHITESPACE;
     }
+}
+
+/* A blank, then "..." in EDITOR_FOLDED, when the whole line was decoded. */
+void UITextArea::appendFolded(UITextLineView *v, int columns)
+{
+    static const uint32_t DOTS[] = { ' ', '.', '.', '.' };
+    int     n = (int)CORE_ARRAY_COUNT(DOTS), k;
+    UIRole *roles;
+    if (v->len >= columns) {
+        return;
+    }
+    ownColors(v);
+    _colors.count = (size_t)v->len;   /* a line's colors may go past its text */
+    memcpy(core_array_push_n(&_decoded, (size_t)n), DOTS, sizeof(DOTS));
+    roles = (UIRole *)core_array_push_n(&_colors, (size_t)n);
+    for (k = 0; k < n; k++) {
+        roles[k] = k == 0 ? v->fg : UI_ROLE_EDITOR_FOLDED;
+    }
+    v->chars = CORE_ARRAY_DATA(&_decoded, uint32_t);
+    v->colors = CORE_ARRAY_DATA(&_colors, UIRole);
+    v->len += n;
 }
 
 /* The lines inside the text's own frame, so a line or a character shown
@@ -373,7 +485,7 @@ void UITextArea::paint(UIPaintContext &ctx)
     UIRect r = textRect();
     int lh = lineHeight(), cw = charWidth(), bar = l->scrollBarThickness();
     int top = _down.position(), left = _across.position();
-    int line = top / lh, y = line * lh - top, x = -(left % cw);   /* in the text's frame */
+    int row = top / lh, y = row * lh - top, x = -(left % cw);   /* in the text's frame */
     int shown = left / cw + (r.w + cw - 1) / cw + 1;   /* columns to decode */
     UIRect gutter(0, 0, r.x, r.h);
     UITextLineView v;
@@ -381,8 +493,14 @@ void UITextArea::paint(UIPaintContext &ctx)
 
     v.first = left / cw;
     v.state = UILook::controlState(*this, false);
-    for (; y < r.h; y += lh, line++) {
-        bool real = line < lineCount();
+    for (; y < r.h; y += lh, row++) {
+        bool    real = row < rowCount();
+        int     line = real ? lineOf(row) : lineCount();
+        CoreStr inserted;
+        if (real && _rows && _rows->insertedText(row, &inserted)) {
+            paintInserted(ctx, row, inserted, UIRect(x, y, r.w - x, lh), gutter, shown, v);
+            continue;
+        }
         lineStyle(real ? line : -1, v, &showSelection);
         v.chars = NULL;
         v.len = 0;
@@ -419,6 +537,9 @@ void UITextArea::paint(UIPaintContext &ctx)
                            : NULL;
             colorBlanks(&v);
             lineSelections(line, v.len, showSelection, &v);
+            if (foldedAfter(line)) {
+                appendFolded(&v, shown);
+            }
         }
         core_array_clear(&_guides);
         core_array_clear(&_braces);
@@ -439,6 +560,45 @@ void UITextArea::paint(UIPaintContext &ctx)
     if (_showV && _showH) {
         l->paintScrollCorner(ctx, UIRect(r.right(), r.bottom(), bar, bar));
     }
+}
+
+/* An inserted row (UITextRows::insertedText): its text in its colors and problems on its own
+ * background, no number, guides, selection or cursor. */
+void UITextArea::paintInserted(UIPaintContext &ctx, int row, CoreStr text, const UIRect &at,
+                               UIRect gutter, int shown, UITextLineView &v)
+{
+    insertedStyle(row, v);
+    v.selections = NULL;
+    v.selectionCount = 0;
+    v.cursors = NULL;
+    v.cursorCount = 0;
+    v.marks = NULL;
+    v.markCount = 0;
+    core_array_clear(&_problems);
+    insertedProblems(row, text, &_problems);
+    v.problems = CORE_ARRAY_DATA(&_problems, UIProblemSpan);
+    v.problemCount = (int)_problems.count;
+    v.guides = NULL;
+    v.guideCount = 0;
+    v.braces = NULL;
+    v.braceCount = 0;
+    v.margin = -1;
+    decodeText(text, shown);
+    v.chars = CORE_ARRAY_DATA(&_decoded, uint32_t);
+    v.len = (int)_decoded.count;
+    core_array_clear(&_colors);
+    insertedColors(row, text, v.len, &_colors);
+    v.colors = _colors.count >= (size_t)v.len && v.len > 0 ? CORE_ARRAY_DATA(&_colors, UIRole)
+                                                           : NULL;
+    colorBlanks(&v);
+    if (gutter.w > 0) {
+        ctx.painter->pushFrame(gutter);
+        paintGutter(ctx, UIRect(0, at.y, gutter.w, at.h), -1);
+        ctx.painter->popFrame();
+    }
+    ctx.painter->pushFrame(textRect());
+    ctx.look->paintTextLine(ctx, at, v);
+    ctx.painter->popFrame();
 }
 
 /* The selections and cursors of every caret on `line` (its text `len` columns long) into

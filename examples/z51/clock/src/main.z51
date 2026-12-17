@@ -1,9 +1,12 @@
 // clock — the time since the program started. The interrupt function runs at every frame of the
-// screen (50 times a second) and counts; the program only prints when it changes.
-// The same source for the ZX Spectrum, the Amstrad CPC, the MSX and the Master System: the text is
-// placed with COLUMNS and ROWS; behind #if the imports, the colors and the MSX's and Master
-// System's frames a second (60, or 50 on a European one). The Master System's text is in one ink
-// at a time (its characters are tiles), so its title and time are both cyan.
+// screen (50 times a second) and counts; the program only prints when it changes. The same source
+// for the ZX Spectrum, the Amstrad CPC, the MSX, the Master System, the Game Gear, the NES, the C64,
+// the SNES, the ZX81, the Atari and the Game Boy: the text is placed with COLUMNS and ROWS; behind
+// #if the imports, the colors and the frames a second of the MSX, the Master System, the Game
+// Gear, the NES, the C64, the SNES, the Atari (60, or 50 on a European one) and the Game Boy (60).
+// The Master System's, the Game Gear's, the NES's and the SNES's text is in one ink at a time (its
+// characters are tiles), so its title and time are both cyan; the Atari's in one for the whole
+// screen, white; the Game Boy's black on white.
 
 #if ZX
 import "zx/screen"
@@ -11,9 +14,28 @@ import "zx/screen"
 import "cpc/screen"
 #elif MSX
 import "msx/screen"
+#elif SG_1000
+import "sg/screen"
+#elif COLECOVISION
+import "coleco/screen"
 #elif MASTER_SYSTEM
 import "sms/screen"
 import "sms/text"
+#elif GAME_GEAR
+import "gg/screen"
+import "gg/text"
+#elif NES
+import "nes/screen"
+#elif C64
+import "c64/screen"
+import "c64/text"
+#elif SNES
+import "snes/screen"
+#elif ATARI
+import "atari/screen"
+import "atari/text"
+#elif GAME_BOY
+import "gb/screen"
 #endif
 import "screen"
 import "text"
@@ -52,8 +74,26 @@ fn two_digits(n: byte) {
 fn main() {
 #if MSX
     per_second = msx_get_frame_rate()
+#elif SG_1000
+    per_second = sg_get_frame_rate()
+#elif COLECOVISION
+    per_second = coleco_get_frame_rate()
 #elif MASTER_SYSTEM
+    sms_set_tms_palette()
     per_second = sms_get_frame_rate()
+#elif GAME_GEAR
+    gg_set_tms_palette()
+    per_second = gg_get_frame_rate()
+#elif NES
+    per_second = nes_get_frame_rate()
+#elif C64
+    per_second = c64_get_frame_rate()
+#elif SNES
+    per_second = snes_get_frame_rate()
+#elif ATARI
+    per_second = atari_get_frame_rate()
+#elif GAME_BOY
+    per_second = GB_FRAME_RATE
 #endif
 #if CPC
     cpc_set_pen_color(0, CPC_BLACK)
@@ -61,15 +101,33 @@ fn main() {
     cpc_set_pen_color(2, CPC_BRIGHT_CYAN)
     cpc_set_pen(2)                          // the title's
     cpc_set_border(CPC_BLACK)
-#elif MSX
-    msx_set_ink(MSX_CYAN)
-    msx_set_paper(MSX_BLACK)
-    msx_set_border(MSX_BLACK)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_CYAN)
+    tms_set_paper(TMS_BLACK)
+    tms_set_border(TMS_BLACK)
 #elif MASTER_SYSTEM
     sms_set_ink(SMS_CYAN)
     sms_set_paper(SMS_BLACK)
     sms_set_border(SMS_BLACK)
-#else
+#elif GAME_GEAR
+    gg_set_ink(GG_CYAN)
+    gg_set_paper(GG_BLACK)
+#elif NES
+    nes_set_palette_color(NES_PALETTE_BACKGROUND, 0x0F)       // the paper's color: black
+    nes_set_palette_color(NES_PALETTE_BACKGROUND + 3, 0x2C)   // the ink's color: cyan
+#elif SNES
+    snes_set_palette_color(SNES_PALETTE_BACKGROUND + 15, 0x7FE0)   // the ink's color: cyan
+#elif C64
+    c64_set_ink(C64_CYAN)
+    c64_set_paper(C64_BLACK)
+    c64_set_border(C64_BLACK)
+#elif ATARI
+    atari_set_ink(ATARI_WHITE)
+    atari_set_paper(ATARI_DARK_GREY)
+    atari_set_border(ATARI_DARK_GREY)
+#elif GAME_BOY
+    gb_set_grays()
+#elif ZX
     zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLACK, bright: true })
     zx_set_border(ZX_BLACK)
 #endif
@@ -78,8 +136,10 @@ fn main() {
     print("Z51  CLOCK\0")
 #if CPC
     cpc_set_pen(1)                          // the time's
-#elif MSX
-    msx_set_ink(MSX_WHITE)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_WHITE)
+#elif C64
+    c64_set_ink(C64_WHITE)
 #elif ZX
     zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: ZX_BLACK })
 #endif

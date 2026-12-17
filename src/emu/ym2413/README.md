@@ -2,8 +2,8 @@
 
 Part of `emuchips` (the chips machines share, 15 §6; D-011). C99 (D-017). Prefix (D-030): `ym2413_` / `Ym2413` / `YM2413_`.
 
-The FM sound chip of MSX-MUSIC (msx51's cartridge in slot 2, ports
-7Ch-7Dh) and of the Japanese Master System's FM unit (sms51's `sms-jp`,
+The FM sound chip of MSX-MUSIC (ride-msx's cartridge in slot 2, ports
+7Ch-7Dh) and of the Japanese Master System's FM unit (ride-sms's `sms-jp`,
 ports F0h-F2h); D-105.
 
 | File | Contents |

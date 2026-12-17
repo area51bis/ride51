@@ -1,0 +1,26 @@
+/// sprites.z51 — the ColecoVision's hardware sprites (the TMS9918's: tms_, as the MSX's,
+/// msx/sprites.z51), its sprite planes: 32 of them over the screen, each a pattern of 8 x 8 or
+/// 16 x 16 pixels in one color, at most four on a line. Their patterns are at 3800h and their
+/// attributes at 1B00h (TMS_VRAM_SPRITE_PATTERNS, TMS_VRAM_SPRITES). Whether two sprites met is
+/// the VDP's status the last interrupt read (the start-up's, or the interrupt fn's). Mode 0 shows
+/// no sprites (a program of mode 0 alone cannot import this module).
+import "coleco/screen"
+#include "_modes.inc"
+#if !defined(_MULTI) && COLECO_SCREEN == 0
+#error "mode 0 has no sprites (COLECO_SCREEN)"
+#endif
+
+/// whether two sprites' pixels met in the last frame drawn (the VDP's collision flag, as the last
+/// interrupt read it)
+asm fn coleco_is_sprite_collision(): bool in A {
+    ld a,(@vdp.status)
+    and 0x20
+    ret z
+    ld a,1
+    ret
+}
+
+/// (sprite_planes.inc's: the VDP's status, the start-up's)
+#define _VDP_STATUS
+
+#include "tms_sprites.inc"

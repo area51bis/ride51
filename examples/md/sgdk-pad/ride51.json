@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "name": "sgdk-pad",
+  "settings": {
+    "toolchain": "m68k-elf",
+    "build.libraries": ["sgdk"]
+  },
+  "targets": {
+    "megadrive": {
+      "platform": "megadrive",
+      "settings": {}
+    }
+  }
+}

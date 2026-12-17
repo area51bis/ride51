@@ -1,0 +1,21 @@
+// palette — the Game Gear's 4096 colors (4 bits each of red, green and blue): the background's
+// color, palette color 0, made a new one every frame, the text on it unchanged.
+
+import "gg/screen"
+import "text"
+
+fn main() {
+    gg_set_tms_palette()
+    set_cursor_pos(2, 2)
+    print("4096 COLORS\0")
+    var r: byte = 0
+    var g: byte = 5
+    var b: byte = 10
+    loop {
+        halt()
+        gg_set_palette_color(0, gg_get_rgb(r, g, b))
+        r = (r + 1) & 15
+        if r == 0 { g = (g + 1) & 15 }
+        if r == 0 && g == 0 { b = (b + 1) & 15 }
+    }
+}

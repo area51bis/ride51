@@ -284,7 +284,7 @@ text
 
     On DOS, "t" or no "b" turns CR LF into '\n'.
 
-    On the Spectrum, z88dk needs a disk system for files.
+    On Spectrum, z88dk needs a disk system for files.
 param name
     the file's name
 param mode

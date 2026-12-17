@@ -1,9 +1,11 @@
 // lines — a line whose two ends bounce off the screen's edges, with a trail of the last few.
 // The lines are drawn with XOR: drawing the oldest again rubs it out.
-// The same source for the ZX Spectrum, the Amstrad CPC and the MSX: the libraries give them the
-// same names (clear_screen, print, draw_line, SCREEN_W, COLUMNS, ScreenX...); only the imports and
-// the colors differ, behind #if: the CPC's pens, the Spectrum's attributes, the MSX's ink and
-// paper.
+// The same source for the ZX Spectrum, the Amstrad CPC, the MSX, the C64 (its bitmap,
+// C64_SCREEN 3), the Atari (its bitmap, ATARI_SCREEN 2) and the ZX81 (its 64 x 48 block
+// pixels): the libraries give them the same names (clear_screen, print, draw_line, SCREEN_W,
+// COLUMNS, ScreenX...); only the imports and the colors differ, behind #if: the CPC's pens, the
+// Spectrum's attributes, the MSX's ink and paper, the C64's cells' colors, the Atari's one color;
+// and the ZX81's ends, where its few pixels are.
 
 #if ZX
 import "zx/screen"
@@ -11,6 +13,15 @@ import "zx/screen"
 import "cpc/screen"
 #elif MSX
 import "msx/screen"
+#elif SG_1000
+import "sg/screen"
+#elif COLECOVISION
+import "coleco/screen"
+#elif C64
+import "c64/screen"
+import "c64/chars"
+#elif ATARI
+import "atari/screen"
 #endif
 import "screen"
 import "text"
@@ -18,7 +29,11 @@ import "graphics"
 import "math"
 
 const TRAIL = 12                        // lines on the screen at once
-const TOP = 16                          // under the title
+#if ZX81
+const TOP = 2                           // under the title
+#else
+const TOP = 16
+#endif
 
 struct End {
     x: ScreenX                          // a byte on the Spectrum and MSX, a word in CPC mode 1
@@ -70,11 +85,19 @@ fn start_screen() {
     cpc_set_pen_color(2, CPC_BRIGHT_CYAN)
     cpc_set_pen(2)                          // the title's
     cpc_set_border(CPC_BLUE)
-#elif MSX
-    msx_set_ink(MSX_CYAN)
-    msx_set_paper(MSX_DARK_BLUE)
-    msx_set_border(MSX_DARK_BLUE)
-#else
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_CYAN)
+    tms_set_paper(TMS_DARK_BLUE)
+    tms_set_border(TMS_DARK_BLUE)
+#elif C64
+    c64_set_color(C64_CYAN)
+    c64_set_background(C64_BLUE)
+    c64_set_border(C64_BLUE)
+#elif ATARI
+    atari_set_color(ATARI_WHITE)            // (the bitmap's one color: on the background's hue)
+    atari_set_background(ATARI_BLUE)
+    atari_set_border(ATARI_BLUE)
+#elif ZX
     zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLUE, bright: true })
     zx_set_border(ZX_BLUE)
 #endif
@@ -84,9 +107,21 @@ fn start_screen() {
 #if CPC
     print("Amstrad CPC\0")
     cpc_set_pen(1)                          // the lines'
-#elif MSX
+#elif MSX || SG_1000 || COLECOVISION
+#if MSX
     print("MSX\0")
-    msx_set_ink(MSX_LIGHT_YELLOW)               // the lines'
+#else
+    print("SG-1000\0")
+#endif
+    tms_set_ink(TMS_LIGHT_YELLOW)               // the lines'
+#elif C64
+    print("C64\0")
+    c64_set_color(C64_YELLOW)               // the lines' cells (all but the title's)
+    c64_fill_cell_colors(0, 1, COLUMNS, ROWS - 1, C64_YELLOW)
+#elif ATARI
+    print("Atari\0")
+#elif ZX81
+    print("ZX81\0")
 #else
     print("ZX Spectrum\0")
     zx_set_ink(ZX_YELLOW)                     // the lines'
@@ -97,10 +132,17 @@ fn main() {
     start_screen()
     set_draw_mode(DRAW_XOR)
     for e in &ends {
+#if ZX81
+        e->x = (get_random() & 31) + 16
+        e->y = (get_random() & 15) + 16
+        e->speed_x = (get_random() & 1) + 1
+        e->speed_y = 1
+#else
         e->x = (ScreenX)(get_random() & 127) + 64
         e->y = (get_random() & 63) + 60
         e->speed_x = (get_random() & 3) + 2
         e->speed_y = (get_random() & 1) + 1
+#endif
         e->right = get_random() & 1 == 1
         e->down = get_random() & 1 == 1
     }

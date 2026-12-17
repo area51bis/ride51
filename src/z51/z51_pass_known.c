@@ -81,14 +81,7 @@ int z51_insn_changes(const char *l)
         return 0;
     }
     char o[96];
-    snprintf(o, sizeof o, "%s", ops);
-    for (char *q = o; *q; q++) {
-        if (*q == ';') {
-            *q = 0;
-        } else {
-            *q = (char)z51_lower(*q);
-        }
-    }
+    z51_lower_ops(ops, o, sizeof o);
     size_t on = strlen(o);
     while (on && (o[on - 1] == ' ' || o[on - 1] == '\t')) {
         o[--on] = 0;

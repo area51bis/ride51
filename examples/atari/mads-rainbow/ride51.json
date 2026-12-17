@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "name": "mads-rainbow",
+  "main": "src/main.asm",
+  "settings": {
+    "toolchain": "mads"
+  },
+  "targets": {
+    "atari": {
+      "platform": "atari",
+      "settings": {}
+    }
+  }
+}

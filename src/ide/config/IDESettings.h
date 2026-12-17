@@ -19,7 +19,7 @@
  *   (run.* keys only) (D-093).
  * It also resolves an editor's settings (resolveEditor: the Editor and
  * Code Style categories, from the layers IDEEditorLayers gives), and
- * then only those.
+ * a resource's properties (resolveResource, D-143), and then only those.
  * What a layer gives that cannot be used is left out and told in
  * problems(), "<file>:<line>:<column>: <why>" when the layer knows its
  * file: an unknown key, a key of another platform (but in the layers every
@@ -112,6 +112,12 @@ public:
      * other may be NULL); only the origins of `editorOrigins` (bits) may
      * give the Editor category's, the others Code Style's only. */
     void resolveEditor(const IDESettingsLayer *const *layers, int count, unsigned editorOrigins);
+    /* Resolves a resource's properties for `platform` (D-143) from `count` layers, lowest
+     * first, their indexes their origins (the first, the default's, and any other may be
+     * NULL); those whose bits `everyTarget` has (1 << origin) are every target's (their keys
+     * of the platforms of `shared` no problem). */
+    void resolveResource(const char *platform, const IDESettingsLayer *const *layers,
+                         int count, unsigned everyTarget, const UIStringList *shared = NULL);
 
     const char *platform() const { return _platform.cStr(); }
     /* The value of `key`, or NULL if no setting resolved has it. */
@@ -134,18 +140,22 @@ private:
     UIString     _platform;
     UIStringList _shared;          /* resolve's */
     UIStringList _problems;
-    bool         _editor;          /* the editor's settings, not a build's */
+    IDESettingUse _use;            /* what is resolved: a build's, the editor's, a resource's */
     unsigned     _editorOrigins;   /* resolveEditor's */
+    unsigned     _everyTarget;     /* resolveResource's: its origins' bits */
 
     const Entry *entry(const char *key) const;
     /* Starts again from the built-in defaults of the settings resolved. */
-    void         start(const char *platform, bool editor, unsigned editorOrigins);
+    void         start(const char *platform, IDESettingUse use, unsigned editorOrigins);
     void         take(const IDESettingsLayer &layer, int origin);
     /* Whether `layer` (of `origin`) may not give `info`'s setting `key` (NULL if
      * unknown); why into `why` (nothing when it is no problem: another target's). */
     bool         refused(const IDESettingInfo *info, const char *key, int origin,
                          CoreStrBuf *why) const;
+    bool         sharedLayer(int origin) const;
     bool         sharedKey(const IDESettingInfo &info, int origin) const;
+    bool         sharedValue(const IDESettingInfo &info, int origin,
+                             const CoreJsonValue &value) const;
     void         problem(const IDESettingsLayer &layer, const CoreJsonValue &at, const char *why);
 
     IDEResolvedConfig(const IDEResolvedConfig &);

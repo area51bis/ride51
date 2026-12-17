@@ -1,10 +1,60 @@
 /// strings.z51 — texts: strings ending in a 0 (length, copy and compare, in assembly as the C
-/// libraries' strlen, strcpy and strcmp are). A literal is its characters only: "ABC\0" ends in a
+/// libraries' strlen, strcpy and strcmp are; on the 6502 the copy and the compare in Z51, an
+/// assembly function taking one pointer). A literal is its characters only: "ABC\0" ends in a
 /// 0.
 
 /// a text's length meaning "up to its 0" (the functions that print take n characters, or this)
 const LEN_Z = 255
 
+#if CPU_SM83
+/// the characters before its 0
+asm fn str_length(s: *byte in HL): word in HL {
+    ld d,h
+    ld e,l
+loop:
+    ld a,(hl+)
+    or a
+    jr nz,loop
+    scf                 ; HL - 1 - the start
+    ld a,l
+    sbc a,e
+    ld l,a
+    ld a,h
+    sbc a,d
+    ld h,a
+    ret
+}
+
+/// copies `src` with its 0 into `dst`
+asm fn str_copy(dst: *byte in DE, src: *byte in HL) {
+loop:
+    ld a,(hl+)
+    ld (de),a
+    inc de
+    or a
+    jr nz,loop
+    ret
+}
+
+/// 0 when they are equal; else the first different character of `a` minus that of `b` (below 0:
+/// `a` goes first)
+asm fn str_compare(a: *byte in HL, b: *byte in DE): sbyte in A {
+loop:
+    ld a,(de)
+    cp (hl)
+    jr nz,differ
+    inc hl
+    inc de
+    or a
+    jr nz,loop
+    ret
+differ:
+    ld b,a
+    ld a,(hl)
+    sub b
+    ret
+}
+#elif CPU_Z80
 /// the characters before its 0
 asm fn str_length(s: *byte in HL): word in HL {
     xor a
@@ -48,3 +98,65 @@ differ:
     sub (hl)
     ret
 }
+#else
+#if FAR_POINTERS
+/// the characters before its 0
+asm fn str_length(s: *byte in AXY): word {
+    sty @ptr+2          ; (its bank: D-142)
+#else
+/// the characters before its 0
+asm fn str_length(s: *byte in AX): word {
+#endif
+    sta @ptr
+    stx @ptr+1
+    ldx #0              ; X: the length's high byte, Y its low
+    ldy #0
+loop:
+#if FAR_POINTERS
+    lda [@ptr],y
+#else
+    lda (@ptr),y
+#endif
+    beq done
+    iny
+    bne loop
+    inc @ptr+1
+    inx
+    bne loop
+done:
+    tya
+    rts
+}
+
+/// copies `src` with its 0 into `dst`
+fn str_copy(dst: *byte, src: *byte) {
+    var i: byte = 0
+    loop {
+        var c: byte = src[i]
+        dst[i] = c
+        if c == 0 { return }
+        i += 1
+        if i == 0 {
+            dst += 256
+            src += 256
+        }
+    }
+}
+
+/// 0 when they are equal; else the first different character of `a` minus that of `b` (below 0:
+/// `a` goes first)
+fn str_compare(a: *byte, b: *byte): sbyte {
+    var i: byte = 0
+    loop {
+        var c: byte = a[i]
+        if c != b[i] { return (sbyte)(c - b[i]) }
+        if c == 0 { return 0 }
+        i += 1
+        if i == 0 {
+            a += 256
+            b += 256
+        }
+    }
+    return 0
+}
+#endif

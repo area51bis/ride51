@@ -174,8 +174,64 @@ const ZxModel zx_model_inves = {
     &zx_model_48k            /* snapshots know it as a 48K */
 };
 
+/* The ZX81's BASIC and the ZX80's (D-146): their system variables, their
+ * characters (the ZX80's symbols in another order). */
+const ZxBasic81 zx_basic81 = {
+    0x4009, 0x4014, 0x0207, true,
+    " ##########\"#$:?()><=+-*/;,.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", NULL,
+    zx_keys_symbols81,
+};
+
+const ZxBasic81 zx_basic80 = {
+    0x4000, 0x400A, 0x0283, false,
+    " \"###########$:?()-+*/=><;,.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", "r\r",
+    zx_keys_symbols80,
+};
+
+#define LOAD_ZX80 "w\r"   /* LOAD on W in K mode; no name */
+
+/* The ZX81 and the ZX80 (D-146): 3.25 MHz, 207 T-states a line; the frame
+ * the TV's (the nominal 312 lines here); the ROM at 0000h and 8000h, the
+ * RAM pack at 4000h and C000h (zx_machine maps them), the user's ROM;
+ * LOAD trapped where it starts waiting for the tape (the ZX81's after its
+ * NAME, at 0347h; the ZX80's at 0207h, waiting for quiet). The ZX80 has no
+ * NMI generator: with the ZX81's 8 KB ROM it runs only in FAST. */
+#define ZX8X_MODEL(ID, NAME, DEVICES, FILE, KEYS, TRAP, KIND, BASIC)                    \
+    {                                                                                   \
+        ID, NAME,                                                                       \
+        3250000, 312 * 207, 207,                                                        \
+        0, 0, 0, 0,                                                                     \
+        { 0, 0, 0, 0, 0, 0, 0, 0 }, 0,                                                  \
+        1, 1, 0x00,                                                                     \
+        { 0, 0, 0 }, { 0, 0 },                                                          \
+        ZX_DEVICE_ULA81 | (DEVICES), 0,                                                 \
+        { { ZX_ROMS_SINCLAIR, { FILE }, KEYS, true } }, 1,                              \
+        0, TRAP, 0,                                                                     \
+        150,                                                                            \
+        ZX_LATE_NONE,                                                                   \
+        { KIND },                                                                       \
+        0,                                                                              \
+        NULL,                                                                           \
+        &(BASIC)                                                                        \
+    }
+#define ZX81_MODEL(ID, NAME, DEVICES)                                                   \
+    ZX8X_MODEL(ID, NAME, ZX_DEVICE_NMI_GENERATOR | (DEVICES), "zx81.rom", LOAD_IN_BASIC, \
+               0x0347, ZX_ROM_ZX81, zx_basic81)
+
+const ZxModel zx_model_zx81 = ZX81_MODEL("zx81", "ZX81", 0);
+const ZxModel zx_model_zx81_1k = ZX81_MODEL("zx81-1k", "ZX81 (1 KB)", ZX_DEVICE_RAM_1K);
+const ZxModel zx_model_zx80 = ZX8X_MODEL("zx80", "ZX80", 0, "zx80.rom", LOAD_ZX80, 0x0207,
+                                         ZX_ROM_ZX80, zx_basic80);
+const ZxModel zx_model_zx80_1k = ZX8X_MODEL("zx80-1k", "ZX80 (1 KB)", ZX_DEVICE_RAM_1K,
+                                            "zx80.rom", LOAD_ZX80, 0x0207, ZX_ROM_ZX80,
+                                            zx_basic80);
+const ZxModel zx_model_zx80_8k = ZX8X_MODEL("zx80-8k", "ZX80 (8 KB ROM)", 0, "zx81.rom",
+                                            LOAD_IN_BASIC, 0x0347, ZX_ROM_ZX81, zx_basic81);
+
 static const ZxModel *const MODELS[] = { &zx_model_48k, &zx_model_128k, &zx_model_plus2a,
-                                         &zx_model_plus3, &zx_model_pentagon, &zx_model_inves };
+                                         &zx_model_plus3, &zx_model_pentagon, &zx_model_inves,
+                                         &zx_model_zx81, &zx_model_zx81_1k, &zx_model_zx80,
+                                         &zx_model_zx80_1k, &zx_model_zx80_8k };
 
 static const struct {
     const char *id;

@@ -1,14 +1,17 @@
 /// screen.z51 — the Master System's screen, its VDP in mode 4: 32 x 24 cells of 8 x 8 pixels
 /// (256 x 192), each showing a tile of 16 colors (tiles.z51), and 64 sprites over them
 /// (sprites.z51). Its colors are two palettes of 16, each color one of 64: the background's
-/// (0-15) and the sprites' (16-31). The start-up gives both the TMS9918's colors (the names
-/// below, the MSX's), clears the VRAM (every cell tile 0, every tile's pixels color 0) and shows
-/// the screen, its interrupt once a frame.
+/// (0-15) and the sprites' (16-31), the program's: the start-up sets none (sms_set_tms_palette
+/// gives both the TMS9918's colors, the names below, the MSX's). The start-up clears the VRAM
+/// (every cell tile 0, every tile's pixels color 0) and shows the screen, its interrupt once a
+/// frame.
 ///
 /// The VRAM: the tiles from 0000h (32 bytes each; the sprites' from 2000h, tile 256), the
 /// names (each cell's tile, 2 bytes) at 3800h, the sprites' attributes at 3F00h.
 
-/// the TMS9918's colors, as the start-up sets both palettes
+#include "mode4.inc"
+
+/// the TMS9918's colors, as sms_set_tms_palette sets both palettes
 const SMS_TRANSPARENT = 0
 const SMS_BLACK = 1
 const SMS_MEDIUM_GREEN = 2
@@ -31,27 +34,23 @@ const SMS_PALETTE_BACKGROUND = 0
 const SMS_PALETTE_SPRITES = 16
 
 /// the VRAM's tables
-const SMS_VRAM_TILES = 0x0000
-const SMS_VRAM_SPRITE_TILES = 0x2000
-const SMS_VRAM_NAMES = 0x3800
-const SMS_VRAM_SPRITES = 0x3F00
+const SMS_VRAM_TILES = _VRAM_TILES
+const SMS_VRAM_SPRITE_TILES = _VRAM_SPRITE_TILES
+const SMS_VRAM_NAMES = _VRAM_NAMES
+const SMS_VRAM_SPRITES = _VRAM_SPRITES
 
 /// the cells
-const SMS_COLUMNS = 32
-const SMS_ROWS = 24
+const SMS_COLUMNS = _COLUMNS
+const SMS_ROWS = _ROWS
 /// the screen's pixels across and down
 const SMS_SCREEN_W: word = 256
 const SMS_SCREEN_H: byte = 192
 
 /// the VDP's ports (its data, its control and status)
-const SMS_VDP_DATA = 0xBE
-const SMS_VDP_CONTROL = 0xBF
+const SMS_VDP_DATA = _VDP_DATA
+const SMS_VDP_CONTROL = _VDP_CONTROL
 
 #include "vdp.inc"
-
-/// (vdp.inc's: the VDP's ports)
-const _VDP_DATA = SMS_VDP_DATA
-const _VDP_CONTROL = SMS_VDP_CONTROL
 
 /// the interrupts held (A and F changed); sms_release_interrupts gives them back as they were (one
 /// at a time: not nested). P/V read twice: an NMOS Z80 (the MSX's, the Master System's) gives
@@ -106,10 +105,10 @@ inline fn sms_copy_from_vram(a: word, dst: *byte, n: word) {
     _copy_from_vram(a, dst, n)
 }
 
-/// VDP register 1 as the start-up leaves it (the screen shown, its interrupt on), and the
-/// sprites' size bits in it (sprites.z51's: sms_set_screen_visible keeps them)
-const _R1_SHOWN = 0xE0
-var sms_sprite_bits: byte
+/// (sprites.z51's) the sprites' size bits of VDP register 1, the screen shown
+inline fn sms_set_sprite_bits(size_bits: byte) {
+    _set_sprite_bits(size_bits)
+}
 
 /// a color of the 64 (each of red, green, blue 0-3)
 inline fn sms_get_rgb(r: byte, g: byte, b: byte): byte {
@@ -141,24 +140,34 @@ asm fn sms_set_palette(i: byte in L, colors: *byte in DE, n: byte in B) {
     jp sms_release_interrupts
 }
 
+/// the TMS9918's 16 colors (the start-up's table, there when sms_set_tms_palette is used)
+asm fn _tms_colors(): *byte in HL {
+    ld hl,@vdp.tms
+    ret
+}
+
+/// both palettes the TMS9918's colors, the names above (SMS_BLACK...)
+fn sms_set_tms_palette() {
+    sms_set_palette(SMS_PALETTE_BACKGROUND, _tms_colors(), 16)
+    sms_set_palette(SMS_PALETTE_SPRITES, _tms_colors(), 16)
+}
+
 /// the border's color: the sprites' palette's color c (0-15)
 fn sms_set_border(c: byte) {
     sms_set_vdp_register(7, c & 15)
 }
 
+#include "mode4_screen.inc"
+
 /// the screen shown (the start's) or blank, in the border's color: blank, the VRAM may be
 /// written at any speed (more tiles in a frame)
-fn sms_set_screen_visible(on: bool) {
-    if on {
-        sms_set_vdp_register(1, _R1_SHOWN | sms_sprite_bits)
-    } else {
-        sms_set_vdp_register(1, (_R1_SHOWN & 0xBF) | sms_sprite_bits)
-    }
+inline fn sms_set_screen_visible(on: bool) {
+    _set_screen_visible(on)
 }
 
 /// every cell tile 0 (the tiles are kept; the start's tile 0 is all color 0)
-fn sms_clear_screen() {
-    sms_fill_vram(SMS_VRAM_NAMES, 0, SMS_COLUMNS * SMS_ROWS * 2)
+inline fn sms_clear_screen() {
+    _clear_screen()
 }
 
 /// the frames a second (the interrupts, halt()): 60, or 50 on a European machine. The VDP's
@@ -193,16 +202,7 @@ off:
     ret
 }
 
-/// a row of names, sms_scroll_up's
-var _row_names: byte[SMS_COLUMNS * 2]
-
 /// every cell up a row (their tiles and flags); the last row tile 0
-fn sms_scroll_up() {
-    var a: word = SMS_VRAM_NAMES
-    for row in 1..<SMS_ROWS {
-        sms_copy_from_vram(a + SMS_COLUMNS * 2, &_row_names[0], SMS_COLUMNS * 2)
-        sms_copy_to_vram(a, &_row_names[0], SMS_COLUMNS * 2)
-        a += SMS_COLUMNS * 2
-    }
-    sms_fill_vram(a, 0, SMS_COLUMNS * 2)
+inline fn sms_scroll_up() {
+    _scroll_up()
 }

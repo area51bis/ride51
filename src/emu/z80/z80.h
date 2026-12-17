@@ -107,6 +107,13 @@ typedef struct Z80Bus {
     /* After an RST n (at its handler; `address` is n): software interrupts
      * a debugger watches. */
     void (*rst)(void *user, Z80 *z, uint8_t address);
+    /* An opcode fetch (M1) from a hooked page, after `access` (`t` still
+     * the cycle's start): `opcode` is what memory gave, the result what
+     * the CPU executes (the ZX81's ULA turns a character into a NOP). R
+     * is not yet counted: the refresh's address is I and R. Also called
+     * for the M1 cycles of a HALT (the result ignored). NULL: the byte
+     * read. */
+    uint8_t (*m1)(void *user, Z80 *z, uint16_t address, uint8_t opcode);
 } Z80Bus;
 
 typedef struct Z80Page {

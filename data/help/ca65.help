@@ -2,15 +2,17 @@
 book ca65 directives
 shelf 6502 assembly
 place 27
-languages 6502asm
+languages 6502asm 65816asm
 tools cc65
 ignorecase
 text
     The directives of ca65, cc65's assembler. It assembles a cc65 project's .s files, and
     what cc65's C compiler writes; ld65 links the objects, putting each [[.segment|segment]]
-    where the target's configuration says (cc65's nes.cfg for the NES).
+    where the target's configuration says (cc65's nes.cfg for NES, the project's
+    snes.cfg for SNES).
 
-    - Its instructions are the [[lda|6502's]].
+    - Its instructions are the [[lda|6502's]], or for SNES the
+      [[Emulation mode|65816's]] ([[.p816]]).
     - Its directives start with '.' and may be written in capitals or not.
     - A label ends with ':'. One starting with '@' is local: seen only between the labels
       around it. A ':' alone is a label without a name: :+ is the next one, :- the last one
@@ -629,6 +631,94 @@ syntax
 text
     The 6502's instructions only (the default).
 see .setcpu
+
+section 65816
+
+topic .p816
+syntax
+    .p816
+text
+    The 65816's instructions (as .setcpu "65816"): a SNES project's files start with it.
+    Their registers' widths are then those [[.a8]], [[.a16]], [[.i8]] and [[.i16]] say, or
+    [[.smart]] follows.
+see .setcpu, .smart
+
+topic .a8
+syntax
+    .a8
+text
+    The accumulator is 8-bit from here: immediates for A, ADC, AND, BIT, CMP, EOR, LDA, ORA
+    and SBC take one byte. Write it after SEP #$20.
+see .a16, .i8, .smart
+
+topic .a16
+syntax
+    .a16
+text
+    The accumulator is 16-bit from here: its immediates take two bytes. Write it after
+    REP #$20.
+example
+        rep #$20
+        .a16
+        lda #$1234
+see .a8, .i16, .smart
+
+topic .i8
+syntax
+    .i8
+text
+    The index registers are 8-bit from here: immediates for CPX, CPY, LDX and LDY take one
+    byte. Write it after SEP #$10.
+see .i16, .a8, .smart
+
+topic .i16
+syntax
+    .i16
+text
+    The index registers are 16-bit from here: their immediates take two bytes. Write it
+    after REP #$10.
+see .i8, .a16, .smart
+
+topic .smart
+syntax
+    .smart
+    .smart -
+text
+    ca65 follows REP and SEP: each sets the widths as [[.a8]], [[.a16]], [[.i8]] and
+    [[.i16]] would. It cannot follow PLP, RTI or a jump into code assembled with other
+    widths: say them there. .smart - stops it.
+example
+        .p816
+        .smart
+        rep #$30        ; .a16 and .i16 too
+see .a16, .i16
+
+topic .bankbyte
+syntax
+    .bankbyte(value)
+text
+    Bits 16-23, a long address's bank: the same as ^ before it.
+example
+        lda #.bankbyte(table)
+        pha
+        plb
+see ^, .loword, .bankbytes
+
+topic .loword
+syntax
+    .loword(value)
+text
+    Bits 0-15: a long address in its bank.
+example
+        ldx #.loword(table)
+see .hiword, .bankbyte
+
+topic .hiword
+syntax
+    .hiword(value)
+text
+    Bits 16-31.
+see .loword
 
 topic .feature
 syntax

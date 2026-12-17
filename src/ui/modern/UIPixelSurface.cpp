@@ -80,8 +80,6 @@ void UIPixelSurface::present(PlatWindow *window)
         addRect(&rects, 0, h, w, fb.height - h, fb);
         _marginsPending = false;
     }
-    if (rects.count > 0) {
-        plat_window_present(window, static_cast<PlatRect *>(rects.data), rects.count);
-    }
+    show(window, static_cast<PlatRect *>(rects.data), rects.count);
     core_array_fini(&rects);
 }

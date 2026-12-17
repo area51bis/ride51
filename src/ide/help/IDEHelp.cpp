@@ -6,6 +6,9 @@
 #include "ide/build/IDEToolchains.h"
 #include "ide/config/IDESettings.h"
 #include "ide/help/IDEHelp6502.h"
+#include "ide/help/IDEHelp65816.h"
+#include "ide/help/IDEHelp68000.h"
+#include "ide/help/IDEHelpSm83.h"
 #include "ide/help/IDEHelpX86.h"
 #include "ide/help/IDEHelpZ80.h"
 #include "ide/lang/IDEAssist.h"
@@ -165,14 +168,17 @@ static const struct {
     { "z80", IDEHelpZ80::addForms },
     { "x86", IDEHelpX86::addForms },
     { "6502", IDEHelp6502::addForms },
+    { "65816", IDEHelp65816::addForms },
+    { "68000", IDEHelp68000::addForms },
+    { "sm83", IDEHelpSm83::addForms },
 };
 
 void IDEHelp::load()
 {
-    enum { MOST = 8 };
     CoreStrBuf        dir;
     CoreError         err;
-    IDEHelpZ51Machine machines[MOST];
+    int               most = IDEToolchains::count();   /* (every profile could be Z51's) */
+    IDEHelpZ51Machine *machines = new IDEHelpZ51Machine[most > 0 ? most : 1];
     IDEHelpBook      *z51 = new IDEHelpBook;
     _loaded = true;
     core_strbuf_init(&dir);
@@ -190,7 +196,8 @@ void IDEHelp::load()
             }
         }
     }
-    IDEHelpZ51::make(machines, z51Machines(machines, MOST), z51);
+    IDEHelpZ51::make(machines, z51Machines(machines, most), z51);
+    delete[] machines;
     for (int b = 0; b < _library.bookCount(); b++) {   /* beside the language's own book */
         if (_library.book(b).firstLanguage("z51")) {
             z51->setShelf(_library.book(b).shelf(), _library.book(b).place() + 1);

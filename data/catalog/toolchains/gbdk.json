@@ -1,0 +1,63 @@
+// GBDK-2020 (D-147, D-097; the format: docs/05 §8): lcc compiles each C source (sdcpp, SDCC
+// for the SM83) and assembles each assembler source (sdasgb) into an object, then links them
+// with GBDK's library and start-up code into the ROM (sdldgb, makebin: the header's logo and
+// checksums). With debugging information (-debug) the link writes SDCC's CDB file: the names,
+// the C lines, the functions and the globals with their types.
+{
+    "format": 1,
+    "order": 25,
+    "id": "gbdk",
+    "name": "GBDK-2020",
+    "options": {
+        "debug": [
+            ["build.debugInfo", "none", ""], ["build.debugInfo", "lines", "-debug"],
+            ["build.debugInfo", "full", "-debug"]
+        ],
+        // SDCC has no switch for no warnings: none takes its more pedantic ones away.
+        "c": [
+            "debug",
+            ["build.defines", null, "-D${item}"],
+            ["build.includeDirs", null, "-I${item}"],
+            ["build.optimize", "none", ""], ["build.optimize", "size", "-Wf--opt-code-size"],
+            ["build.optimize", "speed", "-Wf--opt-code-speed"],
+            ["build.warnings", "none", "-Wf--less-pedantic"],
+            ["build.warnings", "default", ""], ["build.warnings", "all", ""],
+            ["build.warningsAsErrors", "true", "-Wf--Werror"],
+            ["build.warningsAsErrors", "false", ""],
+            ["tool.gbdk.cflags", null, "${item}"]
+        ],
+        // sdasgb: no warning levels nor warnings as errors.
+        "assembler": [
+            "debug",
+            ["build.includeDirs", null, "-Wa-I${item}"],
+            ["tool.gbdk.asmflags", null, "${item}"]
+        ],
+        "link": [
+            "debug",
+            ["tool.gbdk.ldflags", null, "${item}"]
+        ]
+    },
+    "object": "${objectDir}/${stem}.o",
+    "includes": ["${root}/include"],
+    "symbols": "${build}/${name}.cdb",
+    "symbolFormat": "sdcc-cdb",
+    "profiles": [
+        {
+            "platform": "gb",
+            "output": "${build}/${name}.gb",
+            "newProject": { "main": "src/main.c", "template": "gb-hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "gbdk",
+                  "command": "${bin}/lcc${exe} -msm83:gb -c -Wp-MMD,${depfile} -o ${object}",
+                  "options": ["c"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "compile", "sources": "*.s", "tool": "gbdk",
+                  "command": "${bin}/lcc${exe} -msm83:gb -c -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "verb": "Assembling" },
+                { "kind": "link", "tool": "gbdk",
+                  "command": "${bin}/lcc${exe} -msm83:gb -o ${output}",
+                  "options": ["link"], "inputs": "${object}", "verb": "Linking" }
+            ]
+        }
+    ]
+}

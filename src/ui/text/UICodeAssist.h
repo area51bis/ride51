@@ -16,6 +16,7 @@
 #include "ui/UITooltipContent.h"
 #include "ui/text/UICompletions.h"
 #include "ui/text/UITextBuffer.h"
+#include "ui/text/UITextLexer.h"
 
 class UIWidget;
 
@@ -28,6 +29,11 @@ public:
     /* The documentation of the name at `at` (its declaration as code, its
      * documentation, where it is); false when there is none. */
     virtual bool describe(UITextPos at, UITooltipContent *out) = 0;
+    /* The documentation of the name at byte `column` of `text`, a row an
+     * #include puts in after line `line` (D-121), lexed as `tokens`
+     * (`count`): the names as that line sees them. Default: none. */
+    virtual bool describeInserted(int line, CoreStr text, const UIToken *tokens, int count,
+                                  int column, UITooltipContent *out);
     /* The signature of the call whose arguments hold `at`, as code with
      * the parameter at `at` emphasized; its '(' at byte `*open` of the
      * line. False outside a call of something known. */

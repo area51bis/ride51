@@ -22,6 +22,8 @@
  *                                            project has it)
  *   project.settings   Project settings...   IDEProjectSettingsDialog; OK
  *                                            writes ride51.json
+ *   project.trust      Trust project         the open project, in safe mode,
+ *                                            becomes trusted (D-114)
  * createMenu() makes the Project menu: Build configuration ▸, Target ▸,
  * Run configuration ▸, Project settings (Visual Studio's: what the open
  * project is; New, Open and Close are File's). The submenus hold the open
@@ -30,6 +32,15 @@
  * Recent projects, the projects there are of the list ("No recent
  * projects" without one). createRunList() makes the toolbar's list of
  * run configurations (IDEActiveList, IntelliJ's).
+ *
+ * Trust (D-114, IntelliJ's): a project from a folder not trusted
+ * (IDETrustedProjects) asks first, "Trust and open project?": Trust
+ * project opens it trusted and adds its folder to the list; Preview in
+ * safe mode opens it not trusted (nothing of it runs: no external command,
+ * no build until it is trusted; "[safe mode]" in the Project panel);
+ * Don't open leaves everything as it was. A project made with New project
+ * is trusted, and so is one trusted later (Trust project, or Build's
+ * question: IDEBuilder).
  *
  * Opening, making or closing a project closes the documents open first
  * (IntelliJ's: they are the project's), asking about their changes; Cancel
@@ -48,10 +59,14 @@
 #include "ide/workspace/IDEProjectPanel.h"
 #include "ide/workspace/IDEProjectSettingsDialog.h"
 #include "ide/workspace/IDERecentProjects.h"
+#include "ide/workspace/IDETrustedProjects.h"
 #include "ui/dock/UIDockArea.h"
 
 class IDEProjectManager : public UICommandHandler, private IDEWorkspaceListener {
 public:
+    /* The answers to "Trust and open project?" (askTrust). */
+    enum TrustAnswer { TRUST_PROJECT, SAFE_MODE, DONT_OPEN };
+
     /* Adds its commands to `commands` and its panel to `dock`. */
     IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *documents, UIDockArea *dock,
                       UICommandTable &commands);
@@ -69,6 +84,8 @@ public:
     /* Where the recent projects are kept (IDERecentProjects::setFile). */
     void             setRecentFile(const char *path);
     const IDERecentProjects &recent() const { return _recent; }
+    /* The trusted projects (their file and RIDE51's examples set by the application). */
+    IDETrustedProjects &trustedProjects() { return _trusted; }
 
     /* Opens the project of `file` (ride51.json), telling what is wrong. */
     bool openProject(const char *file);
@@ -82,6 +99,8 @@ public:
     virtual void commandExecute(UICommandId id);
 
 protected:
+    /* "Trust and open project?" for the project of `file` (see above). */
+    virtual TrustAnswer askTrust(const char *file);
     /* The New project dialog, answered; false if cancelled. */
     virtual bool askNewProject(IDENewProjectSpec *spec);
     /* A project file chosen in the file chooser; false if cancelled. */
@@ -103,6 +122,7 @@ private:
     UIMenu          *_recentMenu;                  /* File ▸ Recent projects, or NULL */
     IDEActiveList   *_runList;                     /* the toolbar's, or NULL */
     IDERecentProjects _recent;
+    IDETrustedProjects _trusted;
     UIString         _lastLocation;
 
     static const Command *find(UICommandId id);
@@ -128,6 +148,8 @@ private:
     bool canSelectIn() const;
     bool always() const { return true; }
     bool hasProject() const { return _workspace->project() != NULL; }
+    void runTrust() { _workspace->trust(); }
+    bool canTrust() const { return hasProject() && !_workspace->trusted(); }
 
     IDEProjectManager(const IDEProjectManager &);
     IDEProjectManager &operator=(const IDEProjectManager &);

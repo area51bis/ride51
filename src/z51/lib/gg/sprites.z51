@@ -1,0 +1,115 @@
+/// sprites.z51 — the Game Gear's hardware sprites, its sprite planes (the functions on one of
+/// them are named by it, as the MSX's): 64 of them over the screen, each a tile
+/// of 8 x 8 pixels (or two, 8 x 16) of the sprites' palette (its color 0 shows what is behind),
+/// at any pixel; the lower number in front. At most eight on a line: the VDP leaves out the
+/// ninth and those after it on that line. Their tiles are 256-447 (tiles.z51's), sprite tile n
+/// tile 256 + n: gg_set_sprite_tiles. Magnified, each pixel is 2 x 2.
+///
+/// x and y are the sprite's top left corner on the LCD (0-159, 0-143): a byte, so x 250 is 6 pixels
+/// left of it, the sprite partly shown; the LCD cuts what is past its edges. Whether two sprites
+/// met is the VDP's status the last interrupt read.
+import "gg/screen"
+
+#include "mode4.inc"
+#include "vdp_calls.inc"
+
+/// (mode4_sprites.inc's: the size bits of register 1)
+inline fn _set_sprite_bits(size_bits: byte) {
+    gg_set_sprite_bits(size_bits)
+}
+
+#include "mode4_sprites.inc"
+
+const GG_SPRITE_COUNT = _SPRITE_COUNT
+/// the sizes
+const GG_SPRITE_8X8 = 0
+const GG_SPRITE_8X16 = _SPRITE_8X16
+
+/// n sprite tiles from `first` (0-191), 32 bytes each (tiles.z51's), from `data`
+inline fn gg_set_sprite_tiles(first: byte, data: *byte, n: byte) {
+    _set_sprite_tiles(first, data, n)
+}
+
+/// the sprites' size, GG_SPRITE_8X8 (the start's) or GG_SPRITE_8X16 (tile n above n + 1: n even),
+/// and whether they are magnified
+inline fn gg_set_sprite_size(size: byte, magnified: bool = false) {
+    _set_sprite_size(size, magnified)
+}
+
+/// sprite s (0-63) shown at (x, y) with sprite tile n
+inline fn gg_put_sprite_plane(s: byte, x: byte, y: byte, n: byte) {
+    _put_sprite_plane(s, x, y, n)
+}
+
+/// sprite s moved to (x, y), its tile kept
+inline fn gg_move_sprite_plane(s: byte, x: byte, y: byte) {
+    _move_sprite_plane(s, x, y)
+}
+
+/// sprite s's tile
+inline fn gg_set_sprite_plane_tile(s: byte, n: byte) {
+    _set_sprite_plane_tile(s, n)
+}
+
+/// sprite s hidden (gg_put_sprite_plane or gg_move_sprite_plane shows it again)
+inline fn gg_hide_sprite_plane(s: byte) {
+    _hide_sprite_plane(s)
+}
+
+/// every sprite hidden
+inline fn gg_hide_all_sprite_planes() {
+    _hide_all_sprite_planes()
+}
+
+/// whether two sprites' pixels met in the last frame drawn (the VDP's collision flag, as the last
+/// interrupt read it)
+inline fn gg_is_sprite_collision(): bool {
+    return _is_sprite_collision()
+}
+
+// ---- The sprites (D-102): images made of the planes
+
+/// an image made of the planes' tiles (the size gg_set_sprite_size set: pieces of 8 x 8 or 8 x 16,
+/// each pixel one of the sprites' palette's colors, 0 what is behind): `w` by `h` pieces, its
+/// sprite tiles from `tile` on (by rows; 8 x 16: two a piece), their bytes at `data`, set there
+/// by gg_load_image
+type GgImage = _Image
+
+/// image img's tiles into the VRAM (gg_set_sprite_tiles's, from its `tile` on), at the size set
+/// now
+inline fn gg_load_image(img: *GgImage) {
+    _load_image(img)
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+inline fn gg_set_sprite_image(s: byte, img: *GgImage) {
+    _set_sprite_image(s, img)
+}
+
+/// sprite s's top left corner at (x, y); the LCD cuts what is past its edges
+inline fn gg_set_sprite_pos(s: byte, x: byte, y: byte) {
+    _set_sprite_pos(s, x, y)
+}
+
+/// sprite s shown (its image set, and loaded, first)
+inline fn gg_show_sprite(s: byte) {
+    _show_sprite(s)
+}
+
+inline fn gg_hide_sprite(s: byte) {
+    _hide_sprite(s)
+}
+
+/// the sprites' planes always in their order: more than the VDP shows on a line, those after
+/// are left out there (the default: they take turns, a frame each)
+inline fn gg_set_sprites_no_turns() {
+    _set_sprites_no_turns()
+}
+
+/// the sprites on the screen as the program left them: their planes from plane 0, sprite 0's
+/// first (in front), the list ended after them; with turns, while the VDP left planes out, the
+/// first sprite moves on a frame each. The planes are the sprites': gg_put_sprite_plane on one of
+/// them lasts until the next update.
+inline fn gg_update_sprites() {
+    _update_sprites()
+}

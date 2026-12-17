@@ -1009,6 +1009,11 @@ static CoreStatus save_z80(const ZxMachine *m, uint8_t **out, size_t *size)
 CoreStatus zx_snapshot_save(const ZxMachine *m, ZxSnapshotFormat format, uint8_t **out,
                             size_t *size, CoreError *error)
 {
+    if (m->model->devices & ZX_DEVICE_ULA81) {
+        return core_error_set(error, CORE_STATUS_UNSUPPORTED,
+                              "the %s's state is no Spectrum snapshot (not saved yet)",
+                              m->model->name);
+    }
     switch (format) {
     case ZX_SNAPSHOT_SNA: return save_sna(m, out, size, error);
     case ZX_SNAPSHOT_Z80: return save_z80(m, out, size);

@@ -47,12 +47,18 @@ typedef struct EmuSound {
     unsigned       source_count;
     CoreRing       out;            /* int16 left, right frames for the host */
     uint64_t       dropped;        /* frames the host did not take in time */
+    int32_t        low_pass;       /* the machine's low-pass: its coefficient (of 32768), 0 none */
+    int32_t        low_state[2];   /* its outputs, left and right, times 256 */
 } EmuSound;
 
 void emu_sound_init(EmuSound *sound, EmuSched *sched, uint64_t master_hz);
 void emu_sound_fini(EmuSound *sound);
 
 void emu_sound_add_source(EmuSound *sound, EmuSoundUpdate update, void *user);
+
+/* The machine's analog low-pass, one pole at `hz` (0: none), on the mix as it is
+ * flushed: y += (x - y) * w / (rate + w), w = 2 pi hz. */
+void emu_sound_set_low_pass(EmuSound *sound, unsigned hz);
 
 /* Turns making sound on or off (from the current frame). */
 void emu_sound_set_on(EmuSound *sound, bool on);

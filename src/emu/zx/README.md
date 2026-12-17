@@ -1,6 +1,6 @@
 # emu/zx — the ZX Spectrum machine
 
-Part of `zxcore` (D-011, D-050: linked only into `zx51` and the tests). C99 (D-017). Prefix (D-030): `zx_` / `Zx` / `ZX_`.
+Part of `zxcore` (D-011, D-050: linked only into `ride-zx` and the tests). C99 (D-017). Prefix (D-030): `zx_` / `Zx` / `ZX_`.
 
 A Spectrum 48K or 128K, a +2A or +3, a Pentagon 128 or an Inves Spectrum+, built on the shared chips of `emuchips` (15 §6): the Z80 core of `emu/z80`, the AY of `emu/ay`, the disks, the µPD765A and the WD1793 of `emu/disk`, the tape player of `emu/tape` (06, D-052 step 2, D-060).
 
@@ -86,7 +86,7 @@ Limitations:
   (the beeper takes each edge at its time while sound is on); a block
   loaded by fast load makes no sound. Blocks the ROM's trap cannot load
   (turbo, custom loaders) are not loaded at once: the front end runs the
-  machine at full speed while `zx_machine_loading` (zx51 with Fast load).
+  machine at full speed while `zx_machine_loading` (ride-zx with Fast load).
 - Debugging: breakpoints on execution, memory (CPU addresses or a bank's
   bytes), ports and interrupts (the machine's watches, nothing per access
   without them); a step over the ROM's RST 28h comes back after the

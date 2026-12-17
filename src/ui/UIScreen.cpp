@@ -4,7 +4,8 @@
 
 UIScreen::UIScreen(UISurface *surface, UILook *look, const UITheme &theme)
     : _surface(surface), _look(look), _theme(theme), _commands(NULL), _loop(NULL),
-      _modalRuns(0), _clipboard(&_memoryClipboard), _chooserFolder(&_ownFolder), _root(NULL),
+      _modalRuns(0), _clipboard(&_memoryClipboard), _chooserFolder(&_ownFolder), _gpu(false),
+      _root(NULL),
       _focus(NULL), _hover(NULL),
       _capture(NULL), _grab(NULL), _cursor(PLAT_CURSOR_ARROW), _modifiers(0), _pointerX(0),
       _pointerY(0), _pointerIn(false), _modalCount(0), _focusCommands(this),

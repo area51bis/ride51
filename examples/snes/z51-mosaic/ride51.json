@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-mosaic",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "snes": {
+      "platform": "snes",
+      "settings": {}
+    }
+  }
+}

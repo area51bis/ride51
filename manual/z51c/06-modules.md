@@ -55,7 +55,9 @@ const BIG = false
 ```
 
 - `#define` gives a name or a number to the conditions: it is **not**
-  text substitution. For values in the code, use `const`.
+  text substitution. For values in the code, use `const`. Its value is
+  numbers and other `#define`s; a `const`'s or a `var`'s name there is
+  an error.
 - `-D NAME[=N]` on the command line (or the project's defines in
   RIDE51) is a `#define`.
 - `#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`, `#endif`; `#if` takes
@@ -70,6 +72,6 @@ const BIG = false
   warning of your own.
 - `#include` puts a file's text in place, every time (16 levels at
   most); `import` is the way to share code.
-- `#include "file" | "command"` puts there what a command writes from
-  the file, as Z51 text: see [files through commands](03-types-and-data.md#files-through-commands).
+- `#include output "command"` puts there what a command writes, as Z51
+  text: see [files through commands](03-types-and-data.md#files-through-commands).
 - `#allow` is described in [the compiler](02-compiler.md#diagnostics-and-allow).

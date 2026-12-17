@@ -8,7 +8,7 @@ languages 6502asm
 ignorecase
 forms 6502
 text
-    The 6502's instructions, for every assembler (asm6f, ca65). The NES's CPU, the 2A03, is a
+    The 6502's instructions, for every assembler (asm6f, ca65). NES's CPU, the 2A03, is a
     6502 without decimal mode: D can be set, but ADC and SBC stay binary.
 
     Each topic lists the instruction's forms, one an addressing mode ([[Addressing modes]]):
@@ -31,7 +31,7 @@ text
         N  negative     V  overflow     D  decimal     I  interrupts off
         Z  zero         C  carry
 
-    The undocumented instructions are every NMOS 6502's (the NES's too), named as ca65's 6502X
+    The undocumented instructions are every NMOS 6502's (NES's too), named as ca65's 6502X
     names them; asm6f calls SHA AHX and ANE XAA.
 
 # ---------------------------------------------------------------------------------------
@@ -62,7 +62,7 @@ text
         bit 6  V  a signed overflow of ADC or SBC; BIT's bit 6
         bit 5  -  always 1 when pushed
         bit 4  B  only on the stack: 1 pushed by PHP and BRK, 0 by an interrupt
-        bit 3  D  decimal mode for ADC and SBC (none on the NES's 2A03)
+        bit 3  D  decimal mode for ADC and SBC (none on NES's 2A03)
         bit 2  I  maskable interrupts (IRQ) off
         bit 1  Z  the result was zero
         bit 0  C  carry: out of an addition or a shift; no borrow in a subtraction
@@ -119,9 +119,9 @@ also NMI, IRQ, RESET, vectors
 text
     The 6502 takes three: their addresses (vectors) are the last six bytes of memory.
 
-        FFFAh  NMI      cannot be masked (on the NES: the start of the vertical blank)
+        FFFAh  NMI      cannot be masked (on NES: the start of the vertical blank)
         FFFCh  RESET    at power on and reset: I set, S down by 3
-        FFFEh  IRQ/BRK  masked by I (on the NES: the APU's frame counter and DMC, mappers)
+        FFFEh  IRQ/BRK  masked by I (on NES: the APU's frame counter and DMC, mappers)
 
     An NMI or an IRQ pushes PC and P (B 0), sets I and jumps through its vector; BRK does the
     same with B 1. RTI returns. An IRQ handler tells BRK from an IRQ by B in the pushed P.
@@ -235,7 +235,7 @@ text
     signed overflow (two numbers of one sign giving the other). Clear C first (CLC) for a
     plain addition; for 16 bits, add the low bytes, then the high ones with the carry.
 
-    With D set the 6502 adds in decimal (BCD); the NES's 2A03 has no decimal mode.
+    With D set the 6502 adds in decimal (BCD); NES's 2A03 has no decimal mode.
 example
     clc
     lda score
@@ -252,7 +252,7 @@ text
     borrow was needed (A was at least M), V a signed overflow. Set C first (SEC) for a plain
     subtraction.
 
-    With D set the 6502 subtracts in decimal (BCD); the NES's 2A03 has no decimal mode.
+    With D set the 6502 subtracts in decimal (BCD); NES's 2A03 has no decimal mode.
 example
     sec
     lda lives
@@ -491,7 +491,7 @@ see sed
 
 topic sed
 text
-    Sets D: ADC and SBC in decimal (BCD) on the 6502; the NES's 2A03 ignores it.
+    Sets D: ADC and SBC in decimal (BCD) on the 6502; NES's 2A03 ignores it.
 see cld
 
 topic clv
@@ -536,7 +536,7 @@ see lax
 topic lax
 text
     Loads A and X with one byte. Undocumented. LAX #n is unstable: it ANDs (A OR a constant)
-    with n, the constant one chip's own (the NES's: FFh, so A = X = n).
+    with n, the constant one chip's own (NES's: FFh, so A = X = n).
 see lda, ldx, sax
 
 topic dcp

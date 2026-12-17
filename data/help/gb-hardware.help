@@ -1,0 +1,621 @@
+# Game Boy's hardware: its memory, the LCD, the sound, the pad, the timer, the cartridge
+# and the Color's own. Each register by Pan Docs' name, with its address and the names
+# hardware.inc (RGBDS) and GBDK give it. The format: ide/help/IDEHelpBook.h.
+book Game Boy hardware
+shelf Game Boy
+place 72
+platforms gb
+languages sm83asm c
+ignorecase
+text
+    Game Boy's hardware (the Pocket's and the Color's too), for programs that talk to it
+    straight:
+
+    - the memory: the cartridge's ROM and RAM, VRAM, work RAM, OAM, the registers, HRAM;
+    - the LCD: its registers FF40h-FF4Bh, the tiles, the tile maps, the window, the sprites
+      and OAM DMA;
+    - the sound: two pulses, a wave and a noise (FF10h-FF3Fh);
+    - the pad, the timer, the serial port and the interrupts;
+    - the cartridge: its header and the MBCs;
+    - the Color's: its palettes, VRAM's and work RAM's banks, double speed and HDMA.
+
+    Each topic is named as Pan Docs names the register, its address beside it; hardware.inc's
+    names (rLCDC) and GBDK's (LCDC_REG) find it too.
+
+# ---------------------------------------------------------------------------------------
+section Memory and timing
+
+topic Memory map
+text
+    What the CPU sees:
+
+        0000h-3FFFh  the cartridge's ROM, bank 0 (the [[Cartridge header]] at 0100h)
+        4000h-7FFFh  the cartridge's ROM, a bank the [[MBCs|MBC]] chooses
+        8000h-97FFh  VRAM: the [[Tiles]] (the Color: two banks, [[VBK]])
+        9800h-9FFFh  VRAM: the two [[Tile maps]]
+        A000h-BFFFh  the cartridge's RAM, if it has some (the MBC turns it on)
+        C000h-CFFFh  work RAM, 4 KB
+        D000h-DFFFh  work RAM, 4 KB more (the Color: banks 1-7, [[SVBK]])
+        E000h-FDFFh  work RAM again (echo RAM: not to be used)
+        FE00h-FE9Fh  [[OAM]]: the sprites
+        FEA0h-FEFFh  nothing to be used
+        FF00h-FF7Fh  the registers
+        FF80h-FFFEh  HRAM, 127 bytes: always there, even during [[DMA|OAM DMA]]
+        FFFFh        [[IE]]
+
+    VRAM is closed to the CPU while the LCD draws a line (mode 3), OAM while it reads or
+    draws (modes 2 and 3): see [[LCD modes]]. With the LCD off both are free.
+see Models, LCD modes
+
+topic Models
+also DMG, MGB, CGB, Game Boy Color, Pocket
+text
+    The machines RIDE51 runs (gb.machine):
+
+        Game Boy (DMG)          four shades of green; 8 KB of work RAM, 8 KB of VRAM
+        Game Boy Pocket (MGB)   four shades of grey; otherwise Game Boy
+        Game Boy Color (CGB)    colors ([[BCPS]]), 32 KB of work RAM, 16 KB of VRAM, double
+                                speed ([[KEY1]]), [[HDMA5|HDMA]]
+
+    The CPU runs at 4.194304 MHz (1.048576 MHz in machine cycles; twice that in the Color's
+    double speed); a picture takes 70224 clocks: 59.73 a second. The Color runs a cartridge
+    in color when its header says so ([[Cartridge header]], 0143h), else in Game Boy's
+    mode with palettes of its boot.
+
+    The boot leaves A 01h (the Pocket FFh, the Color 11h), so a program can tell them apart.
+see Memory map, Cartridge header
+
+topic LCD modes
+also VBlank, vertical blank, HBlank
+text
+    The LCD draws 144 lines of 160 pixels, then waits 10 lines (the vertical blank): 154
+    lines of 456 clocks each. Each line goes through modes ([[STAT]] bits 1-0):
+
+        mode 2   80 clocks         reading OAM for the line's sprites (OAM closed)
+        mode 3   172-289 clocks    drawing (VRAM and OAM closed)
+        mode 0   the rest          the horizontal blank: all open
+        mode 1   lines 144-153     the vertical blank: all open, 4560 clocks
+
+    The vertical blank is when a program changes VRAM and OAM, and when the LCD may be
+    turned off ([[LCDC]] bit 7: never while it draws). Its interrupt ([[IE]] bit 0) is the
+    picture's clock.
+see LY, STAT, LCDC
+
+# ---------------------------------------------------------------------------------------
+section LCD
+
+topic LCDC
+also $FF40, FF40h, 0xFF40, rLCDC, LCDC_REG
+syntax
+    ld a, %10000011         ; on: the background and the sprites
+    ldh [rLCDC], a
+text
+    The LCD's control.
+
+        bit 7  the LCD on (off only in the vertical blank)
+        bit 6  the window's tile map at 9C00h (0: 9800h)
+        bit 5  the window on
+        bit 4  the background's and the window's tiles from 8000h (0: from 8800h, 9000h
+               tile 0)
+        bit 3  the background's tile map at 9C00h (0: 9800h)
+        bit 2  sprites 8 x 16 (0: 8 x 8)
+        bit 1  the sprites on
+        bit 0  the background and the window on (the Color: off, the sprites over them all)
+see STAT, Tiles, Tile maps, Window, OAM
+
+topic STAT
+also $FF41, FF41h, 0xFF41, rSTAT, STAT_REG
+text
+    The LCD's state, and when it interrupts ([[IE]] bit 1).
+
+        bit 6  interrupt when LY = LYC
+        bit 5  interrupt at mode 2
+        bit 4  interrupt at mode 1
+        bit 3  interrupt at mode 0
+        bit 2  LY = LYC (read only)
+        bits 1-0  the mode ([[LCD modes]], read only)
+
+    Waiting for a mode: loop while STAT's bits 1-0 differ (VRAM is free when bit 1 is 0).
+example
+    .wait:
+        ldh a, [rSTAT]
+        and %00000010           ; bit 1: mode 2 or 3
+        jr nz, .wait
+see LCD modes, LYC
+
+topic SCY
+also $FF42, FF42h, 0xFF42, rSCY, SCY_REG
+text
+    The background's scroll down, 0-255: the tile map's line at the screen's top. Its 256 x
+    256 pixels wrap.
+see SCX, Tile maps
+
+topic SCX
+also $FF43, FF43h, 0xFF43, rSCX, SCX_REG
+text
+    The background's scroll right, 0-255: the tile map's column at the screen's left. Changed
+    in the horizontal blank, each line can scroll on its own.
+see SCY, Tile maps
+
+topic LY
+also $FF44, FF44h, 0xFF44, rLY, LY_REG
+text
+    The line being drawn, 0-153 (144-153: the vertical blank). Read only.
+example
+    .wait:
+        ldh a, [rLY]
+        cp 144
+        jr c, .wait             ; until the vertical blank
+see LYC, LCD modes
+
+topic LYC
+also $FF45, FF45h, 0xFF45, rLYC, LYC_REG
+text
+    A line to compare LY with: STAT's bit 2 is set while they are equal, and with STAT's bit
+    6 an interrupt comes then (a raster effect at that line).
+see LY, STAT
+
+topic DMA
+also $FF46, FF46h, 0xFF46, rDMA, DMA_REG, OAM DMA
+text
+    OAM DMA: writing XXh copies 160 bytes from XX00h to [[OAM]], in 160 machine cycles. The
+    CPU can only read HRAM meanwhile, so the routine that starts it waits there. Done in the
+    vertical blank, from a copy of OAM in work RAM.
+example
+        ; copied to HRAM at the start, called in the vertical blank
+    DMARoutine:
+        ld a, HIGH(wShadowOAM)
+        ldh [rDMA], a
+        ld a, 40
+    .wait:
+        dec a
+        jr nz, .wait
+        ret
+see OAM
+
+topic BGP
+also $FF47, FF47h, 0xFF47, rBGP, BGP_REG
+text
+    The background's and the window's shades (Game Boy; the Color in its Game Boy
+    mode): two bits a color, a shade each (0 white to 3 black).
+
+        bits 7-6  color 3     bits 5-4  color 2     bits 3-2  color 1     bits 1-0  color 0
+
+    %11100100 shows the colors as they are.
+see OBP0, BCPS
+
+topic OBP0
+also $FF48, FF48h, 0xFF48, rOBP0, OBP0_REG
+text
+    Sprites' shades, palette 0 ([[OAM]] attribute bit 4 = 0): as [[BGP]], but color 0 is
+    transparent (its bits not used).
+see OBP1, BGP
+
+topic OBP1
+also $FF49, FF49h, 0xFF49, rOBP1, OBP1_REG
+text
+    Sprites' shades, palette 1 ([[OAM]] attribute bit 4 = 1): as [[OBP0]].
+see OBP0
+
+topic WY
+also $FF4A, FF4Ah, 0xFF4A, rWY, WY_REG
+text
+    The [[Window]]'s top line on the screen, 0-143.
+see WX, Window
+
+topic WX
+also $FF4B, FF4Bh, 0xFF4B, rWX, WX_REG
+text
+    The [[Window]]'s left column on the screen plus 7: 7 puts it at the left edge, 0-6 and
+    166 have glitches.
+see WY, Window
+
+topic Tiles
+also tile data
+text
+    The pictures are of tiles: 8 x 8 pixels of two bits (four colors), 16 bytes each, two a
+    row (the low bits of its pixels, then the high bits; bit 7 the leftmost pixel).
+
+    VRAM holds 384 (8000h-97FFh; the Color 768, in two banks), in three blocks of 128:
+
+        8000h-87FFh  sprites' tiles 0-127; the background's 0-127 with LCDC bit 4 set
+        8800h-8FFFh  tiles 128-255 for both
+        9000h-97FFh  the background's 0-127 with LCDC bit 4 clear (then -128 to 127)
+
+    Sprites always take 8000h's numbering.
+example
+    ; a ball: each row its low bits, then its high bits
+    db $3C, $3C, $7E, $42, $FF, $81, $FF, $81
+    db $FF, $81, $FF, $81, $7E, $42, $3C, $3C
+see Tile maps, LCDC, OAM
+
+topic Tile maps
+also background, BG map
+text
+    Two maps of 32 x 32 tiles' numbers: 9800h-9BFFh and 9C00h-9FFFh. The background shows
+    one ([[LCDC]] bit 3) through a 160 x 144 view scrolled by [[SCX]] and [[SCY]]; the
+    [[Window]] one (LCDC bit 6). Row y, column x is at the map's start + 32 * y + x.
+
+    On the Color, VRAM bank 1 at the same place holds each tile's attributes:
+
+        bit 7     over the sprites
+        bit 6     flipped vertically
+        bit 5     flipped horizontally
+        bit 3     the tile from VRAM bank 1
+        bits 2-0  the palette ([[BCPS]])
+see Tiles, Window, VBK
+
+topic Window
+text
+    A second background over the first, not scrolled: from [[WX]] - 7, [[WY]] to the right
+    and bottom edges, of the tile map LCDC bit 6 chooses. A bar of scores, a dialog's box.
+    LCDC bit 5 turns it on.
+see WX, WY, LCDC
+
+topic OAM
+also sprites, objects
+text
+    The sprites' table, FE00h-FE9Fh: 40 sprites, 4 bytes each.
+
+        byte 0  Y + 16 (0 or 160 and more: hidden)
+        byte 1  X + 8 (0 or 168 and more: hidden)
+        byte 2  the tile (8 x 16: its top tile, bit 0 ignored)
+        byte 3  attributes:
+                  bit 7     behind the background's colors 1-3
+                  bit 6     flipped vertically
+                  bit 5     flipped horizontally
+                  bit 4     Game Boy's palette: OBP1 (0: OBP0)
+                  bit 3     the Color: the tile from VRAM bank 1
+                  bits 2-0  the Color: the palette ([[OCPS]])
+
+    A line shows 10 sprites at most (the first ten in OAM). Of two over each other, Game Boy shows the one with the smaller X (then the first in OAM), the Color the first
+    in OAM ([[OPRI]]). OAM is written through [[DMA]] or in the vertical blank.
+see DMA, Tiles, LCDC
+
+# ---------------------------------------------------------------------------------------
+section Pad, timer, serial and interrupts
+
+topic P1
+also $FF00, FF00h, 0xFF00, rP1, JOYP, P1_REG, joypad, pad
+text
+    The pad: write which half is read, then read it (a 0 is a button pressed).
+
+        bit 5  0: the buttons (Start, Select, B, A)
+        bit 4  0: the D-pad (Down, Up, Left, Right)
+        bits 3-0  read: Down/Start, Up/Select, Left/B, Right/A
+
+    Read it a few times after the choice: the lines take a moment to settle. Write 30h after,
+    to choose neither. Its interrupt ([[IE]] bit 4) comes when a line goes low.
+example
+    ld a, %00100000         ; the D-pad
+    ldh [rP1], a
+    ldh a, [rP1]
+    ldh a, [rP1]            ; settled
+    cpl
+    and $0F                 ; the D-pad, 1 a pressed one
+see IE
+
+topic DIV
+also $FF04, FF04h, 0xFF04, rDIV, DIV_REG
+text
+    A counter going up 16384 times a second (32768 in double speed). Writing any value makes
+    it 0. A seed for random numbers.
+see TIMA, TAC
+
+topic TIMA
+also $FF05, FF05h, 0xFF05, rTIMA, TIMA_REG, timer
+text
+    The timer's counter: goes up at [[TAC]]'s rate; past FFh it starts again from [[TMA]]
+    and asks for the timer's interrupt ([[IE]] bit 2).
+see TMA, TAC
+
+topic TMA
+also $FF06, FF06h, 0xFF06, rTMA, TMA_REG
+text
+    What [[TIMA]] starts again from when it passes FFh: 256 - TMA counts between interrupts.
+see TIMA, TAC
+
+topic TAC
+also $FF07, FF07h, 0xFF07, rTAC, TAC_REG
+text
+    The timer's control.
+
+        bit 2     the timer on
+        bits 1-0  its rate: 00 4096 Hz, 01 262144 Hz, 10 65536 Hz, 11 16384 Hz
+                  (twice as fast in double speed)
+see TIMA, TMA, DIV
+
+topic SB
+also $FF01, FF01h, 0xFF01, rSB, SB_REG
+text
+    The serial port's byte: written before a transfer, the byte received read after it.
+see SC
+
+topic SC
+also $FF02, FF02h, 0xFF02, rSC, SC_REG, serial
+text
+    The serial port's control (the link cable).
+
+        bit 7  start a transfer (back to 0 when done, with the serial interrupt, [[IE]]
+               bit 3)
+        bit 1  the Color: the fast clock (262144 Hz)
+        bit 0  this Game Boy's clock (8192 Hz); 0: the other one's
+
+    RIDE51 emulates no link cable: a transfer with this clock ends with FFh received.
+see SB
+
+topic IF
+also $FF0F, FF0Fh, 0xFF0F, rIF, IF_REG
+text
+    The interrupts waiting, a bit each as [[IE]]'s: set by the hardware, cleared when the CPU
+    takes one (or by the program). Clear it before turning interrupts on, or one that came
+    earlier is taken at once.
+see IE
+
+topic IE
+also $FFFF, FFFFh, 0xFFFF, rIE, IE_REG
+text
+    The interrupts wanted:
+
+        bit 0  VBlank   at line 144: the vertical blank        (handler at 0040h)
+        bit 1  STAT     as [[STAT]] chooses                    (0048h)
+        bit 2  Timer    [[TIMA]] past FFh                      (0050h)
+        bit 3  Serial   a transfer done                        (0058h)
+        bit 4  Joypad   a button pressed                       (0060h)
+
+    An interrupt is taken when it is wanted, waiting ([[IF]]) and the CPU's IME is set (EI).
+example
+    ld a, %00000001         ; VBlank
+    ldh [rIE], a
+    xor a
+    ldh [rIF], a
+    ei
+see IF, LCD modes
+
+# ---------------------------------------------------------------------------------------
+section Sound
+
+topic NR52
+also $FF26, FF26h, 0xFF26, rNR52, rAUDENA, NR52_REG, sound
+text
+    The sound's power.
+
+        bit 7     the sound on (0: off, its registers cleared and closed)
+        bits 3-0  the channels playing: noise, wave, pulse 2, pulse 1 (read only)
+
+    The four channels: [[Pulse 1]], [[Pulse 2]], [[Wave channel]], [[Noise channel]]; mixed
+    by [[NR51]] and [[NR50]].
+see NR51, NR50
+
+topic NR51
+also $FF25, FF25h, 0xFF25, rNR51, rAUDTERM, NR51_REG
+text
+    Where each channel is heard.
+
+        bits 7-4  on the left: noise, wave, pulse 2, pulse 1
+        bits 3-0  on the right: noise, wave, pulse 2, pulse 1
+see NR50, NR52
+
+topic NR50
+also $FF24, FF24h, 0xFF24, rNR50, rAUDVOL, NR50_REG
+text
+    The volume of each side: bits 6-4 the left, bits 2-0 the right (0-7: 7 the loudest).
+    Bits 7 and 3 mix the cartridge's sound (none uses it).
+see NR51
+
+topic Pulse 1
+also NR10, NR11, NR12, NR13, NR14, $FF10, $FF11, $FF12, $FF13, $FF14, FF10h
+text
+    A square wave with a sweep of its frequency.
+
+        NR10 FF10h  the sweep: bits 6-4 its pace (0 none), bit 3 down, bits 2-0 its step
+        NR11 FF11h  bits 7-6 the duty (12.5%, 25%, 50%, 75%), bits 5-0 the length (64 - n)
+        NR12 FF12h  the envelope: bits 7-4 the volume to start at, bit 3 up, bits 2-0 its
+                    pace (0 none); bits 7-3 all 0 turn the channel off
+        NR13 FF13h  the period's low 8 bits
+        NR14 FF14h  bit 7 start the note, bit 6 stop at the length, bits 2-0 the period's
+                    high 3 bits
+
+    The frequency is 131072 / (2048 - period) Hz: period 1750 is about 440 Hz.
+example
+    ld a, %10000000         ; 50%
+    ldh [rNR11], a
+    ld a, $F0               ; loud, steady
+    ldh [rNR12], a
+    ld a, LOW(1750)
+    ldh [rNR13], a
+    ld a, $80 | HIGH(1750)  ; start
+    ldh [rNR14], a
+see Pulse 2, NR52
+
+topic Pulse 2
+also NR21, NR22, NR23, NR24, $FF16, $FF17, $FF18, $FF19, FF16h
+text
+    A square wave as [[Pulse 1]]'s, without the sweep: NR21 (FF16h) its duty and length,
+    NR22 (FF17h) its envelope, NR23 (FF18h) and NR24 (FF19h) its period and start.
+see Pulse 1
+
+topic Wave channel
+also NR30, NR31, NR32, NR33, NR34, $FF1A, $FF1B, $FF1C, $FF1D, $FF1E, FF1Ah, wave RAM, $FF30
+text
+    Plays 32 samples of 4 bits from wave RAM (FF30h-FF3Fh, the high half of each byte first).
+
+        NR30 FF1Ah  bit 7 the channel on
+        NR31 FF1Bh  the length (256 - n)
+        NR32 FF1Ch  bits 6-5 the level: 0 silent, 1 100%, 2 50%, 3 25%
+        NR33 FF1Dh  the period's low 8 bits
+        NR34 FF1Eh  bit 7 start, bit 6 stop at the length, bits 2-0 the period's high bits
+
+    The frequency of the whole wave is 65536 / (2048 - period) Hz. Wave RAM is written with
+    the channel off.
+see NR52
+
+topic Noise channel
+also NR41, NR42, NR43, NR44, $FF20, $FF21, $FF22, $FF23, FF20h
+text
+    Noise from a shift register: drums, explosions.
+
+        NR41 FF20h  the length (64 - n)
+        NR42 FF21h  the envelope, as NR12
+        NR43 FF22h  bits 7-4 the clock's shift, bit 3 a short register (7 bits: a tone),
+                    bits 2-0 its divider (0 is 0.5)
+        NR44 FF23h  bit 7 start, bit 6 stop at the length
+
+    It shifts 262144 / (divider * 2^shift) times a second.
+see NR52
+
+# ---------------------------------------------------------------------------------------
+section Cartridge
+
+topic Cartridge header
+also header, $0100, 0100h
+text
+    The cartridge's first bytes after 0100h, which the boot checks and the game's box names:
+
+        0100h-0103h  the entry: usually NOP then JP to the program
+        0104h-0133h  Nintendo's logo (the boot stops if it differs)
+        0134h-0143h  the title, in capitals
+        0143h        the Color: 80h works on both, C0h on the Color only
+        0144h-0145h  the publisher (a new code)
+        0146h        03h: Super Game Boy functions
+        0147h        the cartridge's type ([[MBCs]])
+        0148h        the ROM's size: 32 KB << n
+        0149h        the RAM's size: 0 none, 2 8 KB, 3 32 KB, 4 128 KB, 5 64 KB
+        014Ah        0 Japan, 1 elsewhere
+        014Bh        the publisher (33h: use 0144h)
+        014Ch        the version
+        014Dh        the header's checksum (the boot stops if it is wrong)
+        014Eh-014Fh  the whole ROM's checksum (not checked)
+
+    rgbfix writes the logo and the checksums (-v), pads the ROM (-p) and sets the rest by its
+    options; GBDK's makebin does the same.
+example
+    SECTION "Header", ROM0[$100]
+        nop
+        jp Start
+        ds $150 - @, 0      ; rgbfix fills it
+see MBCs, Models
+
+topic MBCs
+also MBC, mapper, MBC1, MBC2, MBC3, MBC5, banks
+text
+    A cartridge of more than 32 KB has a memory bank controller: writes to its ROM choose
+    the bank at 4000h-7FFFh and turn its RAM on. The type is the header's 0147h:
+
+        00h       ROM only (32 KB)
+        01h-03h   MBC1 (+ RAM, + battery): 2 MB, 32 KB of RAM
+        05h-06h   MBC2 (+ battery): 256 KB, 512 x 4 bits of RAM inside
+        0Fh-13h   MBC3 (+ clock, + RAM, + battery): 2 MB, 32 KB of RAM, a clock
+        19h-1Eh   MBC5 (+ RAM, + battery, + rumble): 8 MB, 128 KB of RAM
+
+    Their registers, written as ROM:
+
+        0000h-1FFFh  0Ah turns the RAM on, anything else off
+        2000h-3FFFh  the ROM's bank at 4000h (MBC5: 2000h its low 8 bits, 3000h the 9th;
+                     MBC1 and MBC3: 0 is 1)
+        4000h-5FFFh  the RAM's bank (MBC1: or the ROM's high bits; MBC3: 08h-0Ch the clock)
+        6000h-7FFFh  MBC1: the banking mode; MBC3: 00h then 01h latches the clock
+
+    RAM with a battery keeps the game's saves: RIDE51 keeps it beside the ROM.
+example
+    ld a, 3
+    ld [$2000], a           ; ROM bank 3 at 4000h
+see Cartridge header
+
+# ---------------------------------------------------------------------------------------
+section Game Boy Color
+
+topic KEY1
+also $FF4D, FF4Dh, 0xFF4D, rKEY1, rSPD, KEY1_REG, double speed
+text
+    The Color's speed: bit 7 the speed now (1 double), bit 0 set to switch at the next
+    [[stop|STOP]]. In double speed the CPU, the timer, DIV and the serial port go twice as
+    fast; the LCD and the sound do not.
+example
+    ld a, 1
+    ldh [rKEY1], a
+    stop                    ; switched
+see Models
+
+topic VBK
+also $FF4F, FF4Fh, 0xFF4F, rVBK, VBK_REG
+text
+    The Color's VRAM bank at 8000h-9FFFh: bit 0. Bank 1 holds 384 more [[Tiles]] and the
+    [[Tile maps]]' attributes.
+see Tile maps, HDMA5
+
+topic SVBK
+also $FF70, FF70h, 0xFF70, rSVBK, rSMBK, SVBK_REG
+text
+    The Color's work RAM bank at D000h-DFFFh: bits 2-0, 1-7 (0 is 1).
+see Memory map
+
+topic BCPS
+also $FF68, FF68h, 0xFF68, rBCPS, rBGPI, BCPS_REG, palettes, colors
+text
+    The Color's background palettes: 8 of 4 colors, 64 bytes reached through BCPS and
+    [[BCPD]].
+
+        bit 7     BCPD's writes move on to the next byte
+        bits 5-0  the byte: palette * 8 + color * 2 (+ 1 the high byte)
+
+    A color is a word, its low byte first: bits 4-0 red, 9-5 green, 14-10 blue (0-31 each).
+    The palettes are closed while the LCD draws (mode 3).
+example
+    ld a, $80               ; palette 0, color 0, moving on
+    ldh [rBCPS], a
+    ld a, LOW(%0_00000_11111_00000)     ; green
+    ldh [rBCPD], a
+    ld a, HIGH(%0_00000_11111_00000)
+    ldh [rBCPD], a
+see BCPD, OCPS, Tile maps
+
+topic BCPD
+also $FF69, FF69h, 0xFF69, rBCPD, rBGPD, BCPD_REG
+text
+    The byte of the background palettes [[BCPS]] points at: read or written.
+see BCPS
+
+topic OCPS
+also $FF6A, FF6Ah, 0xFF6A, rOCPS, rOBPI, OCPS_REG
+text
+    The Color's sprite palettes, as [[BCPS]]: 8 of 4 colors (color 0 transparent), through
+    [[OCPD]].
+see OCPD, BCPS, OAM
+
+topic OCPD
+also $FF6B, FF6Bh, 0xFF6B, rOCPD, rOBPD, OCPD_REG
+text
+    The byte of the sprite palettes [[OCPS]] points at.
+see OCPS
+
+topic OPRI
+also $FF6C, FF6Ch, 0xFF6C, rOPRI
+text
+    The Color's sprites over each other: bit 0 clear, the first in OAM wins; set (as Game Boy), the one with the smaller X. The boot sets it for Game Boy's cartridges.
+see OAM
+
+topic HDMA5
+also $FF55, FF55h, 0xFF55, rHDMA5, HDMA5_REG, HDMA, HDMA1, HDMA2, HDMA3, HDMA4, $FF51, $FF52, $FF53, $FF54
+text
+    The Color's copies to VRAM. HDMA1 and HDMA2 (FF51h, FF52h) are the source (its low 4
+    bits ignored), HDMA3 and HDMA4 (FF53h, FF54h) the destination in VRAM; writing HDMA5
+    starts it:
+
+        bit 7     0: all at once (the CPU waits); 1: 16 bytes in each horizontal blank
+        bits 6-0  the length: (n + 1) * 16 bytes
+
+    Read, HDMA5 gives what is left (bit 7 set: done); writing it with bit 7 clear during a
+    copy of the blanks stops it.
+example
+    ld a, HIGH(Tiles)
+    ldh [rHDMA1], a
+    ld a, LOW(Tiles)
+    ldh [rHDMA2], a
+    ld a, HIGH($8000)
+    ldh [rHDMA3], a
+    xor a
+    ldh [rHDMA4], a
+    ld a, 256 / 16 - 1      ; 256 bytes, at once
+    ldh [rHDMA5], a
+see VBK

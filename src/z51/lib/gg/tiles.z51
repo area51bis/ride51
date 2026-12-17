@@ -1,0 +1,86 @@
+/// tiles.z51 — the Game Gear's tiles and the cells showing them. A tile is 8 x 8 pixels of
+/// 16 colors, 32 bytes: its lines from the top, each 4 bytes, the bits 0-3 of its 8 pixels' colors
+/// (bit 7 of a byte the pixel on the left). There are 448 (0-447: 256 and on are also the
+/// sprites'). A cell's name says its tile (0-511) and flags: GG_TILE_FLIP_X, GG_TILE_FLIP_Y, the
+/// sprites' palette (GG_TILE_SPRITE_PALETTE) and in front of the sprites (GG_TILE_IN_FRONT, its
+/// pixels of color 0 behind them): gg_put_tile(x, y, 5 | GG_TILE_FLIP_X).
+///
+/// A cell (x, y) is the screen's, the LCD's 20 x 18 from its top left; the names are 32 x 28 round
+/// them (columns 20-25 and 26-31 left and right of the LCD, rows 18-24 and 25-27 under and above
+/// it, wrapping round): a cell past the LCD is drawn where it scrolls into view.
+import "gg/screen"
+
+#include "mode4.inc"
+#include "vdp_calls.inc"
+#include "mode4_tiles.inc"
+
+const GG_TILE_FLIP_X = _TILE_FLIP_X
+const GG_TILE_FLIP_Y = _TILE_FLIP_Y
+const GG_TILE_SPRITE_PALETTE = _TILE_SPRITE_PALETTE
+const GG_TILE_IN_FRONT = _TILE_IN_FRONT
+
+/// n tiles from tile `first`, 32 bytes each from `data`
+inline fn gg_set_tiles(first: word, data: *byte, n: word) {
+    _set_tiles(first, data, n)
+}
+
+/// n tiles from tile `first` with two colors, from 8 bytes each (a bit a pixel, 1 ink): a font,
+/// a picture of one color
+inline fn gg_set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    _set_mono_tiles(first, data, n, ink, paper)
+}
+
+/// a cell's name's VRAM address (x 0-31, y 0-27, from the LCD's top left)
+inline fn gg_get_name_addr(x: byte, y: byte): word {
+    return _get_name_addr(x, y)
+}
+
+/// the cell (x, y) shows a tile, with its flags
+inline fn gg_put_tile(x: byte, y: byte, tile: word) {
+    _put_tile(x, y, tile)
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `tiles` (with their flags), a row after another
+/// (its rows do not wrap round the names' right edge)
+inline fn gg_put_tiles(x: byte, y: byte, w: byte, h: byte, tiles: *word) {
+    _put_tiles(x, y, w, h, tiles)
+}
+
+/// a rectangle of cells from (x, y), w x h, all one tile
+inline fn gg_fill_tiles(x: byte, y: byte, w: byte, h: byte, tile: word) {
+    _fill_tiles(x, y, w, h, tile)
+}
+
+/// the cells moved: x pixels to the right (0-255, wrapping round), y up (0-223, the 28 rows of
+/// names wrapping round); 0, 0 the LCD on cells (0, 0) to (19, 17)
+inline fn gg_set_background_scroll(x: byte, y: byte) {
+    _set_background_scroll(x, y)
+}
+
+/// the VDP's left column (8 pixels, left of the LCD) in the border's color, as Master System games
+/// that scroll sideways do
+inline fn gg_set_left_column_hidden(hide: bool) {
+    _set_r0(0x20, hide)
+}
+
+/// the top two rows not scrolled sideways (a status line over a background that scrolls)
+inline fn gg_set_top_rows_fixed(fixed: bool) {
+    _set_r0(0x40, fixed)
+}
+
+/// the right 8 columns not scrolled up and down
+inline fn gg_set_right_columns_fixed(fixed: bool) {
+    _set_r0(0x80, fixed)
+}
+
+/// the interrupt every n lines as well as each frame (1-255; 0 none): the interrupt fn changes
+/// the scroll or the colors from a line on (gg_is_line_interrupt tells it which); halt() ends at
+/// each
+inline fn gg_set_line_interrupt(n: byte) {
+    _set_line_interrupt(n)
+}
+
+/// in the interrupt fn: whether it was a line's interrupt (not the frame's)
+inline fn gg_is_line_interrupt(): bool {
+    return _is_line_interrupt()
+}

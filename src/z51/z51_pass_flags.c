@@ -16,7 +16,7 @@
  * code, both ways of a conditional jump, an unconditional one to its label; a call, a return, an
  * unknown jump or too long a way count as read (the answer is always safe). */
 
-enum { LV_A = 1, LV_FZ = 2, LV_FC = 4, LV_FO = 8 /* S, P/V */, LV_F = 14 };
+enum { LV_A = Z51_LV_A, LV_FZ = Z51_LV_FZ, LV_FC = Z51_LV_FC, LV_FO = Z51_LV_FO, LV_F = Z51_LV_F };
 
 /* what an instruction does with A and the flags: reads (LV_*), writes (LV_*, wholly); its jump:
  * 0 none, 1 always (to target), 2 conditional (to target), 3 a return, 4 out of sight (a call...)
@@ -31,14 +31,7 @@ static void insn_af(const char *l, int *reads, int *writes, int *jump, char *tar
         return;
     }
     char o[96];
-    snprintf(o, sizeof o, "%s", ops);
-    for (char *q = o; *q; q++) {
-        if (*q == ';') {
-            *q = 0;
-        } else {
-            *q = (char)z51_lower(*q);
-        }
-    }
+    z51_lower_ops(ops, o, sizeof o);
     size_t on = strlen(o);
     while (on && (o[on - 1] == ' ' || o[on - 1] == '\t')) {
         o[--on] = 0;
@@ -296,6 +289,11 @@ static bool live_from(Z51Lines *L, int i, int what, int at_ret, int depth)
     return what != 0;
 }
 
+bool z51_af_live_from(Z51Lines *L, int i, int what, int at_ret)
+{
+    return live_from(L, i, what, at_ret, 0);
+}
+
 /* the bit of a power of two, or -1 */
 static int one_bit(int v)
 {
@@ -309,7 +307,7 @@ static int one_bit(int v)
 
 /* what a RET still needs (LV_*: the result) in the routine a line starts (a label without a '.'),
  * else `now` */
-static int ret_needs(Z51 *r, const char *l, int now)
+int z51_ret_needs(Z51 *r, const char *l, int now)
 {
     char fname[300];
     if (!l || !z51_label_name(l, fname, sizeof fname) || strchr(fname, '.')) {
@@ -341,7 +339,7 @@ static void pushes_undone(Z51 *r, Z51Lines *L, const bool *own)
     int at_ret = LV_A | LV_F;
     for (int i = 0; i < L->n; i++) {
         const char *a = L->text[i];
-        at_ret = ret_needs(r, a, at_ret);
+        at_ret = z51_ret_needs(r, a, at_ret);
         if (!a || own[i] || strncmp(a, "\tpush ", 6)) {
             continue;
         }
@@ -394,7 +392,7 @@ void z51_bits_pass(Z51 *r)
     int at_ret = LV_A | LV_F; /* what the current function's RET needs (its result) */
     for (int i = 0; i < L.n; i++) {
         char *a = L.text[i];
-        at_ret = ret_needs(r, a, at_ret);
+        at_ret = z51_ret_needs(r, a, at_ret);
         if (!a || z51_is_comment(a) || z51_is_label(a) || own[i]) {
             continue;
         }
@@ -409,9 +407,7 @@ void z51_bits_pass(Z51 *r)
         /* DEC r / LD A,r / OR A (a count tested again after DEC set Z): the LD and the OR go when A
          * and the flags DEC leaves otherwise (carry, sign, P/V) are not needed after; a label
          * between them that nothing names is no way in */
-        if (sscanf(a, "\tdec %7[a-z]%n", reg, &used) == 1 && !a[used] && strlen(reg) <= 3 &&
-            strcmp(reg, "a") && strchr("bcdehli", reg[0]) &&
-            (strlen(reg) == 1 || !strcmp(reg, "ixh") || !strcmp(reg, "ixl"))) {
+        if (sscanf(a, "\tdec %7[a-z]%n", reg, &used) == 1 && !a[used] && z51_byte_reg(reg) >= 0) {
             int q = j;
             char lname[300];
             while (q >= 0 && L.text[q] && z51_label_name(L.text[q], lname, sizeof lname) &&
@@ -432,12 +428,9 @@ void z51_bits_pass(Z51 *r)
         if (!own[j] && !z51_is_label(b) && sscanf(a, "\tld a,%7[a-z]%n", reg, &used) == 1 &&
             !a[used]) {
             int u2 = 0;
-            static const char *const rr[] = { "b", "c", "d", "e", "h", "l", "ixh", "ixl", NULL };
             bool rx = false, ry = false;
             if (sscanf(b, "\tld %7[a-z],a%n", reg2, &u2) == 1 && !b[u2]) {
-                for (int q = 0; rr[q]; q++) {
-                    rx |= !strcmp(reg, rr[q]), ry |= !strcmp(reg2, rr[q]);
-                }
+                rx = z51_byte_reg(reg) >= 0, ry = z51_byte_reg(reg2) >= 0;
             }
             bool ixr = reg[0] == 'i' || reg2[0] == 'i',
                  hl = strchr("hl", reg[0]) || strchr("hl", reg2[0]);

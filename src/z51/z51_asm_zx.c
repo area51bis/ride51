@@ -70,42 +70,114 @@ static const uint8_t ZX_UDG_DATA[168] = {
 
 /* ---- Where bytes go -------------------------------------------------------------------------- */
 
-/* On DEVICE ZXSPECTRUM128, C000h on is the bank in slot 3 (banks 5 and 2
- * are also the memory at 4000h and 8000h). */
+/* The devices with banks: the 128K's at C000h (5 and 2 also the memory at 4000h and 8000h), the
+ * 6128's extra 4-7 at 4000h (1 its own memory there), the Sega mapper's slot 2 at 8000h (a
+ * cartridge's 16 KB banks; 0 and 1 the ROM at 0000h and 4000h, which slots 0 and 1 keep); the
+ * SNES's LoROM banks of 32 KB at 8000h of banks 01h-3Fh (bank 00h's the 64K's); a Game Boy MBC5
+ * cartridge's at 4000h (0 the ROM at 0000h). */
+static const Z51AsmBanked BANKED[] = {
+    { "zxspectrum128", 128, 0xC000, 0x4000, 3, 0, 7, 0, { { 5, 0x4000 }, { 2, 0x8000 } },
+      "the 128K has banks 0 to 7" },
+    { "amstradcpc6128", Z51_ASM_CPC6128, 0x4000, 0x4000, 1, 4, 7, 1, { { 1, 0x4000 }, { -1, 0 } },
+      "at 4000h the 6128 has its bank 1 or the extra 4 to 7" },
+    { "segamapper", Z51_ASM_SEGA, 0x8000, 0x4000, 2, 0, Z51_BANK_COUNT - 1, 2,
+      { { 0, 0x0000 }, { 1, 0x4000 } }, "the Sega mapper has banks 0 to 63 here" },
+    { "msxascii16", Z51_ASM_ASCII16, 0x4000, 0x4000, 1, 2, Z51_BANK_COUNT - 1, 0,
+      { { 0, 0x4000 }, { -1, 0 } }, "at 4000h the MegaROM has its bank 0 or 2 to 63" },
+    { "msxmapper", Z51_ASM_MAPPER, 0x4000, 0x4000, 1, 4, 7, 2, { { 2, 0x4000 }, { -1, 0 } },
+      "at 4000h the MSX2 has its segment 2 or 4 to 7" },
+    { "nesbanks", Z51_ASM_NES, 0x8000, 0x4000, 2, 0, 30, 0, { { -1, 0 }, { -1, 0 } },
+      "at 8000h the NES's cartridge has banks 0 to 30" },
+    { "sneslorom", Z51_ASM_SNES, 0x8000, 0x8000, 0, 1, 63, 0, { { 0, 0x8000 }, { -1, 0 } },
+      "at 8000h the SNES's LoROM cartridge has banks 0 to 63" },
+    { "gbmbc5", Z51_ASM_MBC5, 0x4000, 0x4000, 1, 1, Z51_BANK_COUNT - 1, 1,
+      { { 0, 0x0000 }, { -1, 0 } }, "at 4000h the MBC5 cartridge has banks 1 to 63" },
+};
+
+const Z51AsmBanked *z51_asm_banked(int device)
+{
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(BANKED); i++) {
+        if (BANKED[i].id == device) {
+            return &BANKED[i];
+        }
+    }
+    return NULL;
+}
+
+const Z51AsmBanked *z51_asm_banked_named(const char *word, size_t length)
+{
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(BANKED); i++) {
+        if (z51_asm_same_word(word, length, BANKED[i].name)) {
+            return &BANKED[i];
+        }
+    }
+    return NULL;
+}
+
+int32_t z51_asm_same(const Z51AsmBanked *d, int bank)
+{
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(d->same); i++) {
+        if (d->same[i].bank == bank) {
+            return d->same[i].at;
+        }
+    }
+    return -1;
+}
+
+bool z51_asm_page_ok(const Z51AsmBanked *d, int bank)
+{
+    return z51_asm_same(d, bank) >= 0 || (bank >= d->first && bank <= d->last);
+}
+
+/* Bank `bank`'s bytes, its used bits after them: made zeros when first written. */
+static uint8_t *bank_memory(Z51Asm *a, int bank)
+{
+    if (!a->banks[bank]) {
+        a->banks[bank] = (uint8_t *)core_alloc_zero(Z51_ASM_BANK_MAX + Z51_ASM_BANK_MAX / 8u);
+    }
+    return a->banks[bank];
+}
+
+/* In the window of a device with banks, the bank shown there (or the 64K where it is the 64K's
+ * memory); elsewhere the 64K. */
 uint8_t *z51_asm_cell(Z51Asm *a, uint32_t address, uint8_t **used, int *bit)
 {
-    if (a->device == Z51_ASM_CPC6128 && a->bank >= 4 && (address & 0xFFFFu) >= 0x4000u &&
-        (address & 0xFFFFu) < 0x8000u) {   /* the 6128's extra bank at 4000h */
-        uint32_t offset = (address & 0xFFFFu) - 0x4000u;
-        *bit = (int)(offset & 7u);
-        *used = &a->banks_used[a->bank][offset >> 3];
-        return &a->banks[a->bank][offset];
-    }
-    bool banked = a->device == 128 && (address & 0xFFFFu) >= 0xC000u;
+    const Z51AsmBanked *d = z51_asm_banked(a->device);
     address &= 0xFFFFu;
-    if (banked && a->bank != 5 && a->bank != 2) {
-        uint32_t offset = address - 0xC000u;
-        *bit = (int)(offset & 7u);
-        *used = &a->banks_used[a->bank][offset >> 3];
-        return &a->banks[a->bank][offset];
-    }
-    if (banked) {
-        address = (a->bank == 5 ? 0x4000u : 0x8000u) + (address - 0xC000u);
+    if (d && address >= d->window && address < (uint32_t)d->window + d->size) {
+        int32_t same = z51_asm_same(d, a->bank);
+        uint32_t offset = address - d->window;
+        if (same < 0) {
+            uint8_t *bank = bank_memory(a, a->bank);
+            *bit = (int)(offset & 7u);
+            *used = bank + Z51_ASM_BANK_MAX + (offset >> 3);
+            return bank + offset;
+        }
+        address = (uint32_t)same + offset;
     }
     *bit = (int)(address & 7u);
     *used = &a->used[address >> 3];
     return &a->memory[address];
 }
 
+/* The bank a byte at `address` is in: the one in the window (none when that is the memory
+ * always there, the 6128's 1), or one that is the 64K's memory there; -1 none. */
 int z51_asm_line_bank(const Z51Asm *a, uint32_t address)
 {
-    if (a->device == Z51_ASM_CPC6128) {
-        return a->bank >= 4 && address >= 0x4000u && address < 0x8000u ? a->bank : -1;
-    }
-    if (a->device != 128) {
+    const Z51AsmBanked *d = z51_asm_banked(a->device);
+    if (!d) {
         return -1;
     }
-    return address >= 0xC000u ? a->bank : address >= 0x8000u ? 2 : address >= 0x4000u ? 5 : -1;
+    if (address >= d->window && address < (uint32_t)d->window + d->size) {
+        return z51_asm_same(d, a->bank) == d->window ? -1 : a->bank;
+    }
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(d->same); i++) {
+        if (d->same[i].bank >= 0 && d->same[i].at != d->window && address >= d->same[i].at &&
+            address < (uint32_t)d->same[i].at + d->size) {
+            return d->same[i].bank;
+        }
+    }
+    return -1;
 }
 
 void z51_asm_emit(Z51Asm *a, int value)
@@ -155,7 +227,7 @@ void z51_asm_zx_init_memory(Z51Asm *a)
     memset(a->memory + 0x5800, 0x38, 0x300);                     /* INK 0, PAPER 7 */
     memcpy(a->memory + ZX_UDG, ZX_UDG_DATA, sizeof ZX_UDG_DATA);
     if (a->device == 128) {
-        memcpy(a->banks[0] + (ZX_UDG - 0xC000u), ZX_UDG_DATA, sizeof ZX_UDG_DATA);
+        memcpy(bank_memory(a, 0) + (ZX_UDG - 0xC000u), ZX_UDG_DATA, sizeof ZX_UDG_DATA);
     }
     memcpy(a->memory + ZX_SYSVARS, ZX_SYSVARS_DATA, sizeof ZX_SYSVARS_DATA);
     a->memory[ZX_SYSVARS + 0xB2] = (uint8_t)a->ramtop;           /* RAMTOP */

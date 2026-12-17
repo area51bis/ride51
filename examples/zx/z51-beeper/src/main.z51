@@ -1,0 +1,22 @@
+// beeper — the Spectrum 48K's sound: its speaker, a bit of port FEh the program flips, plays a
+// scale (the program waits while it sounds); the border, the same port's bits 0-2, takes each
+// note's color.
+
+import "zx/beeper"
+import "zx/screen"
+import "text"
+import "notes"
+
+const SCALE: byte[8] = [NOTE_C4, NOTE_D4, NOTE_E4, NOTE_F4, NOTE_G4, NOTE_A4, NOTE_B4,
+                        NOTE_C4 + OCTAVE]
+
+fn main() {
+    set_cursor_pos(0, 0)
+    print("THE BEEPER AND THE BORDER\0")
+    loop {
+        for i in 0..<8 {
+            zx_set_border(i)
+            zx_beeper_play_note(SCALE[i], 15)
+        }
+    }
+}

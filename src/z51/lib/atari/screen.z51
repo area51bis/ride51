@@ -1,0 +1,491 @@
+/// screen.z51 — the Atari's screen: ANTIC reads a display list and the screen's memory and GTIA
+/// colors what it gives, inside the border (the background's color, COLBK); 4 players and 4
+/// missiles over it (sprites.z51). Its registers by "Mapping the Atari"'s names (F1 on one: the
+/// help's Atari 8-bit hardware).
+///
+/// The screen mode the program starts in is ATARI_SCREEN: 0 the text (the default), 24 rows of
+/// 40 characters of 8 x 8 pixels (ANTIC's mode 2); 1 the tiles, 24 rows of 40 characters of 4 x
+/// 8 pixels twice as wide, each one of 4 pens (mode 4: tiles.z51), each row tiles or text
+/// (atari_set_row_mode); 2 the bitmap, 320 x 192 pixels (mode F); 3 the multicolor bitmap, 160 x
+/// 192 pixels twice as wide, each one of 4 pens (mode E). A program that changes between them
+/// as it runs (atari_set_mode) has each compiled in (ATARI_SCREEN_n); ATARI_BITMAP_W and
+/// ATARI_TEXT_COLUMNS then follow the mode. On a bitmap, text is drawn into it (on the
+/// multicolor one 20 columns, the characters in pen 1).
+///
+/// The start-up switches the OS ROM and BASIC out (PORTB) and gives the screen the RAM under the
+/// OS: the cells at C000h (ATARI_SCREEN_MEMORY, a byte a cell: its character, bit 7 inverse; the
+/// tiles' COLPF3 for pen 3) and their characters at C400h (ATARI_CHARS, 128 of 8 bytes), the
+/// display lists at D800h-D9FFh, the players and missiles at D800h-DFFFh (ATARI_PM_MEMORY;
+/// single-line, from DB00h), the bitmap at E010h
+/// (ATARI_BITMAP: 192 lines of 40 bytes); all cleared. The colors are the program's: the
+/// start-up leaves the OS's (its COLOR0-COLOR4: the background blue, the characters light blue,
+/// the border black). The program has the RAM from 2000h to BFFFh, and the whole zero page.
+///
+/// The text's and the bitmap's 1s take COLPF1's luminance on COLPF2's color: they have one
+/// color, the whole screen's (atari_set_color), on the background's (atari_set_background). The
+/// multicolor bitmap's pens are COLBK (0, the border's too), COLPF0-COLPF2 (1-3;
+/// atari_set_pen_color); the tiles' the same, a cell's bit 7 making its pen 3 COLPF3. Colors are
+/// bytes: a hue (0-15) in the high nibble, a luminance (0-14, even) in the low one
+/// (atari_get_color).
+#include "_modes.inc"
+
+/// ANTIC's registers
+const ATARI_DMACTL = 0xD400       // DMA: the playfield's width, players, missiles, the list
+const ATARI_CHACTL = 0xD401       // characters: inverse, upside down
+const ATARI_DLISTL = 0xD402       // the display list's address (DLISTH after it)
+const ATARI_HSCROL = 0xD404
+const ATARI_VSCROL = 0xD405
+const ATARI_PMBASE = 0xD407       // the players' and missiles' page
+const ATARI_CHBASE = 0xD409       // the characters' page
+const ATARI_WSYNC = 0xD40A        // a write waits for the line's end
+const ATARI_VCOUNT = 0xD40B       // the line drawn, halved
+const ATARI_NMIEN = 0xD40E
+/// GTIA's registers
+const ATARI_HPOSP0 = 0xD000       // player 0's x (then players 1-3, missiles 0-3)
+const ATARI_SIZEP0 = 0xD008       // player 0's width (then 1-3; SIZEM the missiles')
+const ATARI_SIZEM = 0xD00C
+const ATARI_GRAFP0 = 0xD00D       // player 0's pixels without DMA (then 1-3; GRAFM)
+const ATARI_GRAFM = 0xD011
+const ATARI_COLPM0 = 0xD012       // player and missile 0's color (then 1-3)
+const ATARI_COLPF0 = 0xD016       // the playfield's colors 0-3
+const ATARI_COLPF1 = 0xD017
+const ATARI_COLPF2 = 0xD018
+const ATARI_COLPF3 = 0xD019
+const ATARI_COLBK = 0xD01A        // the background's and the border's
+const ATARI_PRIOR = 0xD01B
+const ATARI_VDELAY = 0xD01C
+const ATARI_GRACTL = 0xD01D
+const ATARI_HITCLR = 0xD01E
+const ATARI_CONSOL = 0xD01F
+const ATARI_M0PF = 0xD000         // read: the collisions (M0PF-M3PF, P0PF, M0PL, P0PL)
+const ATARI_P0PF = 0xD004
+const ATARI_M0PL = 0xD008
+const ATARI_P0PL = 0xD00C
+const ATARI_TRIG0 = 0xD010        // read: joystick 1's trigger (TRIG1 joystick 2's)
+const ATARI_PAL = 0xD014          // read: bits 3-1 000 on PAL
+
+/// the screen's memory, as the start-up places it
+const ATARI_SCREEN_MEMORY = 0xC000
+const ATARI_CHARS = 0xC400
+const ATARI_PM_MEMORY = 0xD800
+const ATARI_BITMAP = 0xE010
+
+/// the hues (atari_get_color)
+const ATARI_HUE_GREY = 0
+const ATARI_HUE_GOLD = 1
+const ATARI_HUE_ORANGE = 2
+const ATARI_HUE_RED_ORANGE = 3
+const ATARI_HUE_PINK = 4
+const ATARI_HUE_PURPLE = 5
+const ATARI_HUE_PURPLE_BLUE = 6
+const ATARI_HUE_BLUE = 7
+const ATARI_HUE_LIGHT_BLUE = 8
+const ATARI_HUE_TURQUOISE = 9
+const ATARI_HUE_GREEN_BLUE = 10
+const ATARI_HUE_GREEN = 11
+const ATARI_HUE_YELLOW_GREEN = 12
+const ATARI_HUE_ORANGE_GREEN = 13
+const ATARI_HUE_LIGHT_ORANGE = 14
+const ATARI_HUE_ORANGE_2 = 15
+
+/// some colors
+const ATARI_BLACK = 0x00
+const ATARI_DARK_GREY = 0x04
+const ATARI_GREY = 0x08
+const ATARI_WHITE = 0x0E
+const ATARI_YELLOW = 0x1E
+const ATARI_ORANGE = 0x28
+const ATARI_RED = 0x34
+const ATARI_PINK = 0x48
+const ATARI_PURPLE = 0x56
+const ATARI_BLUE = 0x84
+const ATARI_LIGHT_BLUE = 0x9A
+const ATARI_CYAN = 0xAA
+const ATARI_GREEN = 0xC6
+const ATARI_LIGHT_GREEN = 0xCA
+const ATARI_BROWN = 0xF4
+
+/// the cells
+const ATARI_COLUMNS = 40
+const ATARI_ROWS = 24
+/// the screen's pixels across and down (the players' positions are in them)
+const ATARI_SCREEN_W: word = 320
+const ATARI_SCREEN_H: byte = 192
+
+/// the screen's modes (atari_set_mode)
+const ATARI_MODE_TEXT = 0               // 40 x 24 characters of 8 x 8 (ANTIC's mode 2)
+const ATARI_MODE_TILES = 1              // 40 x 24 characters of 4 x 8, four pens (mode 4)
+const ATARI_MODE_BITMAP = 2             // 320 x 192, the 1s in COLPF1's luminance (mode F)
+const ATARI_MODE_MULTICOLOR_BITMAP = 3  // 160 x 192, four pens (mode E)
+
+#if ATARI_SCREENS > 1
+/// the screen's mode now (atari_set_mode sets it)
+#if ATARI_SCREEN == 3
+var atari_current_screen_mode: byte = 3
+#elif ATARI_SCREEN == 2
+var atari_current_screen_mode: byte = 2
+#elif ATARI_SCREEN == 1
+var atari_current_screen_mode: byte = 1
+#else
+var atari_current_screen_mode: byte
+#endif
+#endif
+
+/// the mode's pixels across (graphics.z51's, the common layer's): 320, the multicolor bitmap's
+/// 160; and text's columns: 40, the multicolor bitmap's 20 (its characters 16 x 8 pixels). With
+/// the multicolor bitmap and another mode, the mode's: atari_set_mode sets them
+#if defined(_ATARI_MULTI) && ATARI_SCREENS > 1
+#if ATARI_SCREEN == 3
+var ATARI_BITMAP_W: word = 160
+var ATARI_TEXT_COLUMNS: byte = 20
+#else
+var ATARI_BITMAP_W: word = 320
+var ATARI_TEXT_COLUMNS: byte = 40
+#endif
+#elif defined(_ATARI_MULTI)
+const ATARI_BITMAP_W: word = 160
+const ATARI_TEXT_COLUMNS = 20
+#else
+const ATARI_BITMAP_W: word = 320
+const ATARI_TEXT_COLUMNS = 40
+#endif
+
+/// whether the screen is a bitmap (ATARI_MODE_BITMAP, ATARI_MODE_MULTICOLOR_BITMAP) now
+inline fn atari_is_bitmap(): bool {
+#if defined(_ATARI_BOTH)
+    return atari_current_screen_mode >= ATARI_MODE_BITMAP
+#elif defined(_ATARI_BITMAP_ONLY)
+    return true
+#else
+    return false
+#endif
+}
+
+/// whether the screen is the tiles' now
+inline fn atari_is_tiles(): bool {
+#if !defined(_ATARI_TILES)
+    return false
+#elif ATARI_SCREENS == 1
+    return true
+#else
+    return atari_current_screen_mode == ATARI_MODE_TILES
+#endif
+}
+
+/// whether the screen is the multicolor bitmap now
+inline fn atari_is_multicolor_bitmap(): bool {
+#if !defined(_ATARI_MULTI)
+    return false
+#elif ATARI_SCREENS == 1
+    return true
+#else
+    return atari_current_screen_mode == ATARI_MODE_MULTICOLOR_BITMAP
+#endif
+}
+
+/// each mode's display list (the start-up's: the text's at D800h, the tiles' at D9E0h, the
+/// bitmaps' at D820h and D900h)
+const _DISPLAY_LIST: word[4] = [0xD800, 0xD9E0, 0xD820, 0xD900]
+
+/// the screen's mode (ATARI_MODE_), from the next frame: its display list (at the vertical
+/// blank). The library's text and graphics are for the modes the program has (ATARI_SCREEN_n);
+/// the colors stay (each mode's are set as it needs them)
+fn atari_set_mode(m: byte) {
+    while mem[ATARI_VCOUNT] < 124 { }
+    var dl = _DISPLAY_LIST[m]
+    mem[ATARI_DLISTL] = lo(dl)
+    mem[ATARI_DLISTL + 1] = hi(dl)
+#if ATARI_SCREENS > 1
+    atari_current_screen_mode = m
+#endif
+#if defined(_ATARI_MULTI) && ATARI_SCREENS > 1
+    if m == ATARI_MODE_MULTICOLOR_BITMAP {
+        ATARI_BITMAP_W = 160
+        ATARI_TEXT_COLUMNS = 20
+    } else {
+        ATARI_BITMAP_W = 320
+        ATARI_TEXT_COLUMNS = 40
+    }
+#endif
+}
+
+/// the TV systems (atari_get_tv_system)
+const ATARI_PAL_TV = 0
+const ATARI_NTSC_TV = 1
+
+/// DMACTL as the program left it (it cannot be read): the start-up's, the playfield of normal
+/// width and the display list read (sprites.z51 adds the players and missiles)
+var atari_dmactl: byte = 0x22
+
+/// a color: hue (0-15, ATARI_HUE_), luminance (0-15; GTIA shows 8 levels, the even ones)
+inline fn atari_get_color(hue: byte, luminance: byte): byte {
+    return hue << 4 | luminance & 15
+}
+
+/// the characters' color: their luminance, COLPF1's (their hue is the background's)
+fn atari_set_color(c: byte) {
+    mem[ATARI_COLPF1] = c
+}
+
+/// the color behind the characters (COLPF2)
+fn atari_set_background(c: byte) {
+    mem[ATARI_COLPF2] = c
+}
+
+/// the border's color (COLBK; in mode 2 the screen's edges, above and below it)
+fn atari_set_border(c: byte) {
+    mem[ATARI_COLBK] = c
+}
+
+/// playfield color i (0-3: COLPF0-COLPF3)
+fn atari_set_playfield_color(i: byte, c: byte) {
+    mem[ATARI_COLPF0 + (word)i] = c
+}
+
+#if defined(_ATARI_TILES)
+/// the rows' modes (atari_set_row_mode)
+const ATARI_ROW_TEXT = 2                // ANTIC's mode 2: 40 characters of 8 x 8, one color
+const ATARI_ROW_TILES = 4               // mode 4: 40 tiles of 4 x 8 pixels, four pens
+
+/// row y (0-23) of the tiles' screen (ATARI_SCREEN 1) shows its cells as text (ATARI_ROW_TEXT:
+/// the characters of 8 x 8, the text's color) or as tiles (ATARI_ROW_TILES, all at the start):
+/// its entry in the display list, from the next frame
+fn atari_set_row_mode(y: byte, m: byte) {
+    var e = _row_entry(y)
+    e[0] = e[0] & 0xF0 | m
+}
+
+/// row y's mode (ATARI_ROW_TEXT, ATARI_ROW_TILES)
+fn atari_get_row_mode(y: byte): byte {
+    return _row_entry(y)[0] & 0x0F
+}
+#endif
+
+#if defined(_ATARI_MULTI) || defined(_ATARI_TILES)
+/// (each pen's register's low byte: COLBK, COLPF0-COLPF2)
+const _PEN_REG: byte[4] = [0x1A, 0x16, 0x17, 0x18]
+
+/// the multicolor bitmap's and the tiles' pen p's color (0-3; 0 the background's and the
+/// border's; a tile's pen 3 in a cell of bit 7: atari_set_playfield_color(3, c))
+fn atari_set_pen_color(p: byte, c: byte) {
+    mem[0xD000 + (word)_PEN_REG[p & 3]] = c
+}
+#endif
+
+/// (row y's entry in the display list of the mode in use: a line of the bitmaps; after the blank
+/// lines, the first with its address after it, as the bitmaps' line 102, F000h's)
+fn _row_entry(y: byte): *byte {
+#if ATARI_SCREENS > 1
+    var e = (*byte)_DISPLAY_LIST[atari_current_screen_mode] + 3
+#else
+    var e = (*byte)_DISPLAY_LIST[ATARI_SCREEN] + 3
+#endif
+    if y == 0 { return e }
+    if atari_is_bitmap() && y > 102 { return e + 4 + (word)y }
+    return e + 2 + (word)y
+}
+
+/// a row's flags (atari_set_row_flags): the interrupt fn run at its end, its cells scrolled
+/// sideways by HSCROL (ANTIC then reads 48 bytes for it, not 40), up by VSCROL
+const ATARI_ROW_INTERRUPT = 0x80
+const ATARI_ROW_VSCROLL = 0x20
+const ATARI_ROW_HSCROLL = 0x10
+
+/// the display list interrupts' count: 0 in the vertical blank's interrupt fn, then 1, 2... at
+/// each row of ATARI_ROW_INTERRUPT (the NMI's)
+var atari_dli: byte
+
+/// row y's flags (ATARI_ROW_..., OR'd; a bitmap's line 0-191), in the display list of the mode in
+/// use, from the next frame: with ATARI_ROW_INTERRUPT the interrupt fn runs at the row's last
+/// line, atari_dli telling which (colors changed there after atari_wait_line_end start at the
+/// next row's top)
+fn atari_set_row_flags(y: byte, flags: byte) {
+    var e = _row_entry(y)
+    e[0] = e[0] & 0x4F | flags & 0xB0
+    if flags & ATARI_ROW_INTERRUPT != 0 {
+        atari_dli = 0
+        mem[ATARI_NMIEN] = 0xC0
+    }
+}
+
+/// HSCROL and VSCROL: the rows of ATARI_ROW_HSCROLL moved 0-15 color clocks right, those of
+/// ATARI_ROW_VSCROLL 0-15 lines up
+fn atari_set_fine_scroll(x: byte, y: byte) {
+    mem[ATARI_HSCROL] = x
+    mem[ATARI_VSCROL] = y
+}
+
+/// DMACTL (its shadow kept: atari_dmactl)
+fn atari_set_dmactl(v: byte) {
+    atari_dmactl = v
+    mem[ATARI_DMACTL] = v
+}
+
+/// the screen shown, or only the border's color (ANTIC then leaves the processor nearly all its
+/// cycles); the players and missiles stay
+fn atari_set_screen_visible(on: bool) {
+    if on {
+        atari_set_dmactl(atari_dmactl | 0x22)
+    } else {
+        atari_set_dmactl(atari_dmactl & 0xDC)
+    }
+}
+
+/// the line ANTIC draws now, halved (0-130 NTSC, 0-155 PAL; the screen 16-111)
+inline fn atari_get_line(): byte {
+    return mem[ATARI_VCOUNT]
+}
+
+/// until the end of the line ANTIC draws (WSYNC): a color changed after it changes from the next
+asm fn atari_wait_line_end() {
+    sta 0xD40A
+    rts
+}
+
+/// the TV system (ATARI_PAL_TV, ATARI_NTSC_TV): GTIA's PAL register
+inline fn atari_get_tv_system(): byte {
+    if mem[ATARI_PAL] & 0x0E == 0 { return ATARI_PAL_TV }
+    return ATARI_NTSC_TV
+}
+
+/// frames a second: 50 (PAL) or 60 (NTSC)
+inline fn atari_get_frame_rate(): byte {
+    if mem[ATARI_PAL] & 0x0E == 0 { return 50 }
+    return 60
+}
+
+/// each row's first cell, from the screen's start (0, 40, 80... 920)
+const ATARI_ROW_OFFSETS: word[24] = [0, 40, 80, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480,
+                                     520, 560, 600, 640, 680, 720, 760, 800, 840, 880, 920]
+
+/// every cell character 0; on a bitmap every pixel 0 (pen 0)
+fn atari_clear_screen() {
+#if !defined(_ATARI_TEXT_ONLY)
+    if atari_is_bitmap() {
+        _clear_bitmap()
+        return
+    }
+#endif
+#if !defined(_ATARI_BITMAP_ONLY)
+    _clear_text()
+#endif
+}
+
+/// the whole screen up a row of cells; the last row character 0 (on a bitmap, its 8 lines 0)
+fn atari_scroll_up() {
+#if !defined(_ATARI_TEXT_ONLY)
+    if atari_is_bitmap() {
+        _up_bitmap()
+        return
+    }
+#endif
+#if !defined(_ATARI_BITMAP_ONLY)
+    _up_text()
+#endif
+}
+
+/// the bitmap's 7680 bytes (E010h-FE0Fh) 0
+asm fn _clear_bitmap() {
+    lda #0x10
+    sta @r0
+    lda #0xE0
+    sta @r0+1
+    lda #0
+    tay
+    ldx #30
+page:
+    sta (@r0),y
+    iny
+    bne page
+    inc @r0+1
+    dex
+    bne page
+    rts
+}
+
+/// the bitmap's lines from 8 on up 8 (7360 bytes from E150h to E010h), the last 8's 320 bytes 0
+asm fn _up_bitmap() {
+    ldy #0x10
+    sty @r0
+    ldy #0x50
+    sty @r2
+    lda #0xE0
+    sta @r0+1
+    lda #0xE1
+    sta @r2+1
+    ldy #0
+    ldx #28
+page:
+    lda (@r2),y
+    sta (@r0),y
+    iny
+    bne page
+    inc @r0+1
+    inc @r2+1
+    dex
+    bne page
+rest:
+    lda (@r2),y
+    sta (@r0),y
+    iny
+    cpy #192
+    bne rest
+    lda #0
+clear:
+    sta (@r0),y
+    iny
+    bne clear
+    inc @r0+1
+clear2:
+    sta (@r0),y
+    iny
+    bne clear2
+    rts
+}
+
+/// every cell character 0
+asm fn _clear_text() {
+    lda #0
+    tax
+page:
+    sta 0xC000,x
+    sta 0xC100,x
+    sta 0xC200,x
+    sta 0xC2C0,x
+    inx
+    bne page
+    rts
+}
+
+/// the text's cells up a row; the last row character 0
+asm fn _up_text() {
+    ldx #0
+page0:
+    lda 0xC028,x
+    sta 0xC000,x
+    inx
+    bne page0
+page1:
+    lda 0xC128,x
+    sta 0xC100,x
+    inx
+    bne page1
+page2:
+    lda 0xC228,x
+    sta 0xC200,x
+    inx
+    bne page2
+rest:
+    lda 0xC328,x
+    sta 0xC300,x
+    inx
+    cpx #152
+    bne rest
+    lda #0
+clear:
+    sta 0xC300,x
+    inx
+    cpx #192
+    bne clear
+    rts
+}

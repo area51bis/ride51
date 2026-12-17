@@ -87,10 +87,10 @@ static RdpFlow flow_of(const M6502IsaInsn *insn)
     }
 }
 
-static void decode(void *user, uint16_t address, RdpInsn *out)
+static void decode(void *user, uint32_t address, RdpInsn *out)
 {
     M6502IsaInsn insn;
-    decode_at((const M6502Debug *)user, address, &insn);
+    decode_at((const M6502Debug *)user, (uint16_t)address, &insn);
     out->length = insn.length;
     out->flow = (uint8_t)flow_of(&insn);
     m6502isa_format(&insn, out->text, sizeof out->text);

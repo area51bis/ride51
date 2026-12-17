@@ -1,15 +1,36 @@
-/// keys.z51 — the keyboard, the same on every machine that has one (not the Master System: its
-/// pads are sms/pads'): whether a key is down, and the keys every keyboard has (KEY_A to KEY_Z,
-/// KEY_0 to KEY_9...). Made of the machine's module (zx/keys, cpc/keys, msx/keys), which has
-/// the rest of its keyboard.
+/// keys.z51 — the keyboard, the same on every machine that has one (not the Master System or the
+/// Game Gear: their pads are sms/pads' and gg/pads'): whether a key is down, and the keys every
+/// keyboard has (KEY_A to KEY_Z, KEY_0 to KEY_9...). Made of the machine's module (zx/keys,
+/// cpc/keys, msx/keys, the SC-3000's sg/keys, c64/keys, zx81/keys, atari/keys), which has the
+/// rest of its keyboard (KEY_ENTER the ZX81's NEWLINE).
 #if ZX
 import "zx/keys"
 #elif CPC
 import "cpc/keys"
 #elif MSX
 import "msx/keys"
+#elif SC3000
+import "sg/keys"
+#elif C64
+import "c64/keys"
+#elif ATARI
+import "atari/keys"
+#elif ZX81
+import "zx81/keys"
+#elif SG_1000
+#error "the SG-1000 has no keyboard (the SC-3000's: --machine sc3000)"
+#elif COLECOVISION
+#error "the ColecoVision has no keyboard (its keypads: coleco/controllers)"
 #elif MASTER_SYSTEM
-#error "the Master System has no the keyboard"
+#error "the Master System has no keyboard"
+#elif GAME_GEAR
+#error "the Game Gear has no keyboard"
+#elif NES
+#error "the NES has no keyboard"
+#elif SNES
+#error "the SNES has no keyboard"
+#elif GAME_BOY
+#error "the Game Boy has no keyboard"
 #endif
 
 /// a key down now
@@ -20,6 +41,14 @@ inline fn is_key_down(k: word): bool {
     return cpc_is_key_down(k)
 #elif MSX
     return msx_is_key_down(k)
+#elif SC3000
+    return sg_is_key_down(k)
+#elif C64
+    return c64_is_key_down(k)
+#elif ATARI
+    return atari_is_key_down(k)
+#elif ZX81
+    return zx81_is_key_down(k)
 #endif
 }
 
@@ -31,6 +60,14 @@ inline fn is_any_key_down(): bool {
     return cpc_is_any_key_down()
 #elif MSX
     return msx_is_any_key_down()
+#elif SC3000
+    return sg_is_any_key_down()
+#elif C64
+    return c64_is_any_key_down()
+#elif ATARI
+    return atari_is_any_key_down()
+#elif ZX81
+    return zx81_is_any_key_down()
 #endif
 }
 
@@ -42,6 +79,14 @@ inline fn get_key_down(): word {
     return cpc_get_key_down()
 #elif MSX
     return msx_get_key_down()
+#elif SC3000
+    return sg_get_key_down()
+#elif C64
+    return c64_get_key_down()
+#elif ATARI
+    return atari_get_key_down()
+#elif ZX81
+    return zx81_get_key_down()
 #endif
 }
 
@@ -53,6 +98,14 @@ inline fn wait_key() {
     cpc_wait_key()
 #elif MSX
     msx_wait_key()
+#elif SC3000
+    sg_wait_key()
+#elif C64
+    c64_wait_key()
+#elif ATARI
+    atari_wait_key()
+#elif ZX81
+    zx81_wait_key()
 #endif
 }
 
@@ -177,4 +230,164 @@ const KEY_Z = MSX_KEY_Z
 const KEY_ENTER = MSX_KEY_ENTER
 const KEY_SHIFT = MSX_KEY_SHIFT
 const KEY_SPACE = MSX_KEY_SPACE
+#elif SC3000
+const KEY_0 = SG_KEY_0
+const KEY_1 = SG_KEY_1
+const KEY_2 = SG_KEY_2
+const KEY_3 = SG_KEY_3
+const KEY_4 = SG_KEY_4
+const KEY_5 = SG_KEY_5
+const KEY_6 = SG_KEY_6
+const KEY_7 = SG_KEY_7
+const KEY_8 = SG_KEY_8
+const KEY_9 = SG_KEY_9
+const KEY_A = SG_KEY_A
+const KEY_B = SG_KEY_B
+const KEY_C = SG_KEY_C
+const KEY_D = SG_KEY_D
+const KEY_E = SG_KEY_E
+const KEY_F = SG_KEY_F
+const KEY_G = SG_KEY_G
+const KEY_H = SG_KEY_H
+const KEY_I = SG_KEY_I
+const KEY_J = SG_KEY_J
+const KEY_K = SG_KEY_K
+const KEY_L = SG_KEY_L
+const KEY_M = SG_KEY_M
+const KEY_N = SG_KEY_N
+const KEY_O = SG_KEY_O
+const KEY_P = SG_KEY_P
+const KEY_Q = SG_KEY_Q
+const KEY_R = SG_KEY_R
+const KEY_S = SG_KEY_S
+const KEY_T = SG_KEY_T
+const KEY_U = SG_KEY_U
+const KEY_V = SG_KEY_V
+const KEY_W = SG_KEY_W
+const KEY_X = SG_KEY_X
+const KEY_Y = SG_KEY_Y
+const KEY_Z = SG_KEY_Z
+const KEY_ENTER = SG_KEY_ENTER
+const KEY_SHIFT = SG_KEY_SHIFT
+const KEY_SPACE = SG_KEY_SPACE
+#elif C64
+const KEY_0 = C64_KEY_0
+const KEY_1 = C64_KEY_1
+const KEY_2 = C64_KEY_2
+const KEY_3 = C64_KEY_3
+const KEY_4 = C64_KEY_4
+const KEY_5 = C64_KEY_5
+const KEY_6 = C64_KEY_6
+const KEY_7 = C64_KEY_7
+const KEY_8 = C64_KEY_8
+const KEY_9 = C64_KEY_9
+const KEY_A = C64_KEY_A
+const KEY_B = C64_KEY_B
+const KEY_C = C64_KEY_C
+const KEY_D = C64_KEY_D
+const KEY_E = C64_KEY_E
+const KEY_F = C64_KEY_F
+const KEY_G = C64_KEY_G
+const KEY_H = C64_KEY_H
+const KEY_I = C64_KEY_I
+const KEY_J = C64_KEY_J
+const KEY_K = C64_KEY_K
+const KEY_L = C64_KEY_L
+const KEY_M = C64_KEY_M
+const KEY_N = C64_KEY_N
+const KEY_O = C64_KEY_O
+const KEY_P = C64_KEY_P
+const KEY_Q = C64_KEY_Q
+const KEY_R = C64_KEY_R
+const KEY_S = C64_KEY_S
+const KEY_T = C64_KEY_T
+const KEY_U = C64_KEY_U
+const KEY_V = C64_KEY_V
+const KEY_W = C64_KEY_W
+const KEY_X = C64_KEY_X
+const KEY_Y = C64_KEY_Y
+const KEY_Z = C64_KEY_Z
+const KEY_ENTER = C64_KEY_ENTER
+const KEY_SHIFT = C64_KEY_SHIFT
+const KEY_SPACE = C64_KEY_SPACE
+#elif ATARI
+const KEY_0 = ATARI_KEY_0
+const KEY_1 = ATARI_KEY_1
+const KEY_2 = ATARI_KEY_2
+const KEY_3 = ATARI_KEY_3
+const KEY_4 = ATARI_KEY_4
+const KEY_5 = ATARI_KEY_5
+const KEY_6 = ATARI_KEY_6
+const KEY_7 = ATARI_KEY_7
+const KEY_8 = ATARI_KEY_8
+const KEY_9 = ATARI_KEY_9
+const KEY_A = ATARI_KEY_A
+const KEY_B = ATARI_KEY_B
+const KEY_C = ATARI_KEY_C
+const KEY_D = ATARI_KEY_D
+const KEY_E = ATARI_KEY_E
+const KEY_F = ATARI_KEY_F
+const KEY_G = ATARI_KEY_G
+const KEY_H = ATARI_KEY_H
+const KEY_I = ATARI_KEY_I
+const KEY_J = ATARI_KEY_J
+const KEY_K = ATARI_KEY_K
+const KEY_L = ATARI_KEY_L
+const KEY_M = ATARI_KEY_M
+const KEY_N = ATARI_KEY_N
+const KEY_O = ATARI_KEY_O
+const KEY_P = ATARI_KEY_P
+const KEY_Q = ATARI_KEY_Q
+const KEY_R = ATARI_KEY_R
+const KEY_S = ATARI_KEY_S
+const KEY_T = ATARI_KEY_T
+const KEY_U = ATARI_KEY_U
+const KEY_V = ATARI_KEY_V
+const KEY_W = ATARI_KEY_W
+const KEY_X = ATARI_KEY_X
+const KEY_Y = ATARI_KEY_Y
+const KEY_Z = ATARI_KEY_Z
+const KEY_ENTER = ATARI_KEY_ENTER
+const KEY_SHIFT = ATARI_KEY_SHIFT
+const KEY_SPACE = ATARI_KEY_SPACE
+#elif ZX81
+const KEY_0 = ZX81_KEY_0
+const KEY_1 = ZX81_KEY_1
+const KEY_2 = ZX81_KEY_2
+const KEY_3 = ZX81_KEY_3
+const KEY_4 = ZX81_KEY_4
+const KEY_5 = ZX81_KEY_5
+const KEY_6 = ZX81_KEY_6
+const KEY_7 = ZX81_KEY_7
+const KEY_8 = ZX81_KEY_8
+const KEY_9 = ZX81_KEY_9
+const KEY_A = ZX81_KEY_A
+const KEY_B = ZX81_KEY_B
+const KEY_C = ZX81_KEY_C
+const KEY_D = ZX81_KEY_D
+const KEY_E = ZX81_KEY_E
+const KEY_F = ZX81_KEY_F
+const KEY_G = ZX81_KEY_G
+const KEY_H = ZX81_KEY_H
+const KEY_I = ZX81_KEY_I
+const KEY_J = ZX81_KEY_J
+const KEY_K = ZX81_KEY_K
+const KEY_L = ZX81_KEY_L
+const KEY_M = ZX81_KEY_M
+const KEY_N = ZX81_KEY_N
+const KEY_O = ZX81_KEY_O
+const KEY_P = ZX81_KEY_P
+const KEY_Q = ZX81_KEY_Q
+const KEY_R = ZX81_KEY_R
+const KEY_S = ZX81_KEY_S
+const KEY_T = ZX81_KEY_T
+const KEY_U = ZX81_KEY_U
+const KEY_V = ZX81_KEY_V
+const KEY_W = ZX81_KEY_W
+const KEY_X = ZX81_KEY_X
+const KEY_Y = ZX81_KEY_Y
+const KEY_Z = ZX81_KEY_Z
+const KEY_ENTER = ZX81_KEY_NEWLINE
+const KEY_SHIFT = ZX81_KEY_SHIFT
+const KEY_SPACE = ZX81_KEY_SPACE
 #endif

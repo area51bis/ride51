@@ -1,5 +1,5 @@
-# The Amstrad CPC's hardware (D-091): the Gate Array, the CRTC, the PPI, the AY, the
-# keyboard, the memory, the firmware's entry points; checked against cpc51 (src/emu/cpc).
+# Amstrad CPC's hardware (D-091): the Gate Array, the CRTC, the PPI, the AY, the
+# keyboard, the memory, the firmware's entry points; checked against ride-cpc (src/emu/cpc).
 # The format: ide/help/IDEHelpBook.h.
 book Amstrad CPC hardware
 shelf Amstrad CPC
@@ -8,7 +8,7 @@ platforms amstradcpc
 languages z80asm z51 c
 ignorecase
 text
-    The CPC's hardware, for programs that talk to it straight.
+    CPC's hardware, for programs that talk to it straight.
 
     Each device is chosen by one line of the address's high byte, low:
 
@@ -152,7 +152,7 @@ syntax
     ld b,0BFh
     in a,(c)
 text
-    Reads the CRTC. What it gives depends on the CRTC's type (0-4, by the CPC's model):
+    Reads the CRTC. What it gives depends on the CRTC's type (0-4, by CPC's model):
     registers 12-17 on some, a status on others.
 see Port BCxxh
 
@@ -258,7 +258,7 @@ text
     The AY-3-8912 is reached through the PPI: its data on [[Port F4xxh|port A]], its function
     on bits 6-7 of [[Port F6xxh|port C]].
 
-    Its registers are the Spectrum 128K's:
+    Its registers are Spectrum 128K's:
 
         0-5     the three tones' periods
         6       the noise's period

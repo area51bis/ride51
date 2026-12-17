@@ -8,6 +8,8 @@
  */
 #include "emu/tape/tape.h"
 
+#include "emu/tape/tape_c64.h"
+
 #include "core/alloc.h"
 #include "core/inflate.h"
 
@@ -278,9 +280,9 @@ static bool data_block(const Tape *t, const TapeBlock *b, DataBlock *d)
     d->last_bits = 8;
     switch (b->id) {
     case 0x10:
-        d->data = t->is_tzx ? p + 4 : p;
-        d->length = t->is_tzx ? b->size - 4 : b->size;
-        d->pause_ms = t->is_tzx ? u16(p) : TAP_PAUSE_MS;
+        d->data = t->format == TAPE_TZX ? p + 4 : p;
+        d->length = t->format == TAPE_TZX ? b->size - 4 : b->size;
+        d->pause_ms = t->format == TAPE_TZX ? u16(p) : TAP_PAUSE_MS;
         d->pilot = PILOT;
         d->pilots = d->length > 0 && d->data[0] < 0x80 ? HEADER_PILOTS : DATA_PILOTS;
         d->sync1 = SYNC1;
@@ -443,6 +445,44 @@ static bool direct_segment(Tape *t, const uint8_t *p, size_t size, Segment *s)
         return true;
     }
     return pause_segment(t, u16(p + 2), s);
+}
+
+/* A C64 TAP's pulses, read from the whole stream (the blocks only name its parts): a half
+ * cycle each (version 2), or a whole one: low for its first half (the fall the C64 counts as
+ * it begins), high for the rest. */
+static bool c64_segment(Tape *t, Segment *s)
+{
+    TapeCursor *c = &t->cursor;
+    size_t at;
+    uint32_t cycles;
+    if (c->stage == STAGE_START) {
+        c->position = tape_c64_block_start(t, c->block);
+        c->stage = STAGE_SYNC2;
+    }
+    at = c->position;
+    if (!tape_c64_pulse(t, &at, &cycles)) {
+        c->block = t->block_count;
+        return false;
+    }
+    if (t->c64_version != 2 && c->stage != STAGE_DATA) {
+        c->stage = STAGE_DATA;              /* the low half */
+        s->duration = cycles / 2u;
+        s->action = LOW;
+        return true;
+    }
+    if (t->c64_version == 2) {
+        s->duration = cycles;
+        s->action = TOGGLE;
+    } else {
+        c->stage = STAGE_SYNC2;             /* the high half, then the next pulse */
+        s->duration = cycles - cycles / 2u;
+        s->action = HIGH;
+    }
+    c->position = at;
+    while (c->block + 1u < t->block_count && at >= tape_c64_block_start(t, c->block + 1u)) {
+        c->block++;
+    }
+    return true;
 }
 
 /* ---- 19h: generalized data -------------------------------------------------------- */
@@ -704,6 +744,9 @@ static bool next_segment(Tape *t, Segment *s)
         if (++guard > 4u * t->block_count + 16u) {
             return false;                    /* jumps in a circle: nothing to play */
         }
+        if (t->format == TAPE_C64_TAP) {
+            return c64_segment(t, s);
+        }
         switch (b->id) {
         case 0x10: case 0x11: case 0x14:
             data_block(t, b, &d);
@@ -803,19 +846,84 @@ CoreStatus tape_open(Tape *t, const uint8_t *data, size_t size, uint32_t machine
 {
     CoreStatus status;
     memset(t, 0, sizeof *t);
-    t->is_tzx = size >= TZX_HEADER && memcmp(data, "ZXTape!\x1A", 8) == 0;
+    t->format = size >= TZX_HEADER && memcmp(data, "ZXTape!\x1A", 8) == 0 ? TAPE_TZX
+                : size >= 12u && memcmp(data, TAPE_C64_SIGNATURE, 12) == 0  ? TAPE_C64_TAP
+                                                                       : TAPE_ZX_TAP;
     t->data = (uint8_t *)core_alloc(size ? size : 1);
     memcpy(t->data, data, size);
     t->size = size;
-    emu_clock_init(&t->clock, TAPE_HZ, 1, machine_hz);
+    t->hz = TAPE_HZ;
     t->mode_48k = true;
-    status = t->is_tzx ? index_tzx(t, error) : index_tap(t, error);
-    if (status == CORE_STATUS_OK && t->is_tzx) {
+    status = t->format == TAPE_TZX       ? index_tzx(t, error)
+             : t->format == TAPE_C64_TAP ? tape_c64_open(t, error)
+                                         : index_tap(t, error);
+    emu_clock_init(&t->clock, t->hz, 1, machine_hz);
+    if (status == CORE_STATUS_OK && t->format == TAPE_TZX) {
         status = unpack_tzx(t, error);
     }
     if (status != CORE_STATUS_OK) {
         tape_close(t);
     }
+    return status;
+}
+
+/* The ZX81's signal (the TZX specification's 19h example): a bit is pulses of
+ * 150 µs up and 150 µs down, four for a 0 and nine for a 1, then 1300 µs quiet. */
+#define ZX81_HALF      525u
+#define ZX81_GAP       4550u
+#define ZX81_PULSES    18u          /* the most a symbol has (a 1's halves) */
+#define ZX81_LEAD_MS   1000u        /* quiet before the program (the ZX80's LOAD waits 0.48 s) */
+#define ZX81_PAUSE_MS  1000u
+
+static uint8_t *put16(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    return p + 2;
+}
+
+static uint8_t *put32(uint8_t *p, uint32_t v)
+{
+    return put16(put16(p, v & 0xFFFFu), v >> 16);
+}
+
+/* A symbol of `halves` pulses' halves, the last one's quiet after it. */
+static uint8_t *zx81_symbol(uint8_t *p, unsigned halves)
+{
+    unsigned i;
+    *p++ = 0;                                            /* each half toggles the level */
+    for (i = 0; i < ZX81_PULSES; i++) {
+        p = put16(p, i + 1u < halves ? ZX81_HALF : i + 1u == halves ? ZX81_HALF + ZX81_GAP : 0u);
+    }
+    return p;
+}
+
+CoreStatus tape_open_zx81(Tape *t, const uint8_t *data, size_t size, const uint8_t *name,
+                          size_t name_size, uint32_t machine_hz, CoreError *error)
+{
+    size_t bytes = name_size + size, body = 18u + 2u * (1u + 2u * ZX81_PULSES) + bytes;
+    size_t total = TZX_HEADER + 3u + 1u + 4u + body;
+    uint8_t *tzx = (uint8_t *)core_alloc(total), *p = tzx;
+    CoreStatus status;
+    memcpy(p, "ZXTape!\x1A\x01\x14", TZX_HEADER);
+    p += TZX_HEADER;
+    *p++ = 0x20;                                         /* quiet first */
+    p = put16(p, ZX81_LEAD_MS);
+    *p++ = 0x19;
+    p = put32(p, (uint32_t)body);
+    p = put16(p, ZX81_PAUSE_MS);
+    p = put32(p, 0);                                     /* no pilot */
+    *p++ = 0;
+    *p++ = 0;
+    p = put32(p, (uint32_t)(bytes * 8u));
+    *p++ = ZX81_PULSES;
+    *p++ = 2;
+    p = zx81_symbol(p, 8);
+    p = zx81_symbol(p, 18);
+    memcpy(p, name, name_size);
+    memcpy(p + name_size, data, size);
+    status = tape_open(t, tzx, total, machine_hz, error);
+    core_free(tzx);
     return status;
 }
 
@@ -899,6 +1007,24 @@ EmuTime tape_next_edge(const Tape *t)
     return t->playing ? machine_time(t, t->edge_tape) : EMU_TIME_NEVER;
 }
 
+size_t tape_c64_position(const Tape *t)
+{
+    return t->cursor.stage == STAGE_START ? tape_c64_block_start(t, t->cursor.block)
+                                          : t->cursor.position;
+}
+
+void tape_c64_seek(Tape *t, size_t at)
+{
+    size_t block = 0;
+    tape_seek(t, 0);
+    while (block + 1u < t->block_count && at >= tape_c64_block_start(t, block + 1u)) {
+        block++;
+    }
+    t->cursor.block = at < t->c64_length ? block : t->block_count;
+    t->cursor.position = CORE_MIN(at, t->c64_length);
+    t->cursor.stage = STAGE_SYNC2;
+}
+
 bool tape_block_unstarted(const Tape *t)
 {
     return t->cursor.block < t->block_count &&
@@ -925,6 +1051,16 @@ bool tape_standard_block(const Tape *t, const uint8_t **bytes, size_t *length)
 bool tape_block_bytes(const Tape *t, size_t index, const uint8_t **bytes, size_t *length)
 {
     DataBlock d;
+    if (index < t->block_count && t->blocks[index].id == 0x19) {
+        Generalized g;
+        generalized(t->data + t->blocks[index].offset, &g);
+        if (g.pilots != 0 || g.data_alphabet != 2u || g.data_symbols % 8u != 0) {
+            return false;
+        }
+        *bytes = g.data_stream;
+        *length = g.data_symbols / 8u;
+        return true;
+    }
     if (index < t->block_count && t->blocks[index].id == 0x4B) {
         *bytes = t->data + t->blocks[index].offset + KCS_DATA;
         *length = t->blocks[index].size - KCS_DATA;
@@ -1060,6 +1196,10 @@ void tape_describe(const Tape *t, size_t index, char *out, size_t size)
     }
     b = &t->blocks[index];
     p = t->data + b->offset;
+    if (t->format == TAPE_C64_TAP) {
+        tape_c64_describe(t, index, out, size);
+        return;
+    }
     for (i = 0; i < CORE_ARRAY_COUNT(BLOCK_NAMES); i++) {
         if (BLOCK_NAMES[i].id == b->id) {
             name = &BLOCK_NAMES[i];

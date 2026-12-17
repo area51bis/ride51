@@ -1,0 +1,560 @@
+# RGBDS's directives (version 1.0.4, the one RIDE51 installs): rgbasm's, and what rgblink and
+# rgbfix do with them. The format: ide/help/IDEHelpBook.h.
+book RGBDS directives
+shelf SM83 assembly
+place 46
+languages sm83asm
+tools rgbds
+ignorecase
+text
+    The directives of RGBDS, the assembler of Game Boy projects that build with it: rgbasm
+    makes an object of each source, rgblink puts the sections together into a ROM, rgbfix
+    writes its header's logo and checksums.
+
+    - Its instructions are the [[ld|SM83's]], memory in brackets: ld a, [hl].
+    - Directives and instructions may be written in capitals or not; names keep their case.
+    - Code goes in [[section|sections]]: rgblink places each where it fits, unless it says
+      where.
+
+# ---------------------------------------------------------------------------------------
+section The language
+
+topic Labels
+also label
+text
+    A name for an address, followed by ':'.
+
+    - Name: a global label; Name:: also exports it to the other objects ([[export]]).
+    - .name: a local label, under the last global one (its whole name Global.name): the
+      same .loop may be under each function.
+    - ':' alone: an anonymous label; :+ is the next one, :- the last one (:++ and :-- two
+      away).
+    - @ is the address of the instruction or directive where it is written.
+
+    A label may only be in a [[section]].
+example
+    Main:
+        ld b, 10
+    .loop:
+        dec b
+        jr nz, .loop
+        ret
+see def, section, export
+
+topic Numbers
+text
+    Numbers are written:
+
+        123          decimal
+        $7B          hexadecimal
+        %01111011    binary
+        &173         octal
+        `01233210    a row of a tile: eight pixels' colors (0-3), made two bytes
+        1.5          fixed point (16 bits of fraction; 1.5q8: 8 bits)
+        "AB"         a string; in an expression its characters' codes ([[charmap]])
+
+    Digits may be grouped by '_': %0101_1010, $FF_00.
+example
+    db `00333300, `03000030     ; a tile's rows
+see Expressions
+
+topic Expressions
+also operators
+text
+    Expressions are of 32-bit integers, worked out by rgbasm, or by rgblink when they use an
+    address rgbasm does not know yet:
+
+        + - * / %          arithmetic (% the remainder); ** a power
+        << >> >>>          shifts (>>> unsigned)
+        & | ^ ~            bit by bit
+        == != < > <= >=    comparisons (1 or 0)
+        && || !            logic
+
+    Functions: [[high]](n), [[low]](n), [[bank]](label), [[sizeof]](section),
+    [[startof]](section), DEF(name) (1 when name exists), STRLEN, STRCAT, STRSUB, ISCONST,
+    and fixed-point MUL, DIV, SIN, COS and others.
+see Numbers, def
+
+topic high
+also HIGH()
+syntax
+    HIGH(n)
+text
+    The high byte of a word: bits 15-8. HIGH(Label) is the page an address is in.
+example
+    ld a, HIGH(wShadowOAM)
+see low
+
+topic low
+also LOW()
+syntax
+    LOW(n)
+text
+    The low byte of a word: bits 7-0.
+see high
+
+topic bank
+also BANK()
+syntax
+    BANK(label)
+    BANK(@)
+    BANK("section")
+text
+    The ROM or RAM bank a label (or the code here, or a section) is in, which rgblink
+    chooses: written to the MBC before reaching it.
+example
+    ld a, BANK(Graphics)
+    ld [$2000], a
+    ld hl, Graphics
+see section, MBCs
+
+topic sizeof
+also SIZEOF()
+syntax
+    SIZEOF("section")
+    SIZEOF(ROM0)
+text
+    The size of a section (or of what a type of memory holds), known once linked.
+see startof
+
+topic startof
+also STARTOF()
+syntax
+    STARTOF("section")
+text
+    The address a section starts at, known once linked.
+example
+    ld hl, STARTOF("Tiles")
+    ld bc, SIZEOF("Tiles")
+see sizeof
+
+# ---------------------------------------------------------------------------------------
+section Sections
+
+topic section
+syntax
+    SECTION "name", type
+    SECTION "name", type[address]
+    SECTION "name", type, BANK[n]
+    SECTION "name", type, ALIGN[bits]
+    SECTION FRAGMENT "name", type
+    SECTION UNION "name", type
+text
+    Starts a section: a block of code or data with a name (unique in the program) and a type
+    of memory ([[Memory types]]). rgblink places it, at its address when it has one (an
+    interrupt's handler at $40), in bank n when given; ALIGN[n] puts it at an address whose
+    low n bits are 0.
+
+    FRAGMENT: the sections of that name, from every source, are joined into one. UNION: they
+    all start at the same address (variables of parts of the program never alive together).
+example
+    SECTION "VBlank", ROM0[$40]
+        jp VBlank
+
+    SECTION "Main", ROM0[$150]
+    Main:
+        di
+
+    SECTION "Variables", WRAM0
+    wCounter: ds 1
+see Memory types, endsection, load, pushs
+
+topic Memory types
+also ROM0, ROMX, VRAM, SRAM, WRAM0, WRAMX, OAM, HRAM
+text
+    Where a section goes:
+
+        ROM0    0000h-3FFFh  the ROM's first bank, always seen
+        ROMX    4000h-7FFFh  any other bank of ROM (rgblink numbers them from 1)
+        VRAM    8000h-9FFFh  video RAM (banks 0-1 on the Color)
+        SRAM    A000h-BFFFh  the cartridge's RAM (banks by the MBC)
+        WRAM0   C000h-CFFFh  work RAM
+        WRAMX   D000h-DFFFh  work RAM, banks 1-7 on the Color
+        OAM     FE00h-FE9Fh  the sprites' table
+        HRAM    FF80h-FFFEh  high RAM ([[ldh]] reaches it)
+
+    Code and data are in ROM0 and ROMX; the others hold only space, [[ds]] (their contents are
+    not in the ROM). rgblink's -t makes a 32 KB ROM of ROM0 alone (ROMX joined to it), its -w
+    work RAM one block of 8 KB (WRAM0, no WRAMX).
+see section
+
+topic endsection
+syntax
+    ENDSECTION
+text
+    Ends the section: what follows needs a new one.
+see section
+
+topic load
+also endl
+syntax
+    LOAD "name", type[address]
+        ...
+    ENDL
+text
+    Code that is stored in the section around it but made to run at another place (in RAM,
+    in HRAM): its labels have the addresses where it runs. The program copies it there.
+example
+    SECTION "DMA routine", ROM0
+    DMARoutine:
+    LOAD "DMA in HRAM", HRAM
+    hDMA:
+        ldh [rDMA], a
+        ld a, 40
+    .wait:
+        dec a
+        jr nz, .wait
+        ret
+    .end:
+    ENDL
+see section
+
+topic pushs
+also pops
+syntax
+    PUSHS
+    PUSHS "name", type
+    POPS
+text
+    PUSHS keeps the section being written (and starts the new one when given); POPS goes back
+    to it.
+see section
+
+topic union
+also nextu, endu
+syntax
+    UNION
+        ...
+    NEXTU
+        ...
+    ENDU
+text
+    Blocks of space at the same address, in a section of RAM: the variables of each block
+    share it. The size is the largest block's.
+example
+    SECTION "Variables", WRAM0
+    UNION
+    wMenuCursor: ds 1
+    NEXTU
+    wPlayerX: ds 1
+    wPlayerY: ds 1
+    ENDU
+see ds, section
+
+topic align
+syntax
+    ALIGN bits
+    ALIGN bits, offset
+text
+    Moves on to an address whose low bits are 0 (or offset): a table at the start of a page.
+see section
+
+# ---------------------------------------------------------------------------------------
+section Data
+
+topic db
+syntax
+    db byte, ...
+    db "text"
+text
+    Bytes: numbers, characters of a string (through the [[charmap]]), labels' low bytes.
+example
+    db 1, 2, $FF
+    db "HELLO", 0
+see dw, dl, ds
+
+topic dw
+syntax
+    dw word, ...
+text
+    Words of two bytes, the low one first: a table of addresses.
+example
+    Handlers:
+        dw Title, Game, Pause
+see db, dl
+
+topic dl
+syntax
+    dl long, ...
+text
+    Longs of four bytes, the low one first.
+see db, dw
+
+topic ds
+syntax
+    ds count
+    ds count, byte, ...
+text
+    Count bytes: filled with the bytes given (repeated), else with rgbasm's fill (-p) in ROM;
+    space only in RAM (a variable). ds ALIGN[n] fills up to an aligned address.
+example
+    SECTION "Variables", WRAM0
+    wBuffer: ds 32
+see db, union
+
+topic incbin
+syntax
+    INCBIN "file"
+    INCBIN "file", start
+    INCBIN "file", start, length
+text
+    The bytes of a file as they are: graphics converted beforehand (rgbgfx), a tune.
+example
+    Tiles:
+        INCBIN "tiles.2bpp"
+    .end:
+see include
+
+topic charmap
+syntax
+    CHARMAP "text", value, ...
+text
+    What a character (or several) of a string is made in [[db]] and in expressions: the
+    tiles' numbers of the program's font instead of ASCII's.
+example
+    CHARMAP "A", 1
+    CHARMAP "B", 2
+    db "AB"             ; 1, 2
+see newcharmap, setcharmap, pushc
+
+topic newcharmap
+syntax
+    NEWCHARMAP name
+    NEWCHARMAP name, from
+text
+    Starts another character map (empty, or a copy of from), the one used from then on.
+see charmap, setcharmap
+
+topic setcharmap
+syntax
+    SETCHARMAP name
+text
+    The character map used from then on (main is RGBDS's own).
+see charmap, newcharmap
+
+topic pushc
+also popc
+syntax
+    PUSHC
+    POPC
+text
+    Keeps the character map in use; POPC goes back to it.
+see setcharmap
+
+# ---------------------------------------------------------------------------------------
+section Names
+
+topic def
+also equ, equs
+syntax
+    DEF name EQU value
+    DEF name = value
+    DEF name EQUS "text"
+text
+    Defines a name: EQU a constant (defined once), = a variable (set again later), EQUS a
+    string, which stands for its text where the name is written.
+example
+    DEF SCREEN_WIDTH EQU 160
+    DEF counter = 0
+    DEF counter = counter + 1
+see redef, purge, rb, Expressions
+
+topic redef
+syntax
+    REDEF name EQU value
+    REDEF name EQUS "text"
+text
+    Defines a name again, whether it was or not.
+see def
+
+topic rb
+also rsreset, rsset
+syntax
+    RSRESET
+    RSSET value
+    DEF name RB count
+    DEF name RW count
+text
+    Offsets one after the other, as a structure's fields: each name gets the counter, then
+    the counter goes on by count bytes (RW: words, RL: longs). RSRESET makes the counter 0,
+    RSSET value. _RS is the counter.
+example
+        RSRESET
+    DEF SPRITE_Y    RB 1
+    DEF SPRITE_X    RB 1
+    DEF SPRITE_TILE RB 1
+    DEF SPRITE_SIZE RB 0
+see rw, def
+
+topic rw
+syntax
+    DEF name RW count
+text
+    As [[rb]], by words: the counter goes on by 2 * count.
+see rb
+
+topic export
+syntax
+    EXPORT name, ...
+text
+    Makes names seen by the other objects: rgblink joins them. Name:: exports a label too.
+see Labels
+
+topic purge
+syntax
+    PURGE name, ...
+text
+    Forgets names (not labels used already): a name made by a macro, freed.
+see def
+
+# ---------------------------------------------------------------------------------------
+section Files, macros and conditions
+
+topic include
+syntax
+    INCLUDE "file"
+text
+    The source of another file, there. RIDE51 gives rgbasm the source's directory (-I), so a
+    file beside it is found as it is in the editor.
+example
+    INCLUDE "hardware.inc"
+see incbin
+
+topic macro
+also endm
+syntax
+    MACRO name
+        ...
+    ENDM
+text
+    A macro: its lines, written where its name is used. Its arguments are \1 to \9 (\<10>
+    on), NARG how many; \@ a text unique each time (for its labels). [[shift]] moves them.
+example
+    MACRO lb                    ; lb bc, 3, 4: B 3, C 4
+        ld \1, (\2) << 8 | (\3)
+    ENDM
+
+        lb bc, 3, 4
+see shift, rept
+
+topic shift
+syntax
+    SHIFT
+    SHIFT count
+text
+    Moves a macro's arguments down: \2 becomes \1. For a macro of any number of them.
+see macro
+
+topic rept
+also endr
+syntax
+    REPT count
+        ...
+    ENDR
+text
+    Its lines count times. \@ is unique each time.
+example
+    REPT 8
+        db 0
+    ENDR
+see for, break
+
+topic for
+syntax
+    FOR name, stop
+    FOR name, start, stop
+    FOR name, start, stop, step
+        ...
+    ENDR
+text
+    Its lines with name from start (0) up to (not reaching) stop, by step (1).
+example
+    FOR N, 16
+        db N * N
+    ENDR
+see rept, break
+
+topic break
+syntax
+    BREAK
+text
+    Leaves the REPT or FOR it is in.
+see rept, for
+
+topic if
+also elif, else, endc
+syntax
+    IF condition
+        ...
+    ELIF condition
+        ...
+    ELSE
+        ...
+    ENDC
+text
+    Assembles one branch: the first whose condition is not 0. Written in the source's text
+    order: a name defined later is not known yet.
+example
+    IF DEF(DEBUG)
+        ld b, b             ; a breakpoint for emulators
+    ENDC
+see def
+
+# ---------------------------------------------------------------------------------------
+section Messages and options
+
+topic assert
+also static_assert
+syntax
+    ASSERT condition
+    ASSERT condition, "message"
+    ASSERT FAIL, condition, "message"
+    STATIC_ASSERT condition, "message"
+text
+    Stops the build with an error when the condition is 0. ASSERT is checked by rgblink when it
+    needs addresses only it knows; STATIC_ASSERT by rgbasm, at once. WARN or FAIL before it
+    says what it is.
+example
+    ASSERT @ <= $150, "the header's room is taken"
+see fail, warn
+
+topic fail
+syntax
+    FAIL "message"
+text
+    Stops the build with an error.
+see warn, assert
+
+topic warn
+syntax
+    WARN "message"
+text
+    Writes a warning in the build's messages.
+see fail, print
+
+topic print
+also println
+syntax
+    PRINT value, ...
+    PRINTLN value, ...
+text
+    Writes values or texts in the build's output (PRINTLN ends the line).
+see warn
+
+topic opt
+syntax
+    OPT option, ...
+text
+    rgbasm's options from here on, as on its command line without '-': b and g the digits of
+    ` and % numbers, p the fill byte, W warnings.
+see pusho
+
+topic pusho
+also popo
+syntax
+    PUSHO
+    PUSHO option, ...
+    POPO
+text
+    Keeps rgbasm's options (and sets some); POPO goes back to them.
+see opt

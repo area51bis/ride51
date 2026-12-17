@@ -1,6 +1,6 @@
-# The NES's hardware (D-091, D-109): its memory, the PPU's registers and memory, OAM DMA, the
+# NES's hardware (D-091, D-109): its memory, the PPU's registers and memory, OAM DMA, the
 # APU, the pads, the cartridge's header and mappers, as programs use them; checked against
-# nes51 (src/emu/nes, src/emu/m6502). Register names as NESdev's.
+# ride-nes (src/emu/nes, src/emu/m6502). Register names as NESdev's.
 # The format: ide/help/IDEHelpBook.h.
 book NES hardware
 shelf NES
@@ -9,7 +9,7 @@ platforms nes
 languages 6502asm c
 ignorecase
 text
-    The NES's (and the Famicom's) hardware, for programs that talk to it straight:
+    NES's (and the Famicom's) hardware, for programs that talk to it straight:
 
     - the CPU's memory: 2 KB of RAM, the PPU's and the APU's registers, the cartridge;
     - the PPU: its registers 2000h-2007h, its memory (the tiles, the nametables, the
@@ -81,7 +81,7 @@ see PPUSTATUS, PPUCTRL, Models
 topic Interrupts
 detail NES
 text
-    The NES's interrupts:
+    NES's interrupts:
 
     - NMI (FFFAh): the start of the vertical blank, when PPUCTRL's bit 7 is set.
     - IRQ (FFFEh): the APU's frame counter (unless inhibited, [[APU frame counter]]), the
@@ -276,7 +276,7 @@ see Nametables, Palettes
 
 topic Palettes
 text
-    32 bytes at 3F00h, each a color of the NES's 64 (bits 5-0):
+    32 bytes at 3F00h, each a color of NES's 64 (bits 5-0):
 
         3F00h        the background color, behind everything
         3F01h-3F03h  background palette 0 (3F05h, 3F09h, 3F0Dh: palettes 1-3)
@@ -495,7 +495,7 @@ see Mappers, Mirroring
 topic Mappers
 text
     The cartridge's chip that maps more ROM than the CPU sees (and the PPU), by writes to the
-    ROM's addresses. Those nes51 runs:
+    ROM's addresses. Those ride-nes runs:
 
         0  NROM     16 or 32 KB of PRG, 8 KB of CHR: no registers
         1  MMC1     [[MMC1]]

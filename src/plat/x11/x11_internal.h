@@ -6,6 +6,7 @@
 #define PLAT_X11_INTERNAL_H
 
 #include "plat/common/event_queue.h"
+#include "plat/common/gl_present.h"
 #include "plat/display.h"
 
 #include <X11/Xlib.h>
@@ -23,6 +24,13 @@ typedef struct X11Clipboard {
     size_t      owned_len;
     PlatWindow *owner;         /* window that owns the selection, or NULL */
 } X11Clipboard;
+
+/* A window drawn by OpenGL (gl_x11.c). */
+typedef XID GLXDrawable;
+typedef struct X11Gl {
+    struct __GLXcontextRec *context;
+    GlPresent               present;
+} X11Gl;
 
 struct PlatWindow {
     Window          xwin;
@@ -54,6 +62,8 @@ struct PlatWindow {
     bool            maximized;
     int             normal_width, normal_height;
     int             previous_width, previous_height;
+    X11Gl          *gl;             /* drawn by OpenGL, or NULL */
+    Colormap        colormap;       /* OpenGL's visual's, or None */
 };
 
 typedef struct X11State {
@@ -88,6 +98,18 @@ typedef struct X11State {
 } X11State;
 
 extern X11State g_x11;
+
+/* OpenGL (gl_x11.c): the visual of the windows it draws (false: none, the system has no
+ * OpenGL); a window's context (false: none, the window drawn as any other); its present,
+ * its redraw (an exposure), what it shows, its picture. */
+bool x11_gl_visual(Visual **visual, int *depth);
+bool x11_gl_create(PlatWindow *w);
+void x11_gl_destroy(PlatWindow *w);
+void x11_gl_present(PlatWindow *w, const PlatRect *rects, size_t count);
+void x11_gl_redraw(PlatWindow *w);
+void x11_gl_read(PlatWindow *w, uint32_t *out, int stride);
+void x11_gl_picture(PlatWindow *w, const PlatPicture *picture);
+bool x11_gl_shader(PlatWindow *w, const char *fragment, CoreError *err);
 
 /* Clipboard hooks called by the display event loop. */
 void x11_clipboard_init(void);

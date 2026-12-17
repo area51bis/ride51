@@ -36,6 +36,11 @@
  * catalog's: a C program for Open Watcom; a .COM for NASM alone, which is
  * then the project's main and its format), then opens it.
  *
+ * The open project is trusted or not (D-114): only a trusted one builds and
+ * runs its Z51 files' external commands. Whoever opens it says which
+ * (IDEProjectManager: its list of trusted projects, or the user's answer);
+ * a project made with create() is trusted; trust() trusts the open one.
+ *
  * Listeners hear what changed (IDEWorkspaceChange bits).
  *
  * Limits: one project; the last project is not reopened when the IDE
@@ -57,7 +62,8 @@ enum IDEWorkspaceChange {
     IDE_WORKSPACE_PROJECT = 1 << 0,    /* a project was opened or closed */
     IDE_WORKSPACE_ACTIVE = 1 << 1,     /* the active configuration, target or run configuration */
     IDE_WORKSPACE_CONTENTS = 1 << 2,   /* the project's file: members, settings, configurations */
-    IDE_WORKSPACE_FILES = 1 << 3       /* files of the project were added, renamed or removed */
+    IDE_WORKSPACE_FILES = 1 << 3,      /* files of the project were added, renamed or removed */
+    IDE_WORKSPACE_TRUST = 1 << 4       /* the open project became trusted */
 };
 
 class IDEWorkspaceListener {
@@ -123,11 +129,15 @@ public:
     IDEProject *project() { return _open ? &_project : NULL; }
     const IDEProject *project() const { return _open ? &_project : NULL; }
 
-    /* Opens the project of file `file` (absolute), closing the one open.
-     * False, nothing changed, if it cannot be read. */
-    bool open(const char *file, CoreError *err);
+    /* Opens the project of file `file` (absolute), closing the one open; `trusted`: whether
+     * it is (see above). False, nothing changed, if it cannot be read. */
+    bool open(const char *file, CoreError *err, bool trusted = true);
     void close();
-    /* Makes the project of `spec` and opens it; the first source's path
+    /* Whether the open project is trusted (false without one). */
+    bool trusted() const { return _open && _trusted; }
+    /* The open project becomes trusted; tells IDE_WORKSPACE_TRUST. */
+    void trust();
+    /* Makes the project of `spec` and opens it, trusted; the first source's path
      * in `starter` ("" without one). False, with why, if the directory
      * exists and is not empty, or something cannot be written. */
     bool create(const IDENewProjectSpec &spec, UIString *starter, CoreError *err);
@@ -178,6 +188,7 @@ private:
     const IDEEditorLayers *_editor;
     IDEProject          _project;
     bool                _open;
+    bool                _trusted;
     int                 _active[IDE_LIST_COUNT];   /* by IDEProjectList */
     CoreArray           _listeners;   /* IDEWorkspaceListener* */
     CoreArray           _stateClients;   /* IDEWorkspaceState* */

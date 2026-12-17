@@ -82,3 +82,44 @@ bool zx_keys_of_char(char c, ZxKey *first, ZxKey *second)
     }
     return false;
 }
+
+/* The symbols printed on the ZX81's and the ZX80's keys, typed with SHIFT (where the
+ * Spectrum's CAPS SHIFT is); ',' is SHIFT and the '.' key. */
+const ZxKeySymbol zx_keys_symbols81[] = {
+    { '"', ZX_KEY_P }, { '$', ZX_KEY_U }, { '(', ZX_KEY_I }, { ')', ZX_KEY_O },
+    { '-', ZX_KEY_J }, { '+', ZX_KEY_K }, { '=', ZX_KEY_L }, { ':', ZX_KEY_Z },
+    { ';', ZX_KEY_X }, { '?', ZX_KEY_C }, { '/', ZX_KEY_V }, { '*', ZX_KEY_B },
+    { '<', ZX_KEY_N }, { '>', ZX_KEY_M }, { ',', ZX_KEY_SYMBOL_SHIFT }, { '\0', ZX_KEY_COUNT },
+};
+
+const ZxKeySymbol zx_keys_symbols80[] = {
+    { '"', ZX_KEY_Y }, { '$', ZX_KEY_U }, { '(', ZX_KEY_I }, { ')', ZX_KEY_O },
+    { '-', ZX_KEY_J }, { '+', ZX_KEY_K }, { '=', ZX_KEY_L }, { ':', ZX_KEY_Z },
+    { ';', ZX_KEY_X }, { '?', ZX_KEY_C }, { '/', ZX_KEY_V }, { '*', ZX_KEY_P },
+    { '<', ZX_KEY_N }, { '>', ZX_KEY_M }, { ',', ZX_KEY_SYMBOL_SHIFT }, { '\0', ZX_KEY_COUNT },
+};
+
+bool zx_keys_of_char81(const ZxKeySymbol *symbols, char c, ZxKey *first, ZxKey *second)
+{
+    char name[2];
+    size_t i;
+    *second = ZX_KEY_COUNT;
+    if (c == ' ' || c == '\r' || c == '\n' || c == '.') {
+        *first = c == ' ' ? ZX_KEY_SPACE : c == '.' ? ZX_KEY_SYMBOL_SHIFT : ZX_KEY_ENTER;
+        return true;
+    }
+    if (isalnum((unsigned char)c)) {
+        name[0] = c;
+        name[1] = '\0';
+        *first = zx_key_find(name);
+        return true;
+    }
+    for (i = 0; symbols[i].c != '\0'; i++) {
+        if (symbols[i].c == c) {
+            *first = symbols[i].key;
+            *second = ZX_KEY_CAPS_SHIFT;
+            return true;
+        }
+    }
+    return false;
+}

@@ -26,6 +26,7 @@ typedef struct Z51 Z51;
 
 typedef struct Z51Message {
     const char *file;          /* as it was opened; "" for none */
+    int         file_id;       /* its z51_file_name index; -1 for none */
     int         line, col;     /* 1-based; 0 for none */
     bool        warning;
     char        text[200];
@@ -53,20 +54,29 @@ void z51_destroy(Z51 *r);
 /* A folder where import and #include look after the importing file's (the
  * project's folders). */
 void z51_add_path(Z51 *r, const char *dir);
-/* Files through external commands (D-102): `embed "f" | "cmd args"` (the output as bytes) and
- * `#include "f" | "cmd args"` (the output as Z51 source), chained with more `|`. The compiler
- * splits each command into words (single quotes keep spaces in one), puts the machine's name for
- * {machine} and a define's value for {NAME}; {file} is the input's path, which only the runner
- * knows. The runner finds the input (`dirs`, in order: the naming file's folder, then the
- * project's), runs the commands (the first's standard input the file, unless it names {file};
- * each next one's the last one's output) and gives the last one's output (core_free it), or NULL
- * and *error (core_free it) why not. Without a runner such a file is an error. */
+/* A folder of the standard library, after the project's: one of those folders, but not where a
+ * command's inputs are looked for (D-133). */
+void z51_add_library(Z51 *r, const char *dir);
+/* Those folders, in their order (the documentation's images are looked for there too, D-123). */
+int z51_path_count(const Z51 *r);
+const char *z51_path_at(const Z51 *r, int i);
+/* Files through external commands (D-102, D-133): `#include output "cmd args"` (the output as
+ * Z51 source) and `embed output "cmd args"` (the output as bytes), chained with `|`. The compiler
+ * splits each command into words (single quotes keep spaces in one) and puts the machine's name
+ * for {machine} and a define's value for {NAME}. The runner takes as an input each word after a
+ * command's program that names a file or folder (looked for in `dirs`, in order: the naming
+ * file's folder, the include folders, then the project's), gives the command its whole path,
+ * runs the commands (the first's standard input none, each next one's the last one's output)
+ * and gives the last one's output (core_free it), or NULL and *error (core_free it) why not;
+ * the first input's whole path it puts in *found (core_alloc'd, the compiler frees it; NULL
+ * without one). Without a runner such a file is an error. */
+#define Z51_MAX_COMMANDS 8   /* in a row */
 typedef struct Z51Command {
-    const char        *input;      /* the file or folder as the program writes it */
-    const char *const *dirs;       /* where it is looked for, in order */
+    const char *const *dirs;       /* where its inputs are looked for, in order */
     int                ndirs;
     const char *const *const *argv;   /* each command's words, NULL-terminated */
     int                ncommands;
+    char             **found;      /* the first input's whole path (the runner sets it) */
 } Z51Command;
 typedef char *(*Z51Runner)(void *user, const Z51Command *c, size_t *length, char **error);
 void z51_set_runner(Z51 *r, Z51Runner runner, void *user);
@@ -92,6 +102,16 @@ typedef enum Z51Machine {
     Z51_MSX1,                  /* an MSX1 with 64 KB of RAM (D-098) */
     Z51_MSX2,                  /* an MSX2: its V9938, SCREEN 5 (D-100) */
     Z51_SMS,                   /* the Master System: a cartridge, 8 KB of RAM (D-099) */
+    Z51_GG,                    /* the Game Gear: the Master System's, its LCD and palette (D-118) */
+    Z51_SG1000,                /* the SG-1000: a cartridge, a TMS9918A, 1 KB of RAM (D-122) */
+    Z51_SC3000,                /* the SC-3000: the SG-1000's, 2 KB of RAM, a keyboard */
+    Z51_COLECO,                /* the ColecoVision: a cartridge from 8000h, 1 KB of RAM (D-127) */
+    Z51_NES,                   /* the NES: a 6502, an NROM cartridge, 2 KB of RAM (D-129) */
+    Z51_C64,                   /* the Commodore 64: a 6510, a PRG in its RAM (D-139) */
+    Z51_SNES,                  /* the SNES: a 65816, a LoROM cartridge, 8 KB of its RAM (D-141) */
+    Z51_ZX81,                  /* the ZX81 with 16 KB: a .p, the program in a REM line (D-146) */
+    Z51_ATARI,                 /* the Atari XL/XE: a 6502, a XEX in its 64 KB of RAM (D-150) */
+    Z51_GB,                    /* the Game Boy (and Color): an SM83, a 32 KB cartridge (D-154) */
     Z51_MACHINE_COUNT
 } Z51Machine;
 
@@ -99,19 +119,73 @@ typedef enum Z51Family {
     Z51_SPECTRUM,
     Z51_CPC,
     Z51_MSX,
-    Z51_MASTER_SYSTEM
+    Z51_MASTER_SYSTEM,
+    Z51_GAME_GEAR,
+    Z51_SG_1000,
+    Z51_COLECOVISION,
+    Z51_NES_FAMILY,
+    Z51_C64_FAMILY,
+    Z51_SNES_FAMILY,
+    Z51_ZX81_FAMILY,
+    Z51_ATARI_FAMILY,
+    Z51_GAME_BOY,
+    Z51_FAMILY_COUNT   /* the tables by family have a row each */
 } Z51Family;
 
-/* A machine's banks for bank { } (14 §E, D-087): one at a time in a window of 16 KB. */
+/* A machine's banks for bank { } (14 §E, D-087): one at a time in a window of 16 KB (the SNES's:
+ * each of 32 KB in a bank of its own, D-141). */
 typedef struct Z51Banks {
-    const char *machine;       /* in messages: "the 128K", "the 6128" */
-    uint16_t    window;        /* where a bank is paged in: C000h, 4000h */
+    const char *machine;       /* in messages: "the 128K", "the 6128", "the cartridge" */
+    const char *device;        /* the assembly's DEVICE for them: "amstradcpc6128" */
+    uint16_t    window;        /* where a bank is paged in: C000h, 4000h, 8000h */
     uint8_t     first, last;   /* the banks bank { } takes */
     uint8_t     always;        /* those always in memory, a bit each (the 128K's 2 and 5) */
-    uint16_t    port;          /* the paging's port: 7FFDh; 7F00h (the Gate Array) */
+    uint16_t    port;          /* the paging's port: 7FFDh; 7F00h (the Gate Array); 0: `reg` */
+    uint16_t    reg;           /* the paging's register in memory: FFFFh (the Sega mapper's) */
+    uint8_t     mask;          /* the paging's bank bits: 07h; FFh the whole value */
     uint8_t     start;         /* the paging at the start, its bank bits 0 (the bank ORed in) */
     uint8_t     home;          /* the bank the window shows with none paged in */
+    bool        rom;           /* the banks are a cartridge's ROM: code and constants (the
+                                  program's code in the ROM too where it may be in the RAM) */
+    uint16_t    kept;          /* with import "rom", where the ROM keeps the paging (the 128's
+                                  BANKM, 5B5Ch); 0: the program's @bankm */
+    uint16_t    tail;          /* bytes at each bank's end it cannot hold (the MMC1's @reset and
+                                  vectors in every bank) */
+    uint16_t    size;          /* a bank's bytes: 4000h, the SNES's 8000h */
 } Z51Banks;
+
+/* The NES's cartridges (D-134): NROM (no banks), and the mappers whose 16 KB banks bank { } pages
+ * in at 8000h, the last 16 KB fixed at C000h (the code outside banks, the start-up, the NMI). */
+typedef enum Z51Mapper {
+    Z51_NROM,
+    Z51_UXROM,
+    Z51_MMC1,
+    Z51_MMC3,
+    Z51_MAPPER_COUNT
+} Z51Mapper;
+
+typedef struct Z51NesMapper {
+    const char *name;          /* --mapper's: "uxrom" */
+    uint8_t     ines;          /* the iNES header's mapper */
+    const char *reset;         /* @reset's lines before it jumps to @start: the last bank at
+                                  C000h whatever the mapper powered on as; NULL none (@start) */
+    const char *init;          /* the start-up's first lines: the mapper set (the CHR its 8 KB of
+                                  RAM, the mirroring vertical, the PRG RAM on) */
+    const char *data;          /* the start-up's data, in the tail; NULL none */
+    const char *page;          /* @page: A the bank paged in at 8000h and kept in @bankm first
+                                  (an NMI's paging puts it back), X and Y kept */
+    bool        table;         /* @page writes over @page.banks (db 0, 1, ... the last bank):
+                                  the bus's conflicts */
+} Z51NesMapper;
+
+/* The CPU a program's code is for (D-129): its generator, its assembler's instructions. */
+typedef enum Z51Cpu {
+    Z51_CPU_Z80,
+    Z51_CPU_6502,
+    Z51_CPU_65816,             /* D-141: the 6502's generator, in native mode */
+    Z51_CPU_SM83,              /* D-154: the Z80 family's generator, its lines made the SM83's */
+    Z51_CPU_COUNT
+} Z51Cpu;
 
 typedef struct Z51Profile {
     const char     *name;      /* --machine's: "zx48" */
@@ -130,22 +204,44 @@ typedef struct Z51Profile {
     int32_t         rom_org;   /* the code in the ROM (z51_set_code): where it starts by default;
                                   -1: the code always runs in RAM */
     uint16_t        ram;       /* the code in the ROM: where the variables go (the RAM's start) */
-    uint16_t        rom_end;   /* the code in the ROM: where it ends at most (a header after) */
+    int32_t         rom_end;   /* the code in the ROM: where it ends at most (a header after) */
     bool            in_rom;    /* the code in the ROM by default */
     uint8_t         modes;     /* its screen modes (D-085), a bit each: those `any` gives */
     int8_t          start_mode;   /* the mode a program starts in by default; -1: none */
     bool            v9938;     /* the MSX2's VDP: its registers 8, 9 and 14 set too */
+    bool            keyboard;  /* the SC-3000's 8255 set at the start (its keyboard, its pads) */
+    bool            nmi;       /* the interrupt is the NMI (the ColecoVision's VDP): the
+                                  interrupt fn ends with RETN */
+    uint16_t        rom_start; /* where the cartridge's ROM is seen (the ColecoVision's 8000h) */
+    Z51Cpu          cpu;
+    uint8_t         zp;        /* the 6502's: the zero page's first byte the program has */
+    const Z51NesMapper *mapper;   /* the NES's cartridge; NULL on the other machines */
+    const char     *rom_end_is;   /* what is at rom_end, said when the ROM's code passes it;
+                                     NULL: the header under 8000h, else the cartridge's end */
+    bool            rom_ix;    /* IX the ROM's (the ZX81's display): the code never uses it */
+    bool            called;    /* the interrupt fn called by the start-up's frame hook (the
+                                  ZX81's): the registers kept there, it ends with RET */
 } Z51Profile;
 
 const Z51Profile *z51_profile(Z51Machine machine);
 /* --machine's names: false if `name` is none. */
 bool z51_machine_named(const char *name, Z51Machine *machine);
+/* The NES's cartridge (D-134; after z51_set_machine): its profile with that mapper's banks; on
+ * another machine an error when compiling. */
+void z51_set_mapper(Z51 *r, Z51Mapper mapper);
+/* Far pointers (D-142, --pointers far; after z51_set_machine): on the SNES a data pointer of 3
+ * bytes, its address and its bank; on another machine an error. */
+void z51_set_far_pointers(Z51 *r, bool far);
+/* --mapper's names: false if `name` is none. */
+bool z51_mapper_named(const char *name, Z51Mapper *mapper);
 
-/* The colors the start-ups give: the CPC's pens 0-15 and its border, as the Gate Array's
- * hardware colors; the Master System's palettes (the background's and the sprites' the same),
- * 6 bits a color. imgconv makes images in them. */
-extern const uint8_t z51_cpc_start_inks[17];
-extern const uint8_t z51_sms_start_palette[16];
+/* The colors images are made in without a palette asked for: the CPC's pens 0-15 and its border
+ * as the firmware leaves them, the Gate Array's hardware colors; the TMS9918's colors as
+ * sms_set_tms_palette gives the Master System's palettes, 6 bits a color, and gg_set_tms_palette
+ * the Game Gear's in 12 bits (0BGR). imgconv makes images in them. */
+extern const uint8_t z51_cpc_firmware_inks[17];
+extern const uint8_t z51_sms_tms_palette[16];
+uint16_t z51_gg_tms_color(int c);
 void z51_set_machine(Z51 *r, Z51Machine machine);
 const Z51Profile *z51_machine_profile(const Z51 *r);
 /* B-10: where the code has several good translations, which one. balanced (the
@@ -178,6 +274,8 @@ typedef struct Z51Options {
     Z51Optimize optimize;
     int         org;           /* -1: the default */
     int         code;          /* --code: 1 rom, 0 ram, -1 the profile's */
+    int         mapper;        /* --mapper: a Z51Mapper, -1 none given */
+    bool        far_pointers;  /* --pointers far (D-142) */
     const char *defines[Z51_MAX_OPTION_LIST];   /* NAME or NAME=N */
     const char *includes[Z51_MAX_OPTION_LIST];
     int         ndefines, nincludes;
@@ -225,7 +323,8 @@ typedef struct Z51Symbol {
     bool seen;                 /* named from the file analyzed (its own, or public in a module
                                   it imports) */
     const char *doc;           /* the /// lines above its declaration, joined by spaces, an
-                                  empty /// line ending a paragraph ('\n'); "" none */
+                                  empty /// line ending a paragraph ('\n'), a command's
+                                  (`\image`) a line of its own; "" none */
 } Z51Symbol;
 
 /* The file read, parsed and checked as the start of a program, nothing
@@ -291,11 +390,29 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap);
 
 size_t z51_file_count(const Z51 *r);
 const char *z51_file_name(const Z51 *r, int i);
+/* File i's text as it was read (a command's output: its bytes); `length` its bytes. */
+const char *z51_file_text(const Z51 *r, int i, size_t *length);
+/* An #include or embed read (D-121), each place once. */
+typedef struct Z51Insert {
+    int  file, line, col;   /* where it is written (1-based) */
+    int  inserted;          /* the file it puts in (its text z51_file_text) */
+    bool embed;             /* bytes, not source */
+} Z51Insert;
+size_t z51_insert_count(const Z51 *r);
+const Z51Insert *z51_insert_at(const Z51 *r, size_t i);
+/* The first #include or embed that put file i in (a command's output: the one whose commands
+ * made it); NULL for the program's file and the modules it imports. */
+const Z51Insert *z51_inserted_by(const Z51 *r, int i);
 /* Whether file i is a command's output ("input | command"), no file on disk. */
 bool z51_file_is_output(const Z51 *r, int i);
-/* A command's output's: the file, line and column (1-based) of the `#include` or `embed` whose
- * commands made it (the first, when more run the same); false for any other file. */
-bool z51_file_made_at(const Z51 *r, int i, int *file, int *line, int *col);
+/* A command's output's first input, where the runner found it (a file or a folder); NULL for
+ * any other file, or an output without one. Its documentation's images are looked for in it
+ * (D-123). */
+const char *z51_file_input(const Z51 *r, int i);
+/* Where *line, *col (1-based) of file i is on disk: for a command's output, the #include or
+ * embed whose commands made it (that of an output's output too), the file returned and *line,
+ * *col its place; any other file as it is. */
+int z51_file_on_disk(const Z51 *r, int i, int *line, int *col);
 /* Whether `line` (1-based) of file `file` is left out by the preprocessor (in an #if's branch not
  * taken, the directives that open, change and close such branches included; those of a branch
  * whose #if is read are not), as the file was first read. */
@@ -363,7 +480,10 @@ typedef struct Z51DebugFunc {
     bool interrupt;            /* the interrupt fn: entered by IM 2, not called */
     int32_t far, far_end;      /* where calls from outside its bank go: [far, far_end)
                                   (@far.name: its bank paged in, the call, back through
-                                  @farret); -1 none */
+                                  @farret; the SNES's from a bank into the program's code
+                                  @near.name); -1 none */
+    int far_bank;              /* the bank that is in: -1 none (the SNES's @far.name its
+                                  function's) */
 } Z51DebugFunc;
 
 /* A source line's code, its T-states: the fewest (jumps not taken, loops of one turn) and the

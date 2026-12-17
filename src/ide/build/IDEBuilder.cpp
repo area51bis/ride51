@@ -2,12 +2,14 @@
 
 #include "app/dirs.h"
 #include "core/path.h"
+#include "ide/build/IDEProjectResources.h"
 #include "ide/tools/IDECatalog.h"
 #include "ide/tools/IDEPlatformsDialog.h"
 #include "plat/fs.h"
 #include "ui/widgets/UIMessageBox.h"
 
 #include <stdio.h>
+#include <string.h>
 
 /* Every command: id, label, shortcut, action and when it can run. */
 struct IDEBuilder::Command {
@@ -79,8 +81,9 @@ void IDEBuilder::workspaceChanged(IDEWorkspace &workspace, unsigned what)
 {
     int i;
     CORE_UNUSED(workspace);
-    if (!(what & (IDE_WORKSPACE_ACTIVE | IDE_WORKSPACE_CONTENTS))) {
-        return;
+    if (!(what & (IDE_WORKSPACE_ACTIVE | IDE_WORKSPACE_CONTENTS | IDE_WORKSPACE_FILES |
+                  IDE_WORKSPACE_TRUST))) {
+        return;   /* (trusted: their commands run now; files: the resources' module) */
     }
     for (i = 0; i < _documents->count(); i++) {
         IDEEditorPage *page = _documents->page(i);
@@ -88,6 +91,51 @@ void IDEBuilder::workspaceChanged(IDEWorkspace &workspace, unsigned what)
             page->analyzeNow();
             page->annotateNow();
         }
+    }
+}
+
+/* The step of `plan` (made for `file`) that compiles `file`, or the program's; -1: none. */
+static int compileStepOf(const IDEBuildPlan &plan, const char *file)
+{
+    for (int i = 0; i < plan.count(); i++) {
+        if (plan.at(i).source.equals(file)) {
+            return i;
+        }
+    }
+    for (int i = 0; i < plan.count(); i++) {
+        if (plan.at(i).step->kind == IDE_STEP_PROGRAM) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Those the compiler of `file` searches by itself, read from its tool (D-116): as the step
+ * that compiles it (its program's for a project's header); `header`, a file `as` does not
+ * compile alone: as a source of `as` beside it ("game.h" as "game.c"). */
+void IDEBuilder::readToolIncludes(const char *file, const IDEToolchainStep *as, bool header,
+                                  UIStringList *out)
+{
+    IDEBuildRequest request;
+    IDEBuildPlan    plan;
+    UIString        source(file);
+    if (header && as->sources != NULL && as->sources[0] == '*') {
+        CoreStr    path = core_str_from_cstr(file);
+        CoreStr    ext = core_path_extension(path);
+        const char *end = strchr(as->sources, ';');
+        CoreStrBuf b;
+        core_strbuf_init(&b);
+        core_strbuf_append(&b, path.ptr, path.len - (ext.len ? ext.len + 1 : 0));
+        core_strbuf_append(&b, as->sources + 1,
+                           end ? (size_t)(end - as->sources - 1) : strlen(as->sources + 1));
+        source.set(core_strbuf_cstr(&b));
+        core_strbuf_fini(&b);
+    }
+    this->request(source.cStr(), &request);
+    plan.make(request, _tools);
+    int at = compileStepOf(plan, source.cStr());
+    if (at >= 0) {
+        _toolIncludes.read(plan.at(at), file, out);
     }
 }
 
@@ -132,24 +180,9 @@ void IDEBuilder::includeDirs(const char *file, UIStringList *out)
     if (tool && _tools.locate(*tool, &location, NULL)) {
         IDEBuildPlan::includeDirs(*toolchain, location, out);
     }
+    readToolIncludes(file, step ? step : &toolchain->steps[0], step == NULL, out);
     /* the libraries of the catalog it links (Allegro): their headers */
     IDEBuildPlan::libraryIncludeDirs(config, _tools, out);
-}
-
-/* The step of `plan` (made for `file`) that compiles `file`, or the program's; -1: none. */
-static int compileStepOf(const IDEBuildPlan &plan, const char *file)
-{
-    for (int i = 0; i < plan.count(); i++) {
-        if (plan.at(i).source.equals(file)) {
-            return i;
-        }
-    }
-    for (int i = 0; i < plan.count(); i++) {
-        if (plan.at(i).step->kind == IDE_STEP_PROGRAM) {
-            return i;
-        }
-    }
-    return -1;
 }
 
 void IDEBuilder::compileArguments(const char *file, UIStringList *out)
@@ -224,6 +257,78 @@ void IDEBuilder::commandTools(const char *file, UIString *out)
     out->set(app_dir(APP_DIR_TOOLS, NULL, &dir, NULL) == CORE_STATUS_OK ? core_strbuf_cstr(&dir)
                                                                          : "");
     core_strbuf_fini(&dir);
+}
+
+/* The target's build planned (its active configuration), its z51c's --machine and -D taken;
+ * the file's resource there converted by imgconv with them (D-144). */
+bool IDEBuilder::previewResource(const IDEProject &project, int target, const char *file,
+                                 UITooltipImage *image, UIStringList *told)
+{
+    IDEBuildRequest     request;
+    IDEBuildPlan        plan;
+    IDEProjectResources found;
+    UIStringList        defines;
+    UIString            machine;
+    CoreStrBuf          program;
+    int                 i, k;
+    const IDEResource  *r = NULL;
+
+    request.forProject(project, _workspace->active(IDE_LIST_CONFIG), target,
+                       _workspace->globals(project.targetPlatform(target)));
+    if (!plan.make(request, _tools) || !plan.toolchain()) {
+        return false;
+    }
+    found.find(project, target, plan.toolchain()->id);
+    for (i = 0; i < found.count() && !r; i++) {
+        if (found.at(i).file.equals(file)) {
+            r = &found.at(i);
+        }
+    }
+    if (!r || r->kind != IDE_RESOURCE_IMAGE || r->action != IDE_RESOURCE_CONVERT || r->own ||
+        r->words.count() == 0) {
+        return false;
+    }
+    for (i = 0; i < plan.count(); i++) {   /* z51c's words */
+        const UIStringList &a = plan.at(i).arguments;
+        for (k = 0; k + 1 < a.count(); k++) {
+            if (a.at(k).equals("--machine")) {
+                machine.set(a.at(k + 1).cStr());
+            } else if (a.at(k).equals("-D")) {
+                defines.add(a.at(k + 1).cStr());
+            }
+        }
+    }
+    if (machine.empty()) {
+        return false;
+    }
+    core_strbuf_init(&program);
+    if (app_dir(APP_DIR_TOOLS, NULL, &program, NULL) == CORE_STATUS_OK) {
+        core_path_append(&program, CORE_STR_LIT("imgconv" CORE_HOST_EXE_SUFFIX));
+        ideResourcePreview(core_strbuf_cstr(&program), machine.cStr(), defines, r->words, image,
+                           told);
+    }
+    core_strbuf_fini(&program);
+    return true;
+}
+
+/* Only a trusted project's (D-114): a file alone runs none, it builds nothing (D-104). */
+const char *IDEBuilder::commandsRefused(const char *file)
+{
+    CORE_UNUSED(file);
+    return _workspace->trusted() ? NULL : NOT_TRUSTED;
+}
+
+/* Z51's resources' module, as the build of the active target will write it (D-143). */
+void IDEBuilder::madeFiles(const char *file, UIStringList *paths, UIStringList *texts)
+{
+    IDEBuildRequest request;
+    UIString        path;
+    this->request(file, &request);
+    if (!request.module.empty()) {
+        request.modulePath(&path);
+        paths->add(path.cStr());
+        texts->add(request.module.cStr());
+    }
 }
 
 const IDEBuilder::Command *IDEBuilder::find(UICommandId id)
@@ -358,11 +463,35 @@ void IDEBuilder::runClean()
     clean(request);
 }
 
+bool IDEBuilder::askTrust()
+{
+    static const char *const LABELS[] = { "&Trust project", "&Cancel" };
+    char text[512];
+    snprintf(text, sizeof text,
+             "The project \"%s\" is not trusted. Building it runs its tools and its Z51 "
+             "files' external commands, which can do anything a program can. Trust it only "
+             "if you know where it comes from.",
+             _workspace->project()->name());
+    return UIMessageBox::show(_dock, "Trust project?", text, UI_MESSAGE_YES | UI_MESSAGE_CANCEL,
+                              LABELS) == UI_COMMAND_YES;
+}
+
+bool IDEBuilder::trusted()
+{
+    if (!_workspace->trusted()) {
+        if (!askTrust()) {
+            return false;
+        }
+        _workspace->trust();
+    }
+    return true;
+}
+
 bool IDEBuilder::buildActive(IDEBuildFollower *then, bool cleanFirst)
 {
     IDEBuildRequest request;
 
-    if (!canBuild()) {
+    if (!canBuild() || !trusted()) {
         return false;
     }
     saveForBuild();
@@ -397,7 +526,7 @@ bool IDEBuilder::canBuildAllTargets() const
 void IDEBuilder::runBuildAllTargets()
 {
     IDEBuildRequest request;
-    if (!canBuildAllTargets()) {
+    if (!canBuildAllTargets() || !trusted()) {
         return;
     }
     saveForBuild();

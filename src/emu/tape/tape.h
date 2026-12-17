@@ -1,5 +1,6 @@
 /*
- * emu/tape/tape.h - Tapes: TAP and TZX, played as pulses (06 §1, D-052 step 2b).
+ * emu/tape/tape.h - Tapes: TAP and TZX, played as pulses (06 §1, D-052 step 2b);
+ * the C64's TAP files (19 §9).
  *
  * A tape is a list of blocks, kept as the file's bytes and an index of
  * where each block starts. TAP files are read as TZX standard-speed blocks
@@ -20,9 +21,20 @@
  * compression are unpacked when the tape is opened (the tape's copy of the
  * file holds them as RLE blocks).
  *
- * Durations in TZX are T-states of a 3.5 MHz Spectrum; the tape keeps its
- * own time in those units and converts to the machine's clock by exact
- * fractions, so it never drifts on a machine of another clock.
+ * The C64's TAP files ("C64-TAPE-RAW"), versions 0-2, are pulses: each
+ * byte a pulse of 8 times its cycles (0: an overflow, 256 times 8 in
+ * version 0, the next three bytes' cycles in versions 1 and 2), a whole
+ * cycle of the signal (versions 0 and 1: the signal falls as each begins
+ * and rises half-way) or half of one (version 2). They are indexed as the
+ * KERNAL's blocks found in them (a header, with its file's name; data)
+ * and the stretches between (another loader's), played as one stream;
+ * the KERNAL's blocks are read and written, and pulses recorded, at the
+ * tape's end (tape_c64_*).
+ *
+ * Durations in TZX are T-states of a 3.5 MHz Spectrum, in a C64 TAP the
+ * cycles of the C64 its header names (PAL, NTSC, PAL-N); the tape keeps
+ * its own time in those units and converts to the machine's clock by
+ * exact fractions, so it never drifts on a machine of another clock.
  *
  * Ownership: the tape owns a copy of the file. Thread-safety: none.
  */
@@ -36,8 +48,11 @@ CORE_EXTERN_C_BEGIN
 
 #define TAPE_HZ 3500000u      /* the clock TZX durations count */
 
+/* A tape's file: a Spectrum TAP, a TZX (the CPC's CDT too), a C64 TAP. */
+typedef enum TapeFormat { TAPE_ZX_TAP, TAPE_TZX, TAPE_C64_TAP } TapeFormat;
+
 typedef struct TapeBlock {
-    uint8_t  id;           /* TZX block id (TAP blocks: 10h) */
+    uint8_t  id;           /* TZX block id (TAP blocks: 10h; a C64 TAP's pulses: 0) */
     size_t   offset;       /* of the block's body (after the id) in the file */
     size_t   size;         /* of the body */
 } TapeBlock;
@@ -55,7 +70,10 @@ typedef struct TapeCursor {
 typedef struct Tape {
     uint8_t     *data;
     size_t       size;
-    bool         is_tzx;
+    TapeFormat   format;
+    uint32_t     hz;               /* the clock its durations count (TAPE_HZ; a C64 TAP's) */
+    uint8_t      c64_version;      /* a C64 TAP's (0-2) */
+    size_t       c64_length;       /* ... its pulses' bytes (after its header) */
     bool         mode_48k;         /* 2Ah stops the tape: a 48K, or a 128K in 48K mode
                                     * (set by the machine; true when opened) */
     TapeBlock   *blocks;
@@ -75,11 +93,20 @@ typedef struct Tape {
     size_t       call_return;
 } Tape;
 
-/* Copies `data` and indexes its blocks: a TZX file ("ZXTape!" header) or a
- * TAP file. Fails on a broken file or an unsupported block. */
+/* Copies `data` and indexes its blocks: a TZX file ("ZXTape!" header), a C64 TAP
+ * ("C64-TAPE-RAW") or a Spectrum TAP. Fails on a broken file or an unsupported block. */
 CoreStatus tape_open(Tape *tape, const uint8_t *data, size_t size, uint32_t machine_hz,
                      CoreError *error);
 void tape_close(Tape *tape);
+
+/* A ZX81's .p file (the bytes it saves from 4009h, with no name) as a tape
+ * (D-146): a TZX of the signal SAVE makes (a 19h block of the TZX
+ * specification's ZX81 symbols: a 0 four pulses of 150 µs up and down, a 1
+ * nine, each bit then 1300 µs quiet), after a second of quiet, `name`
+ * (ZX81 characters, the last one's bit 7 set) before the bytes. A ZX80's
+ * .o (from 4000h) the same with no name (`name_size` 0). */
+CoreStatus tape_open_zx81(Tape *tape, const uint8_t *data, size_t size, const uint8_t *name,
+                          size_t name_size, uint32_t machine_hz, CoreError *error);
 
 CORE_INLINE bool tape_loaded(const Tape *tape)
 {
@@ -112,13 +139,59 @@ EmuTime tape_next_edge(const Tape *tape);
 
 /* ---- Reading what a tape holds ---------------------------------------------------- */
 
-/* Block `index`'s bytes if it is a block of bytes (10h, 11h, 14h, 4Bh), for a front end
- * that reads a tape's files itself. */
+/* Block `index`'s bytes if it is a block of bytes (10h, 11h, 14h, 4Bh; a 19h of one-bit
+ * symbols without pilot, as a ZX81's), for a front end that reads a tape's files itself. */
 bool tape_block_bytes(const Tape *tape, size_t index, const uint8_t **bytes, size_t *length);
 
 /* Whether block `index` plays no signal and leaves the blocks' order as it is: a pause,
  * a group, a level, a text, information, glue. */
 bool tape_block_quiet(const Tape *tape, size_t index);
+
+/* ---- A C64 TAP (TAPE_C64_TAP): its pulses, the KERNAL's blocks -------------------------- */
+
+#define TAPE_C64_HEADER      0x14u   /* the file's header, before the pulses */
+#define TAPE_C64_HEADER_SIZE 192u    /* a KERNAL header block's bytes */
+
+/* Where playing is: the next pulse's offset in the pulses. */
+size_t tape_c64_position(const Tape *tape);
+
+/* The pulse at `*at`: its length in cycles of the tape's clock (`hz`), `*at` moved past it;
+ * false past the last. */
+bool tape_c64_pulse(const Tape *tape, size_t *at, uint32_t *cycles);
+
+/* To the pulse at `at` (stopped), as after those before it were read at once. */
+void tape_c64_seek(Tape *tape, size_t at);
+
+/* A block as the KERNAL writes one: pulses of three lengths (short, medium, long: about 384,
+ * 528, 688 cycles, the leader's shorts giving the tape's speed); a byte its mark (long,
+ * medium), eight bits from the lowest (0: short, medium; 1: medium, short) and odd parity;
+ * a leader, a countdown (89h to 81h; 09h to 01h in the repeat), the bytes and their XOR, the
+ * end's mark (long, short); written twice, the repeat after a short leader. */
+typedef struct TapeC64Block {
+    size_t start;          /* its leader's first pulse */
+    size_t end;            /* the pulse after the last copy read */
+    size_t size;           /* its bytes, without their XOR (past `capacity`: counted) */
+    bool   check_ok;       /* their XOR right in a copy */
+} TapeC64Block;
+
+/* The next block from pulse `from` on (its first copy, the repeat's bytes if the first's XOR
+ * is wrong, the repeat skipped): false if the tape holds none from there or, unless
+ * `search` (as the KERNAL looks for a header), if the next is not the KERNAL's. */
+bool tape_c64_read_block(const Tape *tape, size_t from, bool search, uint8_t *bytes,
+                         size_t capacity, TapeC64Block *block);
+
+/* A block of `size` bytes written at the tape's end as the KERNAL writes it after a leader of
+ * `leader` shorts. */
+void tape_c64_write_block(Tape *tape, const uint8_t *bytes, size_t size, unsigned leader);
+
+/* A whole cycle of the signal recorded at the tape's end, `cycles` of the machine's long. */
+void tape_c64_record(Tape *tape, EmuTime cycles);
+
+/* The blocks found again (after writing), playing kept where it is. */
+void tape_c64_index(Tape *tape);
+
+/* A blank tape's file header (version 1) for a C64 of clock `hz`. */
+void tape_c64_header(uint8_t out[TAPE_C64_HEADER], uint32_t hz);
 
 /* ---- ROM loading (fast load) --------------------------------------------------- */
 

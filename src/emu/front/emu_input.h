@@ -70,7 +70,7 @@ typedef void (*EmuInputSetFn)(void *user, int controller, uint32_t held);
 
 typedef struct EmuInput EmuInput;
 
-/* The controllers of `program` ("sms51") with their mappings of its input.json (none, or
+/* The controllers of `program` ("ride-sms") with their mappings of its input.json (none, or
  * one that cannot be read: the defaults, why on stderr), every one enabled, nothing held;
  * `set` told of every change. Gamepads are opened at the first poll. */
 EmuInput *emu_input_create(const char *program, const EmuController *controllers, int count,

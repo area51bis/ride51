@@ -21,6 +21,47 @@ inline fn int_cos(a: byte): sbyte {
     return _SINE[a + 64]
 }
 
+#if CPU_SM83
+/// the integer square root: the largest r whose r * r is n or less (0-255)
+asm fn int_sqrt(n: word in HL): byte in A {
+    ld d,h              ; DE: n, its two top bits taken each turn
+    ld e,l
+    ld hl,0             ; HL: the remainder
+    ld c,l              ; C: the root so far
+    ld b,8
+turn:
+    sla e
+    rl d
+    rl l
+    rl h
+    sla e
+    rl d
+    rl l
+    rl h
+    sla c               ; the root a bit longer; 2 * root + 1 tried
+    push de
+    ld d,0
+    ld e,c
+    sla e
+    rl d
+    inc e
+    ld a,l
+    sub e
+    ld e,a
+    ld a,h
+    sbc a,d
+    jr c,zero           ; too big: the bit is 0
+    ld h,a
+    ld l,e
+    inc c
+zero:
+    pop de
+    dec b
+    jr nz,turn
+    ld a,c
+    ret
+}
+#elif CPU_Z80
 /// the integer square root: the largest r whose r * r is n or less (0-255)
 asm fn int_sqrt(n: word in HL): byte in A {
     ex de,hl            ; DE: n, its two top bits taken each turn
@@ -54,6 +95,50 @@ next:
     ld a,c
     ret
 }
+#else
+/// the integer square root: the largest r whose r * r is n or less (0-255)
+asm fn int_sqrt(n: word in AX): byte in A {
+    sta @r0             ; @r0: n, its two top bits taken each turn
+    stx @r0+1
+    lda #0
+    sta @r2             ; @r2: the root so far
+    sta @r4             ; @r4: the remainder
+    sta @r5
+    ldy #8
+next:
+    asl @r0             ; the remainder: n's next two bits in
+    rol @r0+1
+    rol @r4
+    rol @r5
+    asl @r0
+    rol @r0+1
+    rol @r4
+    rol @r5
+    asl @r2             ; the root a bit on; the trial 2 * root + 1 in @r6
+    lda @r2
+    asl a
+    ora #1
+    sta @r6
+    lda #0
+    rol a
+    sta @r7
+    sec                 ; the remainder less the trial, if it is no less
+    lda @r4
+    sbc @r6
+    tax
+    lda @r5
+    sbc @r7
+    bcc smaller
+    sta @r5
+    stx @r4
+    inc @r2             ; the root's new bit 1
+smaller:
+    dey
+    bne next
+    lda @r2
+    rts
+}
+#endif
 
 // ---- random numbers
 
@@ -66,18 +151,32 @@ fn set_random_seed(s: word) {
 }
 
 /// a series that differs from one run to the next: the seed mixed with the Z80's R register,
-/// which counts while the program runs. Called after something the player does (wait_key), the
-/// time it took makes the difference
+/// which counts while the program runs (on the 6502 the frames counted). Called after something
+/// the player does (wait_key), the time it took makes the difference
 fn randomize() {
     var r: byte = _refresh()
     set_random_seed(_state ^ word(r, r ^ 0x5A))
 }
 
+#if CPU_SM83
+/// the divider (FF04h: the SM83 has no R)
+asm fn _refresh(): byte in A {
+    ldh a,(0xFF04)
+    ret
+}
+#elif CPU_Z80
 /// the R register
 asm fn _refresh(): byte in A {
     ld a,r
     ret
 }
+#else
+/// the frames counted (the 6502 has nothing like the Z80's R)
+asm fn _refresh(): byte in A {
+    lda @frames
+    rts
+}
+#endif
 
 /// the next number of the series: 0 to n - 1, each as likely; 0-65535 without n (or n 0)
 fn get_random_word(n: word = 0): word {

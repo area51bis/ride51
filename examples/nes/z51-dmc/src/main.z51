@@ -1,0 +1,25 @@
+// dmc — the NES's DMC: a sample of 1-bit deltas played by the APU on its own, here a wave of 2
+// bytes up and 2 down, repeated; every 50 frames a faster rate of the 16, so a higher note.
+
+import "nes/screen"
+import "nes/apu"
+import "text"
+
+const WAVE: byte[33] = { i => ((i >> 1) & 1) * 255 } align 64
+
+fn main() {
+    nes_set_palette_color(NES_PALETTE_BACKGROUND, 0x0F)       // the paper's color: black
+    nes_set_palette_color(NES_PALETTE_BACKGROUND + 3, 0x30)   // the ink's color: white
+    set_cursor_pos(9, 12)
+    print("DMC SAMPLE\0")
+    var rate: byte = 0
+    loop {
+        set_cursor_pos(9, 14)
+        print("RATE \0")
+        print_num((word)rate)
+        print(" \0")
+        nes_apu_play_sample(&WAVE[0], 33, rate, true)
+        for f in 0..<50 { halt() }
+        rate = (rate + 1) & 15
+    }
+}

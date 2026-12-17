@@ -49,6 +49,11 @@
 #define UI_COMMAND_PARAMETER_INFO "ui.parameterInfo"
 #define UI_COMMAND_EXTEND_SELECTION "ui.extendSelection"
 #define UI_COMMAND_SHRINK_SELECTION "ui.shrinkSelection"
+/* Code folding (D-119): IntelliJ's Code ▸ Folding. */
+#define UI_COMMAND_EXPAND_REGION         "ui.expandRegion"
+#define UI_COMMAND_COLLAPSE_REGION       "ui.collapseRegion"
+#define UI_COMMAND_EXPAND_ALL_REGIONS    "ui.expandAllRegions"
+#define UI_COMMAND_COLLAPSE_ALL_REGIONS  "ui.collapseAllRegions"
 
 /* Standard document commands, run by the document tabs that hold the
  * focus (UIDocumentTabs, UIFocusCommands). */

@@ -34,7 +34,13 @@
  *   "cc65-debug"    ld65's debug file (--dbgfile, IDECc65.h): names, the C
  *                   lines and the assembler lines;
  *   "asm6f-listing" asm6f's listing (-l, IDEAsm6f.h), with its step's
- *                   source: lines and labels.
+ *                   source: lines and labels;
+ *   "mads-labels"   MADS's label table (-t, IDEMads.h): names;
+ *   "mads-listing"  MADS's listing (-l, IDEMads.h), with its step's source:
+ *                   lines;
+ *   "wla-symbols"   wlalink's WLA symbol file (-S, IDEWla.h): names;
+ *   "wla-listing"   wlalink's listing of an object (-g, IDEWla.h): its
+ *                   assembler lines (PVSnesLib's C: those of 816-tcc's).
  * A program's symbols may come from several of them: load() adds.
  * Addresses count from the start of the program's image; once the
  * emulator says where the program was loaded (a MODULE event),
@@ -73,6 +79,7 @@
 struct IDESymbol {
     UIString   name;
     RdpAddress at;
+    uint32_t   order;   /* added as the order'th: of names at one address, the first given */
 };
 
 struct IDETrampoline {
@@ -130,6 +137,10 @@ public:
     /* The target's space `name` of banked code for pages of 2^pageBits bytes: one the CPU
      * sees through windows (RdpSpace.window_bits) no bigger than they are (for readers). */
     IDEBankSpace bankSpace(const char *name, unsigned pageBits) const;
+    /* Its space of banked code by its platform, the banks a cartridge's ROM (`rom`) or RAM:
+     * the Spectrum's and the CPC's "bank" (RAM only), the MSX's "rom" or "ram" (the MSX2's
+     * mapper), the Master System's "rom" (ROM only); as bankSpace. */
+    IDEBankSpace codeBankSpace(unsigned pageBits, bool rom) const;
     /* `cpu` as the symbols' addresses have it: in their space of banked code when the page
      * shown there is one they have something in, else as it is (code outside the banks).
      * Lookups (nearest, describe, lineAt) take the CPU's addresses so. */
@@ -146,13 +157,13 @@ public:
 
     int              count() const { return (int)_symbols.count; }
     const IDESymbol &at(int index) const;
-    /* By name, or NULL. */
+    /* By name (with its case, but where a reader said its names have none), or NULL. */
     const IDESymbol *find(const char *name) const;
     /* "main_" or "main_+12h" (as describe() writes it) as an address; false if no symbol is
      * named so. */
     bool             resolve(const char *text, RdpAddress *out) const;
-    /* The last symbol at or before `a` in its space and segment, or NULL;
-     * *distance gets how far `a` is past it. */
+    /* The last symbol at or before `a` in its space and segment (of several at one address,
+     * the first given), or NULL; *distance gets how far `a` is past it. */
     const IDESymbol *nearest(const RdpAddress &a, uint64_t *distance) const;
     /* "main_" or "main_+12h" for `a`; empty when no symbol is `within`
      * bytes before it. */
@@ -183,7 +194,8 @@ public:
     void        setMainSource(const char *path) { _mainSource.set(path); }
     const char *mainSource() const { return _mainSource.cStr(); }
     /* Files of the lines named as objects ("w.obj": the linker names an assembler's lines by
-     * its object) become the sources they were built from. */
+     * its object), or by a source's name alone ("main.c": SDCC's), become the sources they
+     * were built from. */
     void        nameSources(const UIStringList &objects, const UIStringList &sources);
     /* Files under `prefixes[k]` ("/ride51-tools/allegro": where a tool RIDE51 builds was
      * built, as its debugging information names it) are under `roots[k]` (where it is
@@ -202,6 +214,8 @@ public:
     int  addFile(const char *name, size_t length);
     void addLine(int file, int line, const RdpAddress &at, uint64_t end);
     void addTrampoline(const IDETrampoline &t);
+    /* The names are the same in any case (MADS's: "MAIN" is main). */
+    void setCaseless() { _caseless = true; }
 
 private:
     CoreArray    _symbols;   /* IDESymbol *, in the order of their addresses */
@@ -216,6 +230,7 @@ private:
     const RdpDescription *_description;
     const IDEBankMap     *_banks;
     int                   _bankedSpace;   /* the space of banked code used, or -1 */
+    bool                  _caseless;      /* setCaseless */
     CoreArray             _bankedPages;   /* uint8_t by pageOf: 1 when it has symbols */
 
     /* A page of the space of banked code: its segment, or its window without segments. */

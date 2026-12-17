@@ -18,11 +18,21 @@ static const struct {
     { "msdos", "dos.mhz", UI_ICON_CLOCK },
     { "zxspectrum", "zx.machine", UI_ICON_MACHINE },
     { "zxspectrum", "zx.roms", UI_ICON_ROM },
+    { "zx81", "zx81.machine", UI_ICON_MACHINE },
+    { "zx80", "zx80.machine", UI_ICON_MACHINE },
     { "amstradcpc", "cpc.machine", UI_ICON_MACHINE },
     { "amstradcpc", "cpc.crtc", UI_ICON_CPU },
     { "msx", "msx.machine", UI_ICON_MACHINE },
     { "sms", "sms.machine", UI_ICON_MACHINE },
+    { "gg", "gg.machine", UI_ICON_MACHINE },
+    { "sg1000", "sg1000.machine", UI_ICON_MACHINE },
+    { "coleco", "coleco.machine", UI_ICON_MACHINE },
     { "nes", "nes.machine", UI_ICON_MACHINE },
+    { "c64", "c64.machine", UI_ICON_MACHINE },
+    { "atari", "atari.machine", UI_ICON_MACHINE },
+    { "snes", "snes.machine", UI_ICON_MACHINE },
+    { "megadrive", "md.machine", UI_ICON_MACHINE },
+    { "gb", "gb.machine", UI_ICON_MACHINE },
 };
 
 IDEScreenPanel::IDEScreenPanel()

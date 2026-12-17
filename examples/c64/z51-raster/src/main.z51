@@ -1,0 +1,25 @@
+// raster — the C64's raster: the program waits for the VIC-II to draw a line and changes the
+// border's and the background's color there, so one frame shows a bar of each of the 16 colors.
+
+import "c64/screen"
+import "text"
+
+const TOP = 51                          // the screen's first line
+const BAR = 12                          // each bar's lines
+
+fn main() {
+    set_cursor_pos(10, 12)
+    print("RASTER BARS\0")
+    loop {
+        var line: word = TOP
+        for c in 0..<16 {
+            c64_wait_raster(line)
+            c64_set_border(c)
+            c64_set_background(c)
+            line += BAR
+        }
+        c64_wait_raster(line)
+        c64_set_border(C64_BLACK)
+        c64_set_background(C64_BLACK)
+    }
+}

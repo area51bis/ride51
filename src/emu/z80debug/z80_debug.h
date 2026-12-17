@@ -43,16 +43,38 @@ enum {
     { "IFF2", 1, RDP_REG_CONTROL }, { "MEMPTR", 16, RDP_REG_CONTROL },                      \
     { "T", 32, RDP_REG_CONTROL }
 
-/* The register pairs' halves, for the start of a machine's RdpField table. */
-#define Z80_DEBUG_HALVES(hi, lo, reg) { hi, reg, 8, 8, 1 }, { lo, reg, 0, 8, 1 }
-#define Z80_DEBUG_FIELDS                                                                   \
-    Z80_DEBUG_HALVES("A", "F", Z80_DEBUG_REG_AF),                                           \
-    Z80_DEBUG_HALVES("B", "C", Z80_DEBUG_REG_BC),                                           \
-    Z80_DEBUG_HALVES("D", "E", Z80_DEBUG_REG_DE),                                           \
-    Z80_DEBUG_HALVES("H", "L", Z80_DEBUG_REG_HL),                                           \
-    Z80_DEBUG_HALVES("IXH", "IXL", Z80_DEBUG_REG_IX),                                       \
-    Z80_DEBUG_HALVES("IYH", "IYL", Z80_DEBUG_REG_IY)
+/* The register pairs' halves, for the start of a machine's RdpField table: a Z80 whose
+ * registers start at `base`, in the views `views` (a machine of several CPUs, rdp.h). */
+#define Z80_DEBUG_HALVES(hi, lo, reg, views) { hi, reg, 8, 8, views }, { lo, reg, 0, 8, views }
+#define Z80_DEBUG_FIELDS_IN(base, views)                                                   \
+    Z80_DEBUG_HALVES("A", "F", (base) + Z80_DEBUG_REG_AF, views),                           \
+    Z80_DEBUG_HALVES("B", "C", (base) + Z80_DEBUG_REG_BC, views),                           \
+    Z80_DEBUG_HALVES("D", "E", (base) + Z80_DEBUG_REG_DE, views),                           \
+    Z80_DEBUG_HALVES("H", "L", (base) + Z80_DEBUG_REG_HL, views),                           \
+    Z80_DEBUG_HALVES("IXH", "IXL", (base) + Z80_DEBUG_REG_IX, views),                       \
+    Z80_DEBUG_HALVES("IYH", "IYL", (base) + Z80_DEBUG_REG_IY, views)
+#define Z80_DEBUG_FIELDS Z80_DEBUG_FIELDS_IN(0, 1)
 #define Z80_DEBUG_FIELD_COUNT 12u
+
+/* The flags and the pointers (into space `space`) of such a Z80. */
+#define Z80_DEBUG_FLAGS_IN(base, views)                                                    \
+    { "S", (base) + Z80_DEBUG_REG_AF, 7, 1, views },                                        \
+    { "Z", (base) + Z80_DEBUG_REG_AF, 6, 1, views },                                        \
+    { "Y", (base) + Z80_DEBUG_REG_AF, 5, 1, views },                                        \
+    { "H", (base) + Z80_DEBUG_REG_AF, 4, 1, views },                                        \
+    { "X", (base) + Z80_DEBUG_REG_AF, 3, 1, views },                                        \
+    { "P/V", (base) + Z80_DEBUG_REG_AF, 2, 1, views },                                      \
+    { "N", (base) + Z80_DEBUG_REG_AF, 1, 1, views },                                        \
+    { "C", (base) + Z80_DEBUG_REG_AF, 0, 1, views }
+#define Z80_DEBUG_POINTER(name, base, reg, kind, space, views)                             \
+    { name, space, RDP_NO_REGISTER, (base) + (reg), kind, views, 0 }
+#define Z80_DEBUG_POINTERS_IN(base, space, views)                                          \
+    Z80_DEBUG_POINTER("PC", base, Z80_DEBUG_REG_PC, RDP_POINT_CODE, space, views),          \
+    Z80_DEBUG_POINTER("SP", base, Z80_DEBUG_REG_SP, RDP_POINT_STACK, space, views),         \
+    Z80_DEBUG_POINTER("HL", base, Z80_DEBUG_REG_HL, RDP_POINT_DATA, space, views),          \
+    Z80_DEBUG_POINTER("DE", base, Z80_DEBUG_REG_DE, RDP_POINT_DATA, space, views),          \
+    Z80_DEBUG_POINTER("IX", base, Z80_DEBUG_REG_IX, RDP_POINT_DATA, space, views),          \
+    Z80_DEBUG_POINTER("IY", base, Z80_DEBUG_REG_IY, RDP_POINT_DATA, space, views)
 
 /* The flags, the view and the pointers into memory space 0 (the CPU's). */
 extern const RdpFlag    z80_debug_flags[8];
@@ -66,10 +88,12 @@ extern const RdpPointer z80_debug_pointers[6];
 
 /* What the machine does for its target: the common operations and, for RST `address`,
  * whether it comes back, and where (`length` past PC, 1 to begin with); NULL: every one does,
- * as a call. */
+ * as a call. `waiting`: whether the CPU does not run now (the Mega Drive's Z80 held in reset
+ * or without its bus), stepped as a HALT is, resuming where it stands; NULL: it always runs. */
 typedef struct Z80DebugOps {
     CpuDebugOps machine;
     bool      (*restart)(void *machine, uint8_t address, unsigned *length);
+    bool      (*waiting)(void *machine);
 } Z80DebugOps;
 
 typedef struct Z80Debug {

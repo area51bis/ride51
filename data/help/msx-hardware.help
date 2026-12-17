@@ -1,6 +1,6 @@
 # The MSX1's and MSX2's hardware (D-091): their VDPs (the TMS9918A, the V9938), PPI, PSG,
 # slots, the memory mapper, the clock, cartridges, BIOS routines and system variables, as
-# programs use them; checked against msx51 (src/emu/msx, src/emu/tms9918) and the Z51 library
+# programs use them; checked against ride-msx (src/emu/msx, src/emu/tms9918) and the Z51 library
 # (src/z51/lib/msx). The format: ide/help/IDEHelpBook.h.
 book MSX hardware
 shelf MSX
@@ -9,16 +9,16 @@ platforms msx
 languages z80asm z51 c
 ignorecase
 text
-    The MSX's hardware, for programs that talk to it straight:
+    MSX's hardware, for programs that talk to it straight:
 
-    - the VDP (the MSX1's TMS9918A) through ports 98h and 99h: its registers, its screen
+    - the VDP (MSX1: TMS9918A) through ports 98h and 99h: its registers, its screen
       modes, its VRAM and its sprites;
-    - the MSX2's VDP, the V9938: 128 KB of VRAM, its palette (port 9Ah), its registers
+    - MSX2 VDP, the V9938: 128 KB of VRAM, its palette (port 9Ah), its registers
       (port 9Bh), its bitmap modes (SCREEN 5-8), sprites mode 2 and its commands;
     - the PPI (ports A8h-ABh): the slots, the keyboard, the tape and the key click;
     - the PSG (an AY-3-8910, ports A0h-A2h): sound and the joysticks;
     - MSX-MUSIC (a YM2413, ports 7Ch-7Dh): FM sound;
-    - the memory: slots and pages, a cartridge's header; the MSX2's memory mapper and
+    - the memory: slots and pages, a cartridge's header; MSX2 memory mapper and
       its clock;
     - the BIOS's routines and the system variables it keeps.
 
@@ -62,7 +62,7 @@ text
         A7-A0         01 A13-A8           the VRAM address, for writing
         A7-A0         00 A13-A8           the VRAM address, for reading
         value         1000 0 r r r        register rrr (0-7) gets the value
-        value         10 r r r r r r      the MSX2: register 0-46 (the V9938)
+        value         10 r r r r r r      MSX2: register 0-46 (the V9938)
 
     Read, it gives the [[VDP status]] and clears its flags; it also makes the next byte
     written the first of a pair again.
@@ -70,7 +70,7 @@ text
     The interrupt reads the status too, so a program that writes two bytes here while
     interrupts are on can have them split: hold the interrupts (DI) across both.
 
-    On the MSX2 the address has 17 bits: register 14 holds A16-A14 ([[V9938 registers]]),
+    On MSX2 the address has 17 bits: register 14 holds A16-A14 ([[V9938 registers]]),
     and register 15 chooses the status read ([[V9938 status]]).
 example
             di
@@ -229,7 +229,7 @@ see VDP commands, V9938 registers
 topic V9938 registers
 also R#8, R#9, R#14, R#15, R#16, R#17, R#19, R#23, R8, R9, R14
 text
-    The MSX2's registers beyond the MSX1's eight (written through [[Port 99h]] or
+    MSX2's registers beyond the MSX1's eight (written through [[Port 99h]] or
     [[Port 9Bh]]; the BIOS keeps copies of 8-23 at RG8SAV, FFE7h):
 
         reg  what
@@ -671,7 +671,7 @@ also FCh, 0FCh, 0xFC, #FC, FDh, 0FDh, 0xFD, #FD, FEh, 0FEh, 0xFE, #FE, FFh, 0FFh
 syntax
     out (0FCh),a      ; the segment page 0 shows (FDh page 1, FEh page 2, FFh page 3)
 text
-    The MSX2's RAM is behind a memory mapper, in its own slot: segments of 16 KB, each page
+    MSX2's RAM is behind a memory mapper, in its own slot: segments of 16 KB, each page
     of the slot showing the segment its port says (64 KB: segments 0-3; 128 KB: 0-7; ...).
     The BIOS leaves segments 3, 2, 1, 0 in pages 0, 1, 2, 3.
 
@@ -689,7 +689,7 @@ syntax
     out (0B5h),a      ; its value (4 bits)
     in a,(0B5h)
 text
-    The MSX2's clock, an RP5C01, kept by a battery. Register 13 chooses the block
+    MSX2's clock, an RP5C01, kept by a battery. Register 13 chooses the block
     registers 0-12 are (bits 1-0); block 0 is the time, a digit a register:
 
         reg   0, 1     2, 3     4, 5    6             7, 8   9, 10   11, 12
@@ -705,8 +705,8 @@ syntax
     ld ix,routine     ; in the sub-ROM
     call 015Fh
 text
-    Calls a routine of the MSX2's sub-ROM, the second BIOS ROM in another slot (its slot
-    at EXBRSA, FAF8h): the MSX2's screen modes, the palette and the clock are its
+    Calls a routine of MSX2's sub-ROM, the second BIOS ROM in another slot (its slot
+    at EXBRSA, FAF8h): MSX2's screen modes, the palette and the clock are its
     (CHGMOD at 00D1h of the sub-ROM sets SCREEN 0-8).
 see CHGMOD (005Fh)
 

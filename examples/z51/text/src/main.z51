@@ -1,10 +1,12 @@
 // text — the library's text, the same calls on every machine: print at the cursor, print_tall
-// (twice as tall), print_big (twice as tall and wide), print_px_xor at any pixel (here a word
-// that moves on a sine wave, drawn again to rub it out), and a score of 6 digits in BCD (bcd_add,
+// (twice as tall), print_big (twice as tall and wide), print_px_xor at any pixel (here a word that
+// moves on a sine wave, drawn again to rub it out), and a score of 6 digits in BCD (bcd_add,
 // bcd_to_text) that counts each frame. The CPC's text is in the pen on its background pen; the
-// Spectrum's in the attribute set; the MSX's in the ink on the paper. The Master System has no
-// bitmap: its text is tiles, in one ink at a time, and the wave's word is four sprites made of
-// the font's characters.
+// Spectrum's in the attribute set; the MSX's in the ink on the paper. The Master System and the
+// Game Gear have no bitmap: their text is tiles, in one ink at a time, and the wave's word is four
+// sprites made of the font's characters. The C64's text is characters, each cell in its own ink;
+// its wave's word is two sprites (MOBs), two of the font's characters each. The Atari's text is
+// characters in the screen's one ink; its wave's word a sprite of four players, a character each.
 
 #if ZX
 import "zx/screen"
@@ -12,18 +14,39 @@ import "zx/screen"
 import "cpc/screen"
 #elif MSX
 import "msx/screen"
+#elif SG_1000
+import "sg/screen"
+#elif COLECOVISION
+import "coleco/screen"
 #elif MASTER_SYSTEM
 import "sms/screen"
 import "sms/text"
 import "sms/tiles"
 import "sms/sprites"
+#elif GAME_GEAR
+import "gg/screen"
+import "gg/text"
+import "gg/tiles"
+import "gg/sprites"
+#elif C64
+import "c64/screen"
+import "c64/text"
+import "c64/sprites"
+#elif ATARI
+import "atari/screen"
+import "atari/text"
+import "atari/sprites"
 #endif
 import "screen"
 import "text"
 import "math"
 import "bcd"
 
+#if GAME_GEAR
+const WAVE_Y = 90                       // the wave's middle line (the LCD's 144 lines)
+#else
 const WAVE_Y = 120                      // the wave's middle line
+#endif
 
 var score: byte[3]                      // 6 BCD digits, the lowest byte first
 var digits: byte[6]
@@ -37,14 +60,69 @@ fn wave_y(t: byte): byte {
     return (byte)((sword)WAVE_Y + ((sword)int_sin(t * 4) * 24 >> 7))
 }
 
-#if MASTER_SYSTEM
+#if MASTER_SYSTEM || GAME_GEAR
 const WAVE = "wave\0"
 
 /// the wave's word, its four sprites, at step t
 fn show_wave(t: byte) {
     for i in 0..3 {
+#if GAME_GEAR
+        gg_move_sprite_plane(i, wave_x(t) + i * 8, wave_y(t))
+#else
         sms_move_sprite_plane(i, wave_x(t) + i * 8, wave_y(t))
+#endif
     }
+}
+#elif C64
+const WAVE = "wave\0"
+
+/// the wave's word, its two MOBs (shape blocks 64 and 65), at step t
+fn show_wave(t: byte) {
+    for i in 0..1 {
+        c64_move_mob(i, wave_x(t) + (word)i * 16 + C64_MOB_LEFT, wave_y(t) + C64_MOB_TOP)
+    }
+}
+
+var shape: byte[63]                     // a shape's 21 lines, 3 bytes each: the top 8 drawn
+
+/// the two shapes: two characters of the font side by side in each
+fn make_wave() {
+    for i in 0..1 {
+        var left = c64_get_char_gfx(WAVE[i * 2])
+        var right = c64_get_char_gfx(WAVE[i * 2 + 1])
+        for line in 0..7 {
+            shape[line * 3] = left[line]
+            shape[line * 3 + 1] = right[line]
+        }
+        c64_set_shape(64 + i, &shape[0])
+        c64_set_mob_shape(i, 64 + i)
+        c64_set_mob_color(i, C64_WHITE)
+        c64_show_mob(i, true)
+    }
+}
+#elif ATARI
+const WAVE = "wave\0"
+var letters: byte[64]                   // the four letters side by side, each line twice
+var wave_image: AtariImage = { w: 4, h: 16, data: &letters[0], color: ATARI_WHITE }
+
+/// the wave's word, a sprite of four players, at step t
+fn show_wave(t: byte) {
+    atari_set_sprite_pos(0, wave_x(t), wave_y(t) - 8)
+    atari_update_sprites()
+}
+
+/// the sprite's image: a character of the font in each player, its lines twice (a player's
+/// pixels are twice as wide as tall)
+fn make_wave() {
+    for i in 0..3 {
+        var g = atari_get_char_gfx(WAVE[i])
+        for line in 0..7 {
+            letters[line * 8 + i] = g[line]
+            letters[line * 8 + 4 + i] = g[line]
+        }
+    }
+    atari_set_sprite_image(0, &wave_image)
+    atari_show_sprite(0)
 }
 #endif
 
@@ -55,17 +133,35 @@ fn main() {
     cpc_set_pen_color(2, CPC_BRIGHT_CYAN)
     cpc_set_pen_color(3, CPC_BRIGHT_WHITE)
     cpc_set_border(CPC_BLUE)
-#elif MSX
-    msx_set_ink(MSX_LIGHT_YELLOW)
-    msx_set_paper(MSX_DARK_BLUE)
-    msx_set_border(MSX_DARK_BLUE)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_LIGHT_YELLOW)
+    tms_set_paper(TMS_DARK_BLUE)
+    tms_set_border(TMS_DARK_BLUE)
 #elif MASTER_SYSTEM
+    sms_set_tms_palette()
     sms_set_ink(SMS_LIGHT_YELLOW)
     sms_set_paper(SMS_DARK_BLUE)
     sms_set_border(SMS_DARK_BLUE)
     for i in 0..3 {                     // the wave's letters, sprite tiles 0-3
         sms_set_mono_tiles(256 + (word)i, sms_get_char_gfx(WAVE[i]), 1, SMS_WHITE, 0)
     }
+#elif GAME_GEAR
+    gg_set_tms_palette()
+    gg_set_ink(GG_LIGHT_YELLOW)
+    gg_set_paper(GG_DARK_BLUE)
+    for i in 0..3 {                     // the wave's letters, sprite tiles 0-3
+        gg_set_mono_tiles(256 + (word)i, gg_get_char_gfx(WAVE[i]), 1, GG_WHITE, 0)
+    }
+#elif C64
+    c64_set_ink(C64_YELLOW)
+    c64_set_paper(C64_BLUE)
+    c64_set_border(C64_BLUE)
+    make_wave()
+#elif ATARI
+    atari_set_ink(ATARI_WHITE)
+    atari_set_paper(ATARI_BLUE)
+    atari_set_border(ATARI_BLUE)
+    make_wave()
 #else
     zx_set_attr(ZxAttr { ink: ZX_YELLOW, paper: ZX_BLUE, bright: true })
     zx_set_border(ZX_BLUE)
@@ -74,16 +170,20 @@ fn main() {
     print_big(0, 0, "Z51\0")
 #if CPC
     cpc_set_pen(2)
-#elif MSX
-    msx_set_ink(MSX_CYAN)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_CYAN)
+#elif C64
+    c64_set_ink(C64_CYAN)
 #elif ZX
     zx_set_ink(ZX_CYAN)
 #endif
     print_tall(0, 3, "print_tall\0")
 #if CPC
     cpc_set_pen(3)
-#elif MSX
-    msx_set_ink(MSX_WHITE)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_WHITE)
+#elif C64
+    c64_set_ink(C64_WHITE)
 #elif ZX
     zx_set_ink(ZX_WHITE)
 #endif
@@ -100,12 +200,16 @@ fn main() {
     var t: byte = 0
 #if MASTER_SYSTEM
     for i in 0..3 { sms_put_sprite_plane(i, wave_x(t) + i * 8, wave_y(t), i) }
+#elif GAME_GEAR
+    for i in 0..3 { gg_put_sprite_plane(i, wave_x(t) + i * 8, wave_y(t), i) }
+#elif C64 || ATARI
+    show_wave(t)
 #else
     print_px_xor(wave_x(t), wave_y(t), "wave\0")
 #endif
     loop {
         halt()
-#if MASTER_SYSTEM
+#if MASTER_SYSTEM || GAME_GEAR || C64 || ATARI
         t++
         show_wave(t)
 #else

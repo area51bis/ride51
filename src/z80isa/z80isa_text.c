@@ -11,6 +11,16 @@ static const char *const REG_NAMES[Z80ISA_REG_COUNT] = {
     "af", "af'", "bc", "de", "hl", "sp", "ix", "iy"
 };
 
+/* The index registers' halves' other names (SjASMPlus's, and other assemblers'). */
+static const struct {
+    const char *name;
+    Z80IsaReg   reg;
+} OTHER_NAMES[] = {
+    { "xh", Z80ISA_REG_IXH }, { "xl", Z80ISA_REG_IXL }, { "yh", Z80ISA_REG_IYH },
+    { "yl", Z80ISA_REG_IYL }, { "hx", Z80ISA_REG_IXH }, { "lx", Z80ISA_REG_IXL },
+    { "hy", Z80ISA_REG_IYH }, { "ly", Z80ISA_REG_IYL }
+};
+
 static const char *const COND_NAMES[Z80ISA_COND_COUNT] = {
     "nz", "z", "nc", "c", "po", "pe", "p", "m"
 };
@@ -63,6 +73,11 @@ int z80isa_reg_by_name(const char *name, size_t length)
     for (i = 1; i < Z80ISA_REG_COUNT; i++) {
         if (same_name(name, length, REG_NAMES[i])) {
             return i;
+        }
+    }
+    for (i = 0; i < (int)(sizeof OTHER_NAMES / sizeof *OTHER_NAMES); i++) {
+        if (same_name(name, length, OTHER_NAMES[i].name)) {
+            return (int)OTHER_NAMES[i].reg;
         }
     }
     return -1;

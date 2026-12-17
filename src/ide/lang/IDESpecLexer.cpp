@@ -392,7 +392,8 @@ int IDESpecLexer::lexCode(Line &lx, size_t i, bool directive) const
     while (i < line.len) {
         char     c = line.ptr[i];
         unsigned cls = classOf(c);
-        if ((cls & CAN_COMMENT) && lineCommentAt(_spec, line, i)) {
+        if (((cls & CAN_COMMENT) && lineCommentAt(_spec, line, i)) ||
+            (i == 0 && _spec.columnComment != 0 && c == _spec.columnComment)) {
             lx.add(i, line.len, UI_TOKEN_COMMENT);
             return STATE_PLAIN;
         }
@@ -578,4 +579,96 @@ int IDESpecLexer::lexLine(CoreStr line, int state, CoreArray *tokens) const
         }
     }
     return lexCode(lx, i, false);
+}
+
+/* ---- Folding (D-119) ------------------------------------------------------------ */
+
+/* The kinds of marks: a block comment, a pair of brackets (+ its index), a group of words. */
+enum { FOLD_COMMENT = 1, FOLD_BRACKETS = 2, FOLD_WORDS = 64 };
+
+static void addMark(CoreArray *marks, size_t column, int kind, bool open)
+{
+    UIFoldMark m;
+    m.column = (int)column;
+    m.kind = kind;
+    m.open = open;
+    core_array_append(marks, &m);
+}
+
+bool IDESpecLexer::folds() const
+{
+    return _spec.blockOpen != NULL || _spec.foldBrackets != NULL || _spec.foldWords != NULL;
+}
+
+bool IDESpecLexer::foldWord(CoreStr line, const UIToken &token, UIFoldMark *mark) const
+{
+    char               word[32];
+    size_t             n = 0, i;
+    const IDEFoldWord *w;
+    if (token.kind != UI_TOKEN_DIRECTIVE && token.kind != UI_TOKEN_PREPROCESSOR) {
+        return false;
+    }
+    for (i = 0; i < (size_t)token.length; i++) {   /* "#  if" is "#if" */
+        char c = line.ptr[token.start + i];
+        if (c == ' ' || c == '\t') {
+            continue;
+        }
+        if (n + 1 >= sizeof(word)) {
+            return false;
+        }
+        word[n++] = _spec.caseSensitive || c < 'A' || c > 'Z' ? c : (char)(c + 32);
+    }
+    word[n] = 0;
+    for (w = _spec.foldWords; w && w->word; w++) {
+        if (strcmp(w->word, word) == 0) {
+            mark->column = token.start;
+            mark->kind = FOLD_WORDS + w->group;
+            mark->open = w->open;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A block comment closes where its end is, before the line's other marks, and opens where
+ * its last comment starts, after them. */
+void IDESpecLexer::foldMarks(CoreStr line, int state, int end, const UIToken *tokens, int count,
+                             CoreArray *marks) const
+{
+    bool comment = _spec.blockOpen != NULL;
+    int  i;
+
+    if (comment && state == STATE_BLOCK && end != STATE_BLOCK) {
+        size_t after = blockEnd(_spec, line, 0);
+        if (after != (size_t)-1) {
+            addMark(marks, after - strlen(_spec.blockClose), FOLD_COMMENT, false);
+        }
+    }
+    for (i = 0; i < count; i++) {
+        const UIToken &t = tokens[i];
+        UIFoldMark     m;
+        if (t.kind == UI_TOKEN_OPERATOR && _spec.foldBrackets) {
+            int k;
+            for (k = 0; k < t.length; k++) {
+                const char *b = strchr(_spec.foldBrackets, line.ptr[t.start + k]);
+                if (b != NULL && *b != 0) {
+                    int pair = (int)(b - _spec.foldBrackets);
+                    addMark(marks, (size_t)(t.start + k), FOLD_BRACKETS + pair / 2,
+                            pair % 2 == 0);
+                }
+            }
+        } else if (foldWord(line, t, &m)) {
+            if (_spec.labels && !m.open && i == 1 && tokens[0].kind == UI_TOKEN_LABEL) {
+                m.column = tokens[i - 1].start;   /* "main ENDP": the statement's start */
+            }
+            core_array_append(marks, &m);
+        }
+    }
+    if (comment && state != STATE_BLOCK && end == STATE_BLOCK) {
+        for (i = count - 1; i >= 0 && tokens[i].kind != UI_TOKEN_COMMENT; i--) {
+        }
+        if (i >= 0) {
+            addMark(marks, (size_t)tokens[i].start, FOLD_COMMENT, true);
+        }
+    }
 }

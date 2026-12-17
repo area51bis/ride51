@@ -1,0 +1,32 @@
+// A Z51 program for C64 (14-z51-language.md, D-139): a PRG that RUN starts, BASIC and the
+// KERNAL switched out; the frame's interrupt comes under the screen, and halt() waits for it.
+// Joystick 2 moves the sprite left and right.
+
+import "c64/screen"
+import "c64/text"
+import "c64/sprites"
+import "c64/joysticks"
+
+/// a ball: shape block 64 (D000h), 63 bytes, 3 a line
+const BALL: byte[63] = [
+    0x00, 0x7E, 0x00, 0x01, 0xFF, 0x80, 0x03, 0xFF, 0xC0, 0x07, 0xFF, 0xE0, 0x07, 0xFF, 0xE0,
+    0x0F, 0xFF, 0xF0, 0x0F, 0xFF, 0xF0, 0x0F, 0xFF, 0xF0, 0x0F, 0xFF, 0xF0, 0x07, 0xFF, 0xE0,
+    0x07, 0xFF, 0xE0, 0x03, 0xFF, 0xC0, 0x01, 0xFF, 0x80, 0x00, 0x7E, 0x00, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+fn main() {
+    c64_set_border(C64_BLUE)
+    c64_set_ink(C64_LIGHT_BLUE)
+    c64_set_cursor_pos((C64_TEXT_COLUMNS - 13) / 2, C64_TEXT_ROWS / 2)
+    c64_print("Hello, world!\0")
+    c64_set_shape(64, &BALL[0])
+    var x: word = 172
+    loop {
+        c64_put_mob(0, x, 180, 64, C64_YELLOW)
+        halt()
+        var joy: byte = c64_get_joystick(2)
+        if joy & C64_JOY_LEFT != 0 && x > 24 { x -= 1 }
+        if joy & C64_JOY_RIGHT != 0 && x < 320 { x += 1 }
+    }
+}

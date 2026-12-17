@@ -61,7 +61,8 @@
     ENTRY(SHADOW_FG) ENTRY(SHADOW_BG)               \
     /* The code editor: text, selection, the line with the cursor, the \
      * matches found, the shown whitespaces, the indent guides, the     \
-     * right margin, the matched braces' background, and the gutter of  \
+     * right margin, the matched braces' background, the "..." of      \
+     * folded code, and the gutter of                                  \
      * line numbers (the current line's number apart) with its marks:   \
      * breakpoints (one that does not suspend in a color of its own)   \
      * and the debugger's stop, and its notes' column (a line's         \
@@ -71,6 +72,7 @@
     ENTRY(EDITOR_CURRENT_LINE) ENTRY(EDITOR_MATCH_BG)             \
     ENTRY(EDITOR_WHITESPACE) ENTRY(EDITOR_INDENT_GUIDE)           \
     ENTRY(EDITOR_MARGIN) ENTRY(EDITOR_BRACE_BG)                   \
+    ENTRY(EDITOR_FOLDED) ENTRY(EDITOR_INSERTED)                   \
     ENTRY(GUTTER_FG) ENTRY(GUTTER_BG) ENTRY(GUTTER_CURRENT)       \
     ENTRY(GUTTER_BREAKPOINT) ENTRY(GUTTER_NO_SUSPEND)             \
     ENTRY(GUTTER_EXECUTION)                                       \

@@ -22,6 +22,18 @@ UIWidget *UICodeAssist::valueView(const char *expression)
     return NULL;
 }
 
+bool UICodeAssist::describeInserted(int line, CoreStr text, const UIToken *tokens, int count,
+                                    int column, UITooltipContent *out)
+{
+    CORE_UNUSED(line);
+    CORE_UNUSED(text);
+    CORE_UNUSED(tokens);
+    CORE_UNUSED(count);
+    CORE_UNUSED(column);
+    CORE_UNUSED(out);
+    return false;
+}
+
 /* The parameter info: a tooltip box the editor keeps up while typing; it
  * tells the editor when it is deleted with the root. */
 class UICodeEditorHint : public UITooltipWidget {
@@ -44,7 +56,10 @@ private:
 
 UICodeEditor::UICodeEditor()
     : UITextArea(0), _search(NULL), _assist(NULL), _completion(NULL), _hint(NULL), _lexer(NULL),
-      _names(NULL), _gutterListener(NULL), _lineNotes(NULL), _problems(NULL), _lineDrag(-1),
+      _names(NULL), _folder(NULL), _foldingOutline(true), _inserts(_folds), _lineInserts(NULL),
+      _markLine(-1), _markIndex(0), _markCursor(uiTextPos(0, 0)),
+      _gutterListener(NULL),
+      _lineNotes(NULL), _problems(NULL), _lineDrag(-1),
       _indentWithTabs(false),
       _lineNumbers(true),
       _autoIndent(true),
@@ -67,6 +82,8 @@ UICodeEditor::UICodeEditor()
     mutableEditor().setTabWidth(DEFAULT_TAB_WIDTH);
     verticalBar()->setBackground(UI_ROLE_EDITOR_BG);
     horizontalBar()->setBackground(UI_ROLE_EDITOR_BG);
+    _folds.setLanguage(NULL, NULL, buffer());
+    setRows(&_inserts);
 }
 
 UICodeEditor::~UICodeEditor()
@@ -123,12 +140,13 @@ UITextPos UICodeEditor::lineStart(int line) const
                         : uiTextPos(last, editor().buffer().lineLength(last));
 }
 
+/* A folded line's block with it. */
 void UICodeEditor::selectLines(int anchor, int to)
 {
     if (to >= anchor) {
-        select(lineStart(anchor), lineStart(to + 1));
+        select(lineStart(anchor), lineStart(_folds.rowEnd(to) + 1));
     } else {
-        select(lineStart(anchor + 1), lineStart(to));
+        select(lineStart(_folds.rowEnd(anchor) + 1), lineStart(to));
     }
 }
 
@@ -161,6 +179,25 @@ UICodeEditor::LineNotes::~LineNotes() {}
 
 UICodeEditor::LineProblems::~LineProblems() {}
 
+UICodeEditor::LineInserts::~LineInserts() {}
+
+int UICodeEditor::LineInserts::insertProblemCount(int line, int index) const
+{
+    CORE_UNUSED(line);
+    CORE_UNUSED(index);
+    return 0;
+}
+
+UICodeEditor::Problem UICodeEditor::LineInserts::insertProblem(int line, int index, int i) const
+{
+    Problem p;
+    CORE_UNUSED(line);
+    CORE_UNUSED(index);
+    CORE_UNUSED(i);
+    memset(&p, 0, sizeof(p));
+    return p;
+}
+
 void UICodeEditor::setLineNotes(const LineNotes *notes)
 {
     _lineNotes = notes;
@@ -175,17 +212,21 @@ void UICodeEditor::setProblems(const LineProblems *problems)
     invalidate();
 }
 
-UIProblemSpan UICodeEditor::problemSpan(int line, int i) const
+/* Problem `p` of a line whose text is `text` as display columns (bytes past its end, columns). */
+static UIProblemSpan spanOf(CoreStr text, const UICodeEditor::Problem &p, int tab)
 {
-    Problem       p = _problems->problem(line, i);
-    int           len = (int)buffer().lineLength(line);
+    int           len = (int)text.len;
     UIProblemSpan s;
-    s.begin = editor().column(uiTextPos(line, CORE_MIN(p.begin, len))) +
-              CORE_MAX(p.begin - len, 0);
-    s.end = editor().column(uiTextPos(line, CORE_MIN(p.end, len))) + CORE_MAX(p.end - len, 0);
+    s.begin = uiTextColumnOf(text, CORE_MIN(p.begin, len), tab) + CORE_MAX(p.begin - len, 0);
+    s.end = uiTextColumnOf(text, CORE_MIN(p.end, len), tab) + CORE_MAX(p.end - len, 0);
     s.end = CORE_MAX(s.end, s.begin + 1);
     s.severity = p.severity;
     return s;
+}
+
+UIProblemSpan UICodeEditor::problemSpan(int line, int i) const
+{
+    return spanOf(buffer().line(line), _problems->problem(line, i), tabWidth());
 }
 
 void UICodeEditor::lineProblems(int line, CoreArray *out)
@@ -277,7 +318,7 @@ int UICodeEditor::gutterWidth() const
 {
     const UILook *l = look();
     int notes = _lineNotes ? _lineNotes->noteChars() : 0;
-    if (!l || (!_lineNumbers && !_gutterListener && notes == 0)) {
+    if (!l || (!_lineNumbers && !_gutterListener && notes == 0 && !showsFolds())) {
         return 0;
     }
     return l->gutterWidth(_lineNumbers ? digits() : 0, notes);
@@ -295,7 +336,261 @@ void UICodeEditor::paintGutter(UIPaintContext &ctx, const UIRect &row, int line)
     v.note = line >= 0 && v.noteChars > 0 && _lineNotes->lineNote(line, note, sizeof(note))
                  ? note
                  : NULL;
+    v.fold = showsFolds() && line >= 0 ? foldMark(line) : UI_GUTTER_FOLD_NONE;
     ctx.look->paintGutterRow(ctx, row, v);
+}
+
+/* ---- Code folding (D-119) ---------------------------------------------------- */
+
+void UICodeEditor::setFolder(const UITextFolder *folder)
+{
+    _folder = folder;
+    _folds.setLanguage(_lexer, _folder, buffer());
+    layout();
+    rowsChanged();
+}
+
+void UICodeEditor::setShowFoldingOutline(bool show)
+{
+    _foldingOutline = show;
+    layout();
+    invalidate();
+}
+
+const UICodeFolds &UICodeEditor::folds()
+{
+    if (_folds.refresh(buffer())) {
+        syncBars();
+    }
+    return _folds;
+}
+
+bool UICodeEditor::foldedAfter(int line) const
+{
+    return line + 1 < lineCount() && _folds.hidden(line + 1) && !_folds.hidden(line);
+}
+
+UIGutterFold UICodeEditor::foldMark(int line) const
+{
+    CoreStr text;
+    bool    source;
+    return foldedAfter(line)               ? UI_GUTTER_FOLD_FOLDED
+         : _folds.at(line) >= 0            ? UI_GUTTER_FOLD_OPEN
+         : !lineInsert(line, &text, &source) ? UI_GUTTER_FOLD_NONE
+         : _inserts.has(line)              ? UI_GUTTER_FOLD_OPEN
+                                           : UI_GUTTER_FOLD_FOLDED;
+}
+
+bool UICodeEditor::toggleFold(int line)
+{
+    int i = folds().at(line);
+    if (i < 0) {
+        return toggleInsert(line, !_inserts.has(line));
+    }
+    ViewTop top = viewTop();
+    _folds.setCollapsed(i, !foldedAfter(line));
+    foldsChanged(top);
+    return true;
+}
+
+/* ---- Inline expansions (D-121) ----------------------------------------------- */
+
+bool UICodeEditor::lineInsert(int line, CoreStr *text, bool *source) const
+{
+    return _lineInserts != NULL && line >= 0 && line < lineCount() &&
+           _lineInserts->lineInsert(line, buffer().line(line), text, source);
+}
+
+bool UICodeEditor::toggleInsert(int line, bool open)
+{
+    CoreStr text;
+    bool    source;
+    ViewTop top = viewTop();
+    if (!lineInsert(line, &text, &source)) {
+        return false;
+    }
+    if (open) {
+        _inserts.add(line, text, source ? _lexer : NULL);
+    } else {
+        _inserts.remove(line);
+    }
+    rowsChanged();
+    keepView(top);
+    return true;
+}
+
+void UICodeEditor::setInserts(const LineInserts *inserts)
+{
+    bool column = (_lineInserts != NULL) != (inserts != NULL);   /* the markers' column */
+    _lineInserts = inserts;
+    for (int i = _inserts.count() - 1; i >= 0; i--) {   /* those open, as they are now */
+        int     line = _inserts.lineAt(i);
+        CoreStr text;
+        bool    source;
+        if (!lineInsert(line, &text, &source)) {
+            _inserts.remove(line);
+        } else if (!_inserts.shows(line, text)) {
+            _inserts.add(line, text, source ? _lexer : NULL);
+        }
+    }
+    if (column) {
+        layout();
+    }
+    rowsChanged();
+}
+
+void UICodeEditor::insertedProblems(int row, CoreStr text, CoreArray *out)
+{
+    int line, index, n;
+    if (!_lineInserts || !_inserts.insertedAt(row, &line, &index)) {
+        return;
+    }
+    n = _lineInserts->insertProblemCount(line, index);
+    for (int i = 0; i < n; i++) {
+        UIProblemSpan s = spanOf(text, _lineInserts->insertProblem(line, index, i), tabWidth());
+        core_array_append(out, &s);
+    }
+}
+
+bool UICodeEditor::insertedProblemsAt(int row, int column, UIString *out) const
+{
+    CoreStrBuf text;
+    CoreStr    line;
+    int        owner, index, n;
+    if (!_lineInserts || !_inserts.insertedAt(row, &owner, &index) ||
+        !_inserts.insertedText(row, &line)) {
+        return false;
+    }
+    n = _lineInserts->insertProblemCount(owner, index);
+    core_strbuf_init(&text);
+    for (int i = 0; i < n; i++) {
+        Problem       p = _lineInserts->insertProblem(owner, index, i);
+        UIProblemSpan s = spanOf(line, p, tabWidth());
+        if (column >= s.begin && column < s.end) {
+            if (text.len > 0) {
+                core_strbuf_append_char(&text, '\n');
+            }
+            core_strbuf_append_cstr(&text, p.text);
+        }
+    }
+    out->set(text.data ? text.data : "", text.len);
+    core_strbuf_fini(&text);
+    return !out->empty();
+}
+
+bool UICodeEditor::showInserted(int line, int index)
+{
+    UITextPos at = uiTextPos(line, 0);
+    int       row;
+    if (!_inserts.has(line) && !toggleInsert(line, true)) {
+        return false;
+    }
+    select(at, at);
+    row = _inserts.rowOfInserted(line, index);
+    centerCursor(row >= 0 ? row - rowOf(line) : 0);
+    _markLine = line, _markIndex = index, _markCursor = at;
+    invalidate();
+    return true;
+}
+
+void UICodeEditor::insertedStyle(int row, UITextLineView &v) const
+{
+    int line, index;
+    UITextArea::insertedStyle(row, v);
+    if (!(cursor() == _markCursor) || hasSelection()) {
+        _markLine = -1;   /* the cursor moved: no more */
+    }
+    if (_markLine >= 0 && _inserts.insertedAt(row, &line, &index) && line == _markLine &&
+        index == _markIndex) {
+        v.bg = UI_ROLE_EDITOR_SELECTED_BG;   /* where a jump went */
+    }
+}
+
+int UICodeEditor::insertedColumns() const
+{
+    return _inserts.widest(tabWidth());
+}
+
+void UICodeEditor::insertedColors(int row, CoreStr text, int columns, CoreArray *out)
+{
+    int state;
+    if (!_lexer || !_inserts.insertedLine(row, &text, &state) || state < 0) {
+        return;
+    }
+    core_array_clear(&_tokens);
+    _lexer->lexLine(text, state, &_tokens);
+    tokenKinds(text, &_kinds);
+    columnRoles(text, CORE_ARRAY_DATA(&_kinds, uint8_t), false, columns, out);
+}
+
+/* Lines folded where a cursor goes are shown. */
+void UICodeEditor::showCursors()
+{
+    const UITextEditor &e = editor();
+    bool                shown = false;
+    folds();
+    for (int i = 0; i < e.selectionCount(); i++) {
+        shown = _folds.show(e.selection(i).cursor.line) || shown;
+    }
+    if (shown) {
+        rowsChanged();
+    }
+}
+
+void UICodeEditor::foldsChanged(const ViewTop &top)
+{
+    UITextPos at = cursor();
+    bool      moved = _folds.hidden(at.line);
+    if (moved) {
+        int line = lineOf(rowOf(at.line));
+        at = uiTextPos(line, buffer().lineLength(line));
+        select(at, at);
+    }
+    rowsChanged();
+    keepView(top);
+    if (moved) {
+        scrollToCursor();   /* only as far as it needs */
+    }
+}
+
+void UICodeEditor::expandRegion()
+{
+    int     i = folds().at(cursor().line);
+    ViewTop top = viewTop();
+    if (i >= 0 && foldedAfter(cursor().line)) {
+        _folds.setCollapsed(i, false);
+        foldsChanged(top);
+    } else if (i < 0 && !_inserts.has(cursor().line)) {
+        toggleInsert(cursor().line, true);
+    }
+}
+
+void UICodeEditor::collapseRegion()
+{
+    int     i = folds().around(cursor().line);
+    ViewTop top = viewTop();
+    if (_inserts.has(cursor().line)) {
+        toggleInsert(cursor().line, false);
+    } else if (i >= 0) {
+        _folds.setCollapsed(_folds.at(_folds.region(i).first), true);
+        foldsChanged(top);
+    }
+}
+
+void UICodeEditor::expandAllRegions()
+{
+    ViewTop top = viewTop();
+    folds();
+    _folds.setAll(false);
+    foldsChanged(top);
+}
+
+void UICodeEditor::collapseAllRegions()
+{
+    ViewTop top = viewTop();
+    folds();
+    _folds.setAll(true);
+    foldsChanged(top);
 }
 
 /* The current line has its own background while nothing is selected. */
@@ -323,7 +618,9 @@ void UICodeEditor::setLexer(const UITextLexer *lexer)
 {
     _lexer = lexer;
     _states.reset(buffer());
-    invalidate();
+    _folds.setLanguage(_lexer, _folder, buffer());
+    _inserts.clear();   /* lexed by the one before */
+    rowsChanged();
 }
 
 void UICodeEditor::setNames(const UITextNames *names)
@@ -343,6 +640,9 @@ void UICodeEditor::onTextChanged(const UITextChange &change)
 {
     UITextArea::onTextChanged(change);
     _states.update(change);
+    _folds.update(change);
+    _inserts.update(change);
+    _markLine = -1;
     _changed.update(change);
     _bracesStale = true;
     core_array_clear(&_extendCounts);   /* Shrink selection's steps are of the old text */
@@ -361,50 +661,45 @@ void UICodeEditor::lineKinds(int line, CoreStr text, bool names, CoreArray *out)
     uint8_t *kind;
     size_t   k;
 
-    core_array_resize(out, text.len);
-    if (!_lexer || text.len == 0) {
-        if (text.len > 0) {
-            memset(CORE_ARRAY_DATA(out, uint8_t), UI_TOKEN_TEXT, text.len);
-        }
-        return;
-    }
     core_array_clear(&_tokens);
-    _lexer->lexLine(text, _states.stateAt(buffer(), *_lexer, line), &_tokens);
+    if (_lexer && text.len > 0) {
+        _lexer->lexLine(text, _states.stateAt(buffer(), *_lexer, line), &_tokens);
+    }
+    tokenKinds(text, out);
     kind = CORE_ARRAY_DATA(out, uint8_t);
-    memset(kind, UI_TOKEN_TEXT, text.len);
-    for (k = 0; k < _tokens.count; k++) {
+    for (k = 0; names && _names && k < _tokens.count; k++) {
         const UIToken *t = CORE_ARRAY_AT(&_tokens, UIToken, k);
-        UITokenKind    tk = t->kind;
-        if (names && _names && isName(tk)) {
-            tk = _names->nameKind(line, core_str_make(text.ptr + t->start, (size_t)t->length),
-                                  tk);
+        if (isName(t->kind)) {
+            memset(kind + t->start,
+                   _names->nameKind(line, core_str_make(text.ptr + t->start, (size_t)t->length),
+                                    t->kind),
+                   (size_t)t->length);
         }
-        memset(kind + t->start, tk, (size_t)t->length);
     }
 }
 
-/* The kind of every byte from the tokens, then a role per display column
- * (a tab takes its columns in its kind); an inactive line all dim. */
-void UICodeEditor::lineColors(int line, int columns, CoreArray *out)
+/* The kind of every byte of `text` from _tokens. */
+void UICodeEditor::tokenKinds(CoreStr text, CoreArray *out) const
 {
-    CoreStr  text;
     uint8_t *kind;
-    size_t   i = 0, k;
-    int      tab = tabWidth(), column = 0;
-    bool     inactive;
+    core_array_resize(out, text.len);
+    kind = CORE_ARRAY_DATA(out, uint8_t);
+    if (text.len > 0) {
+        memset(kind, UI_TOKEN_TEXT, text.len);
+    }
+    for (size_t k = 0; k < _tokens.count; k++) {
+        const UIToken *t = CORE_ARRAY_AT(&_tokens, UIToken, k);
+        memset(kind + t->start, t->kind, (size_t)t->length);
+    }
+}
 
-    if (!_lexer) {
-        return;
-    }
-    for (k = 0; k < _highlights.count; k++) {
-        if (CORE_ARRAY_AT(&_highlights, LineHighlight, k)->line == line) {
-            return;   /* a highlighted line is all in its color */
-        }
-    }
-    text = buffer().line(line);
-    inactive = _names != NULL && _names->inactiveLine(line);
-    lineKinds(line, text, !inactive, &_kinds);
-    kind = CORE_ARRAY_DATA(&_kinds, uint8_t);
+/* A role per display column from the bytes' kinds (a tab takes its columns in its kind), the
+ * plain color after the text; all dim when `inactive`. */
+void UICodeEditor::columnRoles(CoreStr text, const uint8_t *kind, bool inactive, int columns,
+                               CoreArray *out) const
+{
+    size_t i = 0;
+    int    tab = tabWidth(), column = 0;
     while (i < text.len && column < columns) {
         uint32_t cp;
         UIRole   role = inactive ? UI_ROLE_SYNTAX_INACTIVE
@@ -420,6 +715,28 @@ void UICodeEditor::lineColors(int line, int columns, CoreArray *out)
         UIRole plain = UI_ROLE_EDITOR_FG;
         core_array_append(out, &plain);
     }
+}
+
+/* The kind of every byte from the tokens, then a role per display column
+ * (a tab takes its columns in its kind); an inactive line all dim. */
+void UICodeEditor::lineColors(int line, int columns, CoreArray *out)
+{
+    CoreStr text;
+    size_t  k;
+    bool    inactive;
+
+    if (!_lexer) {
+        return;
+    }
+    for (k = 0; k < _highlights.count; k++) {
+        if (CORE_ARRAY_AT(&_highlights, LineHighlight, k)->line == line) {
+            return;   /* a highlighted line is all in its color */
+        }
+    }
+    text = buffer().line(line);
+    inactive = _names != NULL && _names->inactiveLine(line);
+    lineKinds(line, text, !inactive, &_kinds);
+    columnRoles(text, CORE_ARRAY_DATA(&_kinds, uint8_t), inactive, columns, out);
 }
 
 /* ---- Guides and matched braces -------------------------------------------- */
@@ -520,6 +837,7 @@ bool UICodeEditor::matchedBraces(UITextPos *at, UITextPos *match)
 
 void UICodeEditor::paint(UIPaintContext &ctx)
 {
+    folds();
     updateBraces();
     UITextArea::paint(ctx);
 }
@@ -730,12 +1048,11 @@ bool UICodeEditor::startsCompletion(uint32_t codepoint) const
            !(codepoint >= '0' && codepoint <= '9') && !UINameMatch::isNameByte(before);
 }
 
-bool UICodeEditor::nameAt(UITextPos pos, int *begin, int *end) const
+/* The name at byte `column` of `line`: its bytes [*begin, *end); false: none. */
+static bool nameIn(CoreStr line, int column, int *begin, int *end)
 {
-    CoreStr line = buffer().line(pos.line);
-    int     a = pos.column, b = pos.column;
-
-    if (pos.column >= (int)line.len || !UINameMatch::isNameByte(line.ptr[pos.column])) {
+    int a = column, b = column;
+    if (column < 0 || column >= (int)line.len || !UINameMatch::isNameByte(line.ptr[column])) {
         return false;
     }
     while (a > 0 && UINameMatch::isNameByte(line.ptr[a - 1])) {
@@ -747,6 +1064,11 @@ bool UICodeEditor::nameAt(UITextPos pos, int *begin, int *end) const
     *begin = a;
     *end = b;
     return true;
+}
+
+bool UICodeEditor::nameAt(UITextPos pos, int *begin, int *end) const
+{
+    return nameIn(buffer().line(pos.line), pos.column, begin, end);
 }
 
 void UICodeEditor::colorCode(UITooltipContent *content) const
@@ -763,16 +1085,13 @@ void UICodeEditor::colorCode(UITooltipContent *content) const
 }
 
 /* The problems' messages first (as IntelliJ's), a blank line, then what documents the name. */
-bool UICodeEditor::tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *end) const
+/* A tooltip's text: the problems (when `problem`) above the name's documentation (when
+ * `named`, else none). */
+static void withProblems(bool named, bool problem, const UIString &problems,
+                         UITooltipContent *out)
 {
-    UIString problems;
-    bool     named = nameAt(pos, begin, end);
-    bool     problem = problemsAt(pos, &problems);
-    named = named && _assist && _assist->describe(uiTextPos(pos.line, *begin), out);
     if (!named) {
         out->clear();
-    } else {
-        _lastTip = uiTextPos(pos.line, *begin);
     }
     if (problem) {
         CoreStrBuf text;
@@ -784,10 +1103,49 @@ bool UICodeEditor::tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *
         }
         out->text.set(text.data, text.len);
         core_strbuf_fini(&text);
-        if (!named) {
-            *begin = *end = pos.column;
-        }
     }
+}
+
+bool UICodeEditor::tipAt(UITextPos pos, UITooltipContent *out, int *begin, int *end) const
+{
+    UIString problems;
+    bool     named = nameAt(pos, begin, end);
+    bool     problem = problemsAt(pos, &problems);
+    named = named && _assist && _assist->describe(uiTextPos(pos.line, *begin), out);
+    if (named) {
+        _lastTip = uiTextPos(pos.line, *begin);
+    }
+    withProblems(named, problem, problems, out);
+    if (problem && !named) {
+        *begin = *end = pos.column;
+    }
+    colorCode(out);
+    return named || problem;
+}
+
+bool UICodeEditor::insertedTipAt(int row, int column, UITooltipContent *out, int *begin,
+                                 int *end) const
+{
+    UIString  problems;
+    CoreStr   text;
+    CoreArray tokens;
+    int       line, index, state, a, b;
+    if (!_inserts.insertedAt(row, &line, &index) || !_inserts.insertedLine(row, &text, &state)) {
+        return false;
+    }
+    int  byte = uiTextByteOf(text, column, tabWidth());
+    bool named = _assist && _lexer && state >= 0 && nameIn(text, byte, &a, &b);
+    bool problem = insertedProblemsAt(row, column, &problems);
+    if (named) {
+        core_array_init(&tokens, sizeof(UIToken));
+        _lexer->lexLine(text, state, &tokens);
+        named = _assist->describeInserted(line, text, CORE_ARRAY_DATA(&tokens, UIToken),
+                                          (int)tokens.count, a, out);
+        core_array_fini(&tokens);
+    }
+    withProblems(named, problem, problems, out);
+    *begin = named ? uiTextColumnOf(text, a, tabWidth()) : column;
+    *end = named ? uiTextColumnOf(text, b, tabWidth()) : column + 1;
     colorCode(out);
     return named || problem;
 }
@@ -938,6 +1296,9 @@ UIWidget *UICodeEditor::tooltipPopupAt(int x, int y, UITooltipContent *below, UI
     }
     pos = positionAt(x, y);
     cell = cellRect(pos);
+    if (y < cell.y || y >= cell.bottom()) {
+        return NULL;   /* an inserted row: not the line's */
+    }
     if (x < cell.x || x >= cell.right() || !expressionAt(pos, &expression, &a, &b) ||
         (value = _assist->valueView(expression.cStr())) == NULL) {
         return NULL;
@@ -991,14 +1352,15 @@ bool UICodeEditor::noteTipAt(int x, int y, UITooltipContent *out, UIRect *area) 
         return false;
     }
     int       column = l->gutterWidth(digits, notes) - l->gutterWidth(digits, 0);
+    int       end = text.x - (l->gutterFoldWidth() - charWidth());   /* before the gap */
     UITextPos at = positionAt(text.x, y);
     UIRect    row = cellRect(at);
-    if (x < text.x - column || y < row.y || y >= row.bottom() ||
+    if (x < end - column || x >= end || y < row.y || y >= row.bottom() ||
         !_lineNotes->lineNote(at.line, note, sizeof(note)) ||
         !_lineNotes->noteTip(at.line, &out->text)) {
         return false;
     }
-    *area = UIRect(text.x - column, row.y, column, row.h);
+    *area = UIRect(end - column, row.y, column, row.h);
     return true;
 }
 
@@ -1012,8 +1374,21 @@ bool UICodeEditor::tooltipContentAt(int x, int y, UITooltipContent *out, UIRect 
     if (noteTipAt(x, y, out, area)) {
         return true;
     }
-    if ((!_assist && !_problems) || !textRect().contains(x, y)) {
+    if ((!_assist && !_problems && !_lineInserts) || !textRect().contains(x, y)) {
         return UITextArea::tooltipContentAt(x, y, out, area);
+    }
+    int     row = rowAt(y), column = columnAt(x);
+    CoreStr inserted;
+    if (row >= 0 && row < rowCount() && _inserts.insertedText(row, &inserted)) {
+        /* an inserted row: its problems and names there, nothing of the line before */
+        UIRect start = cellRect(uiTextPos(lineOf(row), 0));   /* the row before's column 0 */
+        int    owner = rowOf(lineOf(row));
+        if (!insertedTipAt(row, column, out, &a, &b)) {
+            return false;
+        }
+        *area = UIRect(start.x + a * start.w, start.y + (row - owner) * start.h,
+                       (b - a) * start.w, start.h);
+        return true;
     }
     pos = positionAt(x, y);
     cell = cellRect(pos);
@@ -1095,6 +1470,11 @@ const UICodeEditor::CodeCommand UICodeEditor::CODE_COMMANDS[] = {
     { UI_COMMAND_PARAMETER_INFO, &UICodeEditor::openParameterInfo, &UICodeEditor::hasAssist },
     { UI_COMMAND_EXTEND_SELECTION, &UICodeEditor::extendSelection, &UICodeEditor::always },
     { UI_COMMAND_SHRINK_SELECTION, &UICodeEditor::shrinkSelection, &UICodeEditor::canShrink },
+    { UI_COMMAND_EXPAND_REGION, &UICodeEditor::expandRegion, &UICodeEditor::canFold },
+    { UI_COMMAND_COLLAPSE_REGION, &UICodeEditor::collapseRegion, &UICodeEditor::canFold },
+    { UI_COMMAND_EXPAND_ALL_REGIONS, &UICodeEditor::expandAllRegions, &UICodeEditor::canFold },
+    { UI_COMMAND_COLLAPSE_ALL_REGIONS, &UICodeEditor::collapseAllRegions,
+      &UICodeEditor::canFold },
 };
 
 const UICodeEditor::CodeCommand *UICodeEditor::codeCommand(UICommandId id)
@@ -1286,6 +1666,10 @@ bool UICodeEditor::onMouse(const UIMouseEvent &e)
         e.y < text.bottom()) {
         UITextPos at = positionAt(text.x, e.y);
         UIRect    row = cellRect(at);
+        if (showsFolds() && e.x >= text.x - look()->gutterFoldWidth() && e.y >= row.y &&
+            e.y < row.bottom() && toggleFold(at.line)) {   /* the fold markers' column */
+            return true;
+        }
         if (_gutterListener && e.x < look()->gutterMarkWidth()) {
             if (e.y >= row.y && e.y < row.bottom()) {   /* a line, not below the text */
                 _gutterListener->gutterClicked(this, at.line);

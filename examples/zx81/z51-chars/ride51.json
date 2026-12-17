@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-chars",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx81": {
+      "platform": "zx81",
+      "settings": {}
+    }
+  }
+}

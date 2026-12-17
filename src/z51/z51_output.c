@@ -1,5 +1,5 @@
 /*
- * z51/z51_output.c - The program's files: .sna, .bin, .tap, .cdt, .dsk, .rom, .cas, .sms.
+ * z51/z51_output.c - The program's files: .sna, .bin, .tap, .cdt, .dsk, .rom, .cas, .sms, .gb...
  */
 #include "z51/z51_internal.h"
 
@@ -13,6 +13,7 @@
 #include "fileformat/zx/fmt_zx_sna.h"
 #include "fileformat/zx/fmt_zx_tap.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -365,17 +366,28 @@ static bool msx_range(const Z51 *r, uint16_t *lo, uint16_t *hi, char *why, size_
     return true;
 }
 
-/* a cartridge whose start copies the program to the RAM */
+/* a cartridge whose start copies the program to the RAM; with banks a MegaROM, banks 2 and on
+ * after it */
 static bool output_rom(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
                        size_t cap)
 {
     uint16_t lo, hi;
+    const Z51Banks *profile = r->profile->banks;
+    const uint8_t *bank[Z51_BANK_COUNT] = { NULL };
+    FmtMsxRomBanks banks = { bank, 0, (uint8_t)(profile->rom ? 0 : profile->first) };
     CORE_UNUSED(name);
     if (!msx_range(r, &lo, &hi, why, cap)) {
         return false;
     }
+    for (int i = 0; i < r->nbds; i++) {   /* bank { }s: a MegaROM's from 2, the mapper's */
+        int b = r->bds[i]->bank;
+        if (b >= profile->first) {
+            bank[b - profile->first] = z51_asm_bank(r->as, b);
+            banks.count = CORE_MAX(banks.count, (unsigned)(b - profile->first + 1));
+        }
+    }
     *out = fmt_msx_rom_program(lo, z51_start(r), z51_asm_memory(r->as) + lo,
-                               (size_t)(hi + 1 - lo), (uint16_t)r->profile->loaded, size);
+                               (size_t)(hi + 1 - lo), (uint16_t)r->profile->loaded, &banks, size);
     if (!*out) {
         snprintf(why, cap, "a cartridge's program runs from 8000h and its copy passes through the "
                            "RAM past its end: %u bytes from %04Xh do not fit (make a .cas)",
@@ -390,6 +402,10 @@ static bool output_cas(const Z51 *r, const char *name, uint8_t **out, size_t *si
                        size_t cap)
 {
     uint16_t lo, hi;
+    if (r->banks) {
+        snprintf(why, cap, "a tape has no banks: make a .rom (a cartridge that has them)");
+        return false;
+    }
     if (!msx_range(r, &lo, &hi, why, cap)) {
         return false;
     }
@@ -400,29 +416,281 @@ static bool output_cas(const Z51 *r, const char *name, uint8_t **out, size_t *si
 
 /* A Master System cartridge: the ROM as the program made it (the code in the ROM), or one whose
  * code copies the program to the RAM, its vectors jumping to the program's handlers */
+/* The Master System's cartridge, or the Game Gear's (its region; no pause button: no @nmi) */
 static bool output_sms(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
                        size_t cap)
 {
-    int32_t end, isr, nmi;
+    bool     gg = r->profile->family == Z51_GAME_GEAR;
+    unsigned region = gg ? FMT_SMS_ROM_REGION_GG : FMT_SMS_ROM_REGION_SMS;
+    int32_t  end, isr, nmi = 0;
+    const uint8_t *bank[Z51_BANK_COUNT] = { NULL };
+    FmtSmsRomBanks banks = { bank, 0 };
     CORE_UNUSED(name);
+    for (int i = 0; i < r->nbds; i++) {   /* bank { }s: banks 2 and on (checked: in the ROM) */
+        int b = r->bds[i]->bank;
+        if (b >= 2) {
+            bank[b - 2] = z51_asm_bank(r->as, b);
+            banks.count = CORE_MAX(banks.count, (unsigned)(b - 1));
+        }
+    }
     if (r->in_rom) {
         if (!z51_asm_symbol(r->as, "@rom.end", &end) ||
-            !(*out = fmt_sms_rom_image(z51_asm_memory(r->as), (size_t)end, size))) {
+            !(*out = fmt_sms_rom_image(z51_asm_memory(r->as), (size_t)end, region, &banks,
+                                       size))) {
             snprintf(why, cap, "the ROM's code does not fit under its header (7FF0h)");
             return false;
         }
         return true;
     }
     if (!z51_asm_symbol(r->as, "@common.end", &end) || !z51_asm_symbol(r->as, "@isr", &isr) ||
-        !z51_asm_symbol(r->as, "@nmi", &nmi) ||
+        (!gg && !z51_asm_symbol(r->as, "@nmi", &nmi)) ||
         !(*out = fmt_sms_rom_program(r->org, z51_start(r), (uint16_t)isr, (uint16_t)nmi,
                                      z51_asm_memory(r->as) + r->org, (size_t)(end - r->org),
-                                     size))) {
+                                     region, size))) {
         snprintf(why, cap, "the program does not fit in the RAM (%04Xh-%04Xh, %u bytes for the "
                            "stack): put its code in the ROM (--code rom)",
                  (unsigned)r->org, (unsigned)r->profile->top - 1u, FMT_SMS_ROM_STACK);
         return false;
     }
+    return true;
+}
+
+/* The SG-1000's cartridge (the SC-3000's), the ColecoVision's: the ROM from where it is seen
+ * (the profile's rom_start) as the program made it (its header too), in 8 KB steps (its code
+ * always in the ROM: 1 or 2 KB of RAM cannot hold a program) */
+static bool output_cart(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                        size_t cap)
+{
+    uint16_t base = r->profile->rom_start;
+    int32_t end;
+    CORE_UNUSED(name);
+    if (!r->in_rom) {
+        snprintf(why, cap, "%s's RAM cannot hold the program: its code in the ROM (--code rom)",
+                 r->profile->name);
+        return false;
+    }
+    if (!z51_asm_symbol(r->as, "@rom.end", &end)) {
+        snprintf(why, cap, "the program has no ROM");
+        return false;
+    }
+    end -= base;
+    *size = ((size_t)end + 0x1FFFu) & ~(size_t)0x1FFF;
+    *out = (uint8_t *)core_alloc(*size);
+    memcpy(*out, z51_asm_memory(r->as) + base, (size_t)end);
+    memset(*out + end, 0xFF, *size - (size_t)end);
+    return true;
+}
+
+/* The NES's iNES file (D-129, D-134): its header (the mapper, the PRG ROM's 16 KB banks, CHR
+ * RAM, the mirroring vertical), then the PRG ROM: NROM's 8000h to FFFFh as the program made it
+ * (its vectors too); a mapper's banks 0 and on (those no bank { } has empty), C000h-FFFFh last
+ * (the bank fixed there), their count a power of two; the bytes the mapper needs at every bank's
+ * end (the MMC1's @reset and vectors) the last bank's */
+static bool output_nes(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    enum { BANK = 0x4000 };
+    const Z51Banks *banks = r->profile->banks;
+    unsigned used = 0, count = 2;
+    CORE_UNUSED(name), CORE_UNUSED(why), CORE_UNUSED(cap);
+    for (int i = 0; banks && i < r->nbds; i++) {
+        used = CORE_MAX(used, (unsigned)r->bds[i]->bank + 1u);
+    }
+    if (banks) {
+        for (count = 2; count < used + 1u; count *= 2) {
+        }
+    }
+    uint8_t m = r->profile->mapper->ines;
+    uint8_t header[16] = { 'N', 'E', 'S', 0x1A, (uint8_t)count, 0, (uint8_t)(m << 4 | 0x01),
+                           (uint8_t)(m & 0xF0) };
+    *size = sizeof header + (size_t)count * BANK;
+    *out = (uint8_t *)core_alloc(*size);
+    memcpy(*out, header, sizeof header);
+    uint8_t *prg = *out + sizeof header, *last = prg + (size_t)(count - 1u) * BANK;
+    if (!banks) {
+        memcpy(prg, z51_asm_memory(r->as) + 0x8000, 2u * BANK);
+        return true;
+    }
+    memset(prg, 0xFF, (size_t)(count - 1u) * BANK);
+    for (unsigned b = 0; b < used; b++) {
+        const uint8_t *bank = z51_asm_bank(r->as, (int)b);
+        if (bank) {
+            memcpy(prg + (size_t)b * BANK, bank, BANK);
+        }
+    }
+    memcpy(last, z51_asm_memory(r->as) + 0xC000, BANK);
+    for (unsigned b = 0; b + 1u < count; b++) {
+        memcpy(prg + (size_t)(b + 1u) * BANK - banks->tail, last + BANK - banks->tail,
+               banks->tail);
+    }
+    return true;
+}
+
+/* The C64's PRG file (D-139): its load address, 0801h, then the memory from there as the program
+ * made it (its BASIC line, its code, its variables and locals, the start-up's tail) */
+static bool output_prg(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    enum { BASIC = 0x0801 };
+    int32_t end;
+    CORE_UNUSED(name);
+    if (!z51_asm_symbol(r->as, "@common.end", &end) || end <= BASIC) {
+        snprintf(why, cap, "the program has no code");
+        return false;
+    }
+    if (end > (int32_t)r->profile->top) {
+        snprintf(why, cap, "the program goes past %04Xh, where the VIC-II's memory starts",
+                 (unsigned)r->profile->top - 1u);
+        return false;
+    }
+    *size = 2u + (size_t)(end - BASIC);
+    *out = (uint8_t *)core_alloc(*size);
+    (*out)[0] = BASIC & 0xFF;
+    (*out)[1] = BASIC >> 8;
+    memcpy(*out + 2, z51_asm_memory(r->as) + BASIC, (size_t)(end - BASIC));
+    return true;
+}
+
+/* The ZX81's .p (D-146): what SAVE writes, the memory from VERSN (4009h) as the program made it
+ * (its system variables, line 10's REM holding the program, line 20, the display file, the
+ * variables) up to E_LINE */
+static bool output_p(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                     size_t cap)
+{
+    enum { VERSN = 0x4009 };
+    int32_t end;
+    CORE_UNUSED(name);
+    if (!z51_asm_symbol(r->as, "@zx81.last", &end) || end <= VERSN) {
+        snprintf(why, cap, "the program has no code");
+        return false;
+    }
+    if (end > (int32_t)r->profile->top) {
+        snprintf(why, cap, "the program goes past %04Xh, the 16 KB's end",
+                 (unsigned)r->profile->top - 1u);
+        return false;
+    }
+    *size = (size_t)(end - VERSN);
+    *out = (uint8_t *)core_alloc(*size);
+    memcpy(*out, z51_asm_memory(r->as) + VERSN, *size);
+    return true;
+}
+
+/* The SNES's cartridge (D-141): LoROM, bank 00h's 8000h-FFFFh as the program made it (its
+ * vectors too), then the bank { }s' 32 KB each (those none has FFh), their count a power of two;
+ * its header at FFC0h: the name (in capitals, 21 characters, spaces after), LoROM at SlowROM's
+ * speed (20h), the ROM alone, its size (2^n KB: 05h 32 KB), no SRAM, North America (01h:
+ * NTSC), version 0, the checksum (the bytes' sum) and its complement */
+static bool output_sfc(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    enum { BANK = 0x8000, HEADER = 0x7FC0, TITLE = 21 };
+    unsigned sum = 0, used = 1, count = 1, kb = 5;
+    CORE_UNUSED(why), CORE_UNUSED(cap);
+    for (int i = 0; i < r->nbds; i++) {
+        used = CORE_MAX(used, (unsigned)r->bds[i]->bank + 1u);
+    }
+    for (; count < used; count *= 2) {
+        kb++;
+    }
+    *size = (size_t)count * BANK;
+    *out = (uint8_t *)core_alloc(*size);
+    memset(*out, 0xFF, *size);
+    memcpy(*out, z51_asm_memory(r->as) + 0x8000, BANK);
+    for (unsigned b = 1; b < used; b++) {
+        const uint8_t *bank = z51_asm_bank(r->as, (int)b);
+        if (bank) {
+            memcpy(*out + (size_t)b * BANK, bank, BANK);
+        }
+    }
+    uint8_t *h = *out + HEADER;
+    for (int i = 0; i < TITLE; i++) {
+        int c = *name ? toupper((unsigned char)*name++) : ' ';
+        h[i] = (uint8_t)(c >= 0x20 && c < 0x7F ? c : ' ');
+    }
+    const uint8_t rest[] = { 0x20, 0x00, (uint8_t)kb, 0x00, 0x01, 0x00, 0x00,
+                             0xFF, 0xFF, 0x00, 0x00 };
+    memcpy(h + TITLE, rest, sizeof rest);
+    for (size_t i = 0; i < *size; i++) {
+        sum += (*out)[i];
+    }
+    sum &= 0xFFFFu;
+    h[TITLE + 7] = (uint8_t)~sum, h[TITLE + 8] = (uint8_t)(~sum >> 8);
+    h[TITLE + 9] = (uint8_t)sum, h[TITLE + 10] = (uint8_t)(sum >> 8);
+    return true;
+}
+
+/* The Atari's XEX file (D-150): its FFFFh, a segment of the memory from the code's start to its
+ * end as the program made it (its code, its variables and locals, the start-up's tail), then
+ * one that sets RUNAD (02E0h) to the start-up */
+static bool output_xex(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                       size_t cap)
+{
+    enum { RUNAD = 0x02E0 };
+    int32_t end;
+    CORE_UNUSED(name);
+    if (!z51_asm_symbol(r->as, "@common.end", &end) || end <= (int32_t)r->org) {
+        snprintf(why, cap, "the program has no code");
+        return false;
+    }
+    if (end > (int32_t)r->profile->top) {
+        snprintf(why, cap, "the program goes past %04Xh, where the screen's memory starts",
+                 (unsigned)r->profile->top - 1u);
+        return false;
+    }
+    size_t n = (size_t)(end - (int32_t)r->org);
+    uint16_t start = z51_start(r);
+    *size = 6u + n + 6u;
+    uint8_t *x = *out = (uint8_t *)core_alloc(*size);
+    const uint16_t words[] = { 0xFFFF, r->org, (uint16_t)(end - 1) };
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(words); i++) {
+        x[2 * i] = (uint8_t)words[i];
+        x[2 * i + 1] = (uint8_t)(words[i] >> 8);
+    }
+    memcpy(x + 6, z51_asm_memory(r->as) + r->org, n);
+    x += 6 + n;
+    const uint8_t run[6] = { RUNAD & 0xFF, RUNAD >> 8, (RUNAD + 1) & 0xFF, RUNAD >> 8,
+                             (uint8_t)start, (uint8_t)(start >> 8) };
+    memcpy(x, run, sizeof run);
+    return true;
+}
+
+/* The Game Boy's cartridge (D-154): 0000h-7FFFh as the program made it, or with banks (MBC5's)
+ * bank 0 and the banks after it, 32 KB times a power of two (0148h its code); the header's
+ * checksum (014Dh: of 0134h-014Ch) and the global one (014Eh, high byte first: of every other
+ * byte). */
+static bool output_gb(const Z51 *r, const char *name, uint8_t **out, size_t *size, char *why,
+                      size_t cap)
+{
+    enum { BANK = 0x4000 };
+    unsigned header = 0, global = 0, banks = 2, code = 0;
+    int last = 1;
+    CORE_UNUSED(name), CORE_UNUSED(why), CORE_UNUSED(cap);
+    for (int i = 0; i < r->nbds; i++) {
+        last = CORE_MAX(last, r->bds[i]->bank);
+    }
+    while (banks <= (unsigned)last) {   /* (a power of two of 32 KB and on: 148h's code) */
+        banks *= 2, code++;
+    }
+    *size = (size_t)banks * BANK;
+    uint8_t *x = *out = (uint8_t *)core_alloc_zero(*size);
+    memcpy(x, z51_asm_memory(r->as), r->banks ? BANK : 2 * BANK);
+    for (int b = 1; r->banks && b <= last; b++) {
+        const uint8_t *bank = z51_asm_bank(r->as, b);
+        if (bank) {
+            memcpy(x + (size_t)b * BANK, bank, BANK);
+        }
+    }
+    x[0x148] = (uint8_t)code;
+    for (unsigned i = 0x134; i < 0x14D; i++) {
+        header = header - x[i] - 1u;
+    }
+    x[0x14D] = (uint8_t)header;
+    x[0x14E] = x[0x14F] = 0;
+    for (size_t i = 0; i < *size; i++) {
+        global += x[i];
+    }
+    x[0x14E] = (uint8_t)(global >> 8);
+    x[0x14F] = (uint8_t)global;
     return true;
 }
 
@@ -433,7 +701,9 @@ static const struct {
 } OUTPUTS[] = {
     { "sna", output_sna }, { "tap", output_tap }, { "bin", output_bin },
     { "cdt", output_cdt }, { "dsk", output_dsk }, { "rom", output_rom }, { "cas", output_cas },
-    { "sms", output_sms },
+    { "sms", output_sms }, { "gg", output_sms }, { "sg", output_cart },
+    { "col", output_cart }, { "nes", output_nes }, { "prg", output_prg },
+    { "sfc", output_sfc }, { "p", output_p }, { "xex", output_xex }, { "gb", output_gb },
 };
 
 /* Whether `format` is in the profile's list (';' between). */

@@ -1,0 +1,112 @@
+/// keys.z51 — the C64's keyboard read directly: its matrix of 8 columns (CIA 1's port A, a 0
+/// selects one) by 8 rows (its port B, 0 each key down). Several keys at once; the KERNAL not
+/// needed. A key is its column (high byte) and its row (low byte), a bit each. RESTORE is not in
+/// the matrix (it is the NMI). C64_KEY_ENTER is the RETURN key, as the Spectrum's ENTER.
+/// Joystick 1 shares the rows: while it is moved, keys read as down.
+
+const C64_KEY_DEL = 0x0101
+const C64_KEY_RETURN = 0x0102
+const C64_KEY_ENTER = 0x0102
+const C64_KEY_CURSOR_RIGHT = 0x0104
+const C64_KEY_F7 = 0x0108
+const C64_KEY_F1 = 0x0110
+const C64_KEY_F3 = 0x0120
+const C64_KEY_F5 = 0x0140
+const C64_KEY_CURSOR_DOWN = 0x0180
+const C64_KEY_3 = 0x0201
+const C64_KEY_W = 0x0202
+const C64_KEY_A = 0x0204
+const C64_KEY_4 = 0x0208
+const C64_KEY_Z = 0x0210
+const C64_KEY_S = 0x0220
+const C64_KEY_E = 0x0240
+const C64_KEY_LEFT_SHIFT = 0x0280
+const C64_KEY_SHIFT = 0x0280
+const C64_KEY_5 = 0x0401
+const C64_KEY_R = 0x0402
+const C64_KEY_D = 0x0404
+const C64_KEY_6 = 0x0408
+const C64_KEY_C = 0x0410
+const C64_KEY_F = 0x0420
+const C64_KEY_T = 0x0440
+const C64_KEY_X = 0x0480
+const C64_KEY_7 = 0x0801
+const C64_KEY_Y = 0x0802
+const C64_KEY_G = 0x0804
+const C64_KEY_8 = 0x0808
+const C64_KEY_B = 0x0810
+const C64_KEY_H = 0x0820
+const C64_KEY_U = 0x0840
+const C64_KEY_V = 0x0880
+const C64_KEY_9 = 0x1001
+const C64_KEY_I = 0x1002
+const C64_KEY_J = 0x1004
+const C64_KEY_0 = 0x1008
+const C64_KEY_M = 0x1010
+const C64_KEY_K = 0x1020
+const C64_KEY_O = 0x1040
+const C64_KEY_N = 0x1080
+const C64_KEY_PLUS = 0x2001
+const C64_KEY_P = 0x2002
+const C64_KEY_L = 0x2004
+const C64_KEY_MINUS = 0x2008
+const C64_KEY_DOT = 0x2010
+const C64_KEY_COLON = 0x2020
+const C64_KEY_AT = 0x2040
+const C64_KEY_COMMA = 0x2080
+const C64_KEY_POUND = 0x4001
+const C64_KEY_ASTERISK = 0x4002
+const C64_KEY_SEMICOLON = 0x4004
+const C64_KEY_HOME = 0x4008
+const C64_KEY_RIGHT_SHIFT = 0x4010
+const C64_KEY_EQUALS = 0x4020
+const C64_KEY_UP_ARROW = 0x4040
+const C64_KEY_SLASH = 0x4080
+const C64_KEY_1 = 0x8001
+const C64_KEY_LEFT_ARROW = 0x8002
+const C64_KEY_CONTROL = 0x8004
+const C64_KEY_2 = 0x8008
+const C64_KEY_SPACE = 0x8010
+const C64_KEY_COMMODORE = 0x8020
+const C64_KEY_Q = 0x8040
+const C64_KEY_RUN_STOP = 0x8080
+
+/// the keys down now of the columns whose bits are set (a bit a row, 1 down); then no column
+/// selected again
+asm fn _rows(columns: byte in A): byte in A {
+    eor #0xFF
+    sta 0xDC00
+    lda 0xDC01
+    eor #0xFF
+    ldx #0xFF
+    stx 0xDC00
+    rts
+}
+
+/// a key down now
+fn c64_is_key_down(k: word): bool {
+    return _rows(hi(k)) & lo(k) != 0
+}
+
+/// any key down now
+fn c64_is_any_key_down(): bool {
+    return _rows(0xFF) != 0
+}
+
+/// a key down now, 0 with none: the first found, from column 0 (for a program's "press a key
+/// for left")
+fn c64_get_key_down(): word {
+    var col: byte = 1
+    while col != 0 {
+        var down: byte = _rows(col)
+        if down != 0 { return ((word)col << 8) | (word)(down & (~down + 1)) }
+        col <<= 1
+    }
+    return 0
+}
+
+/// waits for every key up, then for one down
+fn c64_wait_key() {
+    while c64_is_any_key_down() { }
+    while !c64_is_any_key_down() { }
+}

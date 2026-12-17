@@ -1,7 +1,11 @@
 #include "ide/workspace/IDEProjectPanel.h"
 
+#include "ide/build/IDEProjectResources.h"
 #include "ide/build/IDEResources.h"
+#include "ide/workspace/IDEAddResourceDialog.h"
+#include "ide/workspace/IDEResourcePropertiesDialog.h"
 
+#include "core/alloc.h"
 #include "core/path.h"
 #include "ide/build/IDEToolchains.h"
 #include "plat/fs.h"
@@ -24,15 +28,19 @@ static const char MAIN_MARK[] = " (main)";
 
 /* A node: what it is and its file or directory. A folder (or a root) is
  * read when it is first opened; `skip` are the directories it leaves out
- * (the project's build and dist), `main` the file marked as the main. */
+ * (the project's build and dist), `main` the file marked as the main. A
+ * resource's file, kind or resource with variants (D-143, D-156) knows the
+ * resources' folder it stands for (`base`) and the one it is in (`walked`:
+ * a variants', res-snes, or the same). */
 class IDEProjectPanel::Node : public UITreeNode {
 public:
     Node(Kind nodeKind, const char *text, const char *nodePath)
-        : UITreeNode(text), kind(nodeKind), path(nodePath), skip(NULL), main(NULL)
+        : UITreeNode(text), kind(nodeKind), path(nodePath), skip(NULL), main(NULL),
+          workspace(NULL)
     {
-        static const UIIcon ICONS[] = { UI_ICON_NONE, UI_ICON_BUILD,  UI_ICON_FOLDER,
+        static const UIIcon ICONS[] = { UI_ICON_NONE,   UI_ICON_BUILD,  UI_ICON_FOLDER,
                                         UI_ICON_FOLDER, UI_ICON_FOLDER, UI_ICON_FILE,
-                                        UI_ICON_SETTINGS };
+                                        UI_ICON_SETTINGS, UI_ICON_FOLDER, UI_ICON_FILE };
         setIcon(ICONS[nodeKind]);
         setLazy(nodeKind == NODE_ROOT || nodeKind == NODE_FOLDER);
     }
@@ -41,6 +49,19 @@ public:
     UIString            path;
     const UIStringList *skip;   /* the panel's; NULL: nothing left out */
     const UIString     *main;
+    const IDEWorkspace *workspace;   /* a resource's: its project and active target */
+    UIString            base;        /* a resource's: its resources' folder; "" if not one */
+    UIString            walked;      /* the folder it is in: the base or a variants' */
+
+    /* A resource's file as the project names it ("res/ship.png"); false if it is none. */
+    bool resource(UIString *out) const
+    {
+        if (kind != NODE_FILE || base.empty() || !workspace || !workspace->project()) {
+            return false;
+        }
+        IDEProjectResources::projectName(workspace->project()->dir().cStr(), path.cStr(), out);
+        return true;
+    }
 
 protected:
     virtual void populate()
@@ -79,6 +100,7 @@ private:
         child = new Node(childKind, core_strbuf_cstr(&text), core_strbuf_cstr(&full));
         child->skip = skip;
         child->main = main;
+        child->workspace = workspace;
         addChild(child);
         core_strbuf_fini(&full);
         core_strbuf_fini(&text);
@@ -122,6 +144,10 @@ const IDEProjectPanel::Command IDEProjectPanel::COMMANDS[] = {
       &IDEProjectPanel::canRename },
     { "project.setMain", "Set as &main", PLAT_KEY_NONE, 0, &IDEProjectPanel::runSetMain,
       &IDEProjectPanel::canSetMain },
+    { "project.addResource", "Add reso&urce...", PLAT_KEY_NONE, 0,
+      &IDEProjectPanel::runAddResource, &IDEProjectPanel::canAddResource },
+    { "project.properties", "Propert&ies...", SCANCODE_KEY(RETURN), PLAT_MOD_ALT,
+      &IDEProjectPanel::runProperties, &IDEProjectPanel::isResource },
     { "project.refresh", "Re&fresh", PLAT_KEY_NONE, 0, &IDEProjectPanel::runRefresh,
       &IDEProjectPanel::hasProject },
     { "project.openFolder", "Open containing fol&der", PLAT_KEY_NONE, 0,
@@ -129,9 +155,10 @@ const IDEProjectPanel::Command IDEProjectPanel::COMMANDS[] = {
 };
 
 IDEProjectPanel::IDEProjectPanel(IDEWorkspace *workspace, IDEDocuments *documents,
-                                 UICommandTable &commands)
+                                 UICommandTable &commands, UIWidget *dialogsOver)
     : UIDockPanel("project", "&Project", UI_DOCK_LEFT), _workspace(workspace),
-      _documents(documents), _tree(new UITreeView()), _configs(NULL)
+      _documents(documents), _previewer(NULL), _dialogsOver(dialogsOver), _tree(new UITreeView()),
+      _configs(NULL)
 {
     UIBox *body = new UIBox(UI_VERTICAL, UI_SPACING_NONE);
     UIBox *row = new UIBox(UI_HORIZONTAL, UI_SPACING_RELATED);   /* shared out evenly */
@@ -256,6 +283,55 @@ bool IDEProjectPanel::canSetMain() const
     return isFile() && _workspace->usesMain();
 }
 
+/* A resource's file (Properties...). */
+bool IDEProjectPanel::isResource() const
+{
+    UIString file;
+    return focused() && selected() && selected()->resource(&file);
+}
+
+/* Where Add resource... puts a file, in the resources' folder chosen (on the project or
+ * Resources: the first one): that folder (`root`, without its variant's suffix), the
+ * variant's suffix it is in (`suffix`, "" none) and the folder chosen under it (`below`,
+ * "" none). */
+bool IDEProjectPanel::resourceFolder(UIString *root, UIString *suffix, UIString *below) const
+{
+    const Node       *node = selected();
+    const IDEProject *project = _workspace->project();
+    UIString          folder;
+    root->set("");
+    suffix->set("");
+    below->set("");
+    if (node && !node->base.empty()) {
+        if (node->kind == NODE_FILE) {   /* the folder of the resource chosen */
+            CoreStr parent = core_path_parent(core_str_from_cstr(node->path.cStr()));
+            folder.set(parent.ptr, parent.len);
+        }
+        *root = node->base;
+        if (node->walked.length() > node->base.length()) {   /* res-snes: "snes" */
+            suffix->set(node->walked.cStr() + node->base.length() + 1);
+        }
+        if (folder.length() > node->walked.length()) {
+            below->set(folder.cStr() + node->walked.length() + 1);
+        }
+        return true;
+    }
+    if (!project || project->resources().count() == 0) {
+        return false;
+    }
+    project->absolute(project->resources().at(0).cStr(), &folder);
+    IDEResources::root(folder.cStr(), root);
+    return true;
+}
+
+bool IDEProjectPanel::canAddResource() const
+{
+    UIString root, suffix, below;
+    Kind     k = kindOf(selected());
+    return focused() && (k == NODE_PROJECT || k == NODE_GROUP || !selected()->base.empty()) &&
+           resourceFolder(&root, &suffix, &below);
+}
+
 bool IDEProjectPanel::canChange() const
 {
     Kind k = kindOf(selected());
@@ -328,6 +404,9 @@ bool IDEProjectPanel::onContextMenu(int x, int y, bool keyboard)
         menu->addCommand("project.setMain");
         menu->addSeparator();
     }
+    menu->addCommand("project.addResource");
+    menu->addCommand("project.properties");
+    menu->addSeparator();
     menu->addCommand("project.openFolder");
     menu->addCommand("project.refresh");
     if (kindOf(selected()) == NODE_PROJECT) {   /* the project itself: the Project menu's */
@@ -391,31 +470,25 @@ void IDEProjectPanel::rebuild()
         project->absolute(project->main().cStr(), &_main);
     }
     core_strbuf_init(&text);
-    core_strbuf_append_fmt(&text, "%s (%s)", project->name(),
-                           IDEToolchains::platformName(_workspace->platform()));
+    core_strbuf_append_fmt(&text, "%s (%s)%s", project->name(),
+                           IDEToolchains::platformName(_workspace->platform()),
+                           _workspace->trusted() ? "" : " [safe mode]");   /* D-114 */
     top = new Node(NODE_PROJECT, core_strbuf_cstr(&text), project->dir().cStr());
     _tree->root()->addChild(top);
     for (g = 0; g < 2; g++) {
-        const UIStringList &dirs = g == 0 ? project->sources() : project->resources();
-        Node               *group = new Node(NODE_GROUP, GROUPS[g], "");
+        Node *group = new Node(NODE_GROUP, GROUPS[g], "");
+        group->workspace = _workspace;
         top->addChild(group);
-        for (i = 0; i < dirs.count(); i++) {
-            const char  *written = dirs.at(i).cStr();
+        for (i = 0; g == 0 && i < project->sources().count(); i++) {
+            const char  *written = project->sources().at(i).cStr();
             PlatFileInfo info;
             Node        *root;
             project->absolute(written, &path);
-            if (g == 1) {   /* a resource: the folder its pattern starts from */
-                UIString folder;
-                IDEResources::root(path.cStr(), &folder);
-                path = folder;
-            }
             core_strbuf_clear(&text);
             core_strbuf_append_cstr(&text, strncmp(written, "./", 2) == 0 && written[2]
                                                ? written + 2 : written);
-            /* a source folder that is not there is told; resources are optional (the
-             * default res/ among them) */
-            if (g == 0 &&
-                (plat_file_info(path.cStr(), &info, NULL) != CORE_STATUS_OK || !info.is_dir)) {
+            /* a source folder that is not there is told */
+            if (plat_file_info(path.cStr(), &info, NULL) != CORE_STATUS_OK || !info.is_dir) {
                 core_strbuf_append_cstr(&text, " (missing)");
             }
             root = new Node(NODE_ROOT, core_strbuf_cstr(&text), path.cStr());
@@ -423,11 +496,138 @@ void IDEProjectPanel::rebuild()
             root->main = &_main;
             group->addChild(root);
         }
+        if (g == 1) {
+            addResources(group);
+        }
         group->setExpanded(true);
     }
     core_strbuf_fini(&text);
     top->addChild(new Node(NODE_PROJECT_FILE, IDEProject::FILE_NAME, project->file().cStr()));
     top->setExpanded(true);
+}
+
+/* A resource of the Android view: its path below its folder ("enemy1/icon.png"), its files
+ * (absolute), the folder each is under and the one it stands for, and each one's variant's
+ * suffix ("" the base's). */
+struct IDEProjectPanel::Resource {
+    UIString     below;
+    UIStringList files, walked, roots, suffixes;
+};
+
+/* The Resources group as Android Studio's "Android" view (D-156): a node each kind there is,
+ * each resource once under it by its path below its folder, its variants under it
+ * (the targets' platforms', res-snes, then the targets', res-pal). */
+void IDEProjectPanel::addResources(Node *group)
+{
+    const IDEProject *project = _workspace->project();
+    const char       *dir = project->dir().cStr();
+    int               active = _workspace->active(IDE_LIST_TARGET);
+    UIStringList      suffixes, some;
+    CoreArray         found;   /* Resource*, in the order they are found */
+    UIString          why;
+    int               t, v, i, k;
+    size_t            r;
+
+    core_array_init(&found, sizeof(Resource *));
+    suffixes.add("");
+    for (t = 0; t < project->count(IDE_LIST_TARGET); t++) {   /* the platforms' first */
+        IDEProjectResources::variants(*project, t, &some);
+        if (suffixes.find(some.at(0).cStr()) < 0) {
+            suffixes.add(some.at(0).cStr());
+        }
+    }
+    for (t = 0; t < project->count(IDE_LIST_TARGET); t++) {
+        if (suffixes.find(project->name(IDE_LIST_TARGET, t)) < 0) {
+            suffixes.add(project->name(IDE_LIST_TARGET, t));
+        }
+    }
+    for (v = 0; v < suffixes.count(); v++) {   /* the base's, then each variant's own */
+        IDEResources files;
+        UIStringList one;
+        one.add(suffixes.at(v).cStr());
+        files.expand(dir, project->resources(), &why, v > 0 ? &one : NULL);
+        for (i = 0; i < files.count(); i++) {
+            Resource *res = NULL;
+            if (v > 0 && files.walkedRoot(i).equals(files.root(i).cStr())) {
+                continue;   /* the base's, found already */
+            }
+            for (r = 0; r < found.count && !res; r++) {
+                Resource *at = *CORE_ARRAY_AT(&found, Resource *, r);
+                res = at->below.equals(files.to(i).cStr()) ? at : NULL;
+            }
+            if (!res) {
+                res = new Resource;
+                res->below = files.to(i);
+                core_array_append(&found, &res);
+            }
+            res->files.add(files.from(i).cStr());
+            res->walked.add(files.walkedRoot(i).cStr());
+            res->roots.add(files.root(i).cStr());
+            res->suffixes.add(suffixes.at(v).cStr());
+        }
+    }
+    for (k = 0; k < IDE_RESOURCE_KIND_COUNT; k++) {
+        Node *kind = NULL;
+        for (r = 0; r < found.count; r++) {
+            Resource  *res = *CORE_ARRAY_AT(&found, Resource *, r);
+            CoreStrBuf text;
+            UIString   file, program;
+            Node      *node;
+            if (IDEProjectResources::kindOf(res->below.cStr()) != (IDEResourceKind)k) {
+                continue;
+            }
+            if (!kind) {
+                kind = new Node(NODE_KIND, IDEProjectResources::kindLabel((IDEResourceKind)k),
+                                "");
+                kind->workspace = _workspace;
+                kind->base = res->roots.at(0);
+                kind->walked = kind->base;
+                group->addChild(kind);
+            }
+            /* its name for the active target: the file it takes there */
+            IDEProjectResources::projectName(dir, res->files.at(0).cStr(), &file);
+            for (i = res->files.count() - 1; i > 0; i--) {
+                UIStringList own;
+                IDEProjectResources::variants(*project, active, &own);
+                if (own.find(res->suffixes.at(i).cStr()) >= 0) {
+                    IDEProjectResources::projectName(dir, res->files.at(i).cStr(), &file);
+                    break;
+                }
+            }
+            IDEProjectResources::nameOf(*project, active, file.cStr(), res->below.cStr(),
+                                        &program);
+            core_strbuf_init(&text);
+            core_strbuf_append_fmt(&text, "%s (%s)", res->below.cStr(), program.cStr());
+            if (res->files.count() == 1 && res->suffixes.at(0).empty()) {
+                node = new Node(NODE_FILE, core_strbuf_cstr(&text), res->files.at(0).cStr());
+            } else {
+                node = new Node(NODE_RESOURCE, core_strbuf_cstr(&text), "");
+                for (i = 0; i < res->files.count(); i++) {
+                    Node *variant;
+                    core_strbuf_clear(&text);
+                    core_strbuf_append_cstr(&text, res->below.cStr());
+                    if (!res->suffixes.at(i).empty()) {
+                        core_strbuf_append_fmt(&text, " (%s)", res->suffixes.at(i).cStr());
+                    }
+                    variant = new Node(NODE_FILE, core_strbuf_cstr(&text),
+                                       res->files.at(i).cStr());
+                    variant->workspace = _workspace;
+                    variant->base = res->roots.at(i);
+                    variant->walked = res->walked.at(i);
+                    node->addChild(variant);
+                }
+            }
+            core_strbuf_fini(&text);
+            node->workspace = _workspace;
+            node->base = res->roots.at(0);
+            node->walked = res->walked.at(0);
+            kind->addChild(node);
+        }
+    }
+    for (r = 0; r < found.count; r++) {
+        delete *CORE_ARRAY_AT(&found, Resource *, r);
+    }
+    core_array_fini(&found);
 }
 
 /* What names a node across rebuilds: its path, or its kind and text. */
@@ -440,7 +640,10 @@ void IDEProjectPanel::keyOf(const UITreeNode *node, UIString *out)
         CoreStrBuf key;
         core_strbuf_init(&key);
         core_strbuf_append_fmt(&key, "#%d %s", (int)n->kind,
-                               n->kind == NODE_GROUP ? n->text().cStr() : "");
+                               n->kind == NODE_GROUP || n->kind == NODE_KIND ||
+                                       n->kind == NODE_RESOURCE
+                                   ? n->text().cStr()
+                                   : "");
         out->set(core_strbuf_cstr(&key));
         core_strbuf_fini(&key);
     }
@@ -516,7 +719,8 @@ bool IDEProjectPanel::descend(UITreeNode *node, const char *path, UITreeNode **f
             *found = child;
             return true;
         }
-        if (kind == NODE_PROJECT || kind == NODE_GROUP ||
+        if (kind == NODE_PROJECT || kind == NODE_GROUP || kind == NODE_KIND ||
+            kind == NODE_RESOURCE ||
             ((kind == NODE_ROOT || kind == NODE_FOLDER) && at.length() < n &&
              strncmp(path, at.cStr(), at.length()) == 0 &&
              core_path_is_separator(path[at.length()]))) {
@@ -547,7 +751,7 @@ bool IDEProjectPanel::askName(const char *title, const char *label, const char *
                               UIString *out)
 {
     UIInputDialog ask(title, label, text, NAME_CHARS, NAME_MAX);
-    if (ask.exec(this) != UI_COMMAND_OK || ask.text().empty()) {
+    if (ask.exec(_dialogsOver) != UI_COMMAND_OK || ask.text().empty()) {
         return false;
     }
     *out = ask.text();
@@ -556,12 +760,12 @@ bool IDEProjectPanel::askName(const char *title, const char *label, const char *
 
 bool IDEProjectPanel::confirm(const char *title, const char *text)
 {
-    return UIMessageBox::show(this, title, text, UI_MESSAGE_YES_NO) == UI_COMMAND_YES;
+    return UIMessageBox::show(_dialogsOver, title, text, UI_MESSAGE_YES_NO) == UI_COMMAND_YES;
 }
 
 void IDEProjectPanel::tell(const char *title, const char *text)
 {
-    UIMessageBox::show(this, title, text, UI_MESSAGE_OK);
+    UIMessageBox::show(_dialogsOver, title, text, UI_MESSAGE_OK);
 }
 
 bool IDEProjectPanel::newPath(const char *title, const char *name, const char *dir,
@@ -664,6 +868,7 @@ void IDEProjectPanel::runRename()
         return;
     }
     _documents->filesMoved(from.cStr(), to.cStr());
+    moveProperties(selected(), to.cStr(), "Rename");
     project->absolute(project->main().cStr(), &main);
     if (!project->main().empty() && main.equals(from.cStr())) {
         /* the main file keeps being the main one */
@@ -710,7 +915,104 @@ void IDEProjectPanel::runDelete()
         return;
     }
     _documents->filesRemoved(path.cStr());
+    moveProperties(node, NULL, "Delete");
     changedFiles();
+}
+
+bool IDEProjectPanel::askResource(IDEAddResourceDialog &dialog)
+{
+    return dialog.exec(_dialogsOver) == UI_COMMAND_OK;
+}
+
+bool IDEProjectPanel::editProperties(IDEResourcePropertiesDialog &dialog)
+{
+    return dialog.exec(_dialogsOver) == UI_COMMAND_OK;
+}
+
+/* A file copied into the folder of whose it is (res/, res-snes/, res-pal/) and the folder
+ * chosen in it, made when it is not there. */
+void IDEProjectPanel::runAddResource()
+{
+    UIString   root, suffix, below, from, to;
+    CoreStrBuf dir;
+    CoreError  err;
+    char      *data = NULL;
+    size_t     size = 0;
+    CoreStr    name;
+
+    if (!resourceFolder(&root, &suffix, &below)) {
+        return;
+    }
+    IDEAddResourceDialog dialog(*_workspace->project(), _workspace->active(IDE_LIST_TARGET),
+                                suffix.cStr());
+    if (!askResource(dialog)) {
+        return;
+    }
+    dialog.suffix(&suffix);
+    from = dialog.fileField()->text();
+    core_strbuf_init(&dir);
+    core_strbuf_append_cstr(&dir, root.cStr());
+    if (!suffix.empty()) {
+        core_strbuf_append_fmt(&dir, "-%s", suffix.cStr());
+    }
+    if (!below.empty()) {
+        core_path_append(&dir, core_str_from_cstr(below.cStr()));
+    }
+    name = core_path_filename(core_str_from_cstr(from.cStr()));
+    if (newPath("Add resource", UIString(name.ptr, name.len).cStr(), dir.data, &to)) {
+        core_error_clear(&err);
+        if (plat_dir_create_all(dir.data, &err) != CORE_STATUS_OK ||
+            plat_file_read_all(from.cStr(), &data, &size, &err) != CORE_STATUS_OK ||
+            plat_file_write_atomic(to.cStr(), data, size, &err) != CORE_STATUS_OK) {
+            tell("Add resource", err.message);
+        }
+        core_free(data);
+        changedFiles();
+        reveal(to.cStr());
+    }
+    core_strbuf_fini(&dir);
+}
+
+void IDEProjectPanel::runProperties()
+{
+    IDEProject  *project = _workspace->project();
+    const Node  *node = selected();
+    UIString     file;
+    CoreError    err;
+    node->resource(&file);
+    IDEResourcePropertiesDialog dialog(*project, file.cStr(), node->path.cStr(),
+                                       _workspace->active(IDE_LIST_TARGET), _previewer);
+    if (!editProperties(dialog)) {
+        return;
+    }
+    project->assign(dialog.edited());
+    core_error_clear(&err);
+    if (!_workspace->save(&err)) {
+        tell("Properties", err.message);
+    }
+    refresh();   /* the names may have changed */
+}
+
+/* A resource's properties follow its file (or folder) renamed or deleted (`to` NULL); the
+ * project is written when they did. */
+void IDEProjectPanel::moveProperties(const Node *node, const char *to, const char *title)
+{
+    UIString     file, toFile;
+    IDEProject  *project = _workspace->project();
+    CoreError    err;
+    if (!node->resource(&file)) {
+        return;
+    }
+    if (to) {
+        CoreStr inside = core_path_inside(core_str_from_cstr(to),
+                                          core_str_from_cstr(project->dir().cStr()));
+        toFile.set(inside.ptr, inside.len);
+    }
+    core_error_clear(&err);
+    if (project->moveResources(file.cStr(), to ? toFile.cStr() : NULL) &&
+        !_workspace->save(&err)) {
+        tell(title, err.message);
+    }
 }
 
 void IDEProjectPanel::runSetMain()

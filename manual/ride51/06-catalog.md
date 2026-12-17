@@ -78,6 +78,11 @@ toolchains of a platform: the first is a new project's default).
   `{"words": [{"word": "include", "nested": true}, {"word": "incbin"}],
   "labels": "none"}` (`first-column`: a word in the first column is a
   label; `marked`: `name:` or `.name`).
+- `includesFrom`: where the editor finds the headers its compiler
+  searches by itself, read from the tool as each build runs it:
+  `"z88dk-config"` (zcc's configuration of the target, library and
+  subtype), `"gcc"` (gcc's own search list) or `"env:INCLUDE"` (a
+  variable of its environment, Open Watcom's).
 - `settings`: its own options, shown in Project settings (`page`:
   `tools`, `build`, `platform`, `toolOptions`, `run`; `type`: `string`,
   `strings`, `paths`, `choice` with `values` `[["a", "A"], ...]`, `bool`,
@@ -142,7 +147,8 @@ platform.
   `${sourceDir}`, `${sourceName}`, `${stem}`, `${object}`, `${objectDir}`,
   `${depfile}`, `${build}`, `${objects}`, `${name}`, `${output}`,
   `${symbols}`, and any setting (`${dos.format}`).
-- More of a profile: `includes` (its headers, for the editor),
+- More of a profile: `includes` (fixed headers for the editor, when its
+  tool has no `includesFrom`),
   `environment`, `symbols` and `symbolFormat`, `lines` and `lineFormat`
   (what the debugger reads: RIDE51 reads `watcom-map`, `watcom-dwarf`,
   `djgpp-dwarf`, `coff-symbols`, `nasm-map`, `nasm-listing`,
@@ -150,7 +156,7 @@ platform.
   programs are debugged by their instructions), `requirements`
   (`{"if": "dos.format=com", "needs": "dos.memoryModel=small", "why":
   "..."}`), `conversions` (a program RIDE51 makes of the toolchain's:
-  `amsdos-disk`, `tap-to-trd`, `tap-to-dsk`) and `newProject`.
+  `amsdos-disk`, `tap-to-trd`, `tap-to-dsk`, `tap-to-tzx`) and `newProject`.
 
 ## A library
 

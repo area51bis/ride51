@@ -1,0 +1,55 @@
+{
+  "format": 2,
+  "name": "sprites-variants",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "zx48": {
+      "platform": "zxspectrum",
+      "settings": {}
+    },
+    "cpc6128": {
+      "platform": "amstradcpc",
+      "settings": {
+        "cpc.output": "dsk"
+      }
+    },
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    },
+    "sms": {
+      "platform": "sms",
+      "settings": {}
+    },
+    "gg": {
+      "platform": "gg",
+      "settings": {}
+    },
+    "sg1000": {
+      "platform": "sg1000",
+      "settings": {}
+    },
+    "coleco": {
+      "platform": "coleco",
+      "settings": {}
+    },
+    "c64": {
+      "platform": "c64",
+      "settings": {
+        "c64.screen": "3"
+      }
+    },
+    "atari": {
+      "platform": "atari",
+      "settings": {
+        "atari.screen": "3"
+      }
+    },
+    "gb": {
+      "platform": "gb",
+      "settings": {}
+    }
+  }
+}

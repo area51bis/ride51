@@ -11,7 +11,7 @@ C99 (D-017). Prefix (D-030): `rdp_` / `Rdp` / `RDP_`. Depends on `core` and
 | `rdp_client.h/.c` | The debugger's side: requests that wait for their answers, events kept in order |
 | `rdp_cond.h/.c` | Conditions of breakpoints: a small stack machine over numbers, the target's registers and memory, that the debugger compiles its expressions into |
 | `rdp_screen.h/.c` | The emulator's screen in memory shared with the IDE: a header and three buffers of pixels, the newest swapped with the shown one by one atomic word (a triple buffer, no lock) |
-| `rdp_translate.h/.c` | A target's TRANSLATE from a table: each row where the CPU's address goes in one space as the machine is paged now; the way back the first of the CPU's windows that goes there (`msx_debug`, `sms_debug`, `nes_debug`) |
+| `rdp_translate.h/.c` | A target's TRANSLATE from a table: each row where the CPU's address goes in one space as the machine is paged now; the way back the first of the CPU's windows that goes there, for a CPU of 64 KB or another size (`msx_debug`, `sms_debug`, `nes_debug`, `snes_debug`) |
 | `rdp_goals.h/.c` | The stepping goals every target shares (into, over, out, source-line ranges; interrupts and halts during steps; temporary breakpoints at a stack depth), over a few CPU operations a target gives (`RdpGoalOps`): used by `pc_debug` and `zx_debug` |
 
 Design notes:

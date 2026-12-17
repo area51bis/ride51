@@ -1,5 +1,6 @@
 /*
- * emu/sms/sms_debug.h - The Master System as a debug target (17 §11 step 5, D-050).
+ * emu/sms/sms_debug.h - The Master System and the Game Gear as a debug target (17 §11
+ * step 5, D-050, D-115).
  *
  * Implements the RIDE51 debug protocol's target over an SmsMachine, on the
  * Z80's common part (z80_debug.h: its registers, disassembly, the goals,
@@ -12,13 +13,15 @@
  * RAM, a cartridge's RAM; a mapper's registers left alone), I/O ports (read
  * without effects, the VDP's FFh; written as an OUT), the 8 KB of RAM by
  * its own addresses (translated to and from C000h-DFFFh while it is on),
- * the VDP's 16 KB of VRAM, its CRAM (a byte a color) and its 11 registers,
+ * the VDP's 16 KB of VRAM, its CRAM (a byte a color; the Game Gear's two,
+ * low first) and its 11 registers,
  * the PSG's 8 registers (two bytes each, low first: 0, 2, 4 the tones'
  * periods, 6 the noise, 1, 3, 5, 7 the volumes; written through its port),
  * the cartridge's RAM (its mapper's size), the cartridge's ROM by its
  * offsets (translated to and from where its mapper shows it while the
- * memory control shows the cartridge; its code seen through 16 KB windows,
- * D-110). Breakpoints on the RAM's bytes meet them at both its addresses.
+ * memory control shows the cartridge, but under a Game Gear's BIOS; its
+ * code seen through 16 KB windows, D-110). Breakpoints on the RAM's bytes
+ * meet them at both its addresses.
  *
  * Limitations: a Master System program never ends, so the target never
  * says ENDED.

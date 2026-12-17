@@ -52,6 +52,18 @@ static void latch_transfer(ZxMachine *m, Z80Access kind, uint16_t address, uint8
     m->bus.time = m->frame_start + end;
 }
 
+/* The ZX81's 1 KB of RAM: a byte written is seen at each of its sixteen places. */
+#define RAM_1K 1024u
+
+static void write_1k(ZxMachine *m, uint16_t address, uint8_t value)
+{
+    uint8_t *ram = zx_machine_bank(m, 0);
+    unsigned at;
+    for (at = address & (RAM_1K - 1u); at < ZX_PAGE_SIZE; at += RAM_1K) {
+        ram[at] = value;
+    }
+}
+
 /* Every access to a hooked page: contention, then the picture drawn up to
  * a write to the screen; watched memory; the +2A's latched bus. */
 static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint8_t value)
@@ -71,6 +83,10 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
             latch_transfer(m, kind, address, value, z->t + 3u);
         }
     }
+    if (CORE_UNLIKELY(m->model->devices & ZX_DEVICE_RAM_1K) && kind == Z80_ACCESS_WRITE &&
+        zx_machine_page_is_ram(m, address >> Z80_PAGE_SHIFT)) {
+        write_1k(m, address, value);
+    }
     if (kind == Z80_ACCESS_WRITE && ((m->screen_now >> (address >> Z80_PAGE_SHIFT)) & 1u) &&
         (address & Z80_PAGE_MASK) < ZX_SCREEN_BYTES) {
         zx_ula_screen_write(&m->ula, z->t);
@@ -82,6 +98,40 @@ static void on_access(void *user, Z80 *z, Z80Access kind, uint16_t address, uint
         unsigned snow = (bank & 5u) | (m->screen_bank & 2u);
         zx_ula_refresh(&m->ula, z->t + 2u, (uint8_t)(z->r.r + 1u), zx_machine_bank(m, snow));
     }
+}
+
+/* ---- The ZX81's ULA ----------------------------------------------------------------- */
+
+/* The HSYNC pulses up to now; one with the NMI generator on is an NMI, and
+ * a CPU halted then is held (WAIT) until the pulse ends. */
+static void ula81_hsync(ZxMachine *m)
+{
+    int32_t pulse;
+    if (!zx_ula81_advance(&m->ula81, (int32_t)m->z.t)) {
+        return;
+    }
+    pulse = m->ula81.next_hsync - ZX81_LINE_TSTATES;
+    if (m->z.r.halted && (int32_t)m->z.t < zx_ula81_wait_end(pulse)) {
+        m->z.t = (uint32_t)zx_ula81_wait_end(pulse);
+    }
+    z80_nmi(&m->z);
+}
+
+/* Each opcode fetch: /INT is the refresh's A6 (R's bit 6 low), and the ULA
+ * takes characters above 7FFFh, not in a halted M1 (the next line's first
+ * byte: a real ZX81 shows nothing right of a line; MAME, EightyOne and
+ * zxsp fetch the HALT again). */
+static uint8_t on_m1(void *user, Z80 *z, uint16_t address, uint8_t opcode)
+{
+    ZxMachine *m = (ZxMachine *)user;
+    if ((int32_t)z->t >= m->ula81.next_hsync) {
+        ula81_hsync(m);                      /* an instruction's later M1 past the run's end */
+    }
+    z80_set_int(z, !(z->r.r & 0x40u));
+    if (z->r.halted) {
+        return opcode;
+    }
+    return zx_ula81_fetch(&m->ula81, (int32_t)z->t, address, opcode, z->r.i, m->rom);
 }
 
 /* Whether I/O cycles are contended (not by the +2A's gate array). */
@@ -144,6 +194,19 @@ static bool snow_due(const ZxMachine *m)
            ((m->contended_now >> (m->z.r.i >> 6)) & 1u);
 }
 
+/* The ZX81's: the ROM at 0000h and 8000h, the RAM at 4000h and C000h (A15
+ * not decoded), every page hooked (each M1 is the ULA's). */
+static void map_memory81(ZxMachine *m)
+{
+    uint8_t *ram = zx_machine_bank(m, 0);
+    m->snowing = false;
+    map_watches(m);
+    z80_map(&m->z, 0, m->rom, NULL, true);
+    z80_map(&m->z, 1, ram, ram, true);
+    z80_map(&m->z, 2, m->rom, NULL, true);
+    z80_map(&m->z, 3, ram, ram, true);
+}
+
 /* The CPU's pages as the ROM and banks now paged in: a page is hooked
  * when its bank is contended or is the one the ULA shows, and every page
  * while the ULA may snow; every RAM page while TR-DOS's ROM is in (an
@@ -153,6 +216,10 @@ static void map_memory(ZxMachine *m)
     unsigned page, first_ram = m->all_ram ? 0u : 1u;
     m->contended_now = 0;
     m->screen_now = 0;
+    if (m->model->devices & ZX_DEVICE_ULA81) {
+        map_memory81(m);
+        return;
+    }
     for (page = first_ram; page < Z80_PAGE_COUNT; page++) {
         unsigned bank = m->bank_at[page];
         m->contended_now |= (uint8_t)(((m->model->contended_banks >> bank) & 1u) << page);
@@ -164,12 +231,12 @@ static void map_memory(ZxMachine *m)
         z80_map(&m->z, 0, m->rom + (size_t)zx_machine_rom_at0(m) * ZX_PAGE_SIZE,
                 (m->model->devices & ZX_DEVICE_RAM_UNDER_ROM) ? zx_machine_ram_under_rom(m)
                                                               : NULL,
-                m->snowing || (m->watch.pages & 1u));
+                m->snowing || emu_watches_watched(&m->watch, 0));
     }
     for (page = first_ram; page < Z80_PAGE_COUNT; page++) {
         uint8_t *ram = zx_machine_bank(m, m->bank_at[page]);
-        bool hooked = (((m->contended_now | m->screen_now | m->watch.pages) >> page) & 1u) ||
-                      m->snowing || m->beta.paged;
+        bool hooked = (((m->contended_now | m->screen_now) >> page) & 1u) ||
+                      emu_watches_watched(&m->watch, page) || m->snowing || m->beta.paged;
         z80_map(&m->z, page, ram, ram, hooked);
     }
 }
@@ -218,7 +285,9 @@ static void apply_paging(ZxMachine *m, uint32_t t)
         memcpy(m->bank_at, ALL_RAM[(p2 >> 1) & 3u], sizeof m->bank_at);
     }
     map_memory(m);
-    zx_ula_set_screen(&m->ula, t, zx_machine_bank(m, m->screen_bank));
+    if (!(model->devices & ZX_DEVICE_ULA81)) {
+        zx_ula_set_screen(&m->ula, t, zx_machine_bank(m, m->screen_bank));
+    }
     update_tape_mode(m);
 }
 
@@ -270,6 +339,40 @@ static void ula_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
         zx_beeper_set(&m->beeper, m->frame_start + t, value);
     }
     zx_ula_write(&m->ula, t, value);
+}
+
+/* The ZX81's VSYNC is its MIC (the tape's signal, and what a TV's speaker
+ * buzzes with): to the speaker. */
+static void ula81_sound(ZxMachine *m, uint32_t t, bool vsync_was)
+{
+    if (m->ula81.vsync != vsync_was) {
+        zx_beeper_set(&m->beeper, m->frame_start + t, m->ula81.vsync ? 0x08u : 0x00u);
+    }
+}
+
+/* The ZX81's even ports: keyboard, the 50/60 Hz link, EAR; VSYNC starts. */
+static uint8_t ula81_read(ZxMachine *m, uint16_t port, uint32_t t)
+{
+    bool vsync = m->ula81.vsync;
+    uint8_t value;
+    ula81_hsync(m);
+    if (m->loader.on && tape_loaded(&m->tape)) {
+        detect_loader(m, m->frame_start + t);       /* the ROM's LOAD counts in B too */
+    }
+    m->ula81.ear_in = m->tape.playing && tape_level(&m->tape, m->frame_start + t);
+    value = zx_ula81_read(&m->ula81, (int32_t)t, port);
+    ula81_sound(m, t, vsync);
+    return value;
+}
+
+/* Any OUT on the ZX81: the NMI generator (FEh on, FDh off), VSYNC ends. */
+static void ula81_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
+{
+    bool vsync = m->ula81.vsync;
+    CORE_UNUSED(value);
+    ula81_hsync(m);                                  /* the counter's state before it restarts */
+    zx_ula81_write(&m->ula81, (int32_t)t, port);
+    ula81_sound(m, t, vsync);
 }
 
 static uint8_t kempston_read(ZxMachine *m, uint16_t port, uint32_t t)
@@ -390,6 +493,7 @@ static void beta_write(ZxMachine *m, uint16_t port, uint8_t value, uint32_t t)
 #define DEVICE_DOS         0x4000000u   /* (with ZX_DEVICE_BETA) while TR-DOS is paged in */
 #define DEVICE_7FFD_A15    0x8000000u   /* (with ZX_DEVICE_PAGING) 7FFDh by A15 and A1 alone:
                                          * not on the +2A */
+#define DEVICE_ULA48       0x10000000u  /* the Spectrum's ULA: not on the ZX81 */
 
 static const struct PortDevice {
     uint16_t    mask, value;
@@ -398,7 +502,9 @@ static const struct PortDevice {
     PortWriteFn write;
 } PORTS[] = {
     { 0x0020, 0x0000, DEVICE_KEMPSTON_A5, kempston_read, NULL },        /* A5 low, before FEh */
-    { 0x0001, 0x0000, 0, ula_read, ula_write },                         /* FEh */
+    { 0x0001, 0x0000, DEVICE_ULA48, ula_read, ula_write },              /* FEh */
+    { 0x0001, 0x0000, ZX_DEVICE_ULA81, ula81_read, NULL },              /* the ZX81's FEh */
+    { 0x0000, 0x0000, ZX_DEVICE_ULA81, NULL, ula81_write },             /* any OUT */
     { ZX_BETA_PORT_MASK, ZX_BETA_PORT_VALUE, ZX_DEVICE_BETA | DEVICE_DOS,
       beta_read, beta_write },                                          /* 1Fh-FFh */
     { 0x0021, 0x0001, DEVICE_KEMPSTON, kempston_read, NULL },           /* 1Fh */
@@ -415,8 +521,11 @@ static bool device_present(const ZxMachine *m, uint32_t device)
 {
     uint32_t devices = m->model->devices;
     uint32_t kempston = (devices & ZX_DEVICE_KEMPSTON_A5) ? DEVICE_KEMPSTON_A5 : DEVICE_KEMPSTON;
-    uint32_t have = devices | (m->kempston ? kempston : 0u) | (m->beta.paged ? DEVICE_DOS : 0u) |
-                    ((devices & ZX_DEVICE_PAGING_1FFD) ? 0u : DEVICE_7FFD_A15);
+    bool ula81 = (devices & ZX_DEVICE_ULA81) != 0;
+    uint32_t have = devices | (m->kempston && !ula81 ? kempston : 0u) |
+                    (m->beta.paged ? DEVICE_DOS : 0u) |
+                    ((devices & ZX_DEVICE_PAGING_1FFD) ? 0u : DEVICE_7FFD_A15) |
+                    (ula81 ? 0u : DEVICE_ULA48);
     return (device & have) == device;
 }
 
@@ -593,6 +702,82 @@ static void tape_trap(ZxMachine *m)
     r->pc.w = m->model->tape_trap_return;
 }
 
+/* A ZX81's or ZX80's LOAD where it starts waiting for the tape (the
+ * ZX81's with its name read): the tape starts; with fast load and a ZX81
+ * block next, the program goes to memory at once as the ROM's loader puts
+ * it (from its `program` until the E_LINE it loads), and LOAD ends as the
+ * ROM's does (`loaded`: the display as it was, back to LOAD's caller). The
+ * name on a ZX81's tape is not compared: the program loads whatever name
+ * LOAD was given. */
+static void tape_trap81(ZxMachine *m)
+{
+    const ZxBasic81 *basic = m->model->basic81;
+    const uint8_t *bytes;
+    size_t length, i = 0, block = m->tape.cursor.block;
+    uint16_t at = basic->program;
+    zx_machine_play_tape(m);
+    while (block < m->tape.block_count && tape_block_quiet(&m->tape, block)) {
+        block++;                                         /* the quiet before it */
+    }
+    if (!m->tape_traps || !tape_block_unstarted(&m->tape) ||
+        !tape_block_bytes(&m->tape, block, &bytes, &length)) {
+        return;
+    }
+    while (basic->named && i < length && !(bytes[i] & 0x80u)) {
+        i++;                                             /* the name, its last with bit 7 */
+    }
+    if (i >= length) {
+        return;
+    }
+    i += basic->named;
+    tape_go_to_block(&m->tape, block + 1, zx_machine_now(m));
+    zx_machine_stop_tape(m);
+    zx_machine_poke(m, (uint16_t)(basic->e_line + 1u), 0xFF);   /* as the ROMs: E_LINE far */
+    for (; i < length; i++) {
+        uint16_t e_line;
+        zx_machine_poke(m, at++, bytes[i]);
+        e_line = (uint16_t)(zx_machine_peek(m, basic->e_line) |
+                            (zx_machine_peek(m, basic->e_line + 1u) << 8));
+        if (at >= e_line) {
+            break;
+        }
+    }
+    m->z.r.pc.w = basic->loaded;
+}
+
+static void update_trap_mark(ZxMachine *m);
+
+/* Whether the tape's program (its first ZX81 block's) is in memory as it loads it. */
+static bool program_loaded(const ZxMachine *m)
+{
+    const ZxBasic81 *basic = m->model->basic81;
+    const uint8_t *bytes;
+    size_t length, block, i = 0, start, e_line, end;
+    for (block = 0; block < m->tape.block_count; block++) {
+        if (tape_block_bytes(&m->tape, block, &bytes, &length)) {
+            break;
+        }
+    }
+    if (block == m->tape.block_count) {
+        return false;
+    }
+    while (basic->named && i < length && !(bytes[i] & 0x80u)) {
+        i++;
+    }
+    start = i + basic->named;
+    e_line = start + (size_t)(basic->e_line - basic->program);
+    if (e_line + 1u >= length) {
+        return false;
+    }
+    end = start + (size_t)((bytes[e_line] | (bytes[e_line + 1u] << 8)) - basic->program);
+    for (i = start; i < end && i < length; i++) {           /* the ROM loads up to E_LINE */
+        if (zx_machine_peek(m, (uint16_t)(basic->program + i - start)) != bytes[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* An address whose opcode fetch pages TR-DOS in (with the 48K BASIC's
  * ROM in, which on_mark checks): 3D00h-3DFFh on a model with the Beta. */
 static bool dos_entry(const ZxMachine *m, uint16_t address)
@@ -611,9 +796,19 @@ static Z80MarkResult on_mark(void *user, Z80 *z)
     if (zx_machine_breakpoint(m, z->r.pc.w)) {
         return Z80_MARK_STOP;
     }
+    if (m->auto_run && z->r.pc.w == m->model->basic81->loaded && program_loaded(m)) {
+        m->auto_run = false;                       /* once: RUN typed as LOAD ends */
+        update_trap_mark(m);
+        zx_machine_type(m, m->model->basic81->run, zx_machine_now(m) + m->typing.times.enter,
+                        NULL, NULL);                /* as after LOAD's NEWLINE */
+    }
     if (z->r.pc.w == m->model->tape_trap && zx_machine_rom_at0(m) == m->model->tape_rom &&
         tape_loaded(&m->tape)) {
-        tape_trap(m);                     /* at the RET, or the loader goes on with the tape */
+        if (m->model->devices & ZX_DEVICE_ULA81) {
+            tape_trap81(m);
+        } else {
+            tape_trap(m);                 /* at the RET, or the loader goes on with the tape */
+        }
     }
     return Z80_MARK_RUN;
 }
@@ -643,12 +838,19 @@ static void sched_sooner(void *user, EmuTime when)
 #define TYPE_RELEASE 4uLL
 #define TYPE_REPEAT  20uLL
 #define TYPE_ENTER   40uLL
+/* The ZX81's: its ROM takes a key held 4 frames and redraws the edit line
+ * after each (measured: test_zx zx81). */
+#define TYPE81_HOLD    24uLL
+#define TYPE81_RELEASE 24uLL
+#define TYPE81_REPEAT  48uLL
+#define TYPE81_ENTER   80uLL
 
 static bool keys_of(void *machine, char c, int keys[EMU_TYPING_KEYS])
 {
     ZxKey first, second;
-    CORE_UNUSED(machine);
-    if (!zx_keys_of_char(c, &first, &second)) {
+    const ZxBasic81 *basic = ((const ZxMachine *)machine)->model->basic81;
+    if (!(basic != NULL ? zx_keys_of_char81(basic->symbols, c, &first, &second)
+                        : zx_keys_of_char(c, &first, &second))) {
         return false;
     }
     keys[0] = (int)first;
@@ -708,8 +910,11 @@ ZxMachine *zx_machine_create(const ZxModel *model)
     bus.mark = on_mark;
     bus.i_written = on_i_written;
     bus.int_ack = on_int_ack;
+    bus.m1 = (model->devices & ZX_DEVICE_ULA81) ? on_m1 : NULL;
     z80_init(&m->z, &bus);
     zx_ula_init(&m->ula, model, zx_machine_bank(m, model->screen_banks[0]));
+    zx_ula81_init(&m->ula81, m->ula.pixels, m->ula.keys,
+                  (model->devices & ZX_DEVICE_NMI_GENERATOR) != 0);
     apply_paging(m, 0);
     emu_sched_init(&m->sched, sched_now, sched_sooner, m);
     emu_sound_init(&m->sound, &m->sched, model->cpu_hz);
@@ -728,10 +933,11 @@ ZxMachine *zx_machine_create(const ZxModel *model)
     }
     {
         EmuTypingTimes times;
-        times.hold = TYPE_HOLD * model->frame_tstates / 4u;
-        times.release = TYPE_RELEASE * model->frame_tstates / 4u;
-        times.repeat = TYPE_REPEAT * model->frame_tstates / 4u;
-        times.enter = TYPE_ENTER * model->frame_tstates / 4u;
+        bool zx81 = (model->devices & ZX_DEVICE_ULA81) != 0;
+        times.hold = (zx81 ? TYPE81_HOLD : TYPE_HOLD) * model->frame_tstates / 4u;
+        times.release = (zx81 ? TYPE81_RELEASE : TYPE_RELEASE) * model->frame_tstates / 4u;
+        times.repeat = (zx81 ? TYPE81_REPEAT : TYPE_REPEAT) * model->frame_tstates / 4u;
+        times.enter = (zx81 ? TYPE81_ENTER : TYPE_ENTER) * model->frame_tstates / 4u;
         emu_typing_init(&m->typing, &m->sched, &times, keys_of, press_key, m);
     }
     m->tape_traps = true;
@@ -761,7 +967,14 @@ void zx_machine_destroy(ZxMachine *m)
 CoreStatus zx_machine_load_rom(ZxMachine *m, unsigned index, const uint8_t *data, size_t size,
                                CoreError *error)
 {
-    size_t count = size / ZX_PAGE_SIZE;
+    size_t count = size / ZX_PAGE_SIZE, at;
+    if (size > 0 && size < ZX_PAGE_SIZE && ZX_PAGE_SIZE % size == 0 &&
+        index < m->model->rom_count) {
+        for (at = 0; at < ZX_PAGE_SIZE; at += size) {    /* fewer address lines: seen again */
+            memcpy(m->rom + index * ZX_PAGE_SIZE + at, data, size);
+        }
+        return CORE_STATUS_OK;
+    }
     if (size == 0 || size % ZX_PAGE_SIZE != 0 || index + count > m->model->rom_count) {
         return core_error_set(error, CORE_STATUS_INVALID_ARGUMENT,
                               "%zu bytes are not ROMs %u up to %u of the %s (16 KB each)", size,
@@ -782,7 +995,7 @@ CoreStatus zx_machine_load_roms(ZxMachine *m, const ZxRomSet *set, ZxRomReader r
         status = read(user, set->files[i], &data, &size, error);
         if (status == CORE_STATUS_OK) {
             status = zx_machine_load_rom(m, index, (const uint8_t *)data, size, error);
-            index += (unsigned)(size / ZX_PAGE_SIZE);
+            index += size < ZX_PAGE_SIZE ? 1u : (unsigned)(size / ZX_PAGE_SIZE);
         }
         if (status != CORE_STATUS_OK && error != NULL) {
             CoreError why = *error;
@@ -817,6 +1030,7 @@ void zx_machine_reset(ZxMachine *m)
     unsigned i;
     z80_reset(&m->z);
     zx_ula_reset(&m->ula);
+    zx_ula81_reset(&m->ula81, (int32_t)m->z.t);
     if (m->model->devices & ZX_DEVICE_BETA) {
         m->beta.paged = false;
         zx_beta_reset(&m->beta, zx_machine_now(m));
@@ -898,14 +1112,32 @@ void zx_machine_set_snow(ZxMachine *m, bool on)
     map_memory(m);
 }
 
-/* Ends the frame when the CPU has passed its last T-state. */
+/* The longest frame: the model's, the ZX81's TV running free. */
+static uint32_t frame_most(const ZxMachine *m)
+{
+    return (m->model->devices & ZX_DEVICE_ULA81) ? (ZX81_TV_LINES + 1u) * ZX81_LINE_TSTATES
+                                                 : m->model->frame_tstates;
+}
+
+/* Ends the frame when the CPU has passed its last T-state (the ZX81's when
+ * its TV's frame has ended). */
 static void end_frame_if_due(ZxMachine *m)
 {
     uint32_t length = m->model->frame_tstates;
-    if (m->z.t < length) {
+    if (m->model->devices & ZX_DEVICE_ULA81) {
+        if (!m->ula81.frame_done) {
+            return;
+        }
+        length = (uint32_t)m->ula81.frame_end;
+        m->ula81.frame_done = false;
+        zx_ula81_rebase(&m->ula81, (int32_t)length);
+        m->ula.frames++;
+        m->ula.changes++;
+    } else if (m->z.t < length) {
         return;
+    } else {
+        zx_ula_end_frame(&m->ula);
     }
-    zx_ula_end_frame(&m->ula);
     if (m->serial.attached) {
         zx_serial_flush(&m->serial, m->frame_start + length);
     }
@@ -928,11 +1160,11 @@ static bool int_after_m1(const ZxMachine *m)
     return m->ula.late && m->model->late == ZX_LATE_INT_AFTER_M1;
 }
 
-ZxStop zx_machine_run(ZxMachine *m, EmuTime until)
+EmuStop zx_machine_run(ZxMachine *m, EmuTime until)
 {
     const ZxModel *model = m->model;
     uint32_t last = model->frame_tstates - 1u;
-    ZxStop stop = ZX_STOP_TIME;
+    EmuStop stop = EMU_STOP_TIME;
     emu_watches_rearm(&m->watch);
     on_i_written(m, &m->z);           /* I set from outside (a debugger, a snapshot) */
     while (zx_machine_now(m) < until) {
@@ -940,10 +1172,12 @@ ZxStop zx_machine_run(ZxMachine *m, EmuTime until)
         uint32_t limit;
         Z80Stop why;
         emu_sched_run_due(&m->sched, zx_machine_now(m));
-        end = CORE_MIN(until, m->frame_start + model->frame_tstates);
+        end = CORE_MIN(until, m->frame_start + frame_most(m));
         end = CORE_MIN(end, emu_sched_next(&m->sched));     /* later than now */
         limit = (uint32_t)(end - m->frame_start);
-        if (m->z.t < model->int_tstates) {
+        if (model->devices & ZX_DEVICE_ULA81) {
+            limit = CORE_MIN(limit, (uint32_t)m->ula81.next_hsync);   /* /INT: on_m1 */
+        } else if (m->z.t < model->int_tstates) {
             z80_set_int(&m->z, true);
             limit = CORE_MIN(limit, model->int_tstates);
         } else if (int_after_m1(m) && m->z.t == last && m->z.m1_end == last) {
@@ -955,9 +1189,11 @@ ZxStop zx_machine_run(ZxMachine *m, EmuTime until)
             }
         }
         why = z80_run(&m->z, limit);
+        if (model->devices & ZX_DEVICE_ULA81) {
+            ula81_hsync(m);
+        }
         if (why != Z80_STOP_LIMIT) {
-            stop = why == Z80_STOP_MARK ? ZX_STOP_BREAK
-                   : m->watch.hit       ? ZX_STOP_WATCH : ZX_STOP_REQUEST;
+            stop = emu_stop_of(why == Z80_STOP_MARK, m->watch.hit);
             break;
         }
         end_frame_if_due(m);
@@ -967,9 +1203,17 @@ ZxStop zx_machine_run(ZxMachine *m, EmuTime until)
     return stop;
 }
 
-ZxStop zx_machine_run_frame(ZxMachine *m)
+EmuStop zx_machine_run_frame(ZxMachine *m)
 {
-    return zx_machine_run(m, m->frame_start + m->model->frame_tstates);
+    uint64_t frames = m->frames;
+    EmuStop stop = EMU_STOP_TIME;
+    if (!(m->model->devices & ZX_DEVICE_ULA81)) {
+        return zx_machine_run(m, m->frame_start + m->model->frame_tstates);
+    }
+    while (m->frames == frames && stop == EMU_STOP_TIME) {
+        stop = zx_machine_run(m, zx_machine_now(m) + ZX81_LINE_TSTATES);
+    }
+    return stop;
 }
 
 void zx_machine_request_stop(ZxMachine *m)
@@ -996,7 +1240,8 @@ void zx_machine_release_keys(ZxMachine *m)
 
 static bool trap_at(const ZxMachine *m, uint16_t address)
 {
-    return address == m->model->tape_trap && tape_loaded(&m->tape);
+    return (address == m->model->tape_trap && tape_loaded(&m->tape)) ||
+           (m->auto_run && address == m->model->basic81->loaded);
 }
 
 static void update_mark(ZxMachine *m, uint16_t address)
@@ -1008,6 +1253,9 @@ static void update_mark(ZxMachine *m, uint16_t address)
 static void update_trap_mark(ZxMachine *m)
 {
     update_mark(m, m->model->tape_trap);
+    if (m->model->basic81 != NULL) {
+        update_mark(m, m->model->basic81->loaded);
+    }
 }
 
 /* The marks that are not breakpoints: the tape's trap, TR-DOS's entry. */
@@ -1094,6 +1342,45 @@ CoreStatus zx_machine_insert_tape(ZxMachine *m, const uint8_t *data, size_t size
     CoreStatus status;
     tape_close(&m->tape);
     status = tape_open(&m->tape, data, size, m->model->cpu_hz, error);
+    if (status == CORE_STATUS_OK && m->tape.format == TAPE_C64_TAP) {
+        tape_close(&m->tape);
+        status = core_error_set(error, CORE_STATUS_UNSUPPORTED, "a C64 tape, not a Spectrum's");
+    }
+    update_tape_mode(m);
+    update_trap_mark(m);
+    return status;
+}
+
+/* A character of a file's name as the ZX81's (letters and digits; others
+ * none: 0). */
+static uint8_t zx81_char(char c)
+{
+    if (c >= 'a' && c <= 'z') {
+        c = (char)(c - 'a' + 'A');
+    }
+    return c >= 'A' && c <= 'Z' ? (uint8_t)(0x26 + (c - 'A'))
+           : c >= '0' && c <= '9' ? (uint8_t)(0x1C + (c - '0'))
+                                  : 0u;
+}
+
+CoreStatus zx_machine_insert_program(ZxMachine *m, const uint8_t *data, size_t size,
+                                     const char *name, CoreError *error)
+{
+    uint8_t chars[ZX81_NAME_MOST];
+    size_t count = 0;
+    CoreStatus status;
+    for (; *name != '\0' && *name != '.' && count < ZX81_NAME_MOST; name++) {
+        if (zx81_char(*name) != 0) {
+            chars[count++] = zx81_char(*name);
+        }
+    }
+    if (count == 0) {
+        chars[count++] = zx81_char('P');
+    }
+    chars[count - 1] |= 0x80u;
+    tape_close(&m->tape);
+    status = tape_open_zx81(&m->tape, data, size, chars, m->model->basic81->named ? count : 0u,
+                            m->model->cpu_hz, error);
     update_tape_mode(m);
     update_trap_mark(m);
     return status;
@@ -1132,6 +1419,12 @@ bool zx_machine_loading(const ZxMachine *m)
            emu_typing_active(&m->typing);
 }
 
+void zx_machine_set_auto_run(ZxMachine *m, bool on)
+{
+    m->auto_run = on && m->model->basic81 != NULL && m->model->basic81->run != NULL;
+    update_trap_mark(m);
+}
+
 void zx_machine_set_tape_traps(ZxMachine *m, bool on)
 {
     m->tape_traps = on;
@@ -1149,12 +1442,18 @@ void zx_machine_poke(ZxMachine *m, uint16_t address, uint8_t value)
     const Z80Page *page = &m->z.page[address >> Z80_PAGE_SHIFT];
     if (page->write != NULL) {
         page->write[address & Z80_PAGE_MASK] = value;
+        if (m->model->devices & ZX_DEVICE_RAM_1K) {
+            write_1k(m, address, value);
+        }
         m->ula.changes++;
     }
 }
 
 uint8_t zx_machine_peek_port(ZxMachine *m, uint16_t port)
 {
+    if ((m->model->devices & ZX_DEVICE_ULA81) && !(port & 1u)) {
+        return zx_ula81_keys(&m->ula81, port);           /* no VSYNC started */
+    }
     return port_read(m, port, m->z.t);
 }
 

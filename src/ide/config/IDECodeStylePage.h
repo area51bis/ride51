@@ -27,8 +27,7 @@
 
 class IDECodeStylePage : public UIBox {
 public:
-    /* `listener` hears of the setting focused (not owned; may be NULL). */
-    explicit IDECodeStylePage(IDESettingsPageListener *listener);
+    IDECodeStylePage();
     virtual ~IDECodeStylePage();
 
     /* Edits `edited` (not owned): the IDE's when `ide` is NULL, otherwise a

@@ -66,6 +66,27 @@ public:
     /* RIDE51's tools/, where the build's external commands (D-102) are looked for after the
      * project's own, into `out`; "" when none. Default: "". */
     virtual void commandTools(const char *file, UIString *out);
+    /* Why the external commands of `file` must not run (D-114), or NULL when they may: those
+     * of a trusted project's files. Default: NOT_TRUSTED. */
+    virtual const char *commandsRefused(const char *file);
+    /* The files the build writes before it compiles `file` (Z51's resources' module, D-143),
+     * appended: each one's path to `paths`, its text to `texts`; the editor reads them there
+     * as the build will, built or not. Default: none. */
+    virtual void madeFiles(const char *file, UIStringList *paths, UIStringList *texts);
+
+    static const char NOT_TRUSTED[];   /* "its commands run only in a trusted project" */
+};
+
+/* What reads a source's declarations, for a language whose sources IDEHeaders keeps besides C's
+ * (an assembler's: sourceIndexes). */
+class IDESourceReader {
+public:
+    virtual ~IDESourceReader() {}
+    /* Its language's lexer: what it read is kept for that lexer. */
+    virtual const IDESpecLexer &sourceLexer() const = 0;
+    /* The declarations of `count` lines into `index`, what they include into `includes`. */
+    virtual void readSource(const CoreStr *lines, int count, IDEFileIndex *index,
+                            UIStringList *includes) const = 0;
 };
 
 class IDEHeaders {
@@ -120,6 +141,20 @@ public:
             _provider->commandTools(file, out);
         }
     }
+    /* Why the commands of `file` must not run (IDEBuildContext::commandsRefused;
+     * IDEBuildContext::NOT_TRUSTED without a provider), or NULL. */
+    const char *commandsRefused(const char *file) const
+    {
+        return _provider != NULL ? _provider->commandsRefused(file)
+                                 : IDEBuildContext::NOT_TRUSTED;
+    }
+    /* The provider's files the build writes for `file` (none without one), appended. */
+    void madeFiles(const char *file, UIStringList *paths, UIStringList *texts) const
+    {
+        if (_provider != NULL) {
+            _provider->madeFiles(file, paths, texts);
+        }
+    }
     /* The provider's sources built with `file` (none without one), appended to `out`. */
     void sources(const char *file, UIStringList *out) const
     {
@@ -162,6 +197,14 @@ public:
      * headers are, and of every other file read so far: what Go to symbol searches besides
      * the open documents. */
     void indexes(const char *file, const IDESpecLexer &lexer, bool withFile, CoreArray *out);
+    /* The same for a language not read as C: the indexes of the sources the build of `file`
+     * compiles in its language (`file`'s own only `withFile`) and of what they include (found
+     * as find finds them, to MAX_DEPTH), read by `reader` and kept, each read again only when
+     * it changed. */
+    void sourceIndexes(const char *file, const IDESourceReader &reader, bool withFile,
+                       CoreArray *out);
+    /* A file's text split into lines (CoreStr into `data`; a "\r\n"'s '\r' left out). */
+    static void splitLines(const char *data, size_t size, CoreArray *lines);
     /* The declarations without a body (prototypes) named `name` in the files read so far,
      * appended to `out` (IDESymbolRef): from a function's body to its prototype in a header
      * its file does not include. */
@@ -175,12 +218,19 @@ private:
     struct Entry;
 
     IDEBuildContext    *_provider;
-    CoreArray           _entries;   /* Entry* */
+    CoreArray           _entries;   /* Entry*: read as C */
+    CoreArray           _sources;   /* Entry*: read by an IDESourceReader (sourceIndexes) */
     int                 _reads;
 
     bool   resolve(const char *from, const char *include, const UIStringList &dirs,
                    UIString *path) const;
+    Entry *entryFor(CoreArray *list, const char *path, const IDESpecLexer *lexer, char **data,
+                    CoreArray *text);
+    static void endText(char *data, CoreArray *text);
     Entry *load(const char *path, const IDESpecLexer &lexer);
+    Entry *loadSource(const char *path, const IDESourceReader &reader);
+    void   gatherSources(const char *from, const UIStringList &includes,
+                         const IDESourceReader &reader, CoreArray *out, int depth);
     void   sourceEntries(const char *file, const IDESpecLexer &lexer, bool withFile,
                          CoreArray *out);
     void   gather(const char *from, const UIStringList &includes, const UIStringList &dirs,

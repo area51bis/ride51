@@ -1,0 +1,126 @@
+// ride-sms's settings, commands and menus (D-135); what each does is apps/ride-sms/app's.
+{
+    "screen": { "gg": { "shader": "lcd" } },
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "sms2",
+            "restarts": true, "ide": false,
+            "labels": {
+                "sms": [ "&Master System", "sms" ], "sms-pal": [ "Master System (&PAL)", "sms" ],
+                "sms2": [ "Master System &II", "sms" ],
+                "sms2-pal": [ "Master System II (P&AL)", "sms" ],
+                "sms-jp": [ "Master System (&Japan)", "sms" ], "gg": [ "&Game Gear", "gg" ],
+                "gg-jp": [ "Game Gear (Japa&n)", "gg" ], "sg1000": [ "&SG-1000", "sg1000" ],
+                "sc3000": [ "S&C-3000", "sg1000" ], "sc3000-pal": [ "SC-3000 (PA&L)", "sg1000" ],
+                "coleco": [ "Colec&oVision", "coleco" ],
+                "coleco-pal": [ "Coleco&Vision (PAL)", "coleco" ]
+            }
+        },
+        {
+            "id": "bios", "label": "&BIOS", "restarts": true, "systems": [ "sms", "gg" ],
+            "help": "The machine starts its BIOS (yours, in config/ride-sms/roms), which starts the cartridge"
+        },
+        {
+            "id": "phaser", "label": "Light &Phaser", "systems": [ "sms" ],
+            "help": "A Light Phaser in a control port (the mouse aims it, its button fires)",
+            "values": [ [ "none", "&None" ], [ "1", "Port &1" ], [ "2", "Port &2" ] ]
+        },
+        {
+            "id": "joystick", "label": "&Joystick", "systems": [ "sg1000" ],
+            "help": "SC-3000's joystick from the arrows (else its keyboard's keys)"
+        },
+        {
+            "id": "sgm", "label": "&Super Game Module", "restarts": true, "systems": [ "coleco" ],
+            "help": "The Super Game Module plugged in: an AY-3-8910 and 32 KB more of RAM"
+        },
+        {
+            "id": "mapper", "label": "&Mapper", "values": "mappers", "restarts": true,
+            "help": "The cartridge's mapper: Automatic guesses it from the ROM",
+            "labels": {
+                "auto": "&Automatic", "none": "&None", "sega": "&Sega",
+                "codemasters": "&Codemasters", "korean": "&Korean", "castle": "&The Castle",
+                "othello": "&Othello", "basic": "&BASIC Level 3", "music": "&Music Editor",
+                "dahjee-a": "Dahjee &A", "dahjee-b": "Dahjee &B", "megacart": "M&egaCart"
+            }
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [
+                    [ "ROMs, tapes and ZIP archives",
+                      "*.sms;*.gg;*.sg;*.sc;*.col;*.bin;*.bit;*.tzx;*.zip" ],
+                    [ "All files", "*" ]
+                ]
+            }
+        },
+        "cartridge.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert cartridge", "zip": true,
+                "filters": [
+                    [ "ROMs, tapes and ZIP archives",
+                      "*.sms;*.gg;*.sg;*.sc;*.col;*.bin;*.bit;*.tzx;*.zip" ],
+                    [ "All files", "*" ]
+                ]
+            }
+        },
+        "cartridge.eject": "&Eject",
+        "card.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert card", "zip": true,
+                "filters": [
+                    [ "ROMs, tapes and ZIP archives",
+                      "*.sms;*.gg;*.sg;*.sc;*.col;*.bin;*.bit;*.tzx;*.zip" ],
+                    [ "All files", "*" ]
+                ]
+            }
+        },
+        "card.eject": "&Eject",
+        "tape.new": {
+            "label": "&New...",
+            "file": { "mode": "save", "title": "New tape", "name": "tape.bit",
+                      "filters": [ [ "Tapes", "*.bit" ] ] }
+        },
+        "tape.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert tape", "zip": true,
+                "filters": [ [ "Tapes and ZIP archives", "*.bit;*.tzx;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "tape.play": "&Play",
+        "tape.rewind": "&Rewind",
+        "tape.browse": "&Browse...",
+        "tape.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save tape as", "name": "tape.bit",
+                      "filters": [ [ "Tapes", "*.bit" ] ] }
+        },
+        "tape.eject": "&Eject"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-",
+                       "@machine", "@bios", "@phaser", "@joystick", "@sgm" ]
+        },
+        {
+            "label": "&Cartridge",
+            "items": [ "cartridge.insert", "cartridge.eject", "-", "@mapper" ]
+        },
+        { "label": "C&ard", "items": [ "card.insert", "card.eject" ] },
+        {
+            "label": "&Tape",
+            "items": [ "tape.new", "tape.insert", "tape.play", "tape.rewind", "tape.browse",
+                       "tape.saveAs", "tape.eject" ]
+        },
+        "options",
+        "view"
+    ]
+}

@@ -1,0 +1,72 @@
+// ride-dos's settings, commands and menus (D-135); what each does is apps/ride-dos's.
+{
+    "settings": [
+        {
+            "id": "cpu", "label": "&CPU", "default": "386", "ide": false,
+            "values": [ [ "386", "&386 DX (with its 387)" ], [ "486", "&486 DX" ] ]
+        },
+        {
+            "id": "video", "label": "&Video card", "default": "svga",
+            "help": "The PC's video card",
+            "values": [ [ "svga", "&SVGA (S3 Trio64, VESA)" ], [ "vga", "&VGA" ],
+                        [ "ega", "&EGA" ], [ "cga", "&CGA" ], [ "mda", "&MDA" ],
+                        [ "hercules", "&Hercules" ] ]
+        },
+        {
+            "id": "monitor", "label": "M&onitor", "default": "rgb",
+            "help": "The monitor on the CGA",
+            "values": [ [ "rgb", "&RGB" ], [ "composite", "&Composite" ],
+                        [ "composite-new", "Composite (&new CGA)" ] ]
+        },
+        {
+            "id": "sound", "label": "Sound c&ard", "default": "sb16",
+            "help": "The PC's sound card",
+            "values": [ [ "sb16", "Sound Blaster &16" ], [ "sbpro2", "Sound Blaster Pro &2" ],
+                        [ "sbpro", "Sound Blaster &Pro" ], [ "sb2", "Sound Blaster 2.&0" ],
+                        [ "adlib", "&AdLib" ], [ "none", "&None (PC speaker)" ] ]
+        },
+        {
+            "id": "ram", "label": "Memory", "default": "16384",
+            "help": "The PC's memory (extended memory above the first MB; a program that needs 8 MB needs 8 or more)",
+            "values": [ [ "640", "640 KB" ], [ "1024", "1 MB" ], [ "2048", "2 MB" ],
+                        [ "4096", "4 MB" ], [ "8192", "8 MB" ], [ "16384", "16 MB" ],
+                        [ "32768", "32 MB" ], [ "65536", "64 MB" ] ]
+        },
+        {
+            "id": "mhz", "label": "Clock", "default": "25",
+            "help": "The processor's speed (a game timed by the processor runs as fast as this)",
+            "values": [ [ "8", "8 MHz" ], [ "12", "12 MHz" ], [ "16", "16 MHz" ],
+                        [ "25", "25 MHz" ], [ "33", "33 MHz" ], [ "40", "40 MHz" ],
+                        [ "50", "50 MHz" ], [ "66", "66 MHz" ], [ "100", "100 MHz" ] ]
+        },
+        {
+            "id": "memory", "label": "&Memory manager", "option": false,
+            "values": [ [ "ram", "&EMM386 (EMS, VCPI, upper memory)" ],
+                        [ "noems", "EMM386 &without EMS (NOEMS)" ],
+                        [ "none", "&None (real mode)" ] ]
+        },
+        { "id": "dpmi", "label": "&DPMI host", "option": false }
+    ],
+    "commands": {
+        "machine.capture": { "label": "&Capture keyboard and mouse", "shortcut": "Ctrl+Alt+G" },
+        "file.open": {
+            "label": "&Open program...",
+            "file": { "mode": "open", "title": "Open program",
+                      "filters": [ [ "DOS programs", "*.exe;*.com;*.EXE;*.COM" ],
+                                   [ "All files", "*" ] ] }
+        },
+        "file.drives": "&Drives..."
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "file.drives", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset" ]
+        },
+        {
+            "menu": "options",
+            "more": [ "-", "@cpu", "@video", "@monitor", "@sound", "@memory", "@dpmi" ]
+        },
+        "view"
+    ]
+}

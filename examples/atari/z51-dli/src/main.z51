@@ -1,0 +1,24 @@
+// dli — the Atari's display list interrupts: rows 5, 11 and 17 marked in the display list, so
+// the interrupt fn runs at each one's last line and gives the rows under it another background;
+// the vertical blank's gives the top its color. The program only prints.
+
+import "atari/screen"
+import "text"
+
+const COLORS: byte[4] = [ATARI_BLUE, ATARI_RED, ATARI_GREEN, ATARI_PURPLE]
+
+interrupt fn rows() {
+    if atari_dli != 0 { atari_wait_line_end() }   // (the change at the next row's top)
+    mem[ATARI_COLPF2] = COLORS[atari_dli & 3]
+}
+
+fn main() {
+    atari_set_row_flags(5, ATARI_ROW_INTERRUPT)
+    atari_set_row_flags(11, ATARI_ROW_INTERRUPT)
+    atari_set_row_flags(17, ATARI_ROW_INTERRUPT)
+    for y in 0..<4 {
+        set_cursor_pos(10, y * 6 + 2)
+        print("DISPLAY LIST INTERRUPT\0")
+    }
+    loop { halt() }
+}

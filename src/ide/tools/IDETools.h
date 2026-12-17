@@ -63,7 +63,9 @@ enum IDEToolSource {
 
 enum IDEToolArchiveFormat {
     IDE_TOOL_TAR_XZ,
-    IDE_TOOL_ZIP
+    IDE_TOOL_TAR_GZ,
+    IDE_TOOL_ZIP,
+    IDE_TOOL_ARCHIVE_FORMATS
 };
 
 /* A tool's archive for one host, as the IDE offers it (D-054). */
@@ -141,6 +143,10 @@ struct IDEToolInfo {
     /* Its directives that read files, for its steps whose dependencies the IDE
      * reads (IDE_DEPENDENCIES_SCAN); NULL: none. */
     const IDEIncludeDirectives    *includes;
+    /* How the header directories its compiler searches by itself are read (IDEToolIncludes,
+     * D-116: "z88dk-config", "gcc", "env:INCLUDE"); NULL: it has none, or its toolchain's
+     * "includes" give them. */
+    const char                *includesFrom;
     int                        order;   /* the catalog's order of its lists */
 };
 

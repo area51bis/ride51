@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-tiles",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "sg1000": {
+      "platform": "sg1000",
+      "settings": {}
+    }
+  }
+}

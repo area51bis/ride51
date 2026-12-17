@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "cc65-joystick",
+  "settings": {
+    "toolchain": "cc65"
+  },
+  "targets": {
+    "c64": {
+      "platform": "c64",
+      "settings": {}
+    }
+  }
+}

@@ -1,0 +1,50 @@
+// RGBDS (D-147, D-097; the format: docs/05 §8): the Game Boy's programs from its assembly,
+// each source an object (rgbasm; its includes in a make file, -M; INCLUDE finds a file beside
+// the source through -I, as RGBDS looks from where it runs), linked by rgblink, and the ROM
+// made from it by rgbfix (the header's logo and checksums; -p 0xFF: padded to its size). The
+// debugger reads rgblink's symbol file (-n): every label, local ones too ("Start.loop");
+// RGBDS writes no lines (the program is debugged in the Disassembly).
+{
+    "format": 1,
+    "order": 20,
+    "id": "rgbds",
+    "name": "RGBDS",
+    "profiles": [
+        {
+            "platform": "gb",
+            "object": "${objectDir}/${stem}.o",
+            "output": "${build}/${name}.gb",
+            "symbols": "${build}/${name}.sym",
+            "symbolFormat": "rgbds-symbols",
+            "newProject": { "main": "src/main.asm", "template": "gb-rgbds.asm" },
+            "steps": [
+                { "kind": "compile", "sources": "*.asm", "tool": "rgbds",
+                  "command": "${bin}/rgbasm${exe} -I ${sourceDir} -M ${depfile} -o ${object}",
+                  "options": [
+                      ["build.defines", null, "-D${item}"],
+                      ["build.includeDirs", null, "-I${item}"],
+                      ["build.warnings", "none", "-w"], ["build.warnings", "default", ""],
+                      ["build.warnings", "all", "-Wall"],
+                      ["build.warningsAsErrors", "true", "-Werror"],
+                      ["build.warningsAsErrors", "false", ""],
+                      ["tool.rgbds.asmflags", null, "${item}"]
+                  ],
+                  "inputs": "${source}", "dependencies": "make", "verb": "Assembling" },
+                { "kind": "link", "tool": "rgbds",
+                  "command": "${bin}/rgblink${exe} -o ${output}",
+                  "options": [
+                      ["build.debugInfo", "none", ""],
+                      ["build.debugInfo", "lines", "-n ${symbols}"],
+                      ["build.debugInfo", "full", "-n ${symbols} -m ${build}/${name}.map"],
+                      ["tool.rgbds.ldflags", null, "${item}"]
+                  ],
+                  "inputs": "${object}", "object": "${build}/${name}.link.gb",
+                  "verb": "Linking" },
+                { "kind": "then", "tool": "rgbds",
+                  "command": "${bin}/rgbfix${exe} -v -p 0xFF -o ${output}",
+                  "options": [["tool.rgbds.fixflags", null, "${item}"]],
+                  "inputs": "${input}", "verb": "Making the ROM" }
+            ]
+        }
+    ]
+}

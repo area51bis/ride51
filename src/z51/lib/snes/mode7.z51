@@ -1,0 +1,85 @@
+/// mode7.z51 — the SNES's mode 7: one background, a map of 128 x 128 cells (1024 x 1024 pixels),
+/// each cell a byte, its tile (0-255: 8 x 8 pixels of 256 colors, a byte each: the CGRAM's
+/// color, 0 transparent), drawn through a matrix: turned, scaled, sheared about a center. The
+/// map and the tiles share the VRAM's first 16 K words: the map the words' low bytes, the tiles
+/// their high ones (a tile 64 words). snes_set_mode(7) shows it on BG1 (the start's layer).
+///
+/// A screen pixel (x, y) shows the map's pixel
+///
+///     X = a * (x + hofs - cx) + b * (y + vofs - cy) + cx
+///     Y = c * (x + hofs - cx) + d * (y + vofs - cy) + cy
+///
+/// a-d in 8.8 fixed point (256 is 1); cx, cy the center; hofs, vofs the scroll. The NMI writes
+/// the matrix, the center and the scroll each frame, as screen.z51 its scrolls; the map and the
+/// tiles go as the VRAM's other writes (queued, or at once in forced blank).
+import "snes/screen"
+import "math"
+
+const SNES_M7SEL = 0x211A
+
+/// M7SEL (snes_set_mode7_outside): past the map's edge, the map again (the start's), nothing
+/// (transparent) or tile 0; the screen flipped across or down
+const SNES_MODE7_REPEAT = 0x00
+const SNES_MODE7_TRANSPARENT = 0x80
+const SNES_MODE7_TILE_0 = 0xC0
+const SNES_MODE7_FLIP_X = 0x01
+const SNES_MODE7_FLIP_Y = 0x02
+
+/// the matrix (8.8: 256 is 1) and the center, the NMI's each frame
+var snes_m7a: word = 0x0100
+var snes_m7b: word
+var snes_m7c: word
+var snes_m7d: word = 0x0100
+var snes_m7x: word
+var snes_m7y: word
+
+/// n tiles from tile `first`: 64 bytes each from data, a byte a pixel (row by row)
+fn snes_set_mode7_tiles(first: byte, data: *byte, n: word) {
+    snes_copy_bytes_to_vram((word)first << 6, data, n << 6, true)
+}
+
+/// a rectangle of the map from cell (x, y), w x h: `cells` a byte each, row by row
+fn snes_put_mode7_map(x: byte, y: byte, w: byte, h: byte, cells: *byte) {
+    for row in 0..<h {
+        snes_copy_bytes_to_vram((word)(y + row) << 7 | (word)x, cells, (word)w, false)
+        cells += w
+    }
+}
+
+/// the map's cell (x, y) shows tile t
+fn snes_put_mode7_cell(x: byte, y: byte, t: byte) {
+    snes_copy_bytes_to_vram((word)y << 7 | (word)x, &t, 1, false)
+}
+
+/// the matrix: a, b, c, d in 8.8 fixed point (256 is 1)
+fn snes_set_mode7_matrix(a: word, b: word, c: word, d: word) {
+    snes_m7a = a
+    snes_m7b = b
+    snes_m7c = c
+    snes_m7d = d
+}
+
+/// the matrix of a turn by `angle` (a whole turn 256, math.z51's) and a scale (32 one map pixel
+/// a screen pixel; 64 two, smaller; 16 a half, larger)
+fn snes_set_mode7_rotation(angle: byte, scale: byte) {
+    var cs: word = (word)((sword)int_cos(angle) * (sword)scale >> 4)
+    var sn: word = (word)((sword)int_sin(angle) * (sword)scale >> 4)
+    snes_set_mode7_matrix(cs, sn, 0 - sn, cs)
+}
+
+/// the center the matrix turns and scales about, in the map's pixels
+fn snes_set_mode7_center(x: word, y: word) {
+    snes_m7x = x & 0x1FFF
+    snes_m7y = y & 0x1FFF
+}
+
+/// the map's pixel at the screen's top left before the matrix (BG1's scroll, 13 bits)
+fn snes_set_mode7_scroll(x: word, y: word) {
+    snes_bg1_hofs = x & 0x1FFF
+    snes_bg1_vofs = y & 0x1FFF
+}
+
+/// what shows past the map's edge and the flips (SNES_MODE7_...)
+fn snes_set_mode7_outside(flags: byte) {
+    mem[SNES_M7SEL] = flags
+}

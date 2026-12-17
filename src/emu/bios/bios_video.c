@@ -1,10 +1,11 @@
 /*
  * emu/bios/bios_video.c - INT 10h, the video BIOS of the machine's adapter
- * (the SVGA's, the VGA's, the EGA's or the CGA's: D-058).
+ * (the SVGA's, the VGA's, the EGA's, the CGA's, the MDA's or the Hercules':
+ * D-058, D-126).
  *
  * Setting a mode programs the adapter's registers from the mode's table
- * (bios_modes.c) through the ports (the CGA's 6845 from the table INT 1Dh
- * points at), loads the DAC (VGA), clears the screen and fills the BIOS
+ * (bios_modes.c) through the ports (the 6845 of the CGA or the MDA from
+ * the table INT 1Dh points at), loads the DAC (VGA), clears the screen and fills the BIOS
  * data area, as the adapter's BIOS does. Text services work on the memory
  * of the page they name, with the geometry kept in the data area
  * (programs that change it there are followed).
@@ -19,10 +20,11 @@
  * (bios_graphics.c). The 200-line modes (4, 5, 6, 0Dh, 0Eh) get the DAC
  * of the CGA's 16 colors, as IBM's VGA BIOS loads them. The EGA's: text
  * 0-3 in 350 lines with the 8x14 font, 4-6, 0Dh, 0Eh, 10h. The CGA's:
- * 0-6. Asking for a mode the adapter lacks leaves the mode unchanged.
+ * 0-6. The MDA's and the Hercules': 7. Asking for a mode the adapter
+ * lacks leaves the mode unchanged.
  *
- * Functions by adapter: the CGA's BIOS (the AT's) has 00h-0Fh and 13h;
- * the EGA's also 10h (AL 00h-03h), 11h and 12h (BL=10h); the VGA's all;
+ * Functions by adapter: the CGA's, MDA's and Hercules' BIOS (the AT's)
+ * has 00h-0Fh and 13h; the EGA's also 10h (AL 00h-03h), 11h and 12h (BL=10h); the VGA's all;
  * the SVGA's the VGA's and VBE (4Fh, bios_vbe.c).
  * The EGA's registers are write-only, so its BIOS goes by the mode's
  * table where the VGA's reads them back.
@@ -240,6 +242,13 @@ static PcVideoAdapter adapter(const Bios *b)
     return b->m->video;
 }
 
+/* The CGA, the MDA and the Hercules: a 6845 and the AT's BIOS, no EGA or
+ * VGA registers. */
+static bool crtc_card(const Bios *b)
+{
+    return pc_video_card(adapter(b)) != PC_VIDEO_CARD_VGA;
+}
+
 /* The scan lines the next text mode gets (data area 89h: bit 7 200, bit
  * 4 400, neither 350; INT 10h/12h BL=30h sets them). */
 static unsigned selected_lines(const Bios *b)
@@ -326,28 +335,31 @@ static void program_vga(Bios *b, const BiosVideoMode *vm)
     }
 }
 
-/* The CGA's 6845 from the table INT 1Dh points at (four sets of 16
- * registers: 40 and 80-column text, graphics, monochrome), then its mode
- * and color select registers, as the AT's BIOS does it. */
-static void program_cga(Bios *b, const BiosVideoMode *vm)
+/* The CGA's or MDA's 6845 from the table INT 1Dh points at (four sets
+ * of 16 registers: 40 and 80-column text, graphics, monochrome), then the
+ * mode register and the CGA's color select, as the AT's BIOS does it. */
+static void program_crtc(Bios *b, const BiosVideoMode *vm)
 {
     static const uint8_t SET[8] = { 0, 0, 1, 1, 2, 2, 2, 3 };
     uint32_t table = bios_linear(x86_cpu_peek16(b->cpu, 0x1D * 4 + 2),
                                  x86_cpu_peek16(b->cpu, 0x1D * 4)) + SET[vm->mode & 7] * 16u;
+    uint16_t crtc = vm->mono ? 0x3B4 : 0x3D4, mode = (uint16_t)(crtc + 4);
     unsigned i;
-    bios_out(b, 0x3D8, (uint8_t)(vm->mode_control & ~0x08));   /* video off meanwhile */
+    bios_out(b, mode, (uint8_t)(vm->mode_control & ~0x08));   /* video off meanwhile */
     for (i = 0; i < 16; i++) {
-        bios_out(b, 0x3D4, (uint8_t)i);
-        bios_out(b, 0x3D5, x86_cpu_peek8(b->cpu, table + i));
+        bios_out(b, crtc, (uint8_t)i);
+        bios_out(b, (uint16_t)(crtc + 1), x86_cpu_peek8(b->cpu, table + i));
     }
-    bios_out(b, 0x3D8, vm->mode_control);
-    bios_out(b, 0x3D9, vm->kind == BIOS_CGA2 ? 0x3F : 0x30);
+    bios_out(b, mode, vm->mode_control);
+    if (!vm->mono) {
+        bios_out(b, 0x3D9, vm->kind == BIOS_CGA2 ? 0x3F : 0x30);
+    }
 }
 
 static void program_registers(Bios *b, const BiosVideoMode *vm)
 {
-    if (adapter(b) == PC_VIDEO_CGA) {
-        program_cga(b, vm);
+    if (crtc_card(b)) {
+        program_crtc(b, vm);
     } else {
         program_vga(b, vm);
     }
@@ -402,16 +414,16 @@ static void set_font_vector(Bios *b, unsigned kind, unsigned height)
 }
 
 /* The data area's bytes 87h-8Ah: the EGA's and VGA's state (none on the
- * CGA): EGA switches 9 (enhanced color display), the VGA's 400 lines and
- * its display combination (VGA with a color display). */
+ * CGA, MDA and Hercules): EGA switches 9 (enhanced color display), the
+ * VGA's 400 lines and its display combination (VGA with a color display). */
 static void set_state_bytes(Bios *b, unsigned request)
 {
-    static const uint8_t SWITCHES[PC_VIDEO_ADAPTER_COUNT] = { 0x09, 0x09, 0x00, 0x09 };
-    static const uint8_t FLAGS[PC_VIDEO_ADAPTER_COUNT] = { 0x01, 0x00, 0x00, 0x01 };
-    static const uint8_t DCC[PC_VIDEO_ADAPTER_COUNT] = { 0x08, 0x00, 0x00, 0x08 };
+    static const uint8_t SWITCHES[PC_VIDEO_ADAPTER_COUNT] = { 0x09, 0x09, 0x00, 0x09, 0, 0 };
+    static const uint8_t FLAGS[PC_VIDEO_ADAPTER_COUNT] = { 0x01, 0x00, 0x00, 0x01, 0, 0 };
+    static const uint8_t DCC[PC_VIDEO_ADAPTER_COUNT] = { 0x08, 0x00, 0x00, 0x08, 0, 0 };
     unsigned control = (bios_bda8(b, BDA_VIDEO_CONTROL) & 0x01) | 0x60 | (request & 0x80);
     unsigned lines = FLAGS[adapter(b)] != 0 ? bios_bda8(b, BDA_VGA_FLAGS) & 0x90u : 0;
-    bios_set_bda8(b, BDA_VIDEO_CONTROL, adapter(b) == PC_VIDEO_CGA ? 0 : control);
+    bios_set_bda8(b, BDA_VIDEO_CONTROL, crtc_card(b) ? 0 : control);
     bios_set_bda8(b, BDA_VIDEO_SWITCHES, SWITCHES[adapter(b)]);
     bios_set_bda8(b, BDA_VGA_FLAGS, (uint8_t)(FLAGS[adapter(b)] | lines));
     bios_set_bda8(b, BDA_DCC, DCC[adapter(b)]);
@@ -425,8 +437,8 @@ static void screen_state(Bios *b, unsigned kind, unsigned columns, unsigned rows
                          unsigned height, uint16_t page_size, bool mono, bool keep)
 {
     unsigned i;
-    if (kind == BIOS_TEXT && adapter(b) != PC_VIDEO_CGA) {
-        load_rom_font(b, height);   /* the CGA's characters are its own ROM */
+    if (kind == BIOS_TEXT && !crtc_card(b)) {
+        load_rom_font(b, height);   /* the CGA's and MDA's characters are their own ROM's */
     }
     set_font_vector(b, kind, height);
     bios_set_bda16(b, BDA_COLUMNS, columns);
@@ -486,7 +498,7 @@ void bios_video_text_mode(Bios *b, unsigned columns, unsigned rows, unsigned hei
 void bios_video_init(Bios *b)
 {
     bios_set_bda8(b, BDA_VGA_FLAGS, 0x10);   /* 400 lines on the VGA */
-    set_mode(b, 0x03);
+    set_mode(b, pc_video_card(adapter(b)) == PC_VIDEO_CARD_MDA ? 0x07 : 0x03);
 }
 
 /* ---- INT 10h ------------------------------------------------------------ */
@@ -569,6 +581,9 @@ static void cga_colors(Bios *b)
     if (adapter(b) == PC_VIDEO_CGA) {
         bios_out(b, 0x3D9, (uint8_t)(select & 0x3F));   /* the CGA's own register */
         return;
+    }
+    if (crtc_card(b)) {
+        return;   /* the MDA's and Hercules' have no colors */
     }
     if (bios_video_kind(b) != BIOS_CGA4) {
         attr_write(b, 0x11, vm != NULL ? vm->attr[select & 0x0F] : color);   /* the border */
@@ -909,7 +924,7 @@ typedef struct VideoService {
     uint8_t adapters;   /* ON_* */
 } VideoService;
 
-#define ALL (ON_VGA | ON_EGA | ON_CGA | ON_SVGA)
+#define ALL (ON_VGA | ON_EGA | ON_CGA | ON_SVGA | ON_MDA | ON_HERCULES)
 #define EGA_VGA (ON_VGA | ON_EGA | ON_SVGA)
 #define VGA (ON_VGA | ON_SVGA)
 

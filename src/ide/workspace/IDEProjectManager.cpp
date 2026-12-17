@@ -5,6 +5,7 @@
 #include "ui/widgets/UIFileDialog.h"
 #include "ui/widgets/UIMessageBox.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* The commands that make an entry of a list the active one, by IDEProjectList, and their
@@ -39,6 +40,8 @@ const IDEProjectManager::Command IDEProjectManager::COMMANDS[] = {
       &IDEProjectManager::hasProject },
     { "project.settings", "Project &settings...", PLAT_KEY_NONE, 0,
       &IDEProjectManager::runSettings, &IDEProjectManager::hasProject },
+    { "project.trust", "&Trust project", PLAT_KEY_NONE, 0, &IDEProjectManager::runTrust,
+      &IDEProjectManager::canTrust },
     /* IntelliJ's Select In ▸ Project View */
     { "project.selectIn", "Select in pro&ject view", PLAT_KEY_FROM_SCANCODE(PLAT_SCANCODE_F1),
       PLAT_MOD_ALT, &IDEProjectManager::runSelectIn, &IDEProjectManager::canSelectIn },
@@ -47,7 +50,7 @@ const IDEProjectManager::Command IDEProjectManager::COMMANDS[] = {
 IDEProjectManager::IDEProjectManager(IDEWorkspace *workspace, IDEDocuments *documents,
                                      UIDockArea *dock, UICommandTable &commands)
     : _workspace(workspace), _documents(documents), _dock(dock), _commands(commands),
-      _panel(new IDEProjectPanel(workspace, documents, commands)), _recentMenu(NULL),
+      _panel(new IDEProjectPanel(workspace, documents, commands, dock)), _recentMenu(NULL),
       _runList(NULL)
 {
     size_t i;
@@ -154,6 +157,7 @@ UIMenu *IDEProjectManager::createMenu(const char *label)
     }
     menu->addSeparator();
     menu->addCommand("project.settings");
+    menu->addCommand("project.trust");
     fillMenus();
     return menu;
 }
@@ -279,6 +283,9 @@ void IDEProjectManager::workspaceChanged(IDEWorkspace &workspace, unsigned what)
         }
         fillRecent();
     }
+    if (_workspace->trusted() && (what & (IDE_WORKSPACE_PROJECT | IDE_WORKSPACE_TRUST))) {
+        _trusted.add(_workspace->project()->dir().cStr());   /* trusted from now on */
+    }
     if (what & (IDE_WORKSPACE_PROJECT | IDE_WORKSPACE_CONTENTS)) {
         fillMenus();
         _documents->applySettings();   /* the project's code style */
@@ -299,14 +306,49 @@ bool IDEProjectManager::closeDocuments()
     return _documents->closeAll();
 }
 
+IDEProjectManager::TrustAnswer IDEProjectManager::askTrust(const char *file)
+{
+    static const char *const LABELS[] = { "&Trust project", "&Preview in safe mode",
+                                          "&Don't open" };
+    CoreStr dir = core_path_parent(core_str_from_cstr(file));
+    char    text[1024];
+    snprintf(text, sizeof text,
+             "%.*s may run code of its own: building it runs its tools, and its Z51 files' "
+             "external commands run as they are opened. Trust it only if you know where it "
+             "comes from. In safe mode it opens only to be read: nothing of it runs until it "
+             "is trusted.",
+             (int)dir.len, dir.ptr);
+    UICommandId answer = UIMessageBox::show(_dock, "Trust and open project?", text,
+                                            UI_MESSAGE_YES_NO_CANCEL, LABELS);
+    return answer == UI_COMMAND_YES ? TRUST_PROJECT
+           : answer == UI_COMMAND_NO ? SAFE_MODE
+                                     : DONT_OPEN;
+}
+
 bool IDEProjectManager::openProject(const char *file)
 {
     CoreError err;
+    CoreStr   dir = core_path_parent(core_str_from_cstr(file));
+    UIString  folder;
+    bool      trusted;
+    folder.set(dir.ptr, dir.len);
+    trusted = _trusted.trusts(folder.cStr());
+    if (!trusted) {
+        PlatFileInfo info;
+        TrustAnswer  answer;
+        if (plat_file_info(file, &info, NULL) == CORE_STATUS_OK && !info.is_dir) {
+            answer = askTrust(file);   /* (a file not there: only told) */
+            if (answer == DONT_OPEN) {
+                return false;
+            }
+            trusted = answer == TRUST_PROJECT;
+        }
+    }
     core_error_clear(&err);
     if (!closeDocuments()) {
         return false;
     }
-    if (!_workspace->open(file, &err)) {
+    if (!_workspace->open(file, &err, trusted)) {
         tell("Open project", err.message);
         return false;
     }

@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "gcc-bars",
+  "settings": {
+    "toolchain": "m68k-elf"
+  },
+  "targets": {
+    "megadrive": {
+      "platform": "megadrive",
+      "settings": {}
+    }
+  }
+}

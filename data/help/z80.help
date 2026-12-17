@@ -400,7 +400,7 @@ topic rst
 text
     A call in one byte to one of eight addresses: 00h, 08h, 10h ... 38h.
 
-    - The ZX Spectrum's ROM has routines there: RST 10h prints a character.
+    - ZX Spectrum's ROM has routines there: RST 10h prints a character.
     - IM 1's interrupt is RST 38h.
 see call, im
 
@@ -415,7 +415,7 @@ text
     - IN r,(C): BC is the address, and the flags change. IN F,(C), undocumented, changes only
       the flags.
 
-    The ZX Spectrum's keyboard is read with IN A,(FEh), a half-row chosen in A.
+    ZX Spectrum's keyboard is read with IN A,(FEh), a half-row chosen in A.
 example
     ld a,0FEh
     in a,(0FEh)
@@ -480,8 +480,7 @@ text
 
 topic halt
 text
-    Waits for an interrupt, running NOPs (the refresh goes on). On the ZX Spectrum and the
-    Amstrad CPC it waits for the screen's next frame (or the CPC's next interrupt).
+    Waits for an interrupt, running NOPs (the refresh goes on). On ZX Spectrum and Amstrad CPC it waits for the screen's next frame (or CPC's next interrupt).
 see ei, im
 
 topic di
@@ -499,7 +498,7 @@ text
     The interrupt mode:
 
     - IM 0: runs the instruction a device puts on the bus.
-    - IM 1: calls 38h, the Spectrum's and the CPC's ROM interrupt.
+    - IM 1: calls 38h, Spectrum's and CPC's ROM interrupt.
     - IM 2: calls the address read from the table at I × 256 plus the byte on the bus: the
       program's own handler.
 see ei, rst

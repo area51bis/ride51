@@ -83,18 +83,6 @@ bool z51_parse_number(const char *s, size_t *used, int32_t *v, bool *fixed)
     return true;
 }
 
-static bool continues_line(int op)
-{
-    switch (op) {
-    case Z51_OP_INC:
-    case Z51_OP_DEC:
-    case ')':
-    case ']':
-    case '}': return false;
-    default: return true;
-    }
-}
-
 /* one character of a string or a character literal, in the Spectrum's set; -1: not one there */
 int z51_str_char(const char **pp)
 {
@@ -139,24 +127,18 @@ again:
     }
     t.line = L->line, t.col = (int)(L->pos - L->bol) + 1;
     if (L->pos >= L->len) {
-        if (!L->cont) {
-            L->cont = true;
-            t.kind = Z51_TK_NL;
-            return t;
-        }
-        t.kind = Z51_TK_EOF;
+        t.kind = Z51_TK_EOF, t.nl = true;
         return t;
     }
     char c = s[L->pos];
-    if (c == '\n' || c == ';') {
+    if (c == '\n') { /* a blank that says where a statement can end (z51_statement_ends) */
         L->pos++;
-        if (c == '\n') {
-            L->line++, L->bol = L->pos;
-        }
-        if (L->cont) {
-            goto again;
-        }
-        L->cont = true;
+        L->line++, L->bol = L->pos;
+        t.nl = true;
+        goto again;
+    }
+    if (c == ';') { /* two statements on one line */
+        L->pos++;
         t.kind = Z51_TK_NL;
         return t;
     }
@@ -196,7 +178,6 @@ again:
         }
         t.kind = Z51_TK_ID, t.s = p, t.n = (int)n;
         L->pos += n;
-        L->cont = false;
         return t;
     }
     if (isdigit((unsigned char)c) || (c == '$' && isxdigit((unsigned char)p[1]))) {
@@ -223,7 +204,6 @@ again:
             t.real = strtod(buf, NULL), t.n = -2;
         }
         L->pos += used;
-        L->cont = false;
         return t;
     }
     if (c == '\'') {
@@ -241,7 +221,6 @@ again:
         t.kind = Z51_TK_NUM, t.num = v < 0 ? 0 : v, t.s = p,
         t.n = -1; /* -1: a character (a byte) */
         L->pos += (size_t)(q - p);
-        L->cont = false;
         return t;
     }
     if (c == '"') {
@@ -259,7 +238,6 @@ again:
         }
         t.kind = Z51_TK_STR, t.s = p, t.n = (int)(q - p);
         L->pos += (size_t)(q - p);
-        L->cont = false;
         return t;
     }
     /* operators */
@@ -283,14 +261,12 @@ again:
                 t.num = n == 3 ? (p[0] == '<' ? Z51_OP_SHL : Z51_OP_SHR) : p[0];
             }
             L->pos += n;
-            L->cont = continues_line(t.op);
             return t;
         }
     }
     if (strchr("+-*/%&|^~!<>=(){}[],:.@", c)) {
         t.op = c, t.s = p, t.n = 1;
         L->pos++;
-        L->cont = continues_line(c);
         return t;
     }
     z51_err_at(r, t.line, t.col, "unexpected character '%c'", c);
@@ -358,12 +334,13 @@ void z51_expected(Z51 *r, const char *what)
     z51_err_at(r, r->tok.line, r->tok.col, "%s expected, not %s", what, d);
 }
 
-/* skips to the end of the line after an error */
+/* skips to the end of the line after an error: to a ';' or the first token of a later line than
+ * the statement's start (z51_start_statement) */
 void z51_skip_line(Z51 *r)
 {
     int depth = 0;
     while (r->tok.kind != Z51_TK_EOF) {
-        if (r->tok.kind == Z51_TK_NL && depth <= 0) {
+        if ((r->tok.kind == Z51_TK_NL || (r->tok.nl && r->tok.s != r->stmt_at)) && depth <= 0) {
             return;
         }
         if (z51_is_op(&r->tok, '{')) {
@@ -408,6 +385,19 @@ const char *z51_ident(Z51 *r, const char *what)
     const char *s = z51_str_n(r, r->tok.s, (size_t)r->tok.n);
     z51_next(r);
     return s;
+}
+
+/* a statement or a declaration starts at the current token (where z51_skip_line goes past) */
+void z51_start_statement(Z51 *r)
+{
+    r->stmt_at = r->tok.s;
+}
+
+/* a line break, a ';', a '}' or the end: where a statement can end; elsewhere a line break is a
+ * blank (an operator or a '(' or '[' on a new line does not go on with the line before) */
+bool z51_statement_ends(const Z51Token *t)
+{
+    return t->nl || t->kind == Z51_TK_NL || t->kind == Z51_TK_EOF || z51_is_op(t, '}');
 }
 
 void z51_skip_nl(Z51 *r)
@@ -488,14 +478,26 @@ bool z51_raw_block(Z51 *r, Z51Fn *f, const char **text, int *line)
         collect_labels(r, f, *text, *line, col);
     }
     L->pos = p + 1, L->line = ln, L->bol = bol;
-    L->cont = false;
     z51_next(r);
     return true;
+}
+
+Z51LexState z51_lex_text(Z51 *r, const char *text, size_t n, int line)
+{
+    Z51LexState saved = r->lx;
+    r->lx = (Z51LexState){ text, 0, n, line, 0 };
+    z51_next(r);
+    return saved;
+}
+
+void z51_lex_text_end(Z51 *r, Z51LexState saved)
+{
+    r->lx = saved;
 }
 
 void z51_start_lexer(Z51 *r, int u)
 {
     r->unit = u;
-    r->lx = (Z51LexState){ r->units[u].pp, 0, r->units[u].len, 1, 0, true };
+    r->lx = (Z51LexState){ r->units[u].pp, 0, r->units[u].len, 1, 0 };
     z51_next(r);
 }

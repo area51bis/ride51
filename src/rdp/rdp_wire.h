@@ -10,10 +10,10 @@
  *   HELLO        u16 version, str token -> u16 version, str emulator
  *   DESCRIBE     -> str platform, str cpu, u32 can,
  *                   u16 n {str name, u8 bits, u8 kind},
- *                   u16 n {str name, u8 reg, u8 bit, u8 width},
+ *                   u16 n {str name, u8 reg, u8 bit, u8 width, u8 views},
  *                   u8 n {str name, u8 segment bits, u8 offset bits, u8 flags,
- *                         u32 segments, u8 window bits}, ... (fields, views; pointers
- *                         with their views)
+ *                         u32 segments, u8 window bits}, ... (fields, views with
+ *                         their CPUs; pointers with their views)
  *   REGISTERS    -> u16 n {as many bytes as the register is wide}
  *   SET_REGISTER u16 index, the register's bytes -> (nothing)
  *   READ         u16 n {address, u32 size} -> n {u8 ok, size bytes}
@@ -25,7 +25,7 @@
  *                       trace (rdp_cond.h)} -> (nothing);
  *                replaces the set
  *   HITS         -> u16 n {u32 hits} of the set's breakpoints
- *   GO           u8 goal, u16 n {address, u64 length} -> (nothing)
+ *   GO           u8 goal, u16 n, u8 cpu, n {address, u64 length} -> (nothing)
  *   PAUSE        -> (nothing); a STOPPED event follows if it was running
  *   QUIT         -> (nothing); the emulator ends
  *   INPUT        u16 n {u8 kind, u8 buttons, u16 scancode, i16 dx, i16 dy, u16 width,

@@ -1,5 +1,6 @@
-// A Z51 program for the Master System (14-z51-language.md, D-099): mode 4, the palettes the
-// TMS9918's colors; halt() waits for the next frame. Pad 1's left and right move the sprite.
+// A Z51 program for Master System (14-z51-language.md, D-099): mode 4, the palettes the
+// TMS9918's colors (sms_set_tms_palette); halt() waits for the next frame. Pad 1's left and
+// right move the sprite.
 
 import "sms/screen"
 import "sms/text"
@@ -13,6 +14,7 @@ const BALL: byte[32] = [
 ]
 
 fn main() {
+    sms_set_tms_palette()
     sms_set_border(SMS_DARK_BLUE)
     sms_set_cursor_pos((SMS_COLUMNS - 13) / 2, SMS_ROWS / 2)
     sms_print("Hello, world!\0")

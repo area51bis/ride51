@@ -2,7 +2,10 @@
  * emu/tms9918/tms9918.h - The TMS9918 family of video display processors:
  * the TMS9918A / TMS9929A (16 §4, D-098: the MSX1's; the SG-1000's),
  * Sega's 315-5124 and 315-5246 (17 §4, D-099: the Master System's), which
- * extend it with mode 4, CRAM, the line interrupt and the counters, and
+ * extend it with mode 4, CRAM, the line interrupt and the counters, the
+ * 315-5378 (17 §9, D-115: the Game Gear's, the 315-5246 with a CRAM of 12
+ * bits a color, two bytes an entry: the first, even, latched, the second
+ * writes both), and
  * Yamaha's V9938 (16 §12, D-100: the MSX2's). Each chip a row of data
  * (TmsChipInfo); the drawing, time and ports shared.
  *
@@ -39,7 +42,9 @@
  * (tms_picture_height rows: 243 NTSC, 294 PAL); each pixel a color in the
  * chip's space: the TMS chips' indices (0-15, 0 black as transparent over
  * a backdrop 0), the Sega chips' 6-bit values (--BBGGRR; their TMS modes
- * through the fixed table SMS Power gives). tms_color_rgb converts.
+ * through the fixed table SMS Power gives), the 315-5378's 12-bit ones
+ * (BBBBGGGGRRRR; its TMS modes the same table's, each level times 5).
+ * tms_color_rgb converts.
  *
  * Lazy (as the ULA and the Gate Array): the picture is drawn up to the
  * time of each access and at the frame's end, line by line; a register, a
@@ -101,6 +106,7 @@ CORE_EXTERN_C_BEGIN
 #define TMS_TICKS_PER_LINE 1368u
 #define TMS_TICKS_PER_PIXEL 4u
 #define TMS_PICTURE_WIDTH  284u     /* 13 + 256 + 15 pixels */
+#define TMS_ACTIVE_COLUMN  13u      /* picture columns before the active area */
 #define TMS_PICTURE_MAX_WIDTH (2u * TMS_PICTURE_WIDTH)   /* the V9938's */
 #define TMS_PICTURE_MAX_HEIGHT 294u /* PAL's: 54 + 192 + 48 lines */
 #define TMS_SEGA_REGS      11u
@@ -154,6 +160,9 @@ typedef enum TmsChip {
     TMS_5124_PAL,
     TMS_5246,                 /* the SMS2's, NTSC */
     TMS_5246_PAL,
+    TMS_5378,                 /* the Game Gear's, NTSC */
+    TMS_5378_SMS,             /* the same in its Master System mode (a 315-5246, the LCD's
+                               * colors) */
     TMS_V9938,                /* its TV system by R9 */
     TMS_CHIP_COUNT
 } TmsChip;
@@ -167,6 +176,9 @@ typedef struct TmsChipInfo {
     bool        masks;        /* the 315-5124's: R2's and R5's masks, four sprites zoomed */
     bool        tall;         /* 224 and 240 lines */
     bool        v99;          /* the V9938: 128 KB, 47 registers, the palette, its modes */
+    bool        gg;           /* the 315-5378: CRAM 12 bits a color, two bytes an entry */
+    bool        lcd;          /* the 315-5378 in Master System mode: CRAM's 6 bits shown on
+                               * the LCD, each 2-bit level times 4 of 15 (MAME's) */
 } TmsChipInfo;
 
 extern const TmsChipInfo tms_chips[TMS_CHIP_COUNT];
@@ -188,6 +200,38 @@ typedef struct TmsAccess {
     bool     write;
 } TmsAccess;
 
+/* Mode 4 (the Sega chips'; the Mega Drive's VDP too) as its lines are made from: the chip's
+ * memory and registers, and what a line found. */
+typedef struct TmsMode4 {
+    const uint8_t *vram;          /* 16 KB by mode 4's addresses */
+    const uint8_t *reg;           /* registers 0-10 */
+    bool     masks;               /* the 315-5124's: R2's and R5's masks, four sprites zoomed */
+    bool     tall;                /* 224 or 240 lines: the name table's rows do not wrap */
+    uint8_t  vscroll;             /* R9, taken at the active area's start */
+    uint8_t  hscroll;             /* R8, taken at each line's start */
+    uint8_t  sprite_count;
+    uint8_t  sprites[TMS_SPRITES_MAX];   /* the line's sprites, front first */
+    uint8_t  line_rows;           /* the pattern rows the line reads (a bit each) */
+    uint16_t line_names[2];       /* its name table rows (scrolled, held) */
+} TmsMode4;
+
+/* Active line `y` into `p` (its 256 pixels: CRAM indices 0-31, bit 7 set where the
+ * background is in front of sprites: TMS_MODE4_INDEX masks it off), `hit` marking the columns
+ * where two sprites' opaque pixels meet; the sprites evaluated unless `evaluated`. Records the
+ * pattern rows and name rows the line reads. Whether a ninth sprite was met. */
+bool tms_mode4_line(TmsMode4 *m, unsigned y, bool evaluated, uint8_t *p, uint8_t *hit);
+
+/* The sprites on active line `y` evaluated, as the chip does as the line starts: whether a
+ * ninth was met (the status's flag). */
+bool tms_mode4_evaluate(TmsMode4 *m, unsigned y);
+
+/* A border line's sprites (its V counter `v`, the display on): not shown, their collisions
+ * marked in `hit` (the 315-5124's, FluBBa's VDP test); no overflow. */
+void tms_mode4_border(TmsMode4 *m, unsigned v, uint8_t *hit);
+
+/* Whether VRAM byte `address` is one the line made last reads. */
+bool tms_mode4_reads(const TmsMode4 *m, unsigned address);
+
 struct TmsSlots;                  /* a line's access slots (tms9918.c) */
 
 typedef struct Tms9918 {
@@ -206,6 +250,7 @@ typedef struct Tms9918 {
     uint16_t address;             /* the CPU's, 14 bits (the V9938's R14 above them) */
     uint8_t  code;                /* the Sega chips': the control word's bits 7-6 */
     uint8_t  latch;               /* the control port's first byte (the V9938's palette's) */
+    uint8_t  cram_latch;          /* the 315-5378: an entry's first CRAM byte */
     bool     latched;             /* the next control byte is the second */
     bool     palette_latched;     /* the V9938: the next palette byte is the second */
     bool     blink;               /* the V9938: text 2's blink colors shown */
@@ -219,8 +264,7 @@ typedef struct Tms9918 {
     /* the Sega chips' interrupt and counters */
     bool     line_flag;
     uint8_t  line_counter;
-    uint8_t  vscroll;             /* R9, taken at the active area's start */
-    uint8_t  hscroll;             /* R8, taken at each line's start */
+    TmsMode4 m4;                  /* mode 4's view of the chip, its scrolls */
     uint8_t  h_latched;           /* the H counter as tms_latch_h took it */
     /* from the registers, kept as they change */
     uint8_t  mode;                /* M1-M5 as an index */
@@ -256,8 +300,6 @@ typedef struct Tms9918 {
     bool     line_mode4;          /* `line` holds CRAM indices (else the TMS's colors) */
     bool     line_wide;           /* `line` a column a half pixel (the V9938's 512-wide modes) */
     bool     line_g7;             /* `line` holds graphics 7's colors (GGGRRRBB) */
-    uint8_t  line_rows;           /* mode 4: the pattern rows the line reads (a bit each) */
-    uint16_t line_names[2];       /* mode 4: its name table rows (scrolled, held) */
     uint8_t  line[TMS_PICTURE_MAX_WIDTH];
     uint8_t  line_hit[TMS_PICTURE_WIDTH];  /* its columns where two sprites meet */
     bool     line_hits;           /* any */
@@ -267,6 +309,10 @@ typedef struct Tms9918 {
 
 /* A chip whose machine counts `ticks_per_unit` master ticks a unit. */
 void tms_init(Tms9918 *tms, TmsChip chip, uint32_t ticks_per_unit);
+
+/* Another chip of the same frame (the 315-5378 and its Master System mode), as the machine
+ * powers on. */
+void tms_set_chip(Tms9918 *tms, TmsChip chip);
 
 /* Power on or reset at `now`: registers 0 (display blanked, no
  * interrupt), the frame starting; VRAM kept. */
@@ -304,6 +350,16 @@ bool tms_text2(const Tms9918 *tms);
 
 /* A CRAM entry, as a debugger writes it (the Sega chips; the V9938's palette, GGGRRRBBB). */
 void tms_poke_cram(Tms9918 *tms, unsigned index, uint16_t value, EmuTime now);
+
+/* The Sega chips' CRAM as the CPU writes it: 32 bytes, the 315-5378's 64 (an entry's low
+ * byte, then its high); a byte read, and written as a debugger writes. */
+CORE_INLINE unsigned tms_cram_bytes(const Tms9918 *tms)
+{
+    return tms->chip->gg ? 2u * TMS_CRAM_SIZE : TMS_CRAM_SIZE;
+}
+
+uint8_t tms_cram_byte(const Tms9918 *tms, unsigned offset);
+void    tms_poke_cram_byte(Tms9918 *tms, unsigned offset, uint8_t value, EmuTime now);
 
 /* The Sega chips' counters at `now`: the V counter read; the H counter
  * latched (TH changed on a controller port) and read. */
@@ -358,26 +414,32 @@ CORE_INLINE unsigned tms_picture_rows(const Tms9918 *tms)
     return tms->interlaced ? 2u * tms_picture_height(tms) : tms_picture_height(tms);
 }
 
-/* How many colors the chip's pictures have: 16, 64 or 512. */
+/* How many colors the chip's pictures have: 16, 64, 512 or 4096. */
 CORE_INLINE unsigned tms_color_count(const Tms9918 *tms)
 {
-    return tms->chip->v99 ? 512u : tms->chip->sega ? 64u : 16u;
+    return tms->chip->gg ? 4096u : tms->chip->v99 ? 512u : tms->chip->sega ? 64u : 16u;
 }
 
 /* A picture's color as 0x00RRGGBB. The TMS chips: the data manual's table
  * 2-3 (Y, R-Y, B-Y; no color at 0.47) converted by BT.601 with the color
  * differences at half scale; the Sega chips: 2 bits a gun (0, 55h, AAh,
- * FFh); the V9938: 3 bits a gun (GGGRRRBBB), its levels evenly apart. */
+ * FFh), the 315-5378 4 (11h a step); the V9938: 3 bits a gun (GGGRRRBBB),
+ * its levels evenly apart. */
 uint32_t tms_color_rgb(const Tms9918 *tms, unsigned color);
 
 /* tms_color_rgb's, without a chip: a TMS9918's color (0-15), a Sega chip's
- * (6 bits, BBGGRR). */
+ * (6 bits, BBGGRR), the 315-5378's (12 bits, BBBBGGGGRRRR). */
 uint32_t tms_tms9918_rgb(unsigned color);
 uint32_t tms_sega_rgb(unsigned color);
+uint32_t tms_gg_rgb(unsigned color);
 
 /* The last complete picture as 0x00RRGGBB (tms_picture_width columns, tms_picture_rows
  * rows), `stride` pixels a row. */
 void tms_picture_rgb(const Tms9918 *tms, uint32_t *pixels, int stride);
+
+/* A part of it: `width` columns from `x`, `height` rows from `y` (inside tms_picture_rgb's). */
+void tms_picture_rgb_area(const Tms9918 *tms, unsigned x, unsigned y, unsigned width,
+                          unsigned height, uint32_t *pixels, int stride);
 
 CORE_EXTERN_C_END
 

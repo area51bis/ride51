@@ -33,6 +33,7 @@ const TUNE: byte[17] = [
 const GROUND = 152          // the ball's y on the ground
 
 fn main() {
+    sms_set_tms_palette()
     sms_set_screen_visible(false)                 // (the tiles written at any speed)
     sms_set_tiles(1, &GRASS[0], 2)
     for y in 2..<SMS_ROWS {                       // a checkerboard of the two under the text's rows

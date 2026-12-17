@@ -18,7 +18,7 @@
 
 CORE_EXTERN_C_BEGIN
 
-#define EMU_WATCH_PAGES 32u      /* a CPU's pages, at most */
+#define EMU_WATCH_PAGES 4096u    /* a CPU's pages, at most (the 65816's 4 KB pages) */
 
 typedef enum EmuWatchKind {
     EMU_WATCH_MEMORY,      /* CPU addresses first..last */
@@ -48,7 +48,7 @@ typedef struct EmuWatches {
     uint32_t  ram_at[EMU_WATCH_PAGES];  /* each CPU page's first RAM byte, or EMU_NO_RAM */
     uint32_t  ram_mask;                 /* a RAM smaller than a page seen again in it (its
                                          * size - 1); UINT32_MAX by default */
-    uint32_t  pages;                    /* bit n: CPU page n holds watched memory */
+    uint32_t  pages[EMU_WATCH_PAGES / 32u];   /* bit n: CPU page n holds watched memory */
     bool      ports, interrupts;        /* some of them are watched */
     bool      hit;                      /* one was met since emu_watches_rearm */
     unsigned  index;                    /* which */
@@ -66,16 +66,22 @@ void emu_watches_set(EmuWatches *watches, const EmuWatch *list, unsigned count);
  * them. */
 void emu_watches_map(EmuWatches *watches, const uint32_t *ram_at);
 
-/* Whether `address`'s page holds watched memory. */
-CORE_INLINE bool emu_watches_page(const EmuWatches *watches, uint16_t address)
+/* Whether CPU page `page` holds watched memory. */
+CORE_INLINE bool emu_watches_watched(const EmuWatches *watches, uint32_t page)
 {
-    return (watches->pages >> (address >> watches->page_shift)) & 1u;
+    return (watches->pages[page >> 5] >> (page & 31u)) & 1u;
+}
+
+/* Whether `address`'s page holds watched memory. */
+CORE_INLINE bool emu_watches_page(const EmuWatches *watches, uint32_t address)
+{
+    return emu_watches_watched(watches, address >> watches->page_shift);
 }
 
 /* Accesses: memory read or written (`access`; `rom`: a read of a ROM paged over the RAM,
  * which is not the RAM's byte), a port read or written, an interrupt by its vector. */
-void emu_watches_memory(EmuWatches *watches, uint16_t address, uint8_t access, bool rom);
-void emu_watches_port(EmuWatches *watches, uint16_t port, uint8_t access);
+void emu_watches_memory(EmuWatches *watches, uint32_t address, uint8_t access, bool rom);
+void emu_watches_port(EmuWatches *watches, uint32_t port, uint8_t access);
 void emu_watches_vector(EmuWatches *watches, uint32_t vector);
 
 /* A new run: none met yet. */

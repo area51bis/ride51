@@ -1,0 +1,11 @@
+/// tiles.z51 — the MSX's tiles in SCREEN 1 and 2 (the TMS9918's: tms_, tms_tiles.inc's): 256
+/// patterns of 8 x 8 with their colors (SCREEN 2's a line each, SCREEN 1's a group of 8 tiles'),
+/// the cells of the names' table showing them: tms_set_tiles(IMG_LEVEL_TILE, &IMG_LEVEL_TILES[0],
+/// &IMG_LEVEL_COLORS[0], IMG_LEVEL_COUNT), then tms_put_tile(x, y, IMG_LEVEL_TILE + 3).
+import "msx/screen"
+#include "_modes.inc"
+#if !defined(MSX_SCREEN_1) && !defined(MSX_SCREEN_2)
+#error "tiles are SCREEN 1's and 2's (MSX_SCREEN)"
+#endif
+
+#include "tms_tiles.inc"

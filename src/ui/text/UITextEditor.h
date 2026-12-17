@@ -21,7 +21,10 @@
  * UTF-8 characters, and a line break is one character between lines.
  * Words are runs of letters, digits, '_' and any non-ASCII character.
  * Up and Down keep a goal display column (UITextColumns) for each cursor
- * while they move across shorter lines.
+ * while they move across shorter lines. With the rows of a view
+ * (setRows: folded code), Up, Down and a new caret go by rows, over the
+ * hidden lines, and a move that would end in hidden lines goes past them
+ * (back: to the end of the line before them).
  *
  * Limits: all changes to the buffer must be made through this object (or
  * be followed by setText or clearSelections), since the selections do not
@@ -34,6 +37,7 @@
 #define UI_TEXT_TEXT_EDITOR_H
 
 #include "ui/text/UITextHistory.h"
+#include "ui/text/UITextRows.h"
 
 class UITextEditor {
 public:
@@ -163,6 +167,8 @@ public:
     UITextPos prev(UITextPos pos) const;
     static bool isWordChar(uint32_t cp);
 
+    /* The rows the text shows in (not owned; NULL: a line a row). */
+    void      setRows(const UITextRows *rows) { _rows = rows; }
     /* Display columns (UITextColumns) with this editor's tab width. */
     void      setTabWidth(int width) { _tabWidth = width; }
     int       tabWidth() const { return _tabWidth; }
@@ -182,6 +188,7 @@ private:
     CoreStrBuf     _texts;
     CoreArray      _lines;        /* LineEdit: lines of a line command */
     CoreArray      _undone;       /* UITextSelection: given back by undo and redo */
+    const UITextRows *_rows;
     int            _primary;
     int            _tabWidth;
     int            _indentWidth;
@@ -190,6 +197,10 @@ private:
     UITextEditor &operator=(const UITextEditor &);
 
     UITextSelection &at(int index);
+    /* The line `lines` rows from `line`: -1 before the first, lineCount() past the last. */
+    int              lineBy(int line, int lines) const;
+    /* `to`, where a move from `from` goes, out of hidden lines (setRows). */
+    UITextPos        shown(UITextPos from, UITextPos to) const;
     int             &goal(int index);
     void             clearGoals();
     /* Sorts the selections and joins those that overlap or meet. */

@@ -1,0 +1,26 @@
+// envelope — the AY's envelope: channel A's volume left to it, a note shaped by each of its 8
+// shapes in turn (a fall, a rise, a saw, a triangle, held or repeated); the shape's number
+// printed.
+
+import "msx/ay"
+import "text"
+import "notes"
+
+fn main() {
+    set_cursor_pos(0, 0)
+    print("THE AY'S ENVELOPE\0")
+    msx_ay_set_note(MSX_AY_A, NOTE_C4)
+    msx_ay_set_volume(MSX_AY_A, MSX_AY_ENVELOPE)
+    loop {
+        for shape in 8..15 {
+            set_cursor_pos(0, 2)
+            print("SHAPE \0")
+            print_num((word)shape)
+            msx_ay_set_envelope(800, shape)
+            for f in 0..<100 {
+                halt()
+                msx_ay_update()
+            }
+        }
+    }
+}

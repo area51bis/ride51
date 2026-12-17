@@ -4,6 +4,9 @@
 #include "z51/z51_internal.h"
 
 #include "core/alloc.h"
+#include "m6502isa/m6502isa.h"
+#include "sm83isa/sm83isa.h"
+#include "w65816isa/w65816isa.h"
 #include "z80isa/z80isa.h"
 
 #include <string.h>
@@ -115,8 +118,62 @@ const uint8_t *z51_line_code(const Z51 *r, const Z51AsmLine *l)
                : z51_asm_memory(r->as) + l->address;
 }
 
-/* each source line's T-states: its instructions decoded from the image (z80isa), a copy of the
- * line added up on its own, then the copies together: the fewest and the most */
+/* An instruction's length and its fewest and most T-states (the 6502's and the 65816's cycles;
+ * the 65816's by its widths, in native mode, D's low byte 0), by Z51Cpu */
+static size_t z80_cost(const uint8_t *code, size_t avail, uint16_t at, unsigned widths, int *lo,
+                       int *hi)
+{
+    Z80IsaInsn ins;
+    CORE_UNUSED(widths);
+    size_t len = z80isa_decode(code, avail, at, &ins);
+    *lo = ins.tstates < ins.tstates_taken ? ins.tstates : ins.tstates_taken;
+    *hi = ins.tstates < ins.tstates_taken ? ins.tstates_taken : ins.tstates;
+    return len;
+}
+
+static size_t m6502_cost(const uint8_t *code, size_t avail, uint16_t at, unsigned widths, int *lo,
+                         int *hi)
+{
+    M6502IsaInsn ins;
+    CORE_UNUSED(widths);
+    size_t len = m6502isa_decode(code, avail, at, &ins);
+    *lo = ins.cycles, *hi = ins.cycles_max;
+    return len;
+}
+
+static size_t w65816_cost(const uint8_t *code, size_t avail, uint16_t at, unsigned widths,
+                          int *lo, int *hi)
+{
+    W65816IsaInsn ins;
+    size_t len = w65816isa_decode(code, avail, at, widths, &ins);
+    unsigned adds = ins.cycle_adds;
+    bool m16 = !(widths & W65816ISA_M8), x16 = !(widths & W65816ISA_X8);
+    *lo = ins.cycles + (m16 && adds & W65816ISA_ADD_M) + 2 * (m16 && adds & W65816ISA_ADD_M2) +
+          (x16 && adds & W65816ISA_ADD_X) + (x16 && adds & W65816ISA_ADD_PAGE) +
+          !!(adds & W65816ISA_ADD_NATIVE);
+    *hi = *lo + (!x16 && adds & W65816ISA_ADD_PAGE) + !!(adds & W65816ISA_ADD_TAKEN);
+    return len;
+}
+
+/* the SM83's machine cycles (D-154) */
+static size_t sm83_cost(const uint8_t *code, size_t avail, uint16_t at, unsigned widths, int *lo,
+                        int *hi)
+{
+    Sm83IsaInsn ins;
+    CORE_UNUSED(widths);
+    size_t len = sm83isa_decode(code, avail, at, &ins);
+    *lo = ins.cycles < ins.cycles_taken ? ins.cycles : ins.cycles_taken;
+    *hi = ins.cycles < ins.cycles_taken ? ins.cycles_taken : ins.cycles;
+    return len;
+}
+
+static size_t (*const COSTS[])(const uint8_t *code, size_t avail, uint16_t at, unsigned widths,
+                               int *lo, int *hi) = { z80_cost, m6502_cost, w65816_cost,
+                                                     sm83_cost };
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(COSTS) == Z51_CPU_COUNT, costs_by_cpu);
+
+/* each source line's T-states: its instructions decoded from the image (z80isa, m6502isa), a
+ * copy of the line added up on its own, then the copies together: the fewest and the most */
 static void build_costs(Z51 *r)
 {
     typedef struct {
@@ -144,14 +201,14 @@ static void build_costs(Z51 *r)
         const uint8_t *mem = z51_line_code(r, l);
         int lo = 0, hi = 0;
         for (unsigned off = 0; off < l->length;) {
-            Z80IsaInsn ins;
-            size_t len =
-                z80isa_decode(mem + off, l->length - off, (uint16_t)(l->address + off), &ins);
+            int ilo, ihi;
+            size_t len = COSTS[r->profile->cpu](mem + off, l->length - off,
+                                                (uint16_t)(l->address + off), l->widths, &ilo,
+                                                &ihi);
             if (!len) {
                 break;
             }
-            lo += ins.tstates < ins.tstates_taken ? ins.tstates : ins.tstates_taken;
-            hi += ins.tstates < ins.tstates_taken ? ins.tstates_taken : ins.tstates;
+            lo += ilo, hi += ihi;
             off += (unsigned)len;
         }
         int q = nacc - 1;
@@ -237,13 +294,15 @@ void z51_build_debug(Z51 *r)
             n++;
         }
         int32_t far = -1, far_end = -1;
-        const char *entry = z51_strf(r, "@far.%s", f->s->label);
-        if (!f->far || !z51_asm_symbol(r->as, entry, &far) ||
+        bool near = z51_banks_apart(r) && z51_fn_bank(f) < 0;   /* (from a bank, D-141) */
+        const char *entry = z51_strf(r, near ? "@near.%s" : "@far.%s", f->s->label);
+        if (!(near ? f->m6_far & 4 : f->far) || !z51_asm_symbol(r->as, entry, &far) ||
             !z51_asm_symbol(r->as, z51_strf(r, "%s.@end", entry), &far_end)) {
             far = far_end = -1;
         }
+        int far_bank = z51_banks_apart(r) ? z51_fn_bank(f) : -1;
         *d = (Z51DebugFunc){ f->s->name, (uint16_t)lo, (uint16_t)hi,   vs,          n,
                              p.file,     p.line,       z51_fn_bank(f), f->interrupt, far,
-                             far_end };
+                             far_end,    far_bank };
     }
 }

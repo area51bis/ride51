@@ -1,0 +1,21 @@
+// mosaic — the SNES's mosaic: the background drawn in blocks of 1 to 16 pixels a side, each
+// block its top left pixel's color; the size grows and shrinks, the text dissolving and coming
+// back.
+
+import "snes/screen"
+import "text"
+
+fn main() {
+    snes_set_palette_color(SNES_PALETTE_BACKGROUND + 15, 0x7FFF)   // the ink's color: white
+    print_big(4, 8, "MOSAIC\0")
+    set_cursor_pos(6, 16)
+    print("BLOCKS OF 1 TO 16\0")
+    var size: byte = 1
+    var grow: bool = true
+    loop {
+        for f in 0..<6 { halt() }
+        snes_set_mosaic(size, SNES_LAYER_BG1)
+        if grow { size++ } else { size-- }
+        if size == 16 || size == 1 { grow = !grow }
+    }
+}

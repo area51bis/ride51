@@ -1,0 +1,35 @@
+// A Z51 program for NES (14-z51-language.md, D-129): an NROM cartridge, its tiles in the
+// CHR RAM; the PPU's memory written by the NMI each frame (D-131); halt() waits for the next
+// frame. Pad 1's left and right move the sprite.
+
+import "nes/screen"
+import "nes/text"
+import "nes/sprites"
+import "nes/pads"
+
+/// a ball: sprite tile 0, color 1 of the sprites' first palette (plane 0 only)
+const BALL: byte[16] = [
+    0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+/// the first palettes, the background's and the sprites': black behind, the ball's color (1)
+/// yellow, the text's (3) white
+const COLORS: byte[4] = [0x0F, 0x28, 0x10, 0x30]
+
+fn main() {
+    nes_set_palette(NES_PALETTE_BACKGROUND, &COLORS[0], 4)
+    nes_set_palette(NES_PALETTE_SPRITES, &COLORS[0], 4)
+    nes_set_screen_visible(false)   // (the font's tiles written at once)
+    nes_set_cursor_pos((NES_TEXT_COLUMNS - 13) / 2, NES_TEXT_ROWS / 2)
+    nes_print("Hello, world!\0")
+    nes_set_sprite_tiles(0, &BALL[0], 1)
+    nes_set_screen_visible(true)
+    var x: byte = 124
+    loop {
+        nes_put_oam_sprite(0, x, 140, 0)
+        halt()
+        var pad: byte = nes_get_pad(1)
+        if pad & NES_PAD_LEFT != 0 { x -= 1 }
+        if pad & NES_PAD_RIGHT != 0 { x += 1 }
+    }
+}

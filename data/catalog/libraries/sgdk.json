@@ -1,0 +1,42 @@
+// SGDK 2.11, a library of RIDE51's catalog (D-149; the format: docs/05 §8): its release's
+// headers, library and boot as its authors build them with GCC 13.2.0 (repacked by
+// scripts/ride51-tools/sgdk.sh); one archive for every host. Its resources are imgconv's
+// (rescomp is not taken).
+{
+    "format": 1,
+    "order": 70,
+    "id": "sgdk",
+    "name": "SGDK",
+    "platforms": ["megadrive"],
+    "version": "2.11",
+    "description": "Mega Drive C library: the VDP's planes, tiles, sprites and palettes, DMA, the pads, sound drivers (XGM, XGM2, PCM), maths, memory, timers",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/Stephane-D/SGDK/blob/master/license.txt",
+    "homeUrl": "https://github.com/Stephane-D/SGDK",
+    "program": "libmd.a",
+    "downloads": {
+        "m68k": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/sgdk-2.11-m68k.tar.xz",
+            "sha256": "ce5b9254b03ba96e73ebd66101001b7675570d9519ec54d6a9f85ed41f8105d6",
+            "size": 1628592,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": { "*": { "bin": "lib", "download": "m68k" } },
+    "includes": ["${root}/inc", "${root}/res"],
+    "builds": {
+        // SGDK's flags (its makefile.gen); its boot (the vectors, the start, the header from
+        // rom_head.c: own-boot) and its md.ld, unless the project has its own sega.s or
+        // rom_head.c; the linker leaves out what is not used.
+        "m68k-elf": {
+            "compile": "-I${root}/inc -I${root}/res -DSGDK_GCC -fno-builtin -ffunction-sections -fdata-sections -fms-extensions -Wno-main -Wno-unused-parameter -Wno-shift-negative-value",
+            "link": "-n -T ${root}/md.ld -Wl,--gc-sections ${root}/lib/libmd.a",
+            "debug": {
+                "compile": "-I${root}/inc -I${root}/res -DSGDK_GCC -DDEBUG=1 -fno-builtin -ffunction-sections -fdata-sections -fms-extensions -Wno-main -Wno-unused-parameter -Wno-shift-negative-value",
+                "link": "-n -T ${root}/md.ld -Wl,--gc-sections ${root}/lib/libmd_debug.a"
+            },
+            "traits": ["own-boot"],
+            "sources": ["${root}/src/boot/sega.s", "${root}/src/boot/rom_head.c"]
+        }
+    }
+}

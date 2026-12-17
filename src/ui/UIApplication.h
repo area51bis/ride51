@@ -109,7 +109,7 @@ public:
     typedef void (UIApplication::*Action)();
     typedef bool (UIApplication::*Condition)();
 
-    /* `name` is the program's name ("ride51", "zx51"), which names its
+    /* `name` is the program's name ("ride51", "ride-zx"), which names its
      * configuration directory, config/<name>/ (D-029); `title` is the main
      * window's title. */
     UIApplication(const char *name, const char *title);
@@ -123,6 +123,12 @@ public:
     /* Before start: the windows' icon, data/icons/apps/<name>.ico (D-078; a program's own
      * file: without it the program does not start). None by default. */
     void setIcon(const char *name);
+    /* Before start: the main window drawn by the GPU where the system can (an emulator's,
+     * D-135: UIScreen::gpu, its pictures scaled there). Off by default. */
+    void setGpu(bool gpu) { _gpu = gpu; }
+    /* Before stop: the settings file is only read, never written (a program that only tells
+     * something with another one's settings). */
+    void keepSettingsFile() { _settingsLocked = true; }
     const char *name() const { return _name.cStr(); }
 
     /* Opens the display and the main window, calls onStart, runs until
@@ -255,11 +261,14 @@ public:
     /* The widget that has the input captured (NULL: none, or it went). */
     UIWidget *inputCaptor() const { return captorScreen() ? _captor : NULL; }
 
-    /* The pixels last presented (windowed mode only). */
+    /* The window as it shows, last presented (windowed mode only; drawn by the GPU, what it
+     * draws: plat_window_read); valid until the next call. */
     bool        pixels(UIPixels *out) const;
     int         framesPainted() const { return _frames; }
 
 protected:
+    /* The main window (NULL headless). */
+    PlatWindow *mainWindow() const { return _window; }
     /* Build the user interface. Returning false ends run() with exit code 1. */
     virtual bool onStart(int argc, char **argv) = 0;
     /* The application's own members of its settings file (beside "ui"),
@@ -287,6 +296,8 @@ private:
     UIString         _title;
     int              _columns, _rows;
     bool             _maximized;   /* setInitialSize's */
+    bool             _gpu;         /* setGpu's */
+    mutable uint32_t *_shown;      /* pixels()' */
     PlatWindow      *_window;
     UIFont          *_font;
     UIPixelFont     *_pixelFont;      /* the modern style's, at _scale */

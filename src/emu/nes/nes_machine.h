@@ -59,6 +59,7 @@
 #include "emu/ay/ay.h"
 #include "emu/common/emu_sched.h"
 #include "emu/common/emu_sound.h"
+#include "emu/common/emu_stop.h"
 #include "emu/m6502/m6502.h"
 #include "emu/m6502/m6502_watch.h"
 #include "emu/nes/nes_apu.h"
@@ -81,13 +82,6 @@ CORE_EXTERN_C_BEGIN
 #define NES_PAD_DOWN   0x20u
 #define NES_PAD_LEFT   0x40u
 #define NES_PAD_RIGHT  0x80u
-
-typedef enum NesStop {
-    NES_STOP_TIME,       /* it reached the time asked */
-    NES_STOP_BREAK,      /* a breakpoint, before its instruction */
-    NES_STOP_REQUEST,    /* nes_machine_request_stop */
-    NES_STOP_WATCH       /* after an instruction that met a watch (nes_machine_watch_hit) */
-} NesStop;
 
 /* The cycle's points Mesen's timing gives, in master ticks from a CPU cycle's start: the
  * PPU's dots that start before them are run (nes_machine.c). */
@@ -142,7 +136,7 @@ void nes_machine_power_on(NesMachine *machine);
 void nes_machine_reset(NesMachine *machine);
 
 /* Runs until `until` (master ticks) or a stop. */
-NesStop nes_machine_run(NesMachine *machine, EmuTime until);
+EmuStop nes_machine_run(NesMachine *machine, EmuTime until);
 
 /* Runs a pending reset sequence (the CPU's 7 cycles: after power on, the reset button), so
  * that the next instruction is the program's first, at its vector: where a debugger finds
@@ -150,7 +144,7 @@ NesStop nes_machine_run(NesMachine *machine, EmuTime until);
 void nes_machine_start(NesMachine *machine);
 
 /* Runs a frame's ticks. */
-NesStop nes_machine_run_frame(NesMachine *machine);
+EmuStop nes_machine_run_frame(NesMachine *machine);
 
 /* From a callback: the run ends after the current instruction. */
 void nes_machine_request_stop(NesMachine *machine);
@@ -215,10 +209,10 @@ void nes_machine_set_breakpoint(NesMachine *machine, uint16_t address, bool on);
 bool nes_machine_breakpoint(const NesMachine *machine, uint16_t address);
 
 /* The watches (copied; none: count 0; the RAM's bytes numbered 0-7FFh, met at all four of
- * their addresses). A run stops after the instruction that meets one (NES_STOP_WATCH); the
+ * their addresses). A run stops after the instruction that meets one (EMU_STOP_WATCH); the
  * pages with watched memory are reached through the bus meanwhile. */
 void nes_machine_set_watches(NesMachine *machine, const EmuWatch *watches, unsigned count);
-/* After NES_STOP_WATCH: the watch met (false if none). */
+/* After EMU_STOP_WATCH: the watch met (false if none). */
 bool nes_machine_watch_hit(const NesMachine *machine, unsigned *index);
 
 CORE_EXTERN_C_END

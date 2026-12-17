@@ -5,7 +5,7 @@
  * apart from the IDE); the product's, RIDE51's, is the IDE's and numbers
  * the release. One definition: VERSION at the root of the source, which
  * build.sh turns into the generated header app_versions.h
- * (APP_VERSION_<PROGRAM>; dos51's DOS reads it too, for VER). A
+ * (APP_VERSION_<PROGRAM>; ride-dos's DOS reads it too, for VER). A
  * development build's carries the commit ("0.1.0-dev+fcd4ed5"), a
  * release's is bare ("0.1.0").
  *
@@ -23,12 +23,17 @@ CORE_EXTERN_C_BEGIN
 /* The programs: the product's first. */
 #define APP_PROGRAM_LIST(X) \
     X(RIDE51, "ride51")     \
-    X(ZX51,   "zx51")       \
-    X(DOS51,  "dos51")      \
-    X(CPC51,  "cpc51")      \
-    X(MSX51,  "msx51")      \
-    X(SMS51,  "sms51")      \
-    X(NES51,  "nes51")      \
+    X(RIDE_ZX, "ride-zx")   \
+    X(RIDE_DOS, "ride-dos") \
+    X(RIDE_CPC, "ride-cpc") \
+    X(RIDE_MSX, "ride-msx") \
+    X(RIDE_SMS, "ride-sms") \
+    X(RIDE_NES, "ride-nes") \
+    X(RIDE_C64, "ride-c64") \
+    X(RIDE_SNES, "ride-snes") \
+    X(RIDE_MD, "ride-md")   \
+    X(RIDE_ATARI, "ride-atari") \
+    X(RIDE_GB, "ride-gb")   \
     X(Z51C,   "z51c")       \
     X(IMGCONV, "imgconv")
 
@@ -41,13 +46,13 @@ typedef enum AppProgram {
 
 #define APP_PRODUCT_NAME "RIDE51"
 
-/* The program's executable name ("zx51"). */
+/* The program's executable name ("ride-zx"). */
 const char *app_program_name(AppProgram program);
 
 /* The program's version ("0.1.0", "0.1.0-dev+fcd4ed5"). */
 const char *app_version(AppProgram program);
 
-/* What --version prints, without the newline: "zx51 0.1.0 (RIDE51 0.1.0)",
+/* What --version prints, without the newline: "ride-zx 0.1.0 (RIDE51 0.1.0)",
  * the product's own "RIDE51 0.1.0". Truncated to `size`; returns `out`. */
 char *app_version_line(AppProgram program, char *out, size_t size);
 

@@ -1,0 +1,73 @@
+// GBDK-2020: a tool of RIDE51's catalog (D-147, D-097; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 125,
+    "id": "gbdk",
+    "name": "GBDK-2020",
+    "platforms": ["gb"],
+    "version": "4.6.0",
+    "description": "Game Boy C compiler (SDCC with GBDK's patches), assembler, linker and libraries",
+    "license": "GPL 2 with the library exception (SDCC); its own tools: their licenses",
+    "licenseUrl": "https://github.com/gbdk-2020/gbdk-2020/tree/develop/gbdk-support/licenses",
+    "homeUrl": "https://gbdk.org",
+    "program": "lcc",
+    // lcc finds SDCC's programs, the headers and the libraries from where it is.
+    // The authors' Linux build needs a recent glibc and libraries a computer may lack, their
+    // macOS x64 one Homebrew's: those two are ours, built statically (scripts/ride51-tools,
+    // gbdk.sh), the same sources; Windows' and macOS arm64's are theirs.
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/gbdk-4.6.0-linux-x64.tar.xz",
+            "sha256": "e0ad59599a5c14f3d40c6e92048081f6613abd9ccc1b1de189ceb4782eb38d3a",
+            "size": 5857272,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/gbdk-2020/gbdk-2020/releases/download/4.6.0/gbdk-win64.zip",
+            "sha256": "be247b674b81d990fdf50d1017c86c691833d80f539493b44c6b61af1ad21383",
+            "size": 9518228,
+            "archive": "zip",
+            "root": "gbdk"
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/gbdk-4.6.0-macos-x64.tar.xz",
+            "sha256": "77f9f2b49a4918ee6e2763a5addb9b864c34ea27c3319ff63a1cebccbd9b20a6",
+            "size": 5319500,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/gbdk-2020/gbdk-2020/releases/download/4.6.0/gbdk-macos-arm64.tar.gz",
+            "sha256": "36bf2b005d5a87c7c343e0ddafb42f53578bf22e52a78f17c4aa74b80e71bc8a",
+            "size": 7960127,
+            "archive": "tar.gz",
+            "root": "gbdk"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "bin", "download": "linux" },
+        "windows-x64": { "bin": "bin", "download": "windows" },
+        "macos-x64": { "bin": "bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "bin", "download": "macos-arm64" }
+    },
+    // sdcpp as GCC ("f.c:2:10: fatal error: ..."), SDCC with a number ("f.c:1: error 20:
+    // ...", the number the code; "at 1: warning 117: ..." of an option), the linker without
+    // a place ("?ASlink-Warning-Undefined Global _foo ...").
+    "diagnostics": [
+        { "pattern": "^(.+?):(\\d+):(\\d+): (\\w+(?: error)?): (.*)$",
+          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 },
+        { "pattern": "^(.+?):(\\d+): (\\w+) (\\d+): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "code": 4, "message": 5 },
+        { "pattern": "^at \\d+: (\\w+) (\\d+): (.*)$", "severity": 1, "code": 2, "message": 3 },
+        { "pattern": "^\\?ASlink-(\\w+)-(.*)$", "severity": 1, "message": 2 }
+    ],
+    "settings": [
+        { "key": "tool.gbdk.cflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "GBDK: compiler",
+          "description": "Options given to lcc for C sources besides the settings' own (words between blanks; \"quotes\" keep blanks)" },
+        { "key": "tool.gbdk.asmflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "GBDK: assembler",
+          "description": "Options given to lcc for assembler sources besides the settings' own" },
+        { "key": "tool.gbdk.ldflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "GBDK: linker", "description": "Options given to lcc's link besides the settings' own" }
+    ]
+}

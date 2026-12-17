@@ -1,0 +1,83 @@
+/// psg.z51 — the ColecoVision's sound chip, an SN76489A (its PSG): three channels of tone
+/// (COLECO_PSG_0-COLECO_PSG_2) and one of noise (COLECO_PSG_NOISE), each with its volume; tunes
+/// (notes.z51's) played on the tone channels. Its one port is FFh.
+///
+/// The functions write what the chip is to get; coleco_psg_update() gives it to the chip and moves
+/// the tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in its
+/// loop; at 60 frames a second the tunes skip one in six, so they keep the tempo of 50 (the first
+/// coleco_psg_update asks coleco_get_frame_rate, which waits two frames at most). Pitches are the
+/// chip's (a 3.5795 MHz clock); a tone's period has 10 bits: a lower one (a note under A2) sounds
+/// an octave up, or two, until it fits.
+import "notes"
+import "coleco/screen"
+
+/// the channels
+const COLECO_PSG_0 = 0
+const COLECO_PSG_1 = 1
+const COLECO_PSG_2 = 2
+const COLECO_PSG_NOISE = _PSG_NOISE
+/// the noise's kinds (coleco_psg_set_noise)
+const COLECO_PSG_NOISE_PERIODIC = 0
+const COLECO_PSG_NOISE_WHITE = _PSG_NOISE_WHITE
+/// its rates: the clock / 512, / 1024, / 2048, or channel 2's tone
+const COLECO_PSG_NOISE_HIGH = 0
+const COLECO_PSG_NOISE_MEDIUM = 1
+const COLECO_PSG_NOISE_LOW = 2
+const COLECO_PSG_NOISE_TONE_2 = 3
+
+/// (sn76489.inc's) the frames a second
+inline fn _get_frame_rate(): byte {
+    return coleco_get_frame_rate()
+}
+
+/// (sn76489.inc's) its port
+const _PSG_PORT = 0xFF
+
+#include "sn76489.inc"
+
+/// a channel's tone: its period (1-1023: 3579545 / (32 * Hz); larger, lower)
+inline fn coleco_psg_set_tone(ch: byte, period: word) {
+    _psg_set_tone(ch, period)
+}
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn coleco_psg_set_note(ch: byte, note: byte) {
+    _psg_set_note(ch, note)
+}
+
+/// a channel's volume (COLECO_PSG_NOISE's too): 0 (silent) to 15
+inline fn coleco_psg_set_volume(ch: byte, v: byte) {
+    _psg_set_volume(ch, v)
+}
+
+/// the noise: its kind (COLECO_PSG_NOISE_PERIODIC or COLECO_PSG_NOISE_WHITE) and its rate
+/// (COLECO_PSG_NOISE_HIGH, _MEDIUM, _LOW or _TONE_2), started again
+inline fn coleco_psg_set_noise(kind: byte, rate: byte) {
+    _psg_set_noise(kind, rate)
+}
+
+/// a tune on a tone channel, from its first note
+inline fn coleco_psg_play(ch: byte, tune: *byte) {
+    _psg_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn coleco_psg_is_playing(ch: byte): bool {
+    return _psg_is_playing(ch)
+}
+
+/// the channel silent (COLECO_PSG_NOISE's too), its tune stopped
+inline fn coleco_psg_stop(ch: byte) {
+    _psg_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn coleco_psg_stop_all() {
+    _psg_stop_all()
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the channels to the chip (the noise's
+/// register only after coleco_psg_set_noise). Once a frame
+inline fn coleco_psg_update() {
+    _psg_update()
+}

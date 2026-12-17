@@ -108,7 +108,9 @@ private:
     unsigned         _registerCount;
     bool             _atReturn;   /* stopped at a return of a function with a frame */
 
+    /* `size` bytes at `at` as a number, in the target's order (big()). */
     bool read(const RdpAddress &at, unsigned size, uint64_t *out) const;
+    bool big() const;   /* the program's values big-endian (IDEVariables) */
     bool stackPointer(RdpAddress *out) const;
     bool caller(const IDEFrame &f, IDEFrame *out) const;
     bool scan(const IDEFrame &f, IDEFrame *out) const;

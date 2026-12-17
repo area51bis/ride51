@@ -73,12 +73,17 @@ static bool opt_screenshot_at(void *o, const char *v)
     return ((EmuOptions *)o)->screenshot_at > 0;
 }
 
-bool emu_parse_address(const char *v, long *address)
+bool emu_parse_address_to(const char *v, long top, long *address)
 {
     char *end;
     *address = strtol(v, &end, 16);
     return *v != '\0' && (*end == '\0' || ((*end == 'h' || *end == 'H') && end[1] == '\0')) &&
-           *address >= 0 && *address <= 0xFFFF;
+           *address >= 0 && *address <= top;
+}
+
+bool emu_parse_address(const char *v, long *address)
+{
+    return emu_parse_address_to(v, 0xFFFF, address);
 }
 
 static bool opt_screen(void *o, const char *v)
@@ -115,11 +120,42 @@ static const EmuOption *find(const EmuOption *table, size_t count, const char *n
     return NULL;
 }
 
+/* --id (a toggle on) or --id VALUE of a setting at argv[*i]: 1 read, 0 not a setting's, -1
+ * wrong */
+static int parse_setting(EmuUi *ui, int argc, char **argv, int *i)
+{
+    const char *name = argv[*i];
+    bool off = strncmp(name, "--no-", 5) == 0;   /* a toggle off: --no-ID */
+    int k = ui != NULL && name[1] == '-'
+                ? emu_ui_setting(ui, name + (off ? 5 : 2), strlen(name + (off ? 5 : 2)))
+                : -1;
+    if (k < 0 || !ui->settings[k].option || (off && ui->settings[k].choices != NULL)) {
+        return 0;
+    }
+    ui->given[k] = true;
+    if (ui->settings[k].choices == NULL) {
+        ui->values[k] = !off;
+        return 1;
+    }
+    if (*i + 1 >= argc ||
+        (ui->values[k] = emu_setting_value_index(&ui->settings[k], argv[++*i])) < 0) {
+        return -1;
+    }
+    return 1;
+}
+
 int emu_options_parse(int argc, char **argv, EmuOptions *common, const EmuOption *own,
                       size_t own_count, void *own_options)
 {
     int i;
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+        int setting = parse_setting(common->ui, argc, argv, &i);
+        if (setting != 0) {
+            if (setting < 0) {
+                return -1;
+            }
+            continue;
+        }
         const EmuOption *opt = find(own, own_count, argv[i]);
         void *target = own_options;
         if (opt == NULL) {

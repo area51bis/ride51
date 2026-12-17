@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z88dk-keypad",
+  "settings": {
+    "toolchain": "z88dk"
+  },
+  "targets": {
+    "coleco": {
+      "platform": "coleco",
+      "settings": {}
+    }
+  }
+}

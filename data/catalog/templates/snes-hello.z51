@@ -1,0 +1,29 @@
+// A Z51 program for SNES (14-z51-language.md, D-141): a LoROM cartridge, the 65816 in
+// native mode; the VRAM written by the NMI each frame; halt() waits for the next frame. Pad 1's
+// left and right move the sprite.
+
+import "snes/screen"
+import "snes/text"
+import "snes/sprites"
+import "snes/pads"
+
+/// a ball: sprite tile 0, color 15 of the sprites' first palette
+const BALL: byte[8] = [0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C]
+
+fn main() {
+    snes_set_palette_color(SNES_PALETTE_BACKGROUND + 15, snes_get_rgb(31, 31, 31))   // the text
+    snes_set_palette_color(SNES_PALETTE_SPRITES + 15, snes_get_rgb(31, 31, 0))       // the ball
+    snes_set_screen_visible(false)   // (the font's tiles written at once)
+    snes_set_cursor_pos((SNES_TEXT_COLUMNS - 13) / 2, SNES_TEXT_ROWS / 2)
+    snes_print("Hello, world!\0")
+    snes_set_mono_sprite_tiles(0, &BALL[0], 1, 15, 0)
+    snes_set_screen_visible(true)
+    var x: word = 124
+    loop {
+        snes_put_oam_sprite(0, x, 140, 0)
+        halt()
+        var pad: word = snes_get_pad(1)
+        if pad & SNES_PAD_LEFT != 0 { x -= 1 }
+        if pad & SNES_PAD_RIGHT != 0 { x += 1 }
+    }
+}

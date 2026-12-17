@@ -13,7 +13,7 @@ var msx_engine_regs: byte[15]
 /// until the command running ends (S#2's CE)
 asm fn msx_wait_engine() {
 wait:
-    call msx_hold_interrupts
+    call tms_hold_interrupts
     ld a,2
     out (0x99),a
     ld a,0x8F
@@ -24,7 +24,7 @@ wait:
     out (0x99),a
     ld a,0x8F
     out (0x99),a
-    call msx_release_interrupts
+    call tms_release_interrupts
     bit 0,b
     jr nz,wait
     ret
@@ -38,7 +38,7 @@ asm fn msx_run_engine(arg: byte in C, command: byte in B) {
     ld a,b
     ld (msx_engine_regs+14),a
     call msx_wait_engine
-    call msx_hold_interrupts
+    call tms_hold_interrupts
     ld a,32
     out (0x99),a
     ld a,0x91
@@ -46,7 +46,7 @@ asm fn msx_run_engine(arg: byte in C, command: byte in B) {
     ld hl,msx_engine_regs
     ld bc,0x0F9B
     otir
-    jp msx_release_interrupts
+    jp tms_release_interrupts
 }
 
 /// msx_engine_regs' source (SX, SY)

@@ -71,6 +71,7 @@ protected:
         _structure = new IDEStructurePanel(_documents, _navigator);
         dock()->addPanel(_structure);
         _builder = new IDEBuilder(_documents, _workspace, dock(), commands(), loop(), *_tools);
+        _projects->panel()->setResourcePreviewer(_builder);
         _debugger = new IDEDebugger(_documents, _builder, dock(), commands(), loop());
         _debugger->setApplication(this);
         _help = new IDEHelp(_documents, *_tools, commands(), dock());
@@ -85,6 +86,14 @@ protected:
             app_dir(APP_DIR_CONFIG, name(), &state, NULL);
             core_path_append(&state, CORE_STR_LIT("projects.json"));
             _projects->setRecentFile(core_strbuf_cstr(&state));
+            core_strbuf_clear(&state);   /* the trusted ones (D-114): config/ride51/trusted.json */
+            app_dir(APP_DIR_CONFIG, name(), &state, NULL);
+            core_path_append(&state, CORE_STR_LIT("trusted.json"));
+            _projects->trustedProjects().setFile(core_strbuf_cstr(&state));
+            core_strbuf_clear(&state);   /* and RIDE51's own examples */
+            if (app_dir(APP_DIR_EXAMPLES, NULL, &state, NULL) == CORE_STATUS_OK) {
+                _projects->trustedProjects().setExamples(core_strbuf_cstr(&state));
+            }
             core_strbuf_fini(&state);
         }
         addCommands();
@@ -364,6 +373,14 @@ private:
         edit->addSeparator();
         edit->addCommand(UI_COMMAND_COMPLETE);
         edit->addCommand(UI_COMMAND_DOCUMENTATION);
+        {   /* IntelliJ's Code ▸ Folding */
+            UIMenu *folding = new UIMenu("&Folding");
+            folding->addCommand(UI_COMMAND_EXPAND_REGION);
+            folding->addCommand(UI_COMMAND_COLLAPSE_REGION);
+            folding->addCommand(UI_COMMAND_EXPAND_ALL_REGIONS);
+            folding->addCommand(UI_COMMAND_COLLAPSE_ALL_REGIONS);
+            edit->addSubmenu(folding);
+        }
         search->addCommand("search.find");
         search->addCommand("search.replace");
         search->addCommand("search.findNext");

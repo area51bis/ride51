@@ -64,7 +64,7 @@
         ],
         "zx-link": [
             "link-base",
-            ["zx.output", "sna", "-subtype=sna"], ["zx.output", "tap", ""],
+            ["zx.output", "sna", "-subtype=sna"], ["zx.output", "tap", ""], ["zx.output", "tzx", ""],
             ["zx.output", "trd", ""], ["zx.output", "dsk", ""],
             ["zx.machine", "48k", ""], ["zx.machine", "128k", "-Cz--128"],
             ["zx.machine", "plus2a", "-Cz--128"], ["zx.machine", "plus3", "-Cz--128"],
@@ -86,10 +86,15 @@
             "link-base",
             ["msx.output", "rom", "-subtype=rom"], ["msx.output", "cas", ""]
         ],
+        // A cartridge of the classic library alone (the new one has no SG-1000 or ColecoVision
+        // target): appmake's 32 KB ROM, named as the output.
+        "classic-link": [
+            ["tool.z88dk.library", "classic", ""],
+            "link-base"
+        ],
         "libraries": [["build.libraries", null, "-l${item}"], "$libraries.link"]
     },
     "object": "${objectDir}/${stem}.o",
-    "includes": ["${root}/include"],
     "symbols": "${build}/${name}.map",
     "symbolFormat": "z88dk-map",
     "lineFormat": "z80asm-listing",
@@ -99,8 +104,6 @@
         {
             "platform": "zxspectrum",
             "output": "${build}/${name}.${zx.output}",
-            // the classic library's machine headers, as its configuration gives zcc (<zx.h>)
-            "includes": ["${root}/include/arch/zx", "${root}/include"],
             "newProject": { "main": "src/main.c", "template": "hello.c" },
             "steps": [
                 { "kind": "compile", "sources": "*.c", "tool": "z88dk",
@@ -194,6 +197,63 @@
             ]
         },
         {
+            // What it makes for the ZX81 (D-146): a .p program (appmake's, named as the
+            // output), with the classic library; its C keeps IY for the ROM (zcc swaps IX and
+            // IY), so its assembler sources are assembled with them swapped too (-IXIY). Its
+            // zcc target and its assembler's CPU variables: the ZX80's are others.
+            "platform": "zx81",
+            "variables": { "target": "+zx81", "cpu": "-IXIY" },
+            "output": "${build}/${name}.p",
+            "newProject": { "main": "src/main.c", "template": "zx81-hello.c" },
+            "requirements": [
+                { "if": "tool.z88dk.library=new", "needs": "tool.z88dk.library=classic",
+                  "why": "z88dk's new library has no ZX81 target: choose the classic library" }
+            ],
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} -vn -c -MD -o ${object}",
+                  "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} -vn -compiler=sdcc -c -MD -o ${object}",
+                  "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} ${cpu} -l -I${root}/lib -D__SCCZ80 -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sccz80", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} ${cpu} -l -I${root}/lib -D__SDCC -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} -vn -m -create-app -Cz-o -Cz${output} -o ${build}/${name}.bin",
+                  "options": ["classic-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} -vn -compiler=sdcc -m -create-app -Cz-o -Cz${output} -o ${build}/${name}.bin",
+                  "options": ["classic-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        },
+        {
+            // The ZX80's (D-146): the ZX81's with zcc's zx80 target (a .o program; its C keeps
+            // IY as it is, so its assembler sources too).
+            "platform": "zx80",
+            "like": "zx81",
+            "variables": { "target": "+zx80", "cpu": "-mz80" },
+            "output": "${build}/${name}.o",
+            "newProject": { "main": "src/main.c", "template": "zx81-hello.c" },
+            "requirements": [
+                { "if": "tool.z88dk.library=new", "needs": "tool.z88dk.library=classic",
+                  "why": "z88dk's new library has no ZX80 target: choose the classic library" }
+            ]
+        },
+        {
             // What it makes for the MSX: a cartridge (appmake's .rom, 16 KB banks at 4000h) or
             // a tape's binary program (.cas, at 9C40h by default), with the classic library.
             "platform": "msx",
@@ -237,19 +297,19 @@
         {
             // What it makes for the Master System: a cartridge (appmake's .sms, its header and
             // checksum written), with either library; the new project's main.c is the classic
-            // library's (its font and sms.h).
+            // library's (its font and sms.h). Its zcc subtype a variable: the Game Gear's is
+            // another.
             "platform": "sms",
+            "variables": { "subtype": "-subtype=default" },
             "output": "${build}/${name}.sms",
-            // the classic library's machine headers, as its configuration gives zcc (<sms.h>)
-            "includes": ["${root}/include/arch/sms", "${root}/include"],
             "newProject": { "main": "src/main.c", "template": "sms-hello.c" },
             "steps": [
                 { "kind": "compile", "sources": "*.c", "tool": "z88dk",
-                  "command": "${bin}/zcc${exe} +sms -vn -c -MD -o ${object}",
+                  "command": "${bin}/zcc${exe} +sms ${subtype} -vn -c -MD -o ${object}",
                   "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
                   "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
                 { "kind": "compile", "sources": "*.c", "tool": "z88dk",
-                  "command": "${bin}/zcc${exe} +sms -vn -compiler=sdcc -c -MD -o ${object}",
+                  "command": "${bin}/zcc${exe} +sms ${subtype} -vn -compiler=sdcc -c -MD -o ${object}",
                   "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
                   "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
                 { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
@@ -273,13 +333,80 @@
                   "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
                   "lines": "${objectDir}/${stem}.lis" },
                 { "kind": "link", "tool": "z88dk",
-                  "command": "${bin}/zcc${exe} +sms -vn -m -create-app -o ${build}/${name}.bin",
+                  "command": "${bin}/zcc${exe} +sms ${subtype} -vn -m -create-app -o ${build}/${name}.bin",
                   "options": ["sccz80-library", "link-base"], "inputs": "${object}",
                   "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
                 { "kind": "link", "tool": "z88dk",
-                  "command": "${bin}/zcc${exe} +sms -vn -compiler=sdcc -m -create-app -o ${build}/${name}.bin",
+                  "command": "${bin}/zcc${exe} +sms ${subtype} -vn -compiler=sdcc -m -create-app -o ${build}/${name}.bin",
                   "options": ["sdcc-library", "link-base"], "inputs": "${object}",
                   "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        },
+        {
+            // The Game Gear's: the Master System's with zcc's gamegear subtype (its crt's
+            // palette and console in the LCD's window; appmake's .gg).
+            "platform": "gg",
+            "like": "sms",
+            "variables": { "subtype": "-subtype=gamegear" },
+            "output": "${build}/${name}.gg",
+            "newProject": { "main": "src/main.c", "template": "gg-hello.c" }
+        },
+        {
+            // What it makes for the SG-1000 (D-124; it runs on the SC-3000 too): a cartridge
+            // (zcc's sc3000 target, its rom subtype: code from 0000h, the RAM at C000h), with
+            // the classic library. Its zcc target and subtype variables: the ColecoVision's are
+            // others.
+            "platform": "sg1000",
+            "variables": { "target": "+sc3000", "subtype": "-subtype=rom" },
+            "output": "${build}/${name}.sg",
+            "newProject": { "main": "src/main.c", "template": "sg1000-hello.c" },
+            "requirements": [
+                { "if": "tool.z88dk.library=new", "needs": "tool.z88dk.library=classic",
+                  "why": "z88dk's new library has no SG-1000 target: choose the classic library" }
+            ],
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} ${subtype} -vn -c -MD -o ${object}",
+                  "options": ["sccz80"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "compile", "sources": "*.c", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} ${subtype} -vn -compiler=sdcc -c -MD -o ${object}",
+                  "options": ["sdcc"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling", "when": "tool.z88dk.compiler=sdcc" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib -D__SCCZ80 -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sccz80", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "compile", "sources": "*.asm", "tool": "z88dk",
+                  "command": "${bin}/z88dk-z80asm${exe} -mz80 -l -I${root}/lib -D__SDCC -I${sourceDir} -O${objectDir}",
+                  "options": ["assembler-common", ["tool.z88dk.library", "classic", ""]],
+                  "inputs": "${sourceName}", "dependencies": "scan", "verb": "Assembling",
+                  "when": "tool.z88dk.compiler=sdcc", "workingDir": "${sourceDir}",
+                  "lines": "${objectDir}/${stem}.lis" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} ${subtype} -vn -m -create-app -Cz-o -Cz${output} -o ${build}/${name}.bin",
+                  "options": ["classic-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sccz80" },
+                { "kind": "link", "tool": "z88dk",
+                  "command": "${bin}/zcc${exe} ${target} ${subtype} -vn -compiler=sdcc -m -create-app -Cz-o -Cz${output} -o ${build}/${name}.bin",
+                  "options": ["classic-link"], "inputs": "${object}",
+                  "after": ["libraries"], "verb": "Linking", "when": "tool.z88dk.compiler=sdcc" }
+            ]
+        },
+        {
+            // The ColecoVision's (D-128): the SG-1000's with zcc's coleco target (code from
+            // 8000h after the cartridge's header, the RAM at 7000h; its console's characters
+            // the BIOS's, at 15A3h).
+            "platform": "coleco",
+            "like": "sg1000",
+            "variables": { "target": "+coleco", "subtype": "-subtype=default" },
+            "output": "${build}/${name}.col",
+            "newProject": { "main": "src/main.c", "template": "coleco-hello.c" },
+            "requirements": [
+                { "if": "tool.z88dk.library=new", "needs": "tool.z88dk.library=classic",
+                  "why": "z88dk's new library has no ColecoVision target: choose the classic library" }
             ]
         }
     ]

@@ -144,7 +144,8 @@ static bool sameList(const UIStringList &a, const UIStringList &b)
     return true;
 }
 
-bool IDEBuildRecord::upToDate(const char *output, const UIStringList &command) const
+bool IDEBuildRecord::upToDate(const char *output, const UIStringList &command,
+                              const UIStringList &written) const
 {
     const Record *r = find(output);
     PlatFileInfo  out, in;
@@ -155,7 +156,8 @@ bool IDEBuildRecord::upToDate(const char *output, const UIStringList &command) c
         return false;
     }
     for (i = 0; i < r->inputs.count(); i++) {
-        if (plat_file_info(r->inputs.at(i).cStr(), &in, NULL) != CORE_STATUS_OK ||
+        if (written.find(r->inputs.at(i).cStr()) >= 0 ||
+            plat_file_info(r->inputs.at(i).cStr(), &in, NULL) != CORE_STATUS_OK ||
             in.mtime_ns > out.mtime_ns) {
             return false;
         }

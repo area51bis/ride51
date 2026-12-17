@@ -1,6 +1,7 @@
 #include "ide/tools/IDEToolArchive.h"
 
 #include "core/alloc.h"
+#include "core/inflate.h"
 #include "core/path.h"
 #include "core/tar.h"
 #include "core/xz.h"
@@ -12,7 +13,7 @@
 
 enum {
     READ_CHUNK = 1 << 20,           /* bytes of the archive read at a time */
-    XZ_OUT = 1 << 16,
+    OUT_CHUNK = 1 << 16,
     DICT_MAX = 64 << 20             /* xz -9 */
 };
 
@@ -216,27 +217,49 @@ static CoreStatus tarEnd(void *user, CoreError *err)
     return closeFile(*(IDEToolArchive::Unpacking *)user, err);
 }
 
-CoreStatus IDEToolArchive::unpackTarXz(Unpacking &u, const char *archive, CoreError *err)
+/* A tar reader whose entries go where `u` says. */
+static CoreTar *createTar(IDEToolArchive::Unpacking &u)
 {
     CoreTarSink sink;
+    sink.user = &u;
+    sink.entry = tarEntry;
+    sink.data = tarData;
+    sink.end = tarEnd;
+    return core_tar_create(&sink);
+}
+
+/* The tar's end checked (when all went well), the file it was writing closed; `status`
+ * goes on. */
+static CoreStatus finishTar(IDEToolArchive::Unpacking &u, CoreTar *tar, CoreStatus status,
+                            CoreError *err)
+{
+    if (status == CORE_STATUS_OK) {
+        status = core_tar_finish(tar, err);
+    }
+    if (u.file) {
+        plat_file_close(u.file);
+        u.file = NULL;
+    }
+    core_tar_destroy(tar);
+    return status;
+}
+
+CoreStatus IDEToolArchive::unpackTarXz(Unpacking &u, const char *archive, CoreError *err)
+{
     CoreTar *tar;
     CoreXz *xz;
     PlatFile *in = NULL;
     uint8_t *chunk, *out;
     CoreStatus status;
 
-    sink.user = &u;
-    sink.entry = tarEntry;
-    sink.data = tarData;
-    sink.end = tarEnd;
     status = plat_file_open(archive, PLAT_FILE_READ, &in, err);
     if (status != CORE_STATUS_OK) {
         return status;
     }
-    tar = core_tar_create(&sink);
+    tar = createTar(u);
     xz = core_xz_create(DICT_MAX);
     chunk = (uint8_t *)core_alloc(READ_CHUNK);
-    out = (uint8_t *)core_alloc(XZ_OUT);
+    out = (uint8_t *)core_alloc(OUT_CHUNK);
     for (;;) {
         size_t got = 0, at = 0;
         status = plat_file_read(in, chunk, READ_CHUNK, &got, err);
@@ -246,12 +269,12 @@ CoreStatus IDEToolArchive::unpackTarXz(Unpacking &u, const char *archive, CoreEr
         core_atomic_add_i64(u.done, (int64_t)got);
         while (status == CORE_STATUS_OK) {
             size_t used, made;
-            status = core_xz_decode(xz, chunk + at, got - at, &used, out, XZ_OUT, &made, err);
+            status = core_xz_decode(xz, chunk + at, got - at, &used, out, OUT_CHUNK, &made, err);
             at += used;
             if (status == CORE_STATUS_OK && made > 0) {
                 status = core_tar_feed(tar, out, made, err);
             }
-            if (at == got && made < XZ_OUT) {
+            if (at == got && made < OUT_CHUNK) {
                 break;
             }
         }
@@ -265,19 +288,41 @@ CoreStatus IDEToolArchive::unpackTarXz(Unpacking &u, const char *archive, CoreEr
     if (status == CORE_STATUS_OK) {
         status = core_xz_finish(xz, err);
     }
-    if (status == CORE_STATUS_OK) {
-        status = core_tar_finish(tar, err);
-    }
-    if (u.file) {
-        plat_file_close(u.file);
-        u.file = NULL;
-    }
+    status = finishTar(u, tar, status, err);
     core_free(out);
     core_free(chunk);
     core_xz_destroy(xz);
-    core_tar_destroy(tar);
     plat_file_close(in);
     return status;
+}
+
+/* ---- tar.gz: the archive inflated whole (gzip keeps its size), then read as a tar ---- */
+
+CoreStatus IDEToolArchive::unpackTarGz(Unpacking &u, const char *archive, CoreError *err)
+{
+    char *bytes = NULL;
+    uint8_t *out;
+    size_t size = 0, capacity, made = 0, at;
+    CoreStatus status = plat_file_read_all(archive, &bytes, &size, err);
+    if (status != CORE_STATUS_OK) {
+        return status;
+    }
+    capacity = core_gzip_size((const uint8_t *)bytes, size);
+    out = (uint8_t *)core_alloc(capacity > 0 ? capacity : 1);
+    status = core_gzip_inflate((const uint8_t *)bytes, size, out, capacity, &made, err);
+    core_free(bytes);
+    CoreTar *tar = createTar(u);
+    for (at = 0; status == CORE_STATUS_OK && at < made; at += OUT_CHUNK) {
+        size_t n = made - at < (size_t)OUT_CHUNK ? made - at : (size_t)OUT_CHUNK;
+        status = core_tar_feed(tar, out + at, n, err);
+        core_atomic_store_i64(u.done, (int64_t)((double)size * (double)at / (double)made));
+        if (status == CORE_STATUS_OK && cancelled(u.cancel)) {
+            status = cancelledError(err);
+        }
+    }
+    core_atomic_store_i64(u.done, (int64_t)size);
+    core_free(out);
+    return finishTar(u, tar, status, err);
 }
 
 /* ---- ZIP ----------------------------------------------------------------------------- */
@@ -354,9 +399,13 @@ CoreStatus IDEToolArchive::unpack(const char *archive, const IDEToolDownload &do
     core_strbuf_init(&u.target);
     core_strbuf_init(&u.rel);
     status = plat_dir_create_all(dest, err);
+    /* by IDEToolArchiveFormat */
+    static CoreStatus (*const UNPACK[IDE_TOOL_ARCHIVE_FORMATS])(Unpacking &, const char *,
+                                                                CoreError *) = {
+        unpackTarXz, unpackTarGz, unpackZip
+    };
     if (status == CORE_STATUS_OK) {
-        status = download.format == IDE_TOOL_ZIP ? unpackZip(u, archive, err)
-                                                 : unpackTarXz(u, archive, err);
+        status = UNPACK[download.format](u, archive, err);
     }
     core_strbuf_fini(&u.target);
     core_strbuf_fini(&u.rel);

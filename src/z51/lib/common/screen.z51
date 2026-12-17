@@ -1,7 +1,9 @@
 /// screen.z51 — the screen, the same on every machine: its size, clearing it, scrolling it. Made
-/// of the machine's module (zx/screen, cpc/screen, msx/screen, sms/screen). It clears in the
-/// colors the machine's module set (zx_set_ink, cpc_set_pen...); colors, the border and the
-/// screen modes are each machine's, there.
+/// of the machine's module (zx/screen, cpc/screen, msx/screen, sms/screen, gg/screen,
+/// nes/screen, snes/screen, c64/screen, zx81/screen: its block pixels' size; atari/screen,
+/// gb/screen). It
+/// clears in the colors the machine's module set (zx_set_ink, cpc_set_pen...); colors, the border
+/// and the screen modes are each machine's, there.
 #if ZX
 import "zx/graphics"
 import "zx/screen"
@@ -11,60 +13,178 @@ import "cpc/screen"
 #elif MSX
 import "msx/graphics"
 import "msx/screen"
+#elif SG_1000
+import "sg/graphics"
+import "sg/screen"
+#elif COLECOVISION
+import "coleco/graphics"
+import "coleco/screen"
 #elif MASTER_SYSTEM
 import "sms/screen"
+#elif GAME_GEAR
+import "gg/screen"
+#elif NES
+import "nes/screen"
+#elif GAME_BOY
+import "gb/screen"
+#elif SNES
+import "snes/screen"
+#elif C64
+import "c64/screen"
+import "c64/chars"
+#elif ATARI
+import "atari/screen"
+import "atari/chars"
+#elif ZX81
+import "zx81/graphics"
+import "zx81/screen"
 #endif
 
-/// the screen's pixels across and down
+/// the screen's pixels across and down (the C64's and the Atari's: its mode's, the multicolor
+/// bitmap's 160). A constant when the program's modes all have the same; with modes of others
+/// (more than one of the CPC's, the C64's or the Atari's multicolor bitmap and another, the
+/// MSX2's SCREEN 5 and another) there is
+/// no constant, and get_screen_w() and get_screen_h() give the mode's as it runs (each a
+/// constant's value when it does not change)
+#if (CPC && CPC_MODES > 1) || (C64 && C64_SCREENS > 1 && defined(C64_SCREEN_4))
+#define _SCREEN_W_CHANGES
+#elif ATARI && ATARI_SCREENS > 1 && defined(ATARI_SCREEN_3)
+#define _SCREEN_W_CHANGES
+#endif
+#if MSX && MSX_SCREENS > 1 && defined(MSX_SCREEN_5)
+#define _SCREEN_H_CHANGES
+#endif
+
+#if !defined(_SCREEN_W_CHANGES)
 #if ZX
 const SCREEN_W = ZX_SCREEN_W
 #elif CPC
 const SCREEN_W = CPC_SCREEN_W
-#elif MSX
-const SCREEN_W = MSX_SCREEN_W
+#elif MSX || SG_1000 || COLECOVISION
+const SCREEN_W = TMS_SCREEN_W
 #elif MASTER_SYSTEM
 const SCREEN_W = SMS_SCREEN_W
+#elif GAME_GEAR
+const SCREEN_W = GG_SCREEN_W
+#elif NES
+const SCREEN_W = NES_SCREEN_W
+#elif GAME_BOY
+const SCREEN_W = GB_SCREEN_W
+#elif SNES
+const SCREEN_W = SNES_SCREEN_W
+#elif C64
+const SCREEN_W = C64_BITMAP_W
+#elif ATARI
+const SCREEN_W = ATARI_BITMAP_W
+#elif ZX81
+const SCREEN_W = ZX81_SCREEN_W
+#endif
 #endif
 
+#if !defined(_SCREEN_H_CHANGES)
 #if ZX
 const SCREEN_H = ZX_SCREEN_H
 #elif CPC
 const SCREEN_H = CPC_SCREEN_H
-#elif MSX
-const SCREEN_H = MSX_SCREEN_H
+#elif MSX || SG_1000 || COLECOVISION
+const SCREEN_H = TMS_SCREEN_H
 #elif MASTER_SYSTEM
 const SCREEN_H = SMS_SCREEN_H
+#elif GAME_GEAR
+const SCREEN_H = GG_SCREEN_H
+#elif NES
+const SCREEN_H: byte = 224         // the lines a TV shows: the NES's 8-231
+#elif GAME_BOY
+const SCREEN_H = GB_SCREEN_H
+#elif SNES
+const SCREEN_H = SNES_SCREEN_H
+#elif C64
+const SCREEN_H = C64_SCREEN_H
+#elif ATARI
+const SCREEN_H = ATARI_SCREEN_H
+#elif ZX81
+const SCREEN_H = ZX81_SCREEN_H
+#endif
 #endif
 
-/// the screen: x a byte, 0-255 (the CPC's mode 2: a word); y 0-191
+/// the screen's pixels across in the mode now
+inline fn get_screen_w(): word {
+#if !defined(_SCREEN_W_CHANGES)
+    return SCREEN_W
+#elif CPC
+    return CPC_SCREEN_W
+#elif C64
+    return C64_BITMAP_W
+#else
+    return ATARI_BITMAP_W
+#endif
+}
+
+/// the screen's lines in the mode now
+inline fn get_screen_h(): byte {
+#if !defined(_SCREEN_H_CHANGES)
+    return SCREEN_H
+#else
+    return TMS_SCREEN_H
+#endif
+}
+
+/// the screen: x a byte, 0-255 (the CPC's mode 2 and the C64: a word); y 0-191
 #if ZX
 type ScreenX = ZxScreenX
 #elif CPC
 type ScreenX = CpcScreenX
-#elif MSX
-type ScreenX = MsxScreenX
+#elif MSX || SG_1000 || COLECOVISION
+type ScreenX = TmsScreenX
 #elif MASTER_SYSTEM
 type ScreenX = byte
+#elif GAME_GEAR
+type ScreenX = byte
+#elif NES
+type ScreenX = byte
+#elif GAME_BOY
+type ScreenX = byte
+#elif SNES
+type ScreenX = byte
+#elif C64
+type ScreenX = word
+#elif ATARI
+type ScreenX = word
+#elif ZX81
+type ScreenX = Zx81ScreenX
 #endif
 
 /// colors of the machine's palette, set by set_palette: n of them from color `first`, in the
 /// machine's own form (the CPC's colors 0-26 of its pens, the Master System's sms_get_rgb's, the
-/// MSX2's two bytes each); imgconv --palette makes them. The Spectrum and the MSX1 have no
-/// palette: n 0
+/// Game Gear's gg_get_rgb's, the MSX2's two bytes each, the NES's colors 0-63, the Game Boy
+/// Color's gb_get_rgb's (nothing on the others), the Atari's color
+/// registers: 0-3 the players', 4-7 the playfield's, 8 the background's); imgconv --palette
+/// makes them. The Spectrum, the MSX1, the C64 and the ZX81 have no palette: n 0
 struct Palette {
     first: byte
     n: byte
     colors: *byte
 }
 
-/// the palette's colors on the screen at once (nothing on the Spectrum and the MSX1)
+/// the palette's colors on the screen at once (nothing on the Spectrum, the MSX1, the C64 and
+/// the ZX81)
 inline fn set_palette(p: *Palette) {
 #if CPC
     cpc_set_pen_colors(p->first, p->colors, p->n)
 #elif MASTER_SYSTEM
     sms_set_palette(p->first, p->colors, p->n)
+#elif GAME_GEAR
+    gg_set_palette(p->first, (*word)p->colors, p->n)
+#elif NES
+    nes_set_palette(p->first, p->colors, p->n)
+#elif GAME_BOY
+    gb_set_palette(p->first, (*word)p->colors, p->n)
+#elif SNES
+    snes_set_palette(p->first, (*word)p->colors, p->n)
 #elif MSX2
     msx_set_palette(p->first, p->colors, p->n)
+#elif ATARI
+    for i in 0..<p->n { mem[ATARI_COLPM0 + (word)(p->first + i)] = p->colors[i] }
 #endif
 }
 
@@ -74,10 +194,24 @@ inline fn clear_screen() {
     zx_clear_screen()
 #elif CPC
     cpc_clear_screen()
-#elif MSX
-    msx_clear_screen()
+#elif MSX || SG_1000 || COLECOVISION
+    tms_clear_screen()
 #elif MASTER_SYSTEM
     sms_clear_screen()
+#elif GAME_GEAR
+    gg_clear_screen()
+#elif NES
+    nes_clear_screen()
+#elif GAME_BOY
+    gb_clear_screen()
+#elif SNES
+    snes_clear_screen()
+#elif C64
+    c64_clear_screen()
+#elif ATARI
+    atari_clear_screen()
+#elif ZX81
+    zx81_clear_screen()
 #endif
 }
 
@@ -87,22 +221,43 @@ inline fn scroll_up() {
     zx_scroll_up()
 #elif CPC
     cpc_scroll_up()
-#elif MSX
-    msx_scroll_up()
+#elif MSX || SG_1000 || COLECOVISION
+    tms_scroll_up()
 #elif MASTER_SYSTEM
     sms_scroll_up()
+#elif GAME_GEAR
+    gg_scroll_up()
+#elif NES
+    nes_scroll_up()
+#elif GAME_BOY
+    gb_scroll_up()
+#elif SNES
+    snes_scroll_up()
+#elif C64
+    c64_scroll_up()
+#elif ATARI
+    atari_scroll_up()
+#elif ZX81
+    zx81_scroll_up()
 #endif
 }
 
-#if ZX || CPC || MSX
-/// a rectangle of cells cleared: every pixel off, the cells in the colors set
+#if ZX || CPC || MSX || SG_1000 || COLECOVISION || C64 || ZX81 || ATARI
+/// a rectangle of cells cleared: every pixel off, the cells in the colors set (the C64's and the
+/// Atari's: character 0)
 inline fn clear_rect(x: byte, y: byte, w: byte, h: byte) {
 #if ZX
     zx_clear_rect(x, y, w, h)
 #elif CPC
     cpc_clear_rect(x, y, w, h)
-#elif MSX
-    msx_clear_rect(x, y, w, h)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_clear_rect(x, y, w, h)
+#elif C64
+    c64_fill_chars(x, y, w, h, 0)
+#elif ATARI
+    atari_fill_chars(x, y, w, h, 0)
+#elif ZX81
+    zx81_clear_rect(x, y, w, h)
 #endif
 }
 #endif

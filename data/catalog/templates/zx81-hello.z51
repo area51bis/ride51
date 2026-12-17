@@ -1,0 +1,23 @@
+// A Z51 program for ZX81 with 16 KB (14-z51-language.md, D-146): a .p that LOAD runs, in
+// SLOW mode (the screen shown, the program running while the ROM is in its margins); halt()
+// waits for the next frame. 5 and 8 move the block left and right.
+
+import "zx81/screen"
+import "zx81/text"
+import "zx81/graphics"
+import "zx81/keys"
+
+fn main() {
+    zx81_set_cursor_pos((ZX81_COLUMNS - 13) / 2, ZX81_ROWS / 2)
+    zx81_print("Hello, world!\0")
+    var x: byte = 31
+    loop {
+        zx81_fill_rect(x, 40, 2, 2)
+        halt()
+        zx81_set_draw_mode(ZX81_DRAW_RESET)
+        zx81_fill_rect(x, 40, 2, 2)
+        zx81_set_draw_mode(ZX81_DRAW_SET)
+        if zx81_is_key_down(ZX81_KEY_5) && x > 0 { x -= 1 }
+        if zx81_is_key_down(ZX81_KEY_8) && x < 62 { x += 1 }
+    }
+}

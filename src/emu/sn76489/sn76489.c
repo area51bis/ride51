@@ -56,17 +56,32 @@ static void shift_noise(Sn76489 *sn)
     sn->out[SN_NOISE] = (uint8_t)(l & 1u);
 }
 
-/* The level of every channel now. */
-static int32_t level_now(const Sn76489 *sn)
+#define STEREO_BOTH 0xFFu        /* every channel to both sides */
+
+/* The level now of the channels in `channels` (a bit each, tone 0 bit 0). */
+static int32_t level_now(const Sn76489 *sn, unsigned channels)
 {
     int32_t level = 0;
     unsigned c;
     for (c = 0; c < SN_CHANNELS; c++) {
-        if (sn->out[c]) {
+        if (sn->out[c] && ((channels >> c) & 1u)) {
             level += LEVEL[sn->volume[c]];
         }
     }
     return level;
+}
+
+/* `k` steps at the levels now added to each side's sum (both the same without stereo). */
+static void sum_levels(Sn76489 *sn, uint64_t k)
+{
+    if (sn->stereo == STEREO_BOTH) {
+        int64_t level = (int64_t)level_now(sn, 0x0Fu) * (int64_t)k;
+        sn->sum[0] += level;
+        sn->sum[1] += level;
+    } else {
+        sn->sum[0] += (int64_t)level_now(sn, sn->stereo >> 4) * (int64_t)k;
+        sn->sum[1] += (int64_t)level_now(sn, sn->stereo & 0x0Fu) * (int64_t)k;
+    }
 }
 
 /* Steps until the next change of any output (a reload), at most `limit`. */
@@ -87,7 +102,7 @@ static void run_steps(Sn76489 *sn, uint64_t count)
     while (count > 0) {
         uint64_t k = next_change(sn, count);
         unsigned c;
-        sn->sum += (int64_t)level_now(sn) * (int64_t)k;
+        sum_levels(sn, k);
         sn->summed += (uint32_t)k;
         count -= k;
         for (c = 0; c < 3; c++) {
@@ -122,13 +137,21 @@ static bool quiet(const Sn76489 *sn)
 static void emit_frame(Sn76489 *sn)
 {
     int32_t *mix = emu_sound_at(sn->sound, sn->frame);
-    int32_t level = sn->summed != 0 && !sn->muted ? (int32_t)(sn->sum / (int64_t)sn->summed) : 0;
-    int32_t out = emu_high_pass(&sn->filter, level);
-    mix[0] += out;
-    mix[1] += out;
-    sn->sum = 0;
+    unsigned side;
+    for (side = 0; side < 2; side++) {
+        int32_t level = sn->summed != 0 && !sn->muted
+                            ? (int32_t)(sn->sum[side] / (int64_t)sn->summed) : 0;
+        mix[side] += emu_high_pass(&sn->filter[side], level);
+        sn->sum[side] = 0;
+    }
     sn->summed = 0;
     sn->frame++;
+}
+
+static void clear_sums(Sn76489 *sn)
+{
+    sn->sum[0] = sn->sum[1] = 0;
+    sn->summed = 0;
 }
 
 /* The chip up to master time `to`, mixing every frame done. */
@@ -139,21 +162,20 @@ static void advance(Sn76489 *sn, EmuTime to)
     if (!emu_sound_on(sound)) {
         sn->step = CORE_MAX(sn->step, target);
         sn->frame = emu_clock_ticks(&sound->clock, to);
-        sn->sum = 0;
-        sn->summed = 0;
+        clear_sums(sn);
         return;
     }
     if (sn->frame < sound->base) {
         sn->frame = sound->base;
-        sn->sum = 0;
-        sn->summed = 0;
+        clear_sums(sn);
     }
     while (sn->step < target) {
         uint64_t frame_end = emu_clock_ticks(&sn->steps,
                                              emu_clock_time(&sound->clock, sn->frame + 1));
         uint64_t until = CORE_MIN(target, frame_end);
         if (until > sn->step) {
-            if (quiet(sn) && emu_high_pass_at_rest(&sn->filter, 0)) {
+            if (quiet(sn) && emu_high_pass_at_rest(&sn->filter[0], 0) &&
+                emu_high_pass_at_rest(&sn->filter[1], 0)) {
                 sn->summed += (uint32_t)(until - sn->step);   /* silence */
             } else {
                 run_steps(sn, until - sn->step);
@@ -180,13 +202,19 @@ void sn_set_muted(Sn76489 *sn, EmuTime when, bool muted)
     sn->muted = muted;
 }
 
-void sn_init(Sn76489 *sn, SnVariant variant, EmuSound *sound, uint32_t clock_hz,
-             uint64_t master_hz)
+void sn_set_stereo(Sn76489 *sn, EmuTime when, uint8_t value)
+{
+    advance(sn, when);
+    sn->stereo = value;
+}
+
+void sn_init(Sn76489 *sn, SnVariant variant, EmuSound *sound, uint64_t master_hz,
+             unsigned divider)
 {
     memset(sn, 0, sizeof *sn);
     sn->sound = sound;
     sn->variant = (uint8_t)variant;
-    emu_clock_init(&sn->steps, clock_hz, 16, master_hz);
+    emu_clock_init(&sn->steps, master_hz, 16u * divider, master_hz);
     emu_sound_add_source(sound, update, sn);
     sn_reset(sn, 0);
 }
@@ -205,6 +233,7 @@ void sn_reset(Sn76489 *sn, EmuTime now)
     }
     sn->noise_phase = 0;
     sn->lfsr = SHIFT[sn->variant].top;
+    sn->stereo = STEREO_BOTH;
 }
 
 /* Register `r` (the latch's numbering) given `value`'s bits: `high` the data byte's. */

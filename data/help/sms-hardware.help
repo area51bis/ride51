@@ -1,11 +1,14 @@
-# The Master System's hardware (D-091, D-099): its VDP (mode 4), PSG, pads, memory and mapper,
-# ports, cartridge header and interrupts, as programs use them; checked against sms51
+# Master System's and Game Gear's hardware (D-091, D-099, D-115): its VDP (mode 4),
+# PSG, pads, memory and mapper, ports, cartridge header and interrupts, as programs use them;
+# Game Gear's differences in a section of their own, SG-1000's and SC-3000's (D-122,
+# D-124) in another, ColecoVision's (D-127, D-128) in a third (their TMS9918's topics the
+# MSX book's); checked against ride-sms
 # (src/emu/sms, src/emu/tms9918, src/emu/sn76489) and the Z51 library (src/z51/lib/sms).
 # The format: ide/help/IDEHelpBook.h.
 book Master System hardware
 shelf Master System
 place 65
-platforms sms
+platforms sms gg sg1000 coleco
 languages z80asm z51 c
 ignorecase
 text
@@ -18,6 +21,11 @@ text
     - the memory: the cartridge's ROM, the RAM, the Sega mapper (FFFCh-FFFFh) and the
       memory control (port 3Eh);
     - the cartridge's header ("TMR SEGA").
+
+    Game Gear is a Master System in a handheld: the same VDP (its 315-5378), PSG, memory
+    and mapper; its differences are in [[Game Gear]]. SG-1000 and SC-3000 came
+    before it, a TMS9918 in place of its VDP: [[SG-1000]]. ColecoVision, Coleco's, has
+    SG-1000's chips: [[ColecoVision]].
 
     Each topic gives the port or the address as programs use them.
 
@@ -104,14 +112,14 @@ text
         9    the vertical scroll (lines up; 0-223 in 192 lines)
         10   the line interrupt's count: lines between two
 
-    Mode 4 is M4 set (register 0's bit 2); M1 and M2 with it give the Master System II's
+    Mode 4 is M4 set (register 0's bit 2); M1 and M2 with it give Master System II's
     224 and 240 lines.
 see Mode 4, Interrupts (SMS)
 
 topic Mode 4
 also mode 4, tiles, name table
 text
-    The Master System's own mode: 256 x 192 pixels, 32 x 24 tiles of 8 x 8 (28 rows in the
+    Master System's own mode: 256 x 192 pixels, 32 x 24 tiles of 8 x 8 (28 rows in the
     name table: the vertical scroll wraps at 224 lines), 16 colors a tile from one of two
     palettes of 16.
 
@@ -312,7 +320,7 @@ also DDh, 0DDh, 0xDD, #DD, C1h, 0C1h, pad 2
 syntax
     in a,(0DDh)
 text
-    Pad 2's rest, the reset button (the Master System I's) and the TH pins:
+    Pad 2's rest, the reset button (Master System I's) and the TH pins:
 
         bit   7     6     5    4       3    2    1      0
               TH B  TH A  -    reset   B2   B1   right  left
@@ -368,7 +376,7 @@ text
         FFFFh   slot 2's bank
 
     At the start the banks are 0, 1 and 2. Codemasters' cartridges write 0000h, 4000h and
-    8000h instead (sms51 knows them by their header).
+    8000h instead (ride-sms knows them by their header).
 example
             ld a,5
             ld (0FFFFh),a     ; bank 5 at 8000h-BFFFh
@@ -439,5 +447,243 @@ text
         15      bits 7-4 the region (3 Japan, 4 export), 3-0 the size the checksum covers
                 (C: 32 KB, E: 64 KB, F: 128 KB, 0: 256 KB, 1: 512 KB)
 
-    The Japanese BIOS starts a cartridge without it.
-see Sega mapper
+    The Japanese BIOS starts a cartridge without it. A Game Gear's region is 5 (Japan), 6
+    (export) or 7 (international); its BIOS (the export machines') checks "TMR SEGA" only.
+see Sega mapper, Game Gear
+
+# ---------------------------------------------------------------------------------------
+section Game Gear
+
+topic Game Gear
+also GG, gamegear
+text
+    Game Gear runs Master System programs' code as they are; what differs:
+
+    - its screen shows 160 x 144 pixels of the VDP's 256 x 192: [[Game Gear screen]];
+    - its palette has 4096 colors, two bytes a color: [[Game Gear CRAM]];
+    - Start instead of the pause button, no NMI: [[Port 00h]];
+    - stereo sound: [[Port 06h]];
+    - one pad (port DCh's pad 1 bits), no second controller port, no card slot;
+    - ports 01h-05h the link cable's (EXT and serial).
+see Game Gear screen, Game Gear CRAM, Port 00h, Port 06h
+
+topic Game Gear screen
+also LCD, 160x144
+text
+    The LCD shows the middle of the VDP's picture: pixels 48-207 of each line and lines
+    24-167 of the 192 (40-183 of 224). In tiles: columns 6-25 and rows 3-20 of the name
+    table, 20 x 18. What is outside is drawn but not seen: a game scrolls into it.
+see Game Gear, VRAM map (mode 4)
+
+topic Game Gear CRAM
+also Game Gear palette
+syntax
+    out (0BFh),a      ; the entry times 2 (0-62)
+    ld a,0C0h
+    out (0BFh),a      ; for the CRAM
+    out (0BEh),a      ; GGGGRRRR: kept
+    out (0BEh),a      ; ----BBBB: the color written, both bytes
+text
+    32 colors as on Master System ([[CRAM]]), each 12 bits: four of red, green and blue.
+    The CRAM is 64 bytes, a color's low byte at the even address and its high byte after
+    it; the even byte waits until the odd one is written, then both change at once.
+example
+            di
+            xor a
+            out (0BFh),a
+            ld a,0C0h         ; CRAM entry 0
+            out (0BFh),a
+            ei
+            ld a,00h          ; green 0, red 0
+            out (0BEh),a
+            ld a,04h          ; blue 4: dark blue
+            out (0BEh),a
+see Game Gear, CRAM
+
+topic Port 00h
+also 00h, Start
+syntax
+    in a,(00h)
+text
+    Game Gear's Start button and region:
+
+        bit   7       6        5-0
+              Start   region   0
+
+    - Start: 0 while it is held (the pause button's place: no NMI, a game reads it).
+    - region: 1 an export machine, 0 a Japanese one.
+example
+            in a,(00h)
+            bit 7,a
+            jr z,start_pressed
+see Game Gear, Port DCh
+
+topic Port 06h
+also stereo
+syntax
+    out (06h),a
+text
+    Game Gear's stereo: which of the PSG's channels each speaker plays.
+
+        bit   7       6      5      4      3       2      1      0
+              noise   tone2  tone1  tone0  noise   tone2  tone1  tone0
+              --------- left ---------     --------- right ---------
+
+    FFh at power on: every channel to both.
+example
+            ld a,0F1h         ; tone 0 on the right alone, every channel on the left
+            out (06h),a
+see Game Gear, Port 7Fh
+
+# ---------------------------------------------------------------------------------------
+section SG-1000 and SC-3000
+
+topic SG-1000
+also SC-3000, SG1000, SC3000
+text
+    SG-1000 (a console) and SC-3000 (the same machine as a computer, with a
+    keyboard) are Master System's elders; their programs talk to:
+
+    - a TMS9918A (SC-3000 in Europe: a TMS9929A, 50 Hz) at ports BEh and BFh, as Master System's VDP in its old modes: [[VDP registers]], [[Screen modes]],
+      [[Colors]], [[Sprites]] (MSX's, without its BIOS: a program sets every register
+      and loads its own font);
+    - the PSG at port 7Fh ([[Port 7Fh]]; its noise the SN76489A's);
+    - the pads at ports DCh and DDh ([[Port DCh]], [[Port DDh]]: no reset button), SG-1000's Pause and SC-3000's RESET key the NMI ([[Pause]]);
+    - SC-3000's keyboard and tape: [[SC-3000 keyboard]].
+
+    No BIOS, no mapper, no memory control: the Z80 starts the cartridge at 0000h, with
+    interrupt mode 1 (0038h) the VDP's frame interrupt. See [[Memory map (SG-1000)]].
+see Memory map (SG-1000), SC-3000 keyboard
+
+topic Memory map (SG-1000)
+text
+        0000h-BFFFh   the cartridge (32 KB at most without a mapper)
+        C000h-FFFFh   the RAM, mirrored: 1 KB on SG-1000 (C000h-C3FFh), 2 KB on SC-3000 (C000h-C7FFh)
+
+    A program for both keeps to the first kilobyte: its stack at C400h. Some cartridges
+    bring RAM of their own (BASIC Level 3: 32 KB at 8000h-FFFFh).
+see SG-1000
+
+topic SC-3000 keyboard
+also 8255, DEh, DFh, 0DEh, 0DFh, SK-1100
+syntax
+    ld a,92h
+    out (0DFh),a      ; the 8255: A and B in, C out
+    ld a,row
+    out (0DEh),a      ; port C bits 0-2: the row (bit 4: the tape's output)
+    in a,(0DCh)       ; port A: the row's keys 0-7
+    in a,(0DDh)       ; port B: keys 8-11 in bits 0-3, bit 7 the tape's input
+text
+    The keyboard is the 8255's (ports DCh-DFh): a row chosen on port C, its keys read on
+    ports A and B, 0 while pressed. The 8255 starts with every port an input (no row
+    chosen): a program sets it first (92h), as BASIC does.
+
+        row  A0  A1  A2  A3  A4     A5     A6  A7  B0     B1     B2    B3
+        0    1   Q   A   Z   ENG    ,      K   I   8
+        1    2   W   S   X   space  .      L   O   9
+        2    3   E   D   C   HOME   /      ;   P   0
+        3    4   R   F   V   INS    pi     :   @   -
+        4    5   T   G   B          down   ]   [   ^
+        5    6   Y   H   N          left   CR      yen                 FUNC
+        6    7   U   J   M          right  up      BREAK  GRAPH  CTRL  SHIFT
+        7    the pads, as [[Port DCh]] and [[Port DDh]]
+
+    The RESET key is the NMI. The tape: port C bit 4 the signal saved, port B bit 7 the one
+    played (a '1' two cycles at 2400 Hz, a '0' one at 1200 Hz).
+see SG-1000, Port DCh
+
+# ---------------------------------------------------------------------------------------
+section ColecoVision
+
+topic ColecoVision
+also Coleco, OS 7, OS7
+text
+    ColecoVision has SG-1000's chips with other ports and memory; its programs talk
+    to:
+
+    - a TMS9928A (a TMS9929A on the PAL machine, 50 Hz) at ports BEh (data) and BFh
+      (control), as MSX's VDP: [[VDP registers]], [[Screen modes]], [[Colors]],
+      [[Sprites]];
+    - the PSG (an SN76489A) at port FFh, written as [[Port 7Fh]];
+    - the controllers: a stick, two buttons and a keypad each, [[ColecoVision controllers]];
+    - the BIOS (OS 7, 8 KB at 0000h): it starts the cartridge from its header
+      ([[ColecoVision cartridge header]]) and has routines and a font (characters 32-127 at
+      15A3h, 8 bytes each) that games use.
+
+    The VDP's frame interrupt is the NMI (0066h: the BIOS jumps to the cartridge's 8021h);
+    a program reads the VDP's status (IN A,(BFh)) in it, or no other comes. Nothing uses
+    interrupt mode 1. See [[Memory map (ColecoVision)]] and [[Super Game Module]].
+
+    The BIOS is not RIDE51's: without yours ride-sms starts the cartridge itself, with the
+    same font at 15A3h, but a program that calls OS 7's routines needs the real one.
+see Memory map (ColecoVision), ColecoVision controllers, ColecoVision cartridge header
+
+topic Memory map (ColecoVision)
+also MegaCart
+text
+        0000h-1FFFh   the BIOS (OS 7)
+        2000h-5FFFh   nothing (the expansion port's)
+        6000h-7FFFh   the RAM: 1 KB (7000h-73FFh as programs use it), mirrored
+        8000h-FFFFh   the cartridge (32 KB at most)
+
+    The BIOS starts a program with SP 73B9h; one that does not call it has the whole
+    kilobyte.
+
+    A MegaCart (a cartridge over 32 KB) shows its last 16 KB at 8000h-BFFFh and another
+    16 KB bank at C000h-FFFFh: reading FFC0h + n (any LD A,(nn)) chooses bank n.
+see ColecoVision, Super Game Module
+
+topic ColecoVision controllers
+also Port 80h, Port C0h, Port FCh, keypad, 80h, FCh, 0FCh
+syntax
+    out (80h),a       ; keypad mode: what is read is the keypads and the right buttons
+    out (0C0h),a      ; stick mode: the sticks and the left buttons
+    in a,(0FCh)       ; controller 1 (0FFh: controller 2), 0 while pressed
+text
+    Writing any value to a port of 80h-9Fh puts both controllers in keypad mode, to one of
+    C0h-DFh in stick mode; ports FCh and FFh (any of E0h-FFh, A1 choosing the controller)
+    then read them, bits low while pressed:
+
+        stick mode    bit 0 up, 1 right, 2 down, 3 left, 6 the left button
+        keypad mode   bits 0-3 the key, bit 6 the right button
+
+        key   0    1    2    3    4    5    6    7    8    9    *    #    none
+        code  0Ah  0Dh  07h  0Ch  02h  03h  0Eh  05h  01h  0Bh  09h  06h  0Fh
+
+    Bits 4 and 5 read 1, bit 7 0. Two keys held at once read their codes ANDed.
+see ColecoVision
+
+topic ColecoVision cartridge header
+also 8000h, AA55h, 55AAh
+example
+            org 8000h
+            db 55h, 0AAh      ; 55h AAh: start at once; AAh 55h: the BIOS's title first
+            dw 0, 0, 0, 0     ; the BIOS's sprite tables, buffer and controller map
+            dw start          ; where the program starts (800Ah)
+            ds 7*3, 0C9h      ; RST 08h-38h: a JP each (here a RET)
+            jp nmi            ; 8021h: the NMI, the VDP's interrupt
+text
+    The BIOS starts a cartridge whose first two bytes are AAh 55h (after its title screen,
+    with the game's name the cartridge gives) or 55h AAh (at once); with neither it shows
+    "TURN GAME OFF". It jumps to the address at 800Ah, with SP 73B9h; RST 08h-38h and the
+    NMI jump to the cartridge's 800Ch-8021h, three bytes apart.
+see ColecoVision
+
+topic Super Game Module
+also SGM, Port 50h, Port 51h, Port 52h, Port 53h, Port 7Fh (SGM)
+syntax
+    ld a,reg
+    out (50h),a       ; the AY-3-8910's register
+    ld a,value
+    out (51h),a       ; written (in a,(52h): read)
+    ld a,1
+    out (53h),a       ; its RAM at 2000h-7FFFh (bit 0)
+    ld a,0Dh
+    out (7Fh),a       ; bit 1 low: its RAM at 0000h-1FFFh too, the BIOS hidden
+text
+    Opcode's Super Game Module, in the expansion port: an AY-3-8910 (MSX's PSG, at
+    1.79 MHz: [[Port A0h]]) and 32 KB of RAM. Its RAM starts hidden: port 53h bit 0 shows
+    it at 2000h-7FFFh (the console's kilobyte hidden), port 7Fh bit 1 low at 0000h-1FFFh
+    (bit 1 high: the BIOS again). ride-sms plugs it in with Machine > Super Game Module
+    (ColecoVision platform's setting of that name).
+see ColecoVision, Memory map (ColecoVision)

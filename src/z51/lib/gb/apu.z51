@@ -1,0 +1,188 @@
+/// apu.z51 — the Game Boy's sound: its APU's two pulse channels (GB_APU_PULSE_1, GB_APU_PULSE_2:
+/// square waves of 4 duties), its wave channel (GB_APU_WAVE: 32 samples of 4 bits, a triangle at
+/// the start; 4 volumes) and its noise (GB_APU_NOISE), each with a volume of 0-15 (the wave's
+/// 0, then 25%, 50% or all of it); tunes (notes.z51's) played on the first three. Its registers
+/// are at FF10h-FF26h, the wave's samples at FF30h-FF3Fh.
+///
+/// The functions write what the APU is to get; gb_apu_update() gives it to the APU and moves the
+/// tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in its
+/// loop; at the Game Boy's 59.7 frames a second the tunes skip one in six, so they keep the
+/// tempo of 50. A pulse's period is 131072 / Hz (the wave's half of it) in 11 bits: a note under
+/// C2 sounds an octave up, or two, until it fits. A channel's volume set again restarts its
+/// wave (the APU takes a volume only so).
+
+import "notes"
+
+/// the channels
+const GB_APU_PULSE_1 = 0
+const GB_APU_PULSE_2 = 1
+const GB_APU_WAVE = 2
+const GB_APU_NOISE = 3
+/// a pulse's duties (gb_apu_set_duty): 12.5%, 25%, 50% (the start's), 75%
+const GB_APU_DUTY_12 = 0
+const GB_APU_DUTY_25 = 1
+const GB_APU_DUTY_50 = 2
+const GB_APU_DUTY_75 = 3
+/// the noise's kinds (gb_apu_set_noise)
+const GB_APU_NOISE_WHITE = 0
+const GB_APU_NOISE_PERIODIC = 0x08
+
+/// the APU's period of each note of the octave C1-B1 (131072 / its Hz); an octave up is half
+const _PERIOD: word[12] = [4008, 3783, 3571, 3370, 3181, 3003, 2834, 2675, 2525, 2383, 2249, 2123]
+
+/// tunes move on five frames in six
+const _EVERY_FRAME = false
+
+inline fn _is_tune_frame(): bool {
+    return _is_tune_frame_at(false)
+}
+
+/// the wave's samples at the start: a triangle
+const _TRIANGLE: byte[16] = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA,
+                             0x98, 0x76, 0x54, 0x32, 0x10]
+/// the wave's volume code (NR32) of a volume 0-15: off, 25%, 50%, all
+const _WAVE_LEVEL: byte[16] = [0x00, 0x60, 0x60, 0x60, 0x60, 0x60, 0x40, 0x40, 0x40, 0x40, 0x40,
+                               0x40, 0x20, 0x20, 0x20, 0x20]
+
+/// the channels' periods and volumes, the pulses' duties (NRx1), the noise's NR43, as the APU
+/// gets them at the next gb_apu_update: all silent; the volumes last given the APU; the wave to
+/// be written (gb_apu_set_wave's, or the triangle); whether the APU was set going
+var _tone: word[3]
+var _level: byte[4]
+var _duty: byte[2] = [0x80, 0x80]
+var _noise: byte
+var _written: byte[4]
+var _wave: *byte = &_TRIANGLE[0]
+var _started: bool
+
+#include "tunes.inc"
+
+/// a channel's tone: its period (131072 / Hz; larger, lower)
+fn gb_apu_set_tone(ch: byte, period: word) {
+    _tone[ch] = period
+}
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+fn gb_apu_set_note(ch: byte, note: byte) {
+    _tone[ch] = _note_period(note)
+}
+
+/// a channel's volume (GB_APU_NOISE's too): 0 (silent) to 15
+fn gb_apu_set_volume(ch: byte, v: byte) {
+    if ch < GB_APU_NOISE { _volume[ch] = v }
+    _level[ch] = v
+}
+
+/// a pulse channel's duty (GB_APU_DUTY_12, _25, _50 or _75)
+fn gb_apu_set_duty(ch: byte, duty: byte) {
+    _duty[ch] = duty << 6
+}
+
+/// the wave channel's 32 samples of 4 bits, two a byte (the high nibble first), 16 bytes from
+/// `data`: written at the next gb_apu_update (the wave stopped for it)
+fn gb_apu_set_wave(data: *byte) {
+    _wave = data
+    _started = false
+}
+
+/// the noise: its kind (GB_APU_NOISE_WHITE or GB_APU_NOISE_PERIODIC), its shift (0-13: higher,
+/// lower) and its divider (0-7: 0 half of 1's)
+fn gb_apu_set_noise(kind: byte, shift: byte, divider: byte) {
+    _noise = shift << 4 | kind & 0x08 | divider & 7
+}
+
+/// a tune on a channel (not the noise), from its first note
+fn gb_apu_play(ch: byte, tune: *byte) {
+    _play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+fn gb_apu_is_playing(ch: byte): bool {
+    return _on[ch]
+}
+
+/// the channel silent (GB_APU_NOISE's too), its tune stopped
+fn gb_apu_stop(ch: byte) {
+    if ch == GB_APU_NOISE {
+        _level[GB_APU_NOISE] = 0
+        return
+    }
+    _stop(ch)
+}
+
+/// every channel silent, every tune stopped
+fn gb_apu_stop_all() {
+    for ch in 0..3 { gb_apu_stop(ch) }
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), the channels to the APU. Once a frame
+fn gb_apu_update() {
+    _step_tunes()
+    _out()
+}
+
+/// (tunes.inc's) a channel's tone period, its volume
+inline fn _set_tone(ch: byte, period: word) {
+    _tone[ch] = period
+}
+
+inline fn _set_level(ch: byte, v: byte) {
+    _level[ch] = v
+}
+
+/// (a channel's wave is always on)
+inline fn _tone_on(ch: byte) {
+}
+
+/// a period's frequency register (2048 - period), an octave up until it fits
+fn _frequency(period: word): word {
+    while period > 2048 { period >>= 1 }
+    return 2048 - period
+}
+
+/// the channels to the APU: the APU on, every channel to both sides at full volume and silent,
+/// the wave's samples (its DAC off meanwhile), the first time; each pulse's duty and frequency,
+/// its volume with a restart when it changed; the wave's frequency and volume, a restart when it
+/// starts to sound; the noise's
+fn _out() {
+    if !_started {
+        _started = true
+        mem[0xFF26] = 0x80
+        mem[0xFF25] = 0xFF
+        mem[0xFF24] = 0x77
+        mem[0xFF10] = 0x00          // (the sweep off)
+        mem[0xFF12] = 0x00          // (the channels silent: their DACs off)
+        mem[0xFF17] = 0x00
+        mem[0xFF21] = 0x00
+        mem[0xFF1A] = 0x00
+        copy(0xFF30, (word)_wave, 16)
+        mem[0xFF1A] = 0x80
+        clear(_written, 0)
+    }
+    for ch in 0..1 {
+        var at: word = 0xFF11 + (word)(ch * 5)
+        var f: word = _frequency(_tone[ch])
+        mem[at] = _duty[ch]
+        mem[at + 2] = lo(f)
+        var h: byte = hi(f)
+        if _level[ch] != _written[ch] {
+            _written[ch] = _level[ch]
+            mem[at + 1] = _level[ch] << 4
+            h |= 0x80
+        }
+        mem[at + 3] = h
+    }
+    var f: word = _frequency(_tone[2] >> 1)
+    mem[0xFF1D] = lo(f)
+    mem[0xFF1C] = _WAVE_LEVEL[_level[2] & 15]
+    var h: byte = hi(f)
+    if _written[GB_APU_WAVE] == 0 && _level[2] != 0 { h |= 0x80 }
+    _written[GB_APU_WAVE] = _level[2]
+    mem[0xFF1E] = h
+    mem[0xFF22] = _noise
+    if _level[3] != _written[3] {
+        _written[3] = _level[3]
+        mem[0xFF21] = _level[3] << 4
+        mem[0xFF23] = 0x80
+    }
+}

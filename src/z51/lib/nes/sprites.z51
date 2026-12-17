@@ -1,0 +1,229 @@
+/// sprites.z51 — the NES's hardware sprites: 64 of them over the screen (the lower number in
+/// front), each a tile of 8 x 8 pixels (or two, 8 x 16) in one of the 4 sprites' palettes (their
+/// color 0 shows what is behind), flipped or behind the background's pixels of colors 1-3 as its
+/// attributes say. At most eight on a line: the PPU leaves out the ninth and those after it on
+/// that line. Their tiles are 256-511 (tiles.z51's), sprite tile n tile 256 + n:
+/// nes_set_sprite_tiles.
+///
+/// The sprites are a copy in the RAM, nes_oam (at 0200h), which the start-up's NMI gives the PPU
+/// each frame: what a function sets shows from the next frame. x 0-255 and y 1-239 are the
+/// sprite's top left corner (the PPU cannot show one from line 0); a sprite past the right edge
+/// or the bottom is cut there.
+///
+/// The sprites made of them (D-102: images of pieces, shown or hidden, nes_update_sprites once a
+/// frame) take the hardware sprites from 0 on.
+import "nes/screen"
+import "nes/tiles"
+
+/// a hardware sprite, as the PPU takes it: its y a line above (y - 1), its tile, its attributes,
+/// its x
+struct NesOamSprite {
+    y: byte
+    tile: byte
+    attributes: byte
+    x: byte
+}
+
+/// the hardware sprites, the NMI's to give the PPU (the start-up hides them: y FFh)
+var nes_oam: NesOamSprite[64] @ 0x0200
+
+const NES_SPRITE_COUNT = 64
+/// the sizes
+const NES_SPRITE_8X8 = 0
+const NES_SPRITE_8X16 = 0x20
+/// a sprite's attributes: its palette (0-3) and these
+const NES_SPRITE_BEHIND = 0x20
+const NES_SPRITE_FLIP_X = 0x40
+const NES_SPRITE_FLIP_Y = 0x80
+
+/// a hardware sprite's y that hides it (under the screen)
+const _HIDDEN = 0xFF
+
+/// n sprite tiles from `first` (0-255), 16 bytes each (tiles.z51's), from `data`
+fn nes_set_sprite_tiles(first: byte, data: *byte, n: byte) {
+    nes_set_tiles(256 + (word)first, data, (word)n)
+}
+
+/// a piece's tiles (8 x 16: 2) and pixels down, nes_set_sprite_size's
+var _tinc: byte = 1
+var _sy: byte = 8
+
+/// the sprites' size, NES_SPRITE_8X8 (the start's) or NES_SPRITE_8X16 (sprite tile n above n + 1:
+/// n even)
+fn nes_set_sprite_size(size: byte) {
+    nes_ppu_ctrl = nes_ppu_ctrl & 0xDF | size & NES_SPRITE_8X16
+    _tinc = 1
+    _sy = 8
+    if size & NES_SPRITE_8X16 != 0 {
+        _tinc = 2
+        _sy = 16
+    }
+}
+
+/// the PPU's tile number of sprite tile n: 8 x 16, n even with bit 0 set (the tiles at 1000h)
+fn _tile_of(n: byte): byte {
+    if _tinc == 2 { return n | 1 }
+    return n
+}
+
+/// sprite s (0-63) shown at (x, y) with sprite tile n and attributes a (its palette 0-3, and
+/// NES_SPRITE_BEHIND, NES_SPRITE_FLIP_X, NES_SPRITE_FLIP_Y)
+fn nes_put_oam_sprite(s: byte, x: byte, y: byte, n: byte, a: byte = 0) {
+    nes_oam[s].y = y - 1
+    nes_oam[s].tile = _tile_of(n)
+    nes_oam[s].attributes = a
+    nes_oam[s].x = x
+}
+
+/// sprite s moved to (x, y), its tile and attributes kept
+fn nes_move_oam_sprite(s: byte, x: byte, y: byte) {
+    nes_oam[s].y = y - 1
+    nes_oam[s].x = x
+}
+
+/// sprite s's tile
+fn nes_set_oam_sprite_tile(s: byte, n: byte) {
+    nes_oam[s].tile = _tile_of(n)
+}
+
+/// sprite s's attributes
+fn nes_set_oam_sprite_attributes(s: byte, a: byte) {
+    nes_oam[s].attributes = a
+}
+
+/// sprite s hidden (nes_put_oam_sprite or nes_move_oam_sprite shows it again)
+fn nes_hide_oam_sprite(s: byte) {
+    nes_oam[s].y = _HIDDEN
+}
+
+/// every sprite hidden
+fn nes_hide_all_oam_sprites() {
+    for s in 0..<NES_SPRITE_COUNT { nes_oam[s].y = _HIDDEN }
+}
+
+/// whether sprite 0's pixels met the background's in the last frame drawn (the PPU's flag, as
+/// the NMI read it: a line of the screen reached, for a split)
+fn nes_is_sprite_0_hit(): bool {
+    return nes_ppu_status & 0x40 != 0
+}
+
+// ---- The sprites (D-102): images made of the hardware sprites
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+
+/// an image made of sprite tiles (the size nes_set_sprite_size set: pieces of 8 x 8 or 8 x 16,
+/// each pixel one of a sprites' palette's colors, 0 what is behind): `w` by `h` pieces, its
+/// sprite tiles from `tile` on (by rows; 8 x 16: two a piece), their bytes at `data`, set there
+/// by nes_load_image; its pieces' attributes (their palette, flips: a flipped image's pieces keep
+/// their places)
+struct NesImage {
+    w: byte
+    h: byte
+    tile: byte
+    data: *byte
+    attributes: byte
+}
+
+/// a sprite: what the program set
+struct _Sprite {
+    shown: bool
+    image: *NesImage
+    x: byte
+    y: byte
+}
+
+var _spr: _Sprite[SPRITES]
+/// the sprite whose pieces come first (the turns: it moves on while the PPU leaves sprites out),
+/// whether the turns are taken, the hardware sprites the last update took
+var _first: byte
+var _turns: bool = true
+var _used: byte
+
+/// image img's tiles into the PPU (nes_set_sprite_tiles's, from its `tile` on), at the size set
+/// now
+fn nes_load_image(img: *NesImage) {
+    nes_set_sprite_tiles(img->tile, img->data, img->w * img->h * _tinc)
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn nes_set_sprite_image(s: byte, img: *NesImage) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y); its pieces past the right edge or the bottom are not
+/// shown
+fn nes_set_sprite_pos(s: byte, x: byte, y: byte) {
+    _spr[s].x = x
+    _spr[s].y = y
+}
+
+/// sprite s shown (its image set, and loaded, first)
+fn nes_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn nes_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites always in their order: more than the PPU shows on a line, those after are left
+/// out there (the default: they take turns, a frame each)
+fn nes_set_sprites_no_turns() {
+    _turns = false
+    _first = 0
+}
+
+/// sprite p's pieces into the hardware sprites from k, those on the screen, while there are
+/// sprites; the one after them
+fn _pieces(p: *_Sprite, k: byte): byte {
+    var img: *NesImage = p->image
+    var y: byte = p->y
+    var tile: byte = img->tile
+    var a: byte = img->attributes
+    for row in 0..<img->h {
+        if y >= NES_SCREEN_H { return k }
+        var x: byte = p->x
+        var t: byte = tile
+        for col in 0..<img->w {
+            nes_oam[k].y = y - 1
+            nes_oam[k].tile = _tile_of(t)
+            nes_oam[k].attributes = a
+            nes_oam[k].x = x
+            k += 1
+            if k == NES_SPRITE_COUNT { return k }
+            t += _tinc
+            if x >= 248 { break }
+            x += 8
+        }
+        tile += img->w * _tinc
+        if y > 255 - _sy { return k }
+        y += _sy
+    }
+    return k
+}
+
+/// the sprites on the screen as the program left them: their pieces in the hardware sprites from
+/// 0, sprite 0's first (in front), the rest hidden; with turns, while the PPU left sprites out on
+/// a line (its flag as the NMI read it), the first sprite moves on a frame each. The hardware
+/// sprites are the sprites': nes_put_oam_sprite on one of them lasts until the next update.
+fn nes_update_sprites() {
+    if _turns && nes_ppu_status & 0x20 != 0 {
+        _first += 1
+        if _first == SPRITES { _first = 0 }
+    }
+    var k: byte = 0
+    var s: byte = _first
+    for n in 0..<SPRITES {
+        if _spr[s].shown && k < NES_SPRITE_COUNT { k = _pieces(&_spr[s], k) }
+        s += 1
+        if s == SPRITES { s = 0 }
+    }
+    var used: byte = k
+    while k < _used {
+        nes_oam[k].y = _HIDDEN
+        k += 1
+    }
+    _used = used
+}

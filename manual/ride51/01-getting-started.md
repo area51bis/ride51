@@ -4,10 +4,10 @@ Part of the [RIDE51 manual](README.md).
 
 ## What RIDE51 is
 
-An IDE for writing programs for MS-DOS, the ZX Spectrum, the Amstrad
-CPC, the MSX, the Master System and the NES on a modern computer: it edits, builds
-with the platform's compilers and assemblers, and runs and debugs the
-program in its own emulators, dos51, zx51, cpc51, msx51, sms51 and nes51.
+An IDE for writing programs for MS-DOS and the classic 8 and 16-bit
+computers and consoles on a modern computer: it edits, builds with the
+platform's compilers and assemblers, and runs and debugs the program in its
+own emulators (the list is in the [README](../../README.md)).
 It looks like the IDEs of the time (a text-mode style, or a modern one)
 and works like today's.
 
@@ -27,9 +27,9 @@ systems use Ctrl.
 | In the folder | What it is |
 |---------------|------------|
 | `ride51` | The IDE |
-| `zx51`, `cpc51`, `msx51`, `sms51`, `nes51`, `dos51` | The emulators (they also run on their own) |
+| `ride-dos`, `ride-zx`, `ride-cpc`, ... | One emulator for each machine, named `ride-` and a short name (they also run on their own) |
 | `z51c` | The Z51 compiler |
-| `data/` | Z51's library, the Spectrum's and the CPC's ROMs, C-BIOS (the MSX's), the catalog of tools and libraries |
+| `data/` | Z51's library, the ROMs that ship with RIDE51, the catalog of tools and libraries |
 | `examples/` | Example projects |
 | `manual/` | This manual and the others |
 | `tools/` | `imgconv`, Z51's image converter (PNG to sprites, tiles and palettes), and the tools RIDE51 installs |
@@ -51,8 +51,13 @@ licence, what it works with, and whether and where it is installed.
 | Platform | Tools |
 |----------|-------|
 | MS-DOS | NASM; Open Watcom C/C++ (real mode, and 32-bit with DOS/4GW); DJGPP (32-bit, with its DPMI); the libraries Allegro, JGMOD and MikMod |
-| ZX Spectrum, Amstrad CPC, MSX, Master System | Z51 (included); SjASMPlus; z88dk |
-| NES | cc65; asm6f |
+| ZX Spectrum, Amstrad CPC, MSX, Master System, Game Gear, SG-1000, ColecoVision | Z51 (included); SjASMPlus; z88dk |
+| ZX81, ZX80 | SjASMPlus; z88dk |
+| NES | Z51 (included); cc65; asm6f |
+| Commodore 64 | Z51 (included); cc65 |
+| Mega Drive | GCC for the 68000 (m68k-elf) |
+| Game Boy | Z51 (included); RGBDS, GBDK-2020 |
+| Atari 8-bit | Z51 (included); cc65; MADS |
 
 - **Install** shows the tool's licence, downloads it and checks it
   against its known SHA-256 before installing it in `tools/` (inside

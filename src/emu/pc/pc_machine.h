@@ -3,13 +3,13 @@
  *
  * The CPU, memory, and the chipset of an AT: two 8259 PICs, the 8254 PIT,
  * the 8042 keyboard controller, the MC146818 clock, the video adapter its
- * configuration names (a VGA, an EGA, a CGA or an S3 Trio64: pc_video.h),
- * and the
- * system control ports 61h (speaker gate and timer 2, refresh toggle) and
- * 92h (fast A20 and reset).
+ * configuration names (a VGA, an EGA, a CGA, an MDA, a Hercules or an S3
+ * Trio64: pc_video.h), and the system control ports 61h (speaker gate and
+ * timer 2, refresh toggle) and 92h (fast A20 and reset).
  *
  * Memory: conventional RAM up to 640 KB, the adapter's window (the VGA's
- * and EGA's A0000h-BFFFFh, the CGA's B8000h-BFFFFh), nothing from C0000h
+ * and EGA's A0000h-BFFFFh, the CGA's B8000h-BFFFFh, the MDA's and
+ * Hercules' B0000h-BFFFFh), nothing from C0000h
  * to EFFFFh (reads FFh), a 64 KB ROM at F0000h that the BIOS fills, and
  * extended RAM from 1 MB, and the SVGA's linear frame buffer where its
  * registers put it (its BIOS: pc_machine_lfb_address), mapped straight to
@@ -34,6 +34,7 @@
 
 #include "emu/common/emu_sched.h"
 #include "emu/pc/pc_cga.h"
+#include "emu/pc/pc_mda.h"
 #include "emu/pc/pc_dma.h"
 #include "emu/pc/pc_gameport.h"
 #include "emu/pc/pc_kbc.h"
@@ -67,6 +68,7 @@ typedef struct PcConfig {
     bool     without_fpu;  /* no 387 beside a 386 (D-015: there is one by default; a 486 DX
                             * has its own) */
     PcVideoAdapter video;  /* the video adapter (the VGA by default) */
+    PcVideoMonitor monitor; /* the CGA's monitor (RGB by default) */
     PcSoundCard sound_card; /* the sound card (the SB 2.0 by default) */
 } PcConfig;
 
@@ -108,6 +110,7 @@ struct PcMachine {
     PcVideoAdapter video;     /* the adapter wired since the last power-on */
     PcVga       vga;          /* the EGA or VGA */
     PcCga       cga;
+    PcMda       mda;          /* the MDA or the Hercules */
     uint32_t    lfb_base, lfb_size;   /* the SVGA's frame buffer as mapped (size 0: none) */
     EmuSound    sound;
     PcSpeaker   speaker;
@@ -173,6 +176,10 @@ void pc_machine_set_sound(PcMachine *machine, PcSoundCard card);
 /* The video adapter of the next power-on (the adapter is the machine's
  * hardware: it changes only when the machine is switched off and on). */
 void pc_machine_set_video(PcMachine *machine, PcVideoAdapter adapter);
+
+/* The monitor on the CGA, at once (a monitor is plugged in, the machine
+ * runs on). */
+void pc_machine_set_video_monitor(PcMachine *machine, PcVideoMonitor monitor);
 
 /* Resets the CPU alone, as the 8042, port 92h or a triple fault do: at the
  * end of the current instruction, the CPU restarts at F000:FFF0 with the

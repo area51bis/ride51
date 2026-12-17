@@ -22,12 +22,49 @@ static uint8_t charset_byte(const ZxMachine *m, uint16_t address)
     return zx_machine_peek(m, address);
 }
 
+/* ---- The ZX81's and the ZX80's: their display file ----------------------------------- */
+
+#define ZX81_D_FILE   0x400Cu
+#define ZX81_NEWLINE  0x76u
+#define ZX81_D_FILE_MOST (ZX_TEXT_ROWS * (ZX_TEXT_COLUMNS + 1u) + 1u)
+
+/* Row `row` of the ZX81's display file (D_FILE: a NEWLINE, then each row's
+ * characters and its NEWLINE, short rows ending early as a 1 KB ZX81's). */
+static void zx81_row(const ZxMachine *m, unsigned row, char out[ZX_TEXT_COLUMNS + 1])
+{
+    uint16_t at = (uint16_t)(zx_machine_peek(m, ZX81_D_FILE) |
+                             (zx_machine_peek(m, ZX81_D_FILE + 1u) << 8));
+    uint16_t end = (uint16_t)(at + ZX81_D_FILE_MOST);
+    unsigned column = 0;
+    at++;                                                   /* its first NEWLINE */
+    while (row > 0 && at != end) {
+        if (zx_machine_peek(m, at++) == ZX81_NEWLINE) {
+            row--;
+        }
+    }
+    for (; column < ZX_TEXT_COLUMNS && at != end; column++) {
+        uint8_t c = zx_machine_peek(m, at++);
+        if (c == ZX81_NEWLINE) {
+            break;
+        }
+        out[column] = (c & 0x40u) ? '?' : m->model->basic81->chars[c & 0x3Fu];
+    }
+    for (; column < ZX_TEXT_COLUMNS; column++) {
+        out[column] = ' ';
+    }
+    out[ZX_TEXT_COLUMNS] = '\0';
+}
+
 void zx_text_row(const ZxMachine *m, unsigned row, char out[ZX_TEXT_COLUMNS + 1])
 {
     const uint8_t *screen = zx_machine_bank(m, m->screen_bank);   /* the one shown */
     uint16_t charset = (uint16_t)(zx_machine_peek(m, CHARS) |
                                   (zx_machine_peek(m, CHARS + 1u) << 8));
     unsigned column, line, c;
+    if (m->model->devices & ZX_DEVICE_ULA81) {
+        zx81_row(m, row, out);
+        return;
+    }
     charset = (uint16_t)(charset + 256u);   /* character 32's glyph */
     for (column = 0; column < ZX_TEXT_COLUMNS; column++) {
         uint8_t cell[8];

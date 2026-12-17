@@ -478,22 +478,6 @@ static void noValue(IDEExprValue *v)
     v->reg = -1;
 }
 
-static uint64_t littleEndian(const uint8_t *b, unsigned n)
-{
-    uint64_t v = 0;
-    for (unsigned i = n > 8 ? 8 : n; i > 0; i--) {
-        v = v << 8 | b[i - 1];
-    }
-    return v;
-}
-
-static void putLittleEndian(uint64_t v, unsigned n, uint8_t *b)
-{
-    for (unsigned i = 0; i < n; i++) {
-        b[i] = i < 8 ? (uint8_t)(v >> (8 * i)) : 0;
-    }
-}
-
 /* Bytes of a near pointer: a data pointer of the space the CPU runs in. */
 static unsigned nearSize(const IDEFrames &frames)
 {
@@ -578,7 +562,7 @@ struct IDEExpression::Evaluator {
         noValue(out);
         out->kind = IDEExprValue::NUMBER;
         out->isUnsigned = true;
-        out->number = (int64_t)ideRegisterBits(frames.registers(), reg, bit, width);
+        out->number = (int64_t)rdp_register_bits(frames.registers(), reg, bit, width);
         out->reg = (int)reg;
         out->regBit = bit;
         out->regWidth = width;
@@ -676,12 +660,15 @@ struct IDEExpression::Evaluator {
         IDEExprValue s;
         noValue(&s);
         s.reg = v->reg, s.regBit = v->regBit, s.regWidth = v->regWidth;
-        uint64_t raw = littleEndian(v->bytes, t.size);
+        uint64_t raw = ideBytesNumber(v->bytes, t.size, vars.bigEndian());
         switch (t.kind) {
         case IDE_TYPE_FLOAT: {
             CoreStrBuf b;
             core_strbuf_init(&b);
-            ideFormatFloat(v->bytes, t.size, &b);
+            uint8_t little[16];
+            ideLittleBytes(v->bytes, t.size < sizeof little ? t.size : sizeof little,
+                           vars.bigEndian(), little);
+            ideFormatFloat(little, t.size, &b);
             s.kind = IDEExprValue::REAL;
             s.real = strtod(core_strbuf_cstr(&b), NULL);
             core_strbuf_fini(&b);
@@ -778,7 +765,7 @@ struct IDEExpression::Evaluator {
             if (rdp_client_read(session().client(), &r, 1, NULL) != CORE_STATUS_OK || !r.ok) {
                 return fail("cannot be read");
             }
-            uint64_t value = littleEndian(bytes, size);
+            uint64_t value = ideBytesNumber(bytes, size, vars.bigEndian());
             out->kind = IDEExprValue::POINTER;
             out->type = p.type;
             out->levels = p.levels - 1;
@@ -887,14 +874,15 @@ struct IDEExpression::Evaluator {
         if (!number(v, &n)) {
             return false;
         }
-        putLittleEndian((uint64_t)n, t.size, out->bytes);
+        ideNumberBytes((uint64_t)n, t.size, vars.bigEndian(), out->bytes);
         return true;
     }
 
     bool encodeReal(const IDEType &t, double real, uint8_t *bytes)
     {
         if (t.kind == IDE_TYPE_FIXED) {
-            putLittleEndian((uint64_t)(int64_t)floor(real * 256.0 + 0.5), t.size, bytes);
+            ideNumberBytes((uint64_t)(int64_t)floor(real * 256.0 + 0.5), t.size,
+                           vars.bigEndian(), bytes);
         } else if (t.size == 4) {
             float f = (float)real;
             memcpy(bytes, &f, 4);
@@ -904,6 +892,11 @@ struct IDEExpression::Evaluator {
             ideEncodeExtended(real, bytes);
         } else {
             return fail("a floating-point size this debugger does not know");
+        }
+        if (t.kind == IDE_TYPE_FLOAT && vars.bigEndian()) {   /* the host's order turned */
+            uint8_t little[16];
+            memcpy(little, bytes, t.size);
+            ideLittleBytes(little, t.size, true, bytes);
         }
         return true;
     }
@@ -1233,6 +1226,7 @@ bool IDEExpression::assign(const IDEFrames &frames, int frame, const char *text,
     IDEDebugSession    &session = *frames.session();
     const IDEVariables &vars = session.symbols().variables();
     Evaluator ev = { *this, frames, frame, vars, reason };
+    bool      big = vars.bigEndian();
     uint8_t   bytes[16];
     unsigned  size;
     if (target.kind == IDEExprValue::OBJECT) {
@@ -1255,7 +1249,7 @@ bool IDEExpression::assign(const IDEFrames &frames, int frame, const char *text,
             } else if (!ev.number(&value, &n)) {
                 return false;
             }
-            putLittleEndian((uint64_t)n, size, bytes);
+            ideNumberBytes((uint64_t)n, size, big, bytes);
         } else if (!ev.convert(&value, target.type, &made)) {
             return false;
         } else {
@@ -1267,7 +1261,7 @@ bool IDEExpression::assign(const IDEFrames &frames, int frame, const char *text,
             return false;
         }
         size = (target.regWidth + 7) / 8;
-        putLittleEndian((uint64_t)n, size, bytes);
+        ideNumberBytes((uint64_t)n, size, big, bytes);
     } else {
         reason->set("only a variable, a part of one or a register can be set");
         return false;
@@ -1275,7 +1269,7 @@ bool IDEExpression::assign(const IDEFrames &frames, int frame, const char *text,
     if (target.reg >= 0) {   /* a register, or its bits */
         uint64_t full = rdp_value_u64(&frames.registers()[target.reg]);
         uint64_t mask = ideWidthMask(target.regWidth) << target.regBit;
-        uint64_t part = littleEndian(bytes, size) & ideWidthMask(target.regWidth);
+        uint64_t part = ideBytesNumber(bytes, size, big) & ideWidthMask(target.regWidth);
         return session.setRegister((unsigned)target.reg,
                                    rdp_value_of((full & ~mask) | part << target.regBit), reason);
     }
@@ -1295,9 +1289,9 @@ bool IDEExpression::assign(const IDEFrames &frames, int frame, const char *text,
             return false;
         }
         uint64_t mask = ideWidthMask(target.bitSize) << target.bitOffset;
-        uint64_t word = (littleEndian(storage, size) & ~mask) |
-                        (littleEndian(bytes, size) << target.bitOffset & mask);
-        putLittleEndian(word, size, bytes);
+        uint64_t word = (ideBytesNumber(storage, size, big) & ~mask) |
+                        (ideBytesNumber(bytes, size, big) << target.bitOffset & mask);
+        ideNumberBytes(word, size, big, bytes);
     }
     CoreError err;
     core_error_clear(&err);
@@ -1341,6 +1335,8 @@ struct IDEExpression::Compiler {
         core_array_append(code, &v);
     }
     void op(RdpOp o) { byte(o); }
+    /* LOAD's byte order: the target's. */
+    unsigned order() const { return vars.bigEndian() ? RDP_LOAD_BIG : 0; }
     void constant(int64_t v)
     {
         op(RDP_OP_CONST);
@@ -1412,7 +1408,7 @@ struct IDEExpression::Compiler {
                 if (!address(fn.frameSegment)) {
                     return false;
                 }
-                op(RDP_OP_LOAD), byte(space), byte(fn.slot), byte(0);
+                op(RDP_OP_LOAD), byte(space), byte(fn.slot), byte(order());
             }
             constant(v.frameOffset), op(RDP_OP_ADD), op(RDP_OP_ZEXT);
             byte(bits);
@@ -1497,7 +1493,8 @@ struct IDEExpression::Compiler {
         default:              break;
         }
         bool bits = v->bitSize > 0;
-        op(RDP_OP_LOAD), byte(space), byte(t.size), byte(t.isSigned && !bits);
+        op(RDP_OP_LOAD), byte(space), byte(t.size),
+            byte(order() | (t.isSigned && !bits ? RDP_LOAD_SIGNED : 0));
         if (bits) {
             constant(v->bitOffset), op(RDP_OP_USHR);
             op(t.isSigned ? RDP_OP_SEXT : RDP_OP_ZEXT), byte(v->bitSize);
@@ -1539,7 +1536,7 @@ struct IDEExpression::Compiler {
             return fail("only a pointer can be followed");
         }
         if (p->levels > 1) {
-            op(RDP_OP_LOAD), byte(space), byte(p->far ? 4 : nearSize()), byte(0);
+            op(RDP_OP_LOAD), byte(space), byte(p->far ? 4 : nearSize()), byte(order());
             if (p->far) {
                 op(RDP_OP_DUP), constant(16), op(RDP_OP_USHR), constant(32), op(RDP_OP_SHL);
                 op(RDP_OP_SWAP), constant(0xFFFF), op(RDP_OP_AND), op(RDP_OP_OR);

@@ -1,6 +1,6 @@
 /*
  * emu/front/emu_front.h - What an emulator program's front end shares
- * (dos51, zx51; 07 §3, 02 §7): emulated time paced by the host's clock,
+ * (ride-dos, ride-zx; 07 §3, 02 §7): emulated time paced by the host's clock,
  * the machine's sound to the host's audio device, pictures saved as PNG.
  *
  * Also: the options every emulator program takes, exit statuses, and
@@ -12,6 +12,8 @@
 #ifndef EMU_FRONT_EMU_FRONT_H
 #define EMU_FRONT_EMU_FRONT_H
 
+#include "core/arena.h"
+#include "core/json.h"
 #include "core/str.h"
 #include "emu/common/emu_clock.h"
 #include "emu/common/emu_sound.h"
@@ -45,6 +47,118 @@ CORE_EXTERN_C_BEGIN
  *                       (plat_shared_handle, rdp_screen.h) and the keys and
  *                       mouse come through the debug protocol (INPUT), in
  *                       real time with sound; with --debug-port */
+/* ---- The description (D-135) --------------------------------------------------- */
+
+/* What an emulator offers, described once in data/emulators/<program>.json (its own) and
+ * common.json (every emulator's): its settings, its commands and its menus. The settings give
+ * the command line (a choice's `--id VALUE`, a toggle's `--id` and `--no-id`), the window's
+ * menus and the IDE's Run settings; a choice's values are the description's, or a list of the
+ * program's (`"values": "models"`, an EmuValues: its ids, the description giving each its
+ * label, in the menus' order; the program finds them by id). common.json's settings are the
+ * window's (EmuWindow's: the shader), after the program's.
+ *
+ *   { "settings": [ { "id": "machine", "label": "M&odel", "values": "models",
+ *                     "labels": { "sms": "&Master System", ... }, "default": "sms2",
+ *                     "restarts": true },
+ *                   { "id": "phaser", "label": "Light &Phaser",
+ *                     "values": [ [ "none", "&None" ], [ "1", "Port &1" ] ] },
+ *                   { "id": "bios", "label": "&BIOS", "restarts": true } ],
+ *     "commands": { "cartridge.eject": "&Eject",
+ *                   "file.open": { "label": "&Open...", "file": { "mode": "open",
+ *                                  "title": "Open", "filters": [ [ "ROMs", "*.sms" ] ],
+ *                                  "zip": true } } },
+ *     "menus": [ { "label": "&File", "items": [ "file.open", "-", "app.exit" ] },
+ *                { "label": "&Machine", "items": [ "machine.pause", "@machine" ] },
+ *                "options", "view" ] }
+ *
+ * A setting with "option": false is the menus' alone (a disk's side: no option, not the IDE's);
+ * "ide": false, not the IDE's Run settings (it has its own); "ideDefault" the IDE's default
+ * when not the program's (fast-load: on when the IDE runs a program); "help" what it is;
+ * "systems" the systems of a program of several it is of (ride-sms's: sms, gg, sg1000,
+ * coleco), and a value's system its pair's third item ([ "gg", "&Game Gear", "gg" ]) or its
+ * label's ([ "&Game Gear", "gg" ]). A menu's items: a command, "-" a separator, "@id" a setting
+ * (a toggle an item, a choice a submenu), { "setting": "id", "inline": true } a choice's values
+ * in the menu itself, { "label": "Slot &1", "items": [ ... ] } a submenu, { "submenu": "style",
+ * "label": "&Style" } one of the application's; a menu named by a string is one of common.json's
+ * "menus", and { "menu": "options", "more": [ ... ] } one with the program's items after its own.
+ * A command's "shortcut" as keymaps write it. */
+
+typedef struct EmuChoice {
+    const char *id;       /* "sms2" */
+    const char *label;    /* "Master System &II" */
+    const char *system;   /* the system it is of ("gg": ride-sms's), or NULL */
+} EmuChoice;
+
+typedef struct EmuSetting {
+    const char      *id;        /* "machine": --machine, the commands setting.machine[.VALUE] */
+    const char      *label;
+    const EmuChoice *choices;   /* NULL: a toggle */
+    int              count;
+    int              def;       /* the default's index (a toggle's: 0, off, or "default": true) */
+    bool             restarts;  /* a change switches the machine on again */
+    bool             option;    /* an option of the command line (and the IDE's) */
+    bool             ide;       /* the IDE's Run settings offer it ("ide": false: the IDE has
+                                 * its own: a machine its builds take) */
+    const char      *help;      /* what it is, for the IDE; NULL: none */
+    const CoreJsonValue *systems;   /* the systems it is of (a list), NULL: every one */
+    const CoreJsonValue *ide_default;   /* the IDE's default when not the program's, NULL */
+    bool             common;    /* common.json's: the window's (EmuWindow), every emulator's */
+} EmuSetting;
+
+/* A list of a program's for a choice's values: its i-th id, NULL past the last. */
+typedef struct EmuValues {
+    const char *name;
+    const char *(*id)(int i);
+} EmuValues;
+
+#define EMU_SETTINGS_MAX 24
+
+typedef struct EmuUi {
+    CoreArena            arena;
+    const CoreJsonValue *own;        /* the program's description */
+    const CoreJsonValue *common;     /* every emulator's */
+    char                 name[64];   /* the program's file, for messages */
+    EmuSetting           settings[EMU_SETTINGS_MAX];
+    int                  count;
+    int                  values[EMU_SETTINGS_MAX];   /* the command line's: a choice's index,
+                                                      * a toggle's 0 or 1 */
+    bool                 given[EMU_SETTINGS_MAX];    /* on the command line */
+} EmuUi;
+
+/* The description of `program` read from data/emulators (a file missing or wrong: false and
+ * why); the settings at their defaults. `values`: the program's lists. */
+bool emu_ui_load(EmuUi *ui, const char *program, const EmuValues *values, int nvalues,
+                 CoreError *err);
+/* The same from the files' texts. */
+bool emu_ui_parse(EmuUi *ui, const char *name, const char *own, const char *common,
+                  const EmuValues *values, int nvalues, CoreError *err);
+void emu_ui_fini(EmuUi *ui);
+/* The program's settings are exactly `ids` (the ones its code knows; common.json's, the
+ * window's, after them); else false and why. */
+bool emu_ui_require(const EmuUi *ui, const char *const *ids, int count, CoreError *err);
+/* The index of the setting `id` (len bytes), or -1. */
+int emu_ui_setting(const EmuUi *ui, const char *id, size_t len);
+/* The command line's value of the setting `id` (-1 for none: a zeroed EmuUi's 0). */
+int emu_ui_value(const EmuUi *ui, const char *id);
+/* A choice's value as its id ("sms2"); NULL: a toggle, none, no such setting. */
+const char *emu_ui_value_id(const EmuUi *ui, const char *id);
+/* A choice's value's index, or -1. */
+int emu_setting_value_index(const EmuSetting *setting, const char *value);
+/* A command's description (the program's, else common.json's): a label, or an object; NULL. */
+const CoreJsonValue *emu_ui_command(const EmuUi *ui, const char *id);
+/* The program's menus; the menu `name` of common.json's; the status bar's commands. */
+const CoreJsonValue *emu_ui_menus(const EmuUi *ui);
+const CoreJsonValue *emu_ui_common_menu(const EmuUi *ui, const char *name);
+const CoreJsonValue *emu_ui_status(const EmuUi *ui);
+/* The settings as `program --describe` prints them (JSON, for the IDE, D-135):
+ *   { "program": "ride-zx", "settings": [ { "id", "label", "help", "option", "ide",
+ *     "restarts", "systems"?, "ideDefault"?, "default", "values"?: [ { "id", "label",
+ *     "system"? } ] } ] }
+ * a toggle's default true or false, a choice's its value's id. */
+void emu_ui_describe(const EmuUi *ui, const char *program, CoreStrBuf *out);
+/* With only --describe on the command line: the description printed on stdout, true. */
+bool emu_ui_describe_requested(const EmuUi *ui, const char *program, int argc, char **argv);
+
 typedef struct EmuOptions {
     bool        headless;
     bool        unlimited;
@@ -57,6 +171,8 @@ typedef struct EmuOptions {
     const char *screenshot;
     double      screenshot_at;
     const char *screen;         /* NULL: none (the window, or headless) */
+    EmuUi      *ui;             /* the program's description (D-135), set before parsing;
+                                 * NULL: none */
 } EmuOptions;
 
 /* An option of a program's own: `set` takes the program's options and the
@@ -70,7 +186,8 @@ typedef struct EmuOption {
 void emu_options_init(EmuOptions *options);
 
 /* Reads the options before the first argument that is not one: each is
- * the program's own (`own`, set on `own_options`) or a common one. Returns
+ * the program's own (`own`, set on `own_options`), one of its settings (common->ui) or a
+ * common one. Returns
  * the index of that argument (argc if none), or -1 on an unknown option or
  * a wrong or missing value. */
 int emu_options_parse(int argc, char **argv, EmuOptions *common, const EmuOption *own,
@@ -79,7 +196,10 @@ int emu_options_parse(int argc, char **argv, EmuOptions *common, const EmuOption
 /* --input's text with "\n" as '\r' (Enter); core_free it. */
 char *emu_input_unescape(const char *text);
 
-/* A Z80 address in hex ("8000", "8000h"; --entry) into `address`; false if `text` is not one. */
+/* An address in hex ("8000", "8000h"; --entry) into `address`, at most `top`; false if `text`
+ * is not one. */
+bool emu_parse_address_to(const char *text, long top, long *address);
+/* The same for a CPU of 64 KB. */
 bool emu_parse_address(const char *text, long *address);
 
 /* ---- Pacing ----------------------------------------------------------------- */
@@ -154,6 +274,8 @@ typedef struct EmuRunner {
 /* Runs the machine, or serves it to the debugger (--debug-port), headless,
  * in the window or in the IDE's screen; the exit status. */
 int emu_run(const EmuOptions *common, const EmuRunner *runner, void *front);
+/* Whether the program runs in its window (neither headless nor in the IDE's screen). */
+bool emu_windowed(const EmuOptions *common);
 
 /* One turn of serving the debugger: while the target runs, slices up to
  * where `pace` says (`now` gives the machine's time); else waits up to
@@ -227,6 +349,34 @@ void emu_disk_set_file(EmuDiskFiles *files, unsigned drive, const char *path);
 /* Every drive's file forgotten. */
 void emu_disk_files_close(EmuDiskFiles *files);
 
+/* ---- Tapes ------------------------------------------------------------------- */
+
+/* A tape's file, in a deck that takes what the machine saves (ride-msx's CAS, ride-sms's BIT;
+ * emu_tape_file.c): its name for the title, and the file what is saved is written back to,
+ * as a real tape keeps it. */
+typedef struct EmuTapeFile {
+    char  name[80];      /* the file's name, or "" (no tape) */
+    char *path;          /* where what is saved goes back, or NULL (none, an archive's, a
+                          * kind the machine does not save on) */
+} EmuTapeFile;
+
+/* The tape's file: `path` (NULL: none), written back to if `writable`; its name the path's
+ * file name, or `name` when not NULL (an archive's entry). */
+void emu_tape_file_set(EmuTapeFile *file, const char *path, const char *name, bool writable);
+
+/* What was saved on the tape (`saved`: something since the last time), its whole file of
+ * `size` bytes, written back to its file if it has one. False with why in `error`. */
+bool emu_tape_file_flush(const EmuTapeFile *file, const uint8_t *bytes, size_t size, bool saved,
+                         CoreError *error);
+
+/* The tape's whole file of `size` bytes (a blank tape's: none) written at `path`, its file
+ * from then on (written back to). False with why in `error`. */
+bool emu_tape_file_save_as(EmuTapeFile *file, const char *path, const uint8_t *bytes,
+                           size_t size, CoreError *error);
+
+/* The file forgotten (no tape). */
+void emu_tape_file_close(EmuTapeFile *file);
+
 /* ---- Files and ZIP archives ------------------------------------------------- */
 
 /* Whether the program opens a file of this name (a snapshot, a tape, a disk...). */
@@ -246,6 +396,20 @@ bool emu_archive_files(const char *path, EmuOpenableFn openable, EmuFileFn fn, v
 bool emu_read_file(const char *path, const char *entry, EmuOpenableFn openable,
                    uint8_t **bytes, size_t *size, CoreStrBuf *name, bool *archived,
                    CoreError *error);
+
+/* ---- Saves ------------------------------------------------------------------- */
+
+/* Where a cartridge's battery RAM is kept (emu_save.c): config/PROGRAM/saves/NAME`extension`,
+ * NAME the ROM's file name `base` without its extension. */
+bool emu_save_path(const char *program, const char *base, const char *extension,
+                   CoreStrBuf *out, CoreError *error);
+
+/* `size` bytes written at `path` atomically, its folder made first. */
+bool emu_save_write(const char *path, const uint8_t *bytes, size_t size, CoreError *error);
+
+/* The save at `path` into `out`, which it must fill (`size` bytes): `found` whether there is
+ * one; false with why (another size, unreadable). */
+bool emu_save_read(const char *path, uint8_t *out, size_t size, bool *found, CoreError *error);
 
 /* ---- Pictures ----------------------------------------------------------------- */
 

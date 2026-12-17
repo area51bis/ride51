@@ -16,3 +16,23 @@ bool emu_rom_listed(const char *list, const uint8_t *data, size_t size, char hex
     }
     return false;
 }
+
+uint32_t emu_rom_mirror(uint32_t offset, uint32_t size)
+{
+    uint32_t base = 0, mask = 0x80000000u;
+    if (size == 0) {
+        return 0;
+    }
+    while (offset >= size) {
+        while (!(offset & mask)) {
+            mask >>= 1;
+        }
+        offset -= mask;
+        if (size > mask) {
+            size -= mask;
+            base += mask;
+        }
+        mask >>= 1;
+    }
+    return base + offset;
+}

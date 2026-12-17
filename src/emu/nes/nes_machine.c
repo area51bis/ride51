@@ -482,14 +482,14 @@ static uint8_t map_read(NesMachine *m, M6502 *c, uint16_t address)
 /* A page holding watched memory: the access watched, then made as the map has it. */
 static CORE_NOINLINE uint8_t watched_read(NesMachine *m, M6502 *c, uint16_t address)
 {
-    m6502_watches_access(&m->watch, c, address, EMU_WATCH_READ);
+    m6502_watches_access(&m->watch, c, address, EMU_WATCH_READ, false);
     return map_read(m, c, address);
 }
 
 static CORE_NOINLINE void watched_write(NesMachine *m, M6502 *c, uint16_t address,
                                         uint8_t value)
 {
-    m6502_watches_access(&m->watch, c, address, EMU_WATCH_WRITE);
+    m6502_watches_access(&m->watch, c, address, EMU_WATCH_WRITE, false);
     nes_machine_write(m, address, value);
 }
 
@@ -626,7 +626,7 @@ static M6502MarkResult on_mark(void *user, M6502 *c)
 /* Page `page`'s sides given to the CPU, but where watched memory is (the bus then). */
 static void map_page(NesMachine *m, unsigned page, const uint8_t *read, uint8_t *write)
 {
-    bool watched = (m->watch.pages >> page) & 1u;
+    bool watched = emu_watches_watched(&m->watch, page);
     m->page_read[page] = read;
     m->page_write[page] = write;
     m6502_map(&m->cpu, page, watched ? NULL : read, watched ? NULL : write);
@@ -835,9 +835,9 @@ static void rebase(NesMachine *m)
     m->slice_start += done;
 }
 
-NesStop nes_machine_run(NesMachine *m, EmuTime until)
+EmuStop nes_machine_run(NesMachine *m, EmuTime until)
 {
-    NesStop stop = NES_STOP_TIME;
+    EmuStop stop = EMU_STOP_TIME;
     uint32_t div = m->model->cpu_div;
     emu_watches_rearm(&m->watch);
     while (nes_machine_now(m) < until) {
@@ -849,8 +849,7 @@ NesStop nes_machine_run(NesMachine *m, EmuTime until)
         cycle = CORE_MIN((end + div - 1u) / div, m->slice_start + 2u * SLICE_CYCLES);
         why = m6502_run(&m->cpu, (uint32_t)(cycle - m->slice_start));
         if (why != M6502_STOP_LIMIT) {
-            stop = why == M6502_STOP_MARK ? NES_STOP_BREAK
-                   : m->watch.hit         ? NES_STOP_WATCH : NES_STOP_REQUEST;
+            stop = emu_stop_of(why == M6502_STOP_MARK, m->watch.hit);
             break;
         }
         rebase(m);
@@ -868,7 +867,7 @@ void nes_machine_start(NesMachine *m)
     }
 }
 
-NesStop nes_machine_run_frame(NesMachine *m)
+EmuStop nes_machine_run_frame(NesMachine *m)
 {
     return nes_machine_run(m, nes_machine_now(m) + nes_machine_frame_ticks(m));
 }

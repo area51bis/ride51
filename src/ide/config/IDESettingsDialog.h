@@ -32,8 +32,7 @@
  * applies it again on Cancel. The appearance is given back (appearance()):
  * it changes once the dialog is closed. The editor's
  * layers are edited in place: the caller keeps a copy and puts it back on
- * Cancel. Below the pages, the description of the editor's setting
- * focused, or why its value is not valid.
+ * Cancel.
  * Ownership: as every UIDialog. Thread-safety: UI thread only.
  */
 #ifndef IDE_CONFIG_SETTINGS_DIALOG_H
@@ -46,9 +45,8 @@
 #include "ui/widgets/UIComboBox.h"
 #include "ui/widgets/UIDialog.h"
 #include "ui/widgets/UIListBox.h"
-#include "ui/widgets/UIStaticText.h"
 
-class IDESettingsDialog : public UIDialog, private IDESettingsPageListener {
+class IDESettingsDialog : public UIDialog {
 public:
     enum { LABEL_CHARS = 34, KEY_CHARS = 18 };
 
@@ -68,7 +66,6 @@ public:
     UIComboBox *presets() const { return _presets; }
     IDESettingsPage  *editorPage() const { return _editorPage; }
     IDECodeStylePage *codeStylePage() const { return _codeStyle; }
-    const UIString   &description() const { return _description->text(); }
     /* The command of a row of the list. */
     UICommandId commandAt(int row) const;
     /* Gives the chosen command `shortcut` (as Change... does with the key pressed). */
@@ -96,16 +93,12 @@ private:
     IDEResolvedConfig      _defaults;   /* what the Editor page's values are over */
     IDESettingsPage       *_editorPage;
     IDECodeStylePage      *_codeStyle;
-    UIStaticText          *_description;
 
     UIWidget *appearancePage(const UIAppearance &appearance, const UIStringList &fonts);
     /* The font's rows enabled as the style and the font say. */
     void      enableFont();
     UIWidget *keymapPage();
     void      fillList();
-    virtual void settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
-                                const char *problem);
-    virtual void settingLeft(IDESettingsPage &page);
 };
 
 #endif /* IDE_CONFIG_SETTINGS_DIALOG_H */

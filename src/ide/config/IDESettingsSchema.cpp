@@ -1,6 +1,7 @@
 #include "ide/config/IDESettingsSchema.h"
 
 #include "ide/build/IDEToolchains.h"
+#include "ide/debug/IDEEmulators.h"
 #include "ide/tools/IDECatalog.h"
 
 #include <string.h>
@@ -58,31 +59,9 @@ static const IDESettingValue DOS_MEMORY_MODEL[] = {
     { NULL, NULL },
 };
 
-static const IDESettingValue DOS_RAM[] = {
-    { "1", "1 MB" },   { "2", "2 MB" },   { "4", "4 MB" },   { "8", "8 MB" },
-    { "16", "16 MB" }, { "32", "32 MB" }, { "64", "64 MB" }, { NULL, NULL },
-};
-
 static const IDESettingValue DOS_PROCESSOR[] = {
     { "program", "Default" }, { "386", "386" }, { "486", "486" },
     { NULL, NULL },
-};
-
-static const IDESettingValue DOS_MHZ[] = {
-    { "8", "8 MHz" },   { "12", "12 MHz" }, { "16", "16 MHz" }, { "25", "25 MHz" },
-    { "33", "33 MHz" }, { "40", "40 MHz" }, { "50", "50 MHz" }, { "66", "66 MHz" },
-    { "100", "100 MHz" }, { NULL, NULL },
-};
-
-static const IDESettingValue DOS_VIDEO[] = {
-    { "svga", "SVGA (S3, VESA)" }, { "vga", "VGA" }, { "ega", "EGA" }, { "cga", "CGA" },
-    { NULL, NULL },
-};
-
-static const IDESettingValue DOS_SOUND[] = {
-    { "sb16", "Sound Blaster 16" }, { "sbpro2", "Sound Blaster Pro 2" },
-    { "sbpro", "Sound Blaster Pro" }, { "sb2", "Sound Blaster 2.0" }, { "adlib", "AdLib" },
-    { "none", "None" }, { NULL, NULL },
 };
 
 static const IDESettingValue RUN_SCREEN[] = {
@@ -101,45 +80,31 @@ static const IDESettingValue ZX_MACHINE[] = {
     { NULL, NULL },
 };
 
-static const IDESettingValue ZX_ROMS[] = {
-    { "default", "Default" },
-    { "sinclair", "Sinclair (English)" },
-    { "spanish", "Sinclair (Spanish)" },
-    { "plus2", "+2 (English)" },
-    { "plus2-spanish", "+2 (Spanish)" },
-    { "plus2-french", "+2 (French)" },
-    { "plus3", "+3 v4.0 (English)" },
-    { "plus3-41", "+3 v4.1 (English)" },
-    { "plus3-spanish", "+3 (Spanish)" },
-    { "pentagon", "Pentagon" },
-    { "inves", "Inves" },
+static const IDESettingValue ZX81_MACHINE[] = {
+    { "zx81", "ZX81" },
+    { "zx81-1k", "ZX81 (1 KB)" },
+    { "zx80-8k", "ZX80 (8 KB ROM)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue ZX80_MACHINE[] = {
+    { "zx80", "ZX80" },
+    { "zx80-1k", "ZX80 (1 KB)" },
     { NULL, NULL },
 };
 
 static const IDESettingValue ZX_OUTPUT[] = {
     { "sna", ".SNA (snapshot)" },
     { "tap", ".TAP (tape)" },
+    { "tzx", ".TZX (tape)" },
     { "trd", ".TRD (TR-DOS disk)" },
     { "dsk", ".DSK (+3 disk)" },
     { NULL, NULL },
 };
 
-/* The settings of every Z80 machine. */
-#define Z80_PLATFORMS "zxspectrum;amstradcpc;msx;sms"
-
 static const IDESettingValue CPC_MACHINE[] = {
     { "464", "Amstrad CPC 464" },
     { "6128", "Amstrad CPC 6128" },
-    { NULL, NULL },
-};
-
-static const IDESettingValue CPC_CRTC[] = {
-    { "model", "Default" },
-    { "0", "Type 0 (HD6845S / UM6845)" },
-    { "1", "Type 1 (UM6845R)" },
-    { "2", "Type 2 (MC6845)" },
-    { "3", "Type 3 (AMS40489)" },
-    { "4", "Type 4 (AMS40226)" },
     { NULL, NULL },
 };
 
@@ -199,12 +164,140 @@ static const IDESettingValue SMS_MACHINE[] = {
     { NULL, NULL },
 };
 
+static const IDESettingValue GG_MACHINE[] = {
+    { "gg", "Game Gear" },
+    { "gg-jp", "Game Gear (Japan)" },
+    { NULL, NULL },
+};
+
+/* The TMS9918's modes (the SG-1000's, the ColecoVision's) */
+static const IDESettingValue TMS_SCREEN[] = {
+    { "0", "Mode 0 (40 x 24 text)" },
+    { "1", "Mode 1 (32 x 24 text)" },
+    { "2", "Mode 2 (256 x 192)" },
+    { "3", "Mode 3 (64 x 48 blocks)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue SG1000_MACHINE[] = {
+    { "sg1000", "SG-1000" },
+    { "sc3000", "SC-3000" },
+    { "sc3000-pal", "SC-3000 (PAL)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue COLECO_MACHINE[] = {
+    { "coleco", "ColecoVision" },
+    { "coleco-pal", "ColecoVision (PAL)" },
+    { NULL, NULL },
+};
+
 static const IDESettingValue NES_MACHINE[] = {
     { "ntsc", "NES (NTSC)" },
     { "pal", "NES (PAL)" },
     { "famicom", "Famicom" },
     { "dendy", "Dendy" },
     { NULL, NULL },
+};
+
+static const IDESettingValue SNES_MACHINE[] = {
+    { "ntsc", "SNES (NTSC)" },
+    { "pal", "SNES (PAL)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue MD_MACHINE[] = {
+    { "genesis", "Genesis (NTSC)" },
+    { "pal", "Mega Drive (PAL)" },
+    { "japan", "Mega Drive (Japan)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue GB_MACHINE[] = {
+    { "dmg", "Game Boy" },
+    { "mgb", "Game Boy Pocket" },
+    { "cgb", "Game Boy Color" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue C64_MACHINE[] = {
+    { "pal", "C64 (PAL)" },
+    { "ntsc", "C64 (NTSC)" },
+    { "c64c", "C64C" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue ATARI_MACHINE[] = {
+    { "800xl", "800XL" },
+    { "130xe", "130XE" },
+    { "65xe", "65XE" },
+    { "xegs", "XE Game System" },
+    { "800", "800" },
+    { "400", "400" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue ATARI_SCREEN[] = {
+    { "0", "Text" },
+    { "1", "Tiles" },
+    { "2", "Bitmap (320 x 192)" },
+    { "3", "Multicolor bitmap (160 x 192)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue C64_SCREEN[] = {
+    { "0", "Text" },
+    { "1", "Multicolor text" },
+    { "2", "Extended color text" },
+    { "3", "Bitmap (320 x 200)" },
+    { "4", "Multicolor bitmap (160 x 200)" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue NES_MAPPER[] = {
+    { "nrom", "NROM" },
+    { "uxrom", "UxROM" },
+    { "mmc1", "MMC1" },
+    { "mmc3", "MMC3" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue SNES_POINTERS[] = {
+    { "near", "Near" },
+    { "far", "Far" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue RESOURCE_ACTION[] = {
+    { "default", "Default" },
+    { "convert", "Convert" },
+    { "copy", "Copy" },
+    { "none", "None" },
+    { NULL, NULL },
+};
+
+/* a sprite's hardware pieces: the large ones each VDP has (one value, its size by platform) */
+static const IDESettingValue IMAGE_PIECE[] = {
+    { "default", "8 x 8", NULL },
+    { "16", "16 x 16", "msx sg1000 coleco snes" },
+    { "16", "8 x 16", "sms gg nes" },
+    { NULL, NULL, NULL },
+};
+
+static const IDESettingValue IMAGE_BPP[] = {
+    { "2", "2" },
+    { "4", "4" },
+    { "8", "8" },
+    { NULL, NULL },
+};
+
+static const IDESettingValue IMAGE_TYPE[] = {
+    { "sprite", "Sprite", NULL },
+    { "tiles", "Tiles", "msx sms gg sg1000 coleco nes c64 snes atari" },
+    { "background", "Background", "snes" },
+    { "bitmap", "Bitmap", "c64 atari" },
+    { "multicolor", "Multicolor bitmap", "c64 atari" },
+    { NULL, NULL, NULL },
 };
 
 static const IDESettingValue SMS_CODE[] = {
@@ -256,7 +349,7 @@ static const IDESettingInfo SETTINGS[] = {
       "Warnings are errors", "A warning fails the build", NO_CHOICES },
     /* MS-DOS */
     { "cpu", IDE_SETTING_CHOICE, "\"8086\"", IDE_CATEGORY_PLATFORM, "msdos", "Processor",
-      "The oldest processor the program runs on: the code may use its instructions; dos51 "
+      "The oldest processor the program runs on: the code may use its instructions; ride-dos "
       "runs it on a 486 DX for the 486, on a 386 DX otherwise",
       FIXED(DOS_CPU) },
     { "dos.mode", IDE_SETTING_CHOICE, "\"real\"", IDE_CATEGORY_PLATFORM, "msdos", "Mode",
@@ -268,34 +361,30 @@ static const IDESettingInfo SETTINGS[] = {
       "Memory model", "How code and data are addressed in real mode", FIXED(DOS_MEMORY_MODEL) },
     /* ZX Spectrum */
     { "zx.machine", IDE_SETTING_CHOICE, "\"48k\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
-      "Model", "The Spectrum the program is built for (its memory and banks) and runs on: "
+      "Model", "The model the program is built for (its memory and banks) and runs on: "
       "the +2A and the +3 have the 128K's memory (and RAM everywhere through 1FFDh), the +3 "
-      "+3DOS disks; the Pentagon 128 the 128K's memory, TR-DOS disks and Turbo Sound; the "
+      "+3DOS disks; Pentagon 128 the 128K's memory, TR-DOS disks and Turbo Sound; "
       "Inves Spectrum+ the 48K's memory", FIXED(ZX_MACHINE) },
-    { "zx.roms", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
-      "ROMs", "The ROMs the model runs in zx51 (D-070). Default: the model's own (Sinclair's "
-      "for the 48K and the 128K, the +3's 4.1 for the +2A and 4.0 for the +3, the 128K's "
-      "with TR-DOS for the Pentagon, Investronica's for the Inves); Sinclair's English ROMs "
-      "run on the 48K, the 128K and the Pentagon, the Spanish ones on the 48K and the 128K, "
-      "the +2's on the 128K, the +3's on the +2A and the +3, the Pentagon's (TR-DOS in the "
-      "128K's menu) on the Pentagon; the emulator refuses ROMs the model does not run",
-      FIXED(ZX_ROMS) },
     { "zx.output", IDE_SETTING_CHOICE, "\"sna\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
-      "Program file", "The kind of Spectrum program built: a snapshot, a tape LOAD \"\" loads, a "
-      "TR-DOS disk the Pentagon boots or a +3DOS disk the +3 boots", FIXED(ZX_OUTPUT) },
+      "Program file", "The kind of Spectrum program built: a snapshot, a tape LOAD \"\" "
+      "loads (TAP or TZX), a TR-DOS disk Pentagon boots or a +3DOS disk the +3 boots",
+      FIXED(ZX_OUTPUT) },
     { "zx.org", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_PLATFORM, "zxspectrum",
       "Start address", "Where the program's code starts (0x8000 when empty)", NO_CHOICES },
+    /* ZX81 */
+    { "zx81.machine", IDE_SETTING_CHOICE, "\"zx81\"", IDE_CATEGORY_PLATFORM, "zx81", "Model",
+      "The machine ride-zx runs the program on: a ZX81 with 16 KB or its own 1 KB, or a ZX80 "
+      "with ZX81's ROM (always in FAST)", FIXED(ZX81_MACHINE) },
+    /* ZX80 */
+    { "zx80.machine", IDE_SETTING_CHOICE, "\"zx80\"", IDE_CATEGORY_PLATFORM, "zx80", "Model",
+      "The model ride-zx runs the program on: with 16 KB or its own 1 KB", FIXED(ZX80_MACHINE) },
     /* Amstrad CPC */
     { "cpc.machine", IDE_SETTING_CHOICE, "\"6128\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
-      "Model", "The CPC the program is built for and runs on: the 6128 has 128 KB (the "
+      "Model", "The model the program is built for and runs on: the 6128 has 128 KB (the "
       "PAL's banks) and a disk drive, the 464 64 KB and a tape deck", FIXED(CPC_MACHINE) },
-    { "cpc.crtc", IDE_SETTING_CHOICE, "\"model\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
-      "CRTC", "The CRTC type cpc51 runs the program with (15 §4): CPCs were made with five; "
-      "a program that changes the CRTC's registers as the picture is drawn may only work "
-      "on some. Default: the model's (type 0 on the 464, 1 on the 6128)", FIXED(CPC_CRTC) },
     { "cpc.mode", IDE_SETTING_CHOICE, "\"1\"", IDE_CATEGORY_PLATFORM, "amstradcpc",
       "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
-      "(D-085): 0 160 x 200 with 16 pens, 1 320 x 200 with 4 (the CPC's at power on), 2 640 x "
+      "(D-085): 0 160 x 200 with 16 pens, 1 320 x 200 with 4 (CPC's at power on), 2 640 x "
       "200 with 2", FIXED(CPC_MODE) },
     { "cpc.mode0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "amstradcpc",
       "Also mode 0", "A mode the Z51 program may change to as it runs (set_screen_mode), its "
@@ -314,13 +403,13 @@ static const IDESettingInfo SETTINGS[] = {
       "Start address", "Where the program's code starts (0x4000 when empty)", NO_CHOICES },
     /* MSX */
     { "msx.machine", IDE_SETTING_CHOICE, "\"cbios\"", IDE_CATEGORY_PLATFORM, "msx", "Model",
-      "The MSX msx51 runs the program on, and a Z51 program is built for: an MSX1, or an MSX2 "
+      "The model ride-msx runs the program on, and a Z51 program is built for: an MSX1, or an MSX2 "
       "(C-BIOS MSX2, the NMS 8245: SCREEN 5 too). C-BIOS is shipped, without MSX-BASIC; the "
-      "other models' ROMs are yours, in config/msx51/roms",
+      "other models' ROMs are yours, in config/ride-msx/roms",
       FIXED(MSX_MACHINE) },
     { "msx.output", IDE_SETTING_CHOICE, "\"rom\"", IDE_CATEGORY_PLATFORM, "msx",
       "Program file", "The kind of MSX program built: a cartridge the BIOS starts, or a tape's "
-      "binary program (BLOAD\"CAS:\",R; msx51 starts it at once) (a toolchain that makes one "
+      "binary program (BLOAD\"CAS:\",R; ride-msx starts it at once) (a toolchain that makes one "
       "only says so)", FIXED(MSX_OUTPUT) },
     { "msx.screen", IDE_SETTING_CHOICE, "\"2\"", IDE_CATEGORY_PLATFORM, "msx",
       "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
@@ -344,40 +433,140 @@ static const IDESettingInfo SETTINGS[] = {
       "(set_screen_mode), its library's code for it compiled in too (D-085; an MSX2's)",
       NO_CHOICES },
     /* Master System */
-    { "sms.machine", IDE_SETTING_CHOICE, "\"sms\"", IDE_CATEGORY_PLATFORM, "sms", "Model",
-      "The Master System sms51 runs the program on: the first model or the II (its VDP has 224 "
+    { "sms.machine", IDE_SETTING_CHOICE, "\"sms2\"", IDE_CATEGORY_PLATFORM, "sms", "Model",
+      "The model ride-sms runs the program on: the first model or the II (its VDP has 224 "
       "and 240 lines too), at 60 Hz (NTSC) or 50 Hz (PAL), or a Japanese one",
       FIXED(SMS_MACHINE) },
     { "sms.code", IDE_SETTING_CHOICE, "\"rom\"", IDE_CATEGORY_PLATFORM, "sms",
       "Code location", "Where a Z51 program's code runs: in the cartridge's ROM (its variables "
       "in the RAM), or copied to the RAM (about 8 KB at most)", FIXED(SMS_CODE) },
+    /* Game Gear */
+    { "gg.machine", IDE_SETTING_CHOICE, "\"gg\"", IDE_CATEGORY_PLATFORM, "gg", "Model",
+      "The model ride-sms runs the program on: an export or a Japanese one",
+      FIXED(GG_MACHINE) },
+    { "gg.code", IDE_SETTING_CHOICE, "\"rom\"", IDE_CATEGORY_PLATFORM, "gg",
+      "Code location", "Where a Z51 program's code runs: in the cartridge's ROM (its variables "
+      "in the RAM), or copied to the RAM (about 8 KB at most)", FIXED(SMS_CODE) },
+    /* SG-1000 */
+    { "sg1000.machine", IDE_SETTING_CHOICE, "\"sg1000\"", IDE_CATEGORY_PLATFORM, "sg1000",
+      "Model", "The machine ride-sms runs the program on: SG-1000, or SC-3000 (its "
+      "keyboard and tape) at 60 Hz (NTSC) or 50 Hz (PAL)", FIXED(SG1000_MACHINE) },
+    { "sg1000.screen", IDE_SETTING_CHOICE, "\"2\"", IDE_CATEGORY_PLATFORM, "sg1000",
+      "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
+      "(D-085), the TMS9918's: 0 text of 40 x 24, 1 text of 32 x 24, 2 256 x 192 pixels, 3 64 "
+      "x 48 blocks", FIXED(TMS_SCREEN) },
+    { "sg1000.screen0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "sg1000",
+      "Also mode 0", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "sg1000.screen1", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "sg1000",
+      "Also mode 1", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "sg1000.screen2", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "sg1000",
+      "Also mode 2", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "sg1000.screen3", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "sg1000",
+      "Also mode 3", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    /* ColecoVision */
+    { "coleco.machine", IDE_SETTING_CHOICE, "\"coleco\"", IDE_CATEGORY_PLATFORM, "coleco",
+      "Model", "The machine ride-sms runs the program on: at 60 Hz (NTSC) or 50 Hz (PAL)",
+      FIXED(COLECO_MACHINE) },
+    { "coleco.screen", IDE_SETTING_CHOICE, "\"2\"", IDE_CATEGORY_PLATFORM, "coleco",
+      "Screen mode", "The screen mode a Z51 program starts in and its library is compiled for "
+      "(D-085), the TMS9918's: 0 text of 40 x 24, 1 text of 32 x 24, 2 256 x 192 pixels, 3 64 "
+      "x 48 blocks", FIXED(TMS_SCREEN) },
+    { "coleco.screen0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "coleco",
+      "Also mode 0", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "coleco.screen1", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "coleco",
+      "Also mode 1", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "coleco.screen2", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "coleco",
+      "Also mode 2", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "coleco.screen3", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "coleco",
+      "Also mode 3", "A screen mode the Z51 program may change to as it runs "
+      "(set_screen_mode), its library's code for it compiled in too (D-085)", NO_CHOICES },
     /* NES */
     { "nes.machine", IDE_SETTING_CHOICE, "\"ntsc\"", IDE_CATEGORY_PLATFORM, "nes", "Model",
-      "The NES nes51 runs the program on: the American and Japanese at 60 Hz (NTSC), the "
+      "The model ride-nes runs the program on: the American and Japanese at 60 Hz (NTSC), the "
       "European at 50 Hz (PAL), the Famicom, or the Dendy (50 Hz, the NTSC's speed of play)",
       FIXED(NES_MACHINE) },
+    { "nes.mapper", IDE_SETTING_CHOICE, "\"nrom\"", IDE_CATEGORY_PLATFORM, "nes", "Mapper",
+      "The cartridge a Z51 program is compiled for (D-134): NROM's 32 KB, or a mapper whose "
+      "16 KB banks bank { } fills (UxROM and MMC1 up to 256 KB, MMC3 up to 512 KB)",
+      FIXED(NES_MAPPER) },
+    /* Commodore 64 */
+    { "c64.machine", IDE_SETTING_CHOICE, "\"pal\"", IDE_CATEGORY_PLATFORM, "c64", "Model",
+      "The model ride-c64 runs the program on: the European at 50 Hz (PAL, a 6581 SID), the "
+      "American at 60 Hz (NTSC), or the C64C (PAL, an 8580 SID)", FIXED(C64_MACHINE) },
+    { "c64.screen", IDE_SETTING_CHOICE, "\"0\"", IDE_CATEGORY_PLATFORM, "c64", "Screen mode",
+      "The screen mode a Z51 program starts in and its library is compiled for (D-085, "
+      "D-139): 40 x 25 cells of text, or a bitmap's pixels (text drawn into it): 320 x 200, or "
+      "the multicolor one's 160 x 200 in 4 colors",
+      FIXED(C64_SCREEN) },
+    { "c64.screen0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "c64", "Also text",
+      "The text modes too, for a program that changes to them as it runs (c64_set_mode), its "
+      "library's code for them compiled in too (D-085)", NO_CHOICES },
+    { "c64.screen3", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "c64", "Also bitmap",
+      "The bitmap too, for a program that changes to it as it runs (c64_set_mode), its "
+      "library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "c64.screen4", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "c64",
+      "Also multicolor bitmap",
+      "The multicolor bitmap too, for a program that changes to it as it runs (c64_set_mode), "
+      "its library's code for it compiled in too (D-085)", NO_CHOICES },
+    /* Atari 8-bit */
+    { "atari.machine", IDE_SETTING_CHOICE, "\"800xl\"", IDE_CATEGORY_PLATFORM, "atari", "Model",
+      "The model ride-atari runs the program on: the 800XL (64 KB), the 130XE (128 KB), the "
+      "65XE, the XE Game System, the 800 (48 KB) or the 400 (16 KB)", FIXED(ATARI_MACHINE) },
+    { "atari.screen", IDE_SETTING_CHOICE, "\"0\"", IDE_CATEGORY_PLATFORM, "atari", "Screen mode",
+      "The screen mode a Z51 program starts in and its library is compiled for (D-085, "
+      "D-150): 40 x 24 characters of text, 40 x 24 tiles of 4 colors (each row tiles or text), "
+      "or a bitmap's pixels (text drawn into it): 320 x 192, or the multicolor one's 160 x 192 "
+      "in 4 colors",
+      FIXED(ATARI_SCREEN) },
+    { "atari.screen0", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "atari", "Also text",
+      "The text mode too, for a program that changes to it as it runs (atari_set_mode), its "
+      "library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "atari.screen1", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "atari", "Also tiles",
+      "The tiles too, for a program that changes to them as it runs (atari_set_mode), its "
+      "library's code for them compiled in too (D-085)", NO_CHOICES },
+    { "atari.narrowText", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "atari",
+      "Narrow text on tiles",
+      "On a row of tiles, text 40 characters a row of 4 pixels across (ATARI_NARROW_TEXT); "
+      "otherwise 20 of 8, twice as wide",
+      NO_CHOICES },
+    { "atari.screen2", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "atari", "Also bitmap",
+      "The bitmap too, for a program that changes to it as it runs (atari_set_mode), its "
+      "library's code for it compiled in too (D-085)", NO_CHOICES },
+    { "atari.screen3", IDE_SETTING_BOOL, "false", IDE_CATEGORY_PLATFORM, "atari",
+      "Also multicolor bitmap",
+      "The multicolor bitmap too, for a program that changes to it as it runs (atari_set_mode), "
+      "its library's code for it compiled in too (D-085)", NO_CHOICES },
+    /* SNES */
+    { "snes.machine", IDE_SETTING_CHOICE, "\"ntsc\"", IDE_CATEGORY_PLATFORM, "snes", "Model",
+      "The model ride-snes runs the program on: the American and Japanese at 60 Hz (NTSC), or "
+      "the European at 50 Hz (PAL)", FIXED(SNES_MACHINE) },
+    { "snes.pointers", IDE_SETTING_CHOICE, "\"near\"", IDE_CATEGORY_PLATFORM, "snes", "Pointers",
+      "The pointers a Z51 program is compiled with (D-142): near, 2 bytes (a bank's code reaches "
+      "its own constants and the RAM), or far, 3 bytes with their bank (any bank's, a byte "
+      "and a cycle more)", FIXED(SNES_POINTERS) },
+    /* Mega Drive */
+    { "md.machine", IDE_SETTING_CHOICE, "\"genesis\"", IDE_CATEGORY_PLATFORM, "md", "Model",
+      "The console ride-md runs the program on: the American Genesis at 60 Hz, the European "
+      "Mega Drive at 50 Hz or the Japanese one at 60 Hz", FIXED(MD_MACHINE) },
+    /* Game Boy */
+    { "gb.machine", IDE_SETTING_CHOICE, "\"dmg\"", IDE_CATEGORY_PLATFORM, "gb", "Model",
+      "The model ride-gb runs the program on: Game Boy, Game Boy Pocket or Game "
+      "Boy Color (a monochrome program in its colors)", FIXED(GB_MACHINE) },
     /* Run */
     { "run.arguments", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RUN, NULL, "Arguments",
       "The program's command line (words between blanks; \"quotes\" keep blanks)",
       NO_CHOICES },
-    { "dos.ram", IDE_SETTING_CHOICE, "\"16\"", IDE_CATEGORY_RUN, "msdos", "Memory",
-      "The PC's memory dos51 runs the program on (extended memory above the first MB; a "
-      "program that needs 8 MB needs 8 or more)", FIXED(DOS_RAM) },
     { "dos.cpu", IDE_SETTING_CHOICE, "\"program\"", IDE_CATEGORY_RUN, "msdos", "Processor",
-      "The processor dos51 runs the program on (with its math coprocessor: a 386 DX and a "
+      "The processor ride-dos runs the program on (with its math coprocessor: a 386 DX and a "
       "387, a 486 DX): by default the program's (a 486 for a 486's, a 386 otherwise), or "
       "one chosen", FIXED(DOS_PROCESSOR) },
-    { "dos.mhz", IDE_SETTING_CHOICE, "\"25\"", IDE_CATEGORY_RUN, "msdos", "Clock",
-      "The processor's speed in dos51 (a game timed by the processor runs as fast as this)",
-      FIXED(DOS_MHZ) },
-    { "dos.video", IDE_SETTING_CHOICE, "\"svga\"", IDE_CATEGORY_RUN, "msdos", "Video card",
-      "The PC's video card in dos51", FIXED(DOS_VIDEO) },
-    { "dos.sound", IDE_SETTING_CHOICE, "\"sb16\"", IDE_CATEGORY_RUN, "msdos", "Sound card",
-      "The PC's sound card in dos51", FIXED(DOS_SOUND) },
-    { "run.fastLoad", IDE_SETTING_BOOL, "true", IDE_CATEGORY_RUN, Z80_PLATFORMS,
-      "Fast tape loading", "A tape's program loads at once (each block the ROM reads put in "
-      "memory, the machine at full speed while it loads), or as on the machine, at the "
-      "tape's speed", NO_CHOICES },
     { "run.screen", IDE_SETTING_CHOICE, "\"panel\"", IDE_CATEGORY_RUN, NULL, "Screen",
       "Where the emulator shows the program: in the IDE's Screen panel (its keys and mouse "
       "there), or in a window of its own", FIXED(RUN_SCREEN) },
@@ -399,6 +588,9 @@ static const IDESettingInfo SETTINGS[] = {
     { "editor.matchedBrace", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
       "Highlight matched brace", "The bracket at the cursor ((), [] or {}, outside strings "
       "and comments) and the one that matches it marked", NO_CHOICES },
+    { "editor.foldingOutline", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
+      "Show code folding outline", "A marker in the gutter where each block that folds "
+      "starts; a click on it folds or unfolds the block", NO_CHOICES },
     { "editor.autoIndent", IDE_SETTING_BOOL, "true", IDE_CATEGORY_EDITOR, NULL,
       "Auto-indent", "Enter starts the new line with the indentation of the line before",
       NO_CHOICES },
@@ -422,10 +614,54 @@ static const IDESettingInfo SETTINGS[] = {
     { "editor.ensureNewline", IDE_SETTING_BOOL, "false", IDE_CATEGORY_CODE_STYLE, NULL,
       "Insert final newline", "A line break added after the last line, if "
       "it has none, when the file is saved", NO_CHOICES },
+    /* A resource's (D-143): its Properties, by target */
+    { "resource.name", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RESOURCE, NULL, "Name",
+      "Its name in the program; empty: its kind's prefix and its path in the resources' folder "
+      "(ship.png: IMG_SHIP, enemy1/icon.png: IMG_ENEMY1_ICON; IMG_ images, PAL_ palettes, "
+      "BIN_ a file's bytes)",
+      NO_CHOICES },
+    { "resource.action", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_RESOURCE, NULL, "Action",
+      "What the build does with it: converted into the program (Z51's import \"res\"), copied "
+      "into dist, or nothing; by default an image is converted for Z51, any file copied on "
+      "MS-DOS", FIXED(RESOURCE_ACTION) },
+    { "resource.command", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RESOURCE, NULL,
+      "Command line",
+      "Its own command converting it (Z51's #include output) instead of the IDE's: {file} its "
+      "file, {name} its name, and z51c's {machine} and {DEFINE}s; empty: the IDE's",
+      NO_CHOICES },
+    { "image.piece", IDE_SETTING_CHOICE, "\"default\"", IDE_CATEGORY_RESOURCE, NULL, "Piece",
+      "The hardware sprites a sprite is made of: 8 x 8, or the VDP's large ones (16 x 16 on "
+      "MSX, SG-1000, ColecoVision and SNES; 8 x 16 on Master System, Game Gear and NES)",
+      FIXED(IMAGE_PIECE) },
+    { "image.first", IDE_SETTING_INT, "0", IDE_CATEGORY_RESOURCE, NULL, "First tile",
+      "The first pattern (MSX) or sprite tile the images take, one after another (on SNES "
+      "with pieces of 16 x 16, bits 0 and 4 clear); the images' (Project settings, Resources)",
+      RANGE(0, 1023) },
+    { "image.palette", IDE_SETTING_BOOL, "false", IDE_CATEGORY_RESOURCE, NULL, "Palette",
+      "Its colors made the program's palette (NAME_PALETTE) instead of the machine's nearest",
+      NO_CHOICES },
+    { "image.paletteFile", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RESOURCE, NULL,
+      "Palette file",
+      "A palette resource (res/game.gpl) whose colors it is drawn in: each pixel the index of "
+      "its nearest, as set_palette(&PAL_GAME) shows it (a PNG with a palette: its own indexes); "
+      "on a machine of fixed colors, their nearest", NO_CHOICES },
+    { "image.type", IDE_SETTING_CHOICE, "\"sprite\"", IDE_CATEGORY_RESOURCE, NULL, "Type",
+      "What each cell is made: a sprite's Image (more cells: NAME_FRAMES, NAME_COUNT); a "
+      "background's tiles in their order for a map (NAME_TILES, NAME_TILE, NAME_CELL, "
+      "NAME_COUNT; Master System, Game Gear, NES, SNES); on SNES a background's tiles and "
+      "map (NAME_TILES, NAME_MAP); on C64 a graphic of the bitmap or the multicolor bitmap",
+      FIXED(IMAGE_TYPE) },
+    { "image.cell", IDE_SETTING_STRING, "\"\"", IDE_CATEGORY_RESOURCE, NULL, "Cell size",
+      "Its cells, W x H pixels (16x16), a row after another; empty: the whole image",
+      NO_CHOICES },
+    { "image.bpp", IDE_SETTING_CHOICE, "\"4\"", IDE_CATEGORY_RESOURCE, "snes", "Bits a pixel",
+      "A background's or tiles' bits, as its mode has them", FIXED(IMAGE_BPP) },
+    { "image.cellPalette", IDE_SETTING_INT, "0", IDE_CATEGORY_RESOURCE, "snes", "Cell palette",
+      "A background's cells' palette (0 to 7); its colors there with Palette", RANGE(0, 7) },
 };
 
 static const char *const CATEGORY_NAMES[IDE_CATEGORY_COUNT] = {
-    "Tools", "Build", "Platform", "Tool options", "Run", "Editor", "Code Style",
+    "Tools", "Build", "Platform", "Tool options", "Run", "Editor", "Code Style", "Resource",
 };
 
 static const char *const TYPE_NAMES[IDE_SETTING_TYPE_COUNT] = {
@@ -437,7 +673,8 @@ static const char RUN_PREFIX[] = "run.";
 
 /* ---- Lookup ----------------------------------------------------------------- */
 
-/* The IDE's own settings, then the catalog's (its tools' and toolchains' own, D-097). */
+/* The IDE's own settings, then the catalog's (its tools' and toolchains' own, D-097), then
+ * the emulators' (D-135). */
 static int builtInCount()
 {
     return (int)CORE_ARRAY_COUNT(SETTINGS);
@@ -445,14 +682,20 @@ static int builtInCount()
 
 int IDESettingsSchema::count()
 {
-    return builtInCount() + IDECatalog::instance().settingCount();
+    return builtInCount() + IDECatalog::instance().settingCount() +
+           IDEEmulators::instance().settingCount();
 }
 
 const IDESettingInfo &IDESettingsSchema::at(int index)
 {
+    int catalog = IDECatalog::instance().settingCount();
     CORE_ASSERT(index >= 0 && index < count());
-    return index < builtInCount() ? SETTINGS[index]
-                                  : IDECatalog::instance().setting(index - builtInCount());
+    if (index < builtInCount()) {
+        return SETTINGS[index];
+    }
+    index -= builtInCount();
+    return index < catalog ? IDECatalog::instance().setting(index)
+                           : IDEEmulators::instance().setting(index - catalog);
 }
 
 const IDESettingInfo *IDESettingsSchema::findBuiltIn(const char *key)
@@ -476,6 +719,11 @@ int IDESettingsSchema::indexOf(const char *key)
     for (int i = 0; i < catalog.settingCount(); i++) {
         if (strcmp(catalog.setting(i).key, key) == 0) {
             return builtInCount() + i;
+        }
+    }
+    for (int i = 0; i < IDEEmulators::instance().settingCount(); i++) {
+        if (strcmp(IDEEmulators::instance().setting(i).key, key) == 0) {
+            return builtInCount() + catalog.settingCount() + i;
         }
     }
     return -1;
@@ -509,14 +757,45 @@ bool IDESettingsSchema::isRunKey(const char *key)
                 : strncmp(key, RUN_PREFIX, sizeof RUN_PREFIX - 1) == 0;
 }
 
-bool IDESettingsSchema::isEditorCategory(IDESettingCategory category)
+IDESettingUse IDESettingsSchema::useOf(IDESettingCategory category)
 {
-    return (int)category >= (int)IDE_BUILD_CATEGORY_COUNT;
+    static const IDESettingUse USES[IDE_CATEGORY_COUNT] = {
+        IDE_USE_BUILD, IDE_USE_BUILD, IDE_USE_BUILD, IDE_USE_BUILD, IDE_USE_BUILD,
+        IDE_USE_EDITOR, IDE_USE_EDITOR, IDE_USE_RESOURCE,
+    };
+    return USES[category];
 }
 
 bool IDESettingsSchema::isList(IDESettingType type)
 {
     return type == IDE_SETTING_PATH_LIST || type == IDE_SETTING_STRING_LIST;
+}
+
+/* Whether `word` is one of the words of `list`, between spaces. */
+static bool isWordOf(const char *list, const char *word)
+{
+    size_t      n = strlen(word);
+    const char *p = list;
+    while ((p = strstr(p, word)) != NULL) {
+        if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0')) {
+            return true;
+        }
+        p += n;
+    }
+    return false;
+}
+
+const char *IDESettingsSchema::choiceLabel(const IDESettingInfo &info, const char *platform,
+                                           const char *value)
+{
+    const IDESettingValue *v;
+    for (v = info.values; info.choices == IDE_CHOICES_FIXED && v->value; v++) {
+        if (strcmp(v->value, value) == 0 &&
+            (!v->platforms || isWordOf(v->platforms, platform))) {
+            return v->label;
+        }
+    }
+    return value;
 }
 
 void IDESettingsSchema::choiceValues(const IDESettingInfo &info, const char *platform,
@@ -532,7 +811,9 @@ void IDESettingsSchema::choiceValues(const IDESettingInfo &info, const char *pla
         break;
     case IDE_CHOICES_FIXED:
         for (v = info.values; v->value; v++) {
-            out->add(v->value);
+            if (!v->platforms || isWordOf(v->platforms, platform)) {
+                out->add(v->value);
+            }
         }
         break;
     case IDE_CHOICES_TOOLCHAINS:

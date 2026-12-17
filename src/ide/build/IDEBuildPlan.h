@@ -15,9 +15,14 @@
  *
  * IDEBuildPlan::make() takes the toolchain the `toolchain` setting names
  * and plans, in order: a COMPILE step for each source a step of it takes
- * (headers and other files are left alone), then the LINK step over
- * their objects; or the PROGRAM step from one file: the source a line of
- * the toolchain's `entry` is in (Z51: `fn main(`, the only one among the
+ * (headers and other files are left alone; the libraries' sources too, but where the
+ * project has its own of the same name; first those whose step makes a file others read,
+ * its `readBy`, a dependency of theirs and no object), each followed by the THEN
+ * steps after it in the profile whose `when` holds (each reads what the one
+ * before wrote: PVSnesLib's C goes through 816-tcc, 816-opt, constify and
+ * wla-65816), then the LINK step over their objects (the last of each
+ * chain); or the PROGRAM step from one file: the source a line of the
+ * toolchain's `entry` is in (Z51: `fn main(`, the only one among the
  * step's sources), else the project's `main`; a loose file is itself. A source's object keeps
  * the source's place under the objects' directory (obj/sub/x.obj for
  * src/sub/x.c, relative to the project's directory; ext/<its absolute
@@ -25,7 +30,7 @@
  * the project's directory. What stops the build is told in problems():
  * an unknown toolchain, a setting the toolchain cannot build with, a
  * requirement not met, no source or no main (or two sources with an entry
- * line), a tool not found
+ * line), the resources' problems (IDEProjectResources), a tool not found
  * (missingTool(), which the IDE offers to install).
  *
  * Limits: a source listed twice by two source directories is built twice;
@@ -53,9 +58,13 @@ public:
     UIString          build;      /* ${build} */
     UIString          objects;    /* ${objects} */
     UIString          dist;       /* where the program and resources go; "" if nowhere */
-    UIStringList      resources;  /* absolute directories, copied into `dist` */
+    UIStringList      copyFrom;   /* the resources copied into `dist` (absolute) */
+    UIStringList      copyTo;     /* each one's place there (relative) */
+    UIString          module;     /* Z51's resources' module (IDEProjectResources), written
+                                     in `build`; "" if none */
+    UIStringList      resourceProblems;   /* why the resources cannot be built */
     UIStringList      includes;   /* absolute directories after build.includeDirs: the
-                                     Spectrum's resources (INCBIN, D-053) */
+                                     resources' (INCBIN, D-053) and the module's */
 
     /* Target `target` of `project` in build configuration `config`, over its platform's
      * `globals`. */
@@ -63,6 +72,8 @@ public:
                     const IDESettingsLayer *globals);
     /* The loose file `path` (absolute) of `platform`, over `globals`. */
     void forFile(const char *path, const char *platform, const IDESettingsLayer *globals);
+    /* Where `module` is written (`build`'s res.z51), into `out`. */
+    void modulePath(UIString *out) const;
 };
 
 struct IDEPlannedStep {
@@ -78,6 +89,11 @@ struct IDEPlannedStep {
     UIStringList            inputs;        /* what it reads: its source, or the objects */
     UIString                lines;         /* the source's lines it writes for the debugger,
                                               read with the profile's lineFormat; "" if none */
+    UIString                list;          /* LINK: the file of its inputs, written before it
+                                              runs (IDEToolchainStep::list); "" if none */
+    UIStringList            listLines;     /* that file's lines */
+    const char             *readBy;        /* its chain's compile step's readBy: what it makes
+                                              others read; NULL: its chain is linked */
 };
 
 class IDEBuildPlan {
@@ -143,7 +159,10 @@ private:
     void problem(const char *text);
     bool checkSettings(Context &c);
     void planRuntime(Context &c, const IDEBuildRequest &request);
+    bool locateLibraries(Context &c, const IDETools &tools);
     bool locateTools(Context &c, const IDETools &tools);
+    void planSources(Context &c, const UIStringList &sources, const char *assembler);
+    void librarySources(Context &c, UIStringList *sources);
     IDEPlannedStep *addStep(Context &c, const IDEToolchainStep &step);
     bool commandOf(Context &c, IDEPlannedStep &planned, const UIStringList *objects);
     bool programSource(const IDEBuildRequest &request, const IDEToolchainStep &program,

@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-envelope",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "msx": {
+      "platform": "msx",
+      "settings": {}
+    }
+  }
+}

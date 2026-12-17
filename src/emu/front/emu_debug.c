@@ -79,6 +79,11 @@ RdpServer *emu_debug_start(const RdpTarget *target, const EmuOptions *c, const c
     return server;
 }
 
+bool emu_windowed(const EmuOptions *c)
+{
+    return !c->headless && (c->debug_port < 0 || c->screen == NULL);
+}
+
 int emu_run(const EmuOptions *c, const EmuRunner *r, void *front)
 {
     RdpServer *server;

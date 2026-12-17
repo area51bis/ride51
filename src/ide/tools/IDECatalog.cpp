@@ -6,6 +6,7 @@
 #include "core/log.h"
 #include "core/path.h"
 #include "core/regex.h"
+#include "ide/build/IDEToolIncludes.h"
 #include "ide/debug/IDESymbols.h"
 #include "plat/fs.h"
 
@@ -28,7 +29,7 @@ static const int  MAX_SET_DEPTH = 16;
 static const char *const TOOL_MEMBERS[] = {
     "format", "order", "id", "name", "platforms", "version", "description", "license",
     "licenseUrl", "homeUrl", "program", "rootVariable", "environment", "bundled", "downloads",
-    "hosts", "diagnostics", "includeDirectives", "settings", NULL,
+    "hosts", "diagnostics", "includeDirectives", "includesFrom", "settings", NULL,
 };
 static const char *const LIBRARY_MEMBERS[] = {
     "format", "order", "id", "name", "platforms", "version", "description", "license",
@@ -40,7 +41,8 @@ static const char *const DOWNLOAD_MEMBERS[] = {
 };
 static const char *const HOST_MEMBERS[] = { "bin", "program", "download", "keep", NULL };
 static const char *const RULE_MEMBERS[] = {
-    "pattern", "file", "line", "column", "severity", "code", "message", "mark", "level", NULL,
+    "pattern", "file", "line", "column", "severity", "code", "message", "mark", "level", "place",
+    NULL,
 };
 static const char *const DIRECTIVES_MEMBERS[] = { "words", "labels", NULL };
 static const char *const WORD_MEMBERS[] = { "word", "nested", NULL };
@@ -55,21 +57,23 @@ static const char *const TOOLCHAIN_MEMBERS[] = {
     "environment", "entry", "entryName", "requirements", "conversions", NULL,
 };
 static const char *const PROFILE_MEMBERS[] = {
-    "platform", "object", "output", "includes", "symbols", "symbolFormat", "lines",
-    "lineFormat", "environment", "entry", "entryName", "requirements", "conversions",
-    "newProject", "steps", NULL,
+    "platform", "like", "variables", "object", "output", "includes", "symbols",
+    "symbolFormat", "lines", "lineFormat", "environment", "entry", "entryName", "requirements",
+    "conversions", "newProject", "steps", NULL,
 };
 static const char *const STEP_MEMBERS[] = {
     "kind", "sources", "assembler", "tool", "command", "options", "inputs", "dependencies",
-    "verb", "when", "runtime", "after", "workingDir", "lines", NULL,
+    "verb", "when", "runtime", "after", "workingDir", "lines", "object", "list", "readBy",
+    NULL,
 };
+static const char *const LIST_MEMBERS[] = { "file", "head", "line", "after", NULL };
 static const char *const REQUIREMENT_MEMBERS[] = { "if", "needs", "why", NULL };
 static const char *const CONVERSION_MEMBERS[] = {
     "setting", "value", "built", "engine", "verb", "address", "defaultAddress", NULL,
 };
-static const char *const STARTER_MEMBERS[] = { "main", "template", "settings", NULL };
+static const char *const STARTER_MEMBERS[] = { "main", "template", "files", "settings", NULL };
 static const char *const BUILD_MEMBERS[] = {
-    "compile", "link", "debug", "requires", "traits", NULL,
+    "compile", "link", "debug", "requires", "traits", "sources", NULL,
 };
 static const char *const VARIANT_MEMBERS[] = { "compile", "link", NULL };
 static const char *const LIBRARY_REQUIREMENT_MEMBERS[] = { "when", "why", NULL };
@@ -82,7 +86,7 @@ struct NamedValue {
 
 static const NamedValue STEP_KINDS[] = {
     { "compile", IDE_STEP_COMPILE }, { "link", IDE_STEP_LINK }, { "program", IDE_STEP_PROGRAM },
-    { NULL, 0 },
+    { "then", IDE_STEP_THEN },        { NULL, 0 },
 };
 static const NamedValue DEPENDENCIES[] = {
     { "none", IDE_DEPENDENCIES_NONE }, { "make", IDE_DEPENDENCIES_MAKE },
@@ -93,7 +97,8 @@ static const NamedValue LABELS[] = {
     { "marked", IDE_LABELS_MARKED }, { NULL, 0 },
 };
 static const NamedValue ARCHIVES[] = {
-    { "tar.xz", IDE_TOOL_TAR_XZ }, { "zip", IDE_TOOL_ZIP }, { NULL, 0 },
+    { "tar.xz", IDE_TOOL_TAR_XZ }, { "tar.gz", IDE_TOOL_TAR_GZ }, { "zip", IDE_TOOL_ZIP },
+    { NULL, 0 },
 };
 static const NamedValue SEVERITIES[] = {
     { "error", IDE_SEVERITY_ERROR }, { "warning", IDE_SEVERITY_WARNING },
@@ -120,9 +125,11 @@ struct IDECatalog::Reader {
     const char *path;
     const char *templates;   /* the catalog's templates/ */
     bool        failed;
+    const CoreJsonValue *like;   /* the profile being read is like this one (its "like") */
 
     Reader(IDECatalog &c, const char *file, const char *templateDir)
-        : catalog(c), arena(c._arena), path(file), templates(templateDir), failed(false)
+        : catalog(c), arena(c._arena), path(file), templates(templateDir), failed(false),
+          like(NULL)
     {
     }
 
@@ -439,7 +446,9 @@ struct IDECatalog::Reader {
             }
             int groups = core_regex_groups(re);
             core_regex_destroy(re);
-            rule.kind = core_json_object_get(r, "mark") ? IDE_RULE_MARK : IDE_RULE_DIAGNOSTIC;
+            rule.kind = core_json_object_get(r, "mark")    ? IDE_RULE_MARK
+                        : core_json_object_get(r, "place") ? IDE_RULE_PLACE
+                                                           : IDE_RULE_DIAGNOSTIC;
             rule.severity = (IDESeverity)named(r, rule.kind == IDE_RULE_MARK ? "mark" : "level",
                                                SEVERITIES, IDE_SEVERITY_NONE);
             rule.file = (int)number(r, "file", 0, 1, groups);
@@ -516,6 +525,11 @@ struct IDECatalog::Reader {
         hosts(root, tool);
         tool->diagnostics = diagnostics(root, tool->id);
         tool->includes = library ? NULL : directives(root);
+        tool->includesFrom = library ? NULL : text(root, "includesFrom", false);
+        if (!failed && tool->includesFrom && !IDEToolIncludes::known(tool->includesFrom)) {
+            fail(core_json_object_get(root, "includesFrom"), "no way \"%s\" to read includes",
+                 tool->includesFrom);
+        }
         return tool;
     }
 
@@ -683,7 +697,8 @@ struct IDECatalog::Reader {
             return;
         }
         out->kind = (IDEStepKind)named(s, "kind", STEP_KINDS, -1);
-        out->sources = text(s, "sources", out->kind != IDE_STEP_LINK);
+        out->sources = text(s, "sources",
+                            out->kind == IDE_STEP_COMPILE || out->kind == IDE_STEP_PROGRAM);
         out->assembler = text(s, "assembler", false);
         out->tool = text(s, "tool", true);
         out->command = text(s, "command", true);
@@ -697,6 +712,30 @@ struct IDECatalog::Reader {
         out->after = options(s, "after", sets);
         out->workingDir = text(s, "workingDir", false);
         out->lines = text(s, "lines", false);
+        out->object = text(s, "object", false);
+        out->list = list(core_json_object_get(s, "list"), sets);
+        if (out->list != NULL && out->kind != IDE_STEP_LINK) {
+            fail(s, "only a \"link\" step has a \"list\"");
+        }
+        out->readBy = text(s, "readBy", false);
+        if (out->readBy != NULL && out->kind != IDE_STEP_COMPILE) {
+            fail(s, "only a \"compile\" step has a \"readBy\"");
+        }
+    }
+
+    /* A LINK step's "list", or NULL if none. */
+    const IDEToolchainList *list(const CoreJsonValue *l, const CoreJsonValue *sets)
+    {
+        IDEToolchainList *out;
+        if (l == NULL || !members(l, LIST_MEMBERS, "a list")) {
+            return NULL;
+        }
+        out = CORE_ARENA_NEW(&arena, IDEToolchainList);
+        out->file = text(l, "file", true);
+        out->head = text(l, "head", false);
+        out->line = text(l, "line", true);
+        out->after = options(l, "after", sets);
+        return out;
     }
 
     const IDEToolchainRequirement *requirements(const CoreJsonValue *list)
@@ -756,12 +795,56 @@ struct IDECatalog::Reader {
         out->conversionCount = (int)list->as.array.count;
     }
 
+    /* Template `name` of the catalog's templates/ (its absolute path), or NULL (told) if it
+     * is not there. */
+    const char *templateFile(const CoreJsonValue *at, const char *name)
+    {
+        CoreStrBuf   file;
+        PlatFileInfo info;
+        const char  *out = NULL;
+        core_strbuf_init(&file);
+        core_strbuf_append_cstr(&file, templates);
+        core_path_append(&file, core_str_from_cstr(name));
+        if (plat_file_info(core_strbuf_cstr(&file), &info, NULL) != CORE_STATUS_OK ||
+            info.is_dir) {
+            fail(at, "no template %s", core_strbuf_cstr(&file));
+        } else {
+            out = copy(core_strbuf_view(&file));
+        }
+        core_strbuf_fini(&file);
+        return out;
+    }
+
+    /* "files": the project's other files, each its path and its template's name. */
+    const char *const *starterFiles(const CoreJsonValue *files)
+    {
+        const char **out;
+        size_t       i;
+        if (files == NULL) {
+            return NULL;
+        }
+        if (files->type != CORE_JSON_OBJECT) {
+            fail(files, "\"files\" must be an object of paths and templates");
+            return NULL;
+        }
+        out = CORE_ARENA_NEW_ARRAY(&arena, const char *, files->as.object.count * 2 + 1);
+        for (i = 0; i < files->as.object.count; i++) {
+            const CoreJsonMember *m = &files->as.object.members[i];
+            if (m->value->type != CORE_JSON_STRING) {
+                fail(m->value, "\"files\": the template of %s must be a string", m->key.ptr);
+                return NULL;
+            }
+            out[i * 2] = copy(m->key);
+            out[i * 2 + 1] = templateFile(m->value, m->value->as.string.ptr);
+        }
+        out[files->as.object.count * 2] = NULL;
+        return out;
+    }
+
     void starter(const CoreJsonValue *s, IDEToolchainStarter *out)
     {
         const CoreJsonValue *settings;
         const char          *name;
-        CoreStrBuf           file;
-        PlatFileInfo         info;
         if (s == NULL || !members(s, STARTER_MEMBERS, "\"newProject\"")) {
             return;
         }
@@ -775,23 +858,93 @@ struct IDECatalog::Reader {
         if (failed) {
             return;
         }
-        core_strbuf_init(&file);
-        core_strbuf_append_cstr(&file, templates);
-        core_path_append(&file, core_str_from_cstr(name));
-        if (plat_file_info(core_strbuf_cstr(&file), &info, NULL) != CORE_STATUS_OK ||
-            info.is_dir) {
-            fail(s, "no template %s", core_strbuf_cstr(&file));
-        }
-        out->templateFile = copy(core_strbuf_view(&file));
-        core_strbuf_fini(&file);
+        out->templateFile = templateFile(s, name);
+        out->files = starterFiles(core_json_object_get(s, "files"));
     }
 
-    /* A member of the profile, or the file's default for every profile. */
-    static const CoreJsonValue *member(const CoreJsonValue *profile, const CoreJsonValue *root,
-                                       const char *key)
+    /* A member of the profile, else of the profile it is like, or NULL. */
+    const CoreJsonValue *own(const CoreJsonValue *profile, const char *key) const
     {
         const CoreJsonValue *v = core_json_object_get(profile, key);
+        return v != NULL || like == NULL ? v : core_json_object_get(like, key);
+    }
+
+    /* A member of the profile (or the one it is like), or the file's default for every
+     * profile. */
+    const CoreJsonValue *member(const CoreJsonValue *profile, const CoreJsonValue *root,
+                                const char *key) const
+    {
+        const CoreJsonValue *v = own(profile, key);
         return v ? v : core_json_object_get(root, key);
+    }
+
+    /* The profile of the file that `p`'s "like" names by its platform (itself not like
+     * another), or NULL without one. */
+    const CoreJsonValue *likeOf(const CoreJsonValue *p, const CoreJsonValue *root)
+    {
+        const CoreJsonValue *profiles = core_json_object_get(root, "profiles");
+        const char          *platform = text(p, "like", false);
+        if (platform == NULL) {
+            return NULL;
+        }
+        for (size_t i = 0; i < profiles->as.array.count; i++) {
+            const CoreJsonValue *q = profiles->as.array.items[i];
+            const CoreJsonValue *its = core_json_object_get(q, "platform");
+            if (q != p && its != NULL && its->type == CORE_JSON_STRING &&
+                strcmp(its->as.string.ptr, platform) == 0) {
+                if (core_json_object_get(q, "like") != NULL) {
+                    fail(p, "\"like\": the %s profile is like another itself", platform);
+                }
+                return q;
+            }
+        }
+        fail(p, "\"like\": no %s profile in the file", platform);
+        return NULL;
+    }
+
+    /* The profile's variables ("name=value", NULL-terminated; NULL: none): the one it is
+     * like's, its own over them. */
+    const char *const *variables(const CoreJsonValue *p)
+    {
+        const CoreJsonValue *objects[2] = {
+            like ? core_json_object_get(like, "variables") : NULL,
+            core_json_object_get(p, "variables"),
+        };
+        const char **out;
+        size_t       count = 0, n = 0;
+        for (int o = 0; o < 2; o++) {
+            if (objects[o] != NULL && objects[o]->type != CORE_JSON_OBJECT) {
+                fail(objects[o], "\"variables\" must be an object of strings");
+                return NULL;
+            }
+            count += objects[o] ? objects[o]->as.object.count : 0u;
+        }
+        if (count == 0) {
+            return NULL;
+        }
+        out = CORE_ARENA_NEW_ARRAY(&arena, const char *, count + 1);
+        for (int o = 0; o < 2; o++) {
+            for (size_t i = 0; objects[o] != NULL && i < objects[o]->as.object.count; i++) {
+                const CoreJsonMember *m = &objects[o]->as.object.members[i];
+                CoreStrBuf            item;
+                size_t                at = 0;
+                if (m->value->type != CORE_JSON_STRING) {
+                    fail(m->value, "\"variables\" must be an object of strings");
+                    return NULL;
+                }
+                while (at < n && !(strncmp(out[at], m->key.ptr, m->key.len) == 0 &&
+                                   out[at][m->key.len] == '=')) {
+                    at++;   /* the one it is like's, replaced */
+                }
+                core_strbuf_init(&item);
+                core_strbuf_append_fmt(&item, "%s=%s", m->key.ptr, m->value->as.string.ptr);
+                out[at] = copy(core_strbuf_view(&item));
+                core_strbuf_fini(&item);
+                n = at == n ? n + 1 : n;
+            }
+        }
+        out[n] = NULL;
+        return out;
     }
 
     const char *profileText(const CoreJsonValue *profile, const CoreJsonValue *root,
@@ -805,19 +958,31 @@ struct IDECatalog::Reader {
         return v ? copy(v->as.string) : NULL;
     }
 
+    /* A profile of the file `root`: the one it is like (`like`) read only while it is read. */
     IDEToolchain *profile(const CoreJsonValue *p, const CoreJsonValue *root, const char *id,
                           const char *name, int order)
+    {
+        IDEToolchain *t;
+        if (!members(p, PROFILE_MEMBERS, "a profile")) {
+            return NULL;
+        }
+        like = likeOf(p, root);
+        t = profileOf(p, root, id, name, order);
+        like = NULL;
+        return t;
+    }
+
+    IDEToolchain *profileOf(const CoreJsonValue *p, const CoreJsonValue *root, const char *id,
+                            const char *name, int order)
     {
         const CoreJsonValue *sets = core_json_object_get(root, "options"), *steps, *v;
         IDEToolchain        *t = CORE_ARENA_NEW(&arena, IDEToolchain);
         IDEToolchainStep    *list;
-        if (!members(p, PROFILE_MEMBERS, "a profile")) {
-            return NULL;
-        }
         t->id = id;
         t->name = name;
         t->order = order;
         t->platform = text(p, "platform", true);
+        t->variables = variables(p);
         if (t->platform && !IDEToolchains::isPlatform(t->platform)) {
             fail(p, "no platform \"%s\"", t->platform);
         }
@@ -858,7 +1023,7 @@ struct IDECatalog::Reader {
                      formats[f]);
             }
         }
-        steps = core_json_object_get(p, "steps");
+        steps = own(p, "steps");
         if (!failed && (steps == NULL || steps->type != CORE_JSON_ARRAY ||
                         steps->as.array.count == 0 ||
                         steps->as.array.count > IDE_TOOLCHAIN_MAX_STEPS)) {
@@ -871,6 +1036,13 @@ struct IDECatalog::Reader {
         list = CORE_ARENA_NEW_ARRAY(&arena, IDEToolchainStep, steps->as.array.count);
         for (size_t i = 0; i < steps->as.array.count && !failed; i++) {
             step(steps->as.array.items[i], sets, &list[i]);
+            if (!failed && list[i].kind == IDE_STEP_THEN &&
+                (i == 0 || (list[i - 1].kind != IDE_STEP_COMPILE &&
+                            list[i - 1].kind != IDE_STEP_LINK &&
+                            list[i - 1].kind != IDE_STEP_THEN))) {
+                fail(steps->as.array.items[i], "a \"then\" step goes on with a \"compile\", "
+                                               "\"link\" or \"then\" step before it");
+            }
         }
         t->steps = list;
         t->stepCount = (int)steps->as.array.count;
@@ -961,6 +1133,7 @@ struct IDECatalog::Reader {
             out->requirementCount = (int)required->as.array.count;
         }
         out->traits = strings(b, "traits");
+        out->sources = strings(b, "sources");
     }
 
     IDELibrary *library(const CoreJsonValue *root)
@@ -1304,6 +1477,7 @@ static void checkProfile(const IDECatalog &catalog, const IDEToolchain &t, CoreS
         checkWhen(catalog, step.when, why);
         checkRows(catalog, step.options, why);
         checkRows(catalog, step.after, why);
+        checkRows(catalog, step.list ? step.list->after : NULL, why);
         checkRows(catalog, step.runtime, why);
     }
     for (const IDEToolchainRequirement *r = t.requirements; r && r->setting && why->len == 0;

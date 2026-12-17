@@ -22,7 +22,10 @@
  * an NMI by an interrupt sequence's fourth cycle takes it over, so the CPU
  * asks then for the edges the machine has not given yet (catch_up).
  * RDY (the DMAs) is `halt_at`: the first read cycle at or after it calls
- * M6502Bus.halt before reading.
+ * M6502Bus.halt before reading (the 6502C's HALT: any cycle, a write's
+ * too). SO (the 1541's BYTE READY) is a fall at a time too: it sets V,
+ * seen by a BVC or BVS testing it in a later cycle and by any instruction
+ * starting two cycles after it.
  *
  * The M6502 struct is public so a machine embeds it and its callbacks
  * reach `t` and the registers directly; it must not be copied after
@@ -63,10 +66,15 @@ typedef struct M6502Variant {
     const char *name;
     bool        decimal;    /* D makes ADC and SBC (and ARR, RRA, ISC) decimal */
     uint8_t     lxa;        /* LXA's constant: the bits of A that take part */
+    bool        halt_writes; /* HALT stops it on write cycles too (the 6502C's), not
+                              * only on reads (RDY) */
+    bool        blocks_nmi; /* an NMI that comes as a BRK's or an IRQ's sequence pushes P is
+                             * lost (the Atari's, ANTIC's short NMI: Altirra's, Acid800) */
 } M6502Variant;
 
 extern const M6502Variant m6502_nmos;   /* the NMOS 6502 */
 extern const M6502Variant m6502_2a03;   /* the NES's: no decimal mode */
+extern const M6502Variant m6502_sally;  /* the Atari's 6502C: HALT on any cycle */
 
 typedef struct M6502Regs {
     uint16_t pc;
@@ -96,9 +104,11 @@ typedef struct M6502Bus {
     uint8_t (*read)(void *user, M6502 *c, uint16_t address);
     void    (*write)(void *user, M6502 *c, uint16_t address, uint8_t value);
     /* RDY: a read cycle at or past `halt_at`, before the CPU reads
-     * `address`. The machine runs what halted the CPU, adding its cycles
-     * to `t` (reading `address` again in each halted cycle where the chip
-     * does), and sets `halt_at` again (M6502_NEVER when done). */
+     * `address` (a variant with halt_writes: a write cycle too, before it
+     * writes `address`, `halt_write` set; RDY alone may leave it run).
+     * The machine runs what halted the CPU, adding its cycles to `t`
+     * (reading `address` again in each halted cycle where the chip does),
+     * and sets `halt_at` again (M6502_NEVER when done). */
     void (*halt)(void *user, M6502 *c, uint16_t address);
     /* Before an instruction at a marked address (m6502_set_mark). */
     M6502MarkResult (*mark)(void *user, M6502 *c);
@@ -118,6 +128,7 @@ struct M6502 {
     uint32_t  halt_at;      /* RDY: the first read cycle at or after it halts (M6502_NEVER) */
     uint32_t  interrupts;   /* interrupt sequences taken (a debugger sees one came in) */
     uint8_t   data;         /* the data bus's last byte (open bus) */
+    bool      halt_write;   /* in M6502Bus.halt: the cycle halted is a write (halt_writes) */
     bool      jammed;       /* a JAM opcode stopped the CPU until a reset */
     const uint8_t *read[M6502_PAGE_COUNT];    /* a page's base, or NULL: M6502Bus.read */
     uint8_t       *write[M6502_PAGE_COUNT];   /* a page's base, or NULL: M6502Bus.write */
@@ -127,7 +138,8 @@ struct M6502 {
     uint32_t  nmi_at;       /* an NMI edge not taken yet, or M6502_NEVER */
     uint32_t  irq_at;       /* the earliest IRQ window's start, or M6502_NEVER ... */
     uint32_t  irq_end;      /* ... and its end (the sources' windows that overlap it) */
-    uint32_t  int_at;       /* min(nmi_at, irq_at): one test before an instruction */
+    uint32_t  so_at;        /* a fall of SO not seen yet, or M6502_NEVER */
+    uint32_t  int_at;       /* min(nmi_at, irq_at, so_at): one test before an instruction */
     uint32_t  irq_source[M6502_IRQ_SOURCES];
     uint32_t  irq_until[M6502_IRQ_SOURCES];
     uint32_t  poll;         /* the cycle the last instruction polled the lines at */
@@ -164,6 +176,10 @@ void m6502_request_stop(M6502 *c);
 /* An edge on /NMI at cycle `at` (an earlier one not taken yet stays). */
 void m6502_nmi(M6502 *c, uint32_t at);
 
+/* The edge given and not taken yet withdrawn (a machine that gave it ahead and then learns
+ * it does not come: ANTIC's NMIEN cleared in time). */
+void m6502_cancel_nmi(M6502 *c);
+
 /* IRQ source `source` (0 to M6502_IRQ_SOURCES - 1) holds /IRQ low from
  * cycle `at`, or releases it (M6502_NEVER). */
 void m6502_set_irq(M6502 *c, unsigned source, uint32_t at);
@@ -171,6 +187,10 @@ void m6502_set_irq(M6502 *c, unsigned source, uint32_t at);
 /* The same, low from `at` up to `until` (not included): a flag whose
  * clearing is already known. */
 void m6502_set_irq_window(M6502 *c, unsigned source, uint32_t at, uint32_t until);
+
+/* A fall of SO at cycle `at`: V set from the next cycle on (one not seen yet that came by the
+ * current cycle sets V now; a later one is replaced). */
+void m6502_set_overflow(M6502 *c, uint32_t at);
 
 /* Subtracts `cycles` from `t` and every time the CPU holds (times
  * already past become 0). */

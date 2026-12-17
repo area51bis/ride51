@@ -47,16 +47,17 @@
 #include "emu/ay/ay.h"
 #include "emu/common/emu_sched.h"
 #include "emu/common/emu_sound.h"
+#include "emu/common/emu_stop.h"
 #include "emu/common/emu_typing.h"
 #include "emu/cpc/cpc_crtc.h"
 #include "emu/cpc/cpc_ga.h"
 #include "emu/cpc/cpc_keys.h"
 #include "emu/cpc/cpc_model.h"
 #include "emu/cpc/cpc_monitor.h"
-#include "emu/ppi/ppi8255.h"
 #include "emu/cpc/cpc_program.h"
 #include "emu/disk/disk_image.h"
 #include "emu/disk/disk_upd765.h"
+#include "emu/ppi/ppi8255.h"
 #include "emu/tape/tape.h"
 #include "emu/z80/z80.h"
 #include "emu/z80/z80_watch.h"
@@ -72,13 +73,6 @@ CORE_EXTERN_C_BEGIN
 #define CPC_ROM_BASIC 1u
 #define CPC_ROM_DOS   2u
 #define CPC_ROMS      3u
-
-typedef enum CpcStop {
-    CPC_STOP_TIME,       /* the time asked for was reached */
-    CPC_STOP_BREAK,      /* before an instruction at a breakpoint */
-    CPC_STOP_REQUEST,    /* cpc_machine_request_stop */
-    CPC_STOP_WATCH       /* after an instruction that met a watch (cpc_machine_watch_hit) */
-} CpcStop;
 
 /* An SSM code a program asked for (Longshot's ScreenShot Management:
  * ED LL ED HH, two of the Z80's neutral ED opcodes in a row; code HHLL). */
@@ -163,10 +157,10 @@ CORE_INLINE EmuTime cpc_machine_now(const CpcMachine *machine)
 }
 
 /* Runs until master time `until`, or until something stops it. */
-CpcStop cpc_machine_run(CpcMachine *machine, EmuTime until);
+EmuStop cpc_machine_run(CpcMachine *machine, EmuTime until);
 
 /* Runs a frame's time (CPC_FRAME_TSTATES). */
-CpcStop cpc_machine_run_frame(CpcMachine *machine);
+EmuStop cpc_machine_run_frame(CpcMachine *machine);
 
 /* From a callback during a run: stops after the current instruction. */
 void cpc_machine_request_stop(CpcMachine *machine);
@@ -286,17 +280,17 @@ void cpc_machine_state_changed(CpcMachine *machine);
  * the CPU fetches HH; NULL: none (and nothing looked at). */
 void cpc_machine_set_ssm(CpcMachine *machine, CpcSsmFn fn, void *user);
 
-/* Breakpoints: a run stops before the instruction at one (CPC_STOP_BREAK);
+/* Breakpoints: a run stops before the instruction at one (EMU_STOP_BREAK);
  * the next run goes on from it after z80_skip_mark(&machine->z). */
 void cpc_machine_set_breakpoint(CpcMachine *machine, uint16_t address, bool on);
 bool cpc_machine_breakpoint(const CpcMachine *machine, uint16_t address);
 
 /* The watches (copied; none: count 0; RAM bytes numbered bank x 16 KB +
  * offset). A run stops after the instruction that meets one
- * (CPC_STOP_WATCH). The interrupt is watched at 38h (IM 1) or 1FFh (IM 2:
+ * (EMU_STOP_WATCH). The interrupt is watched at 38h (IM 1) or 1FFh (IM 2:
  * the bus's FFh), RST n at n. */
 void cpc_machine_set_watches(CpcMachine *machine, const EmuWatch *watches, unsigned count);
-/* After CPC_STOP_WATCH: the watch met (false if none). */
+/* After EMU_STOP_WATCH: the watch met (false if none). */
 bool cpc_machine_watch_hit(const CpcMachine *machine, unsigned *index);
 
 /* ---- For a debugger ----------------------------------------------------------- */

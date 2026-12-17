@@ -1,0 +1,30 @@
+// sid — the SID's first voice: a note with each of its four waves in turn, shaped by its
+// envelope (a quick attack, a decay to the sustain, a slow release); the wave's name printed.
+
+import "c64/sid"
+import "text"
+import "notes"
+
+const WAVES: byte[4] = [C64_SID_TRIANGLE, C64_SID_SAWTOOTH, C64_SID_PULSE, C64_SID_NOISE]
+const NAMES: byte[4 * 9] = "TRIANGLE\0SAWTOOTH\0PULSE   \0NOISE   \0"
+
+fn main() {
+    c64_sid_set_volume(0, 15)
+    c64_sid_set_envelope(0, 1, 6, 9)
+    c64_sid_set_pulse_width(0, 0x0800)
+    set_cursor_pos(0, 0)
+    print("THE SID'S WAVES\0")
+    loop {
+        for w in 0..<4 {
+            set_cursor_pos(0, 2)
+            print(&NAMES[w * 9])
+            c64_sid_set_wave(0, WAVES[w])
+            c64_sid_set_note(0, NOTE_C4)
+            c64_sid_restart(0)
+            for f in 0..<75 {
+                halt()
+                c64_sid_update()
+            }
+        }
+    }
+}

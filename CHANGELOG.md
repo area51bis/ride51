@@ -4,14 +4,101 @@ What changed in each release of RIDE51, for its users. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); each program has its
 own version ([Semantic Versioning](https://semver.org/)).
 
+## [0.14.0] - 2026-12-17
+
+ride51 0.14.0, z51c 0.10.0, imgconv 0.2.0, ride-zx 1.3.0, ride-dos 0.12.0, ride-cpc 0.12.0,
+ride-msx 0.2.0, ride-sms 0.2.0, ride-nes 0.2.0, ride-c64 0.1.0, ride-snes 0.1.0, ride-md 0.1.0,
+ride-atari 0.1.0, ride-gb 0.1.0.
+
+The emulators are now named `ride-zx`, `ride-dos`, `ride-cpc`, `ride-msx`, `ride-sms` and
+`ride-nes`.
+
+### New machines
+
+Each has its emulator, a platform in the IDE with source-level debugging, help on its hardware and
+examples.
+
+- Mega Drive: `ride-md`; 68000 assembly, C with GCC, and SGDK.
+- SNES: `ride-snes` with its coprocessors; ca65, C with PVSnesLib, and Z51.
+- Commodore 64: `ride-c64` with tapes and a true 1541; cc65 and Z51.
+- Atari 8-bit: `ride-atari`, AltirraOS included; cc65, MADS and Z51.
+- Game Boy and Game Boy Color: `ride-gb`; RGBDS and GBDK-2020.
+- Game Gear, SG-1000, SC-3000 and ColecoVision: in `ride-sms`.
+- ZX81 and ZX80: in `ride-zx`.
+- NES: Z51 projects.
+
+### ride51
+
+#### Added
+- Trusted projects: a project from elsewhere asks before running anything of its own.
+- Code folding in the editor.
+- Project resources, with variants by platform and target.
+- Spectrum: programs as TZX tapes.
+- MS-DOS: MDA and Hercules video cards.
+- Z51: included files and doc comment images shown in the editor.
+- Assembly: Go to symbol and Go to declaration across the project's sources.
+- Help for the new machines' hardware and processors, and new examples.
+
+#### Changed
+- Run settings offer every setting of each emulator.
+- Better completion of compilers' own headers (z88dk, DJGPP, Open Watcom).
+
+#### Fixed
+- Z51 for Master System: T-states' tooltip in the margin.
+- Z51: resources' names known to the editor before the first build.
+
+### Emulators
+
+#### Added
+- Window drawn by the GPU (OpenGL), and View ▸ Monitor...: monitor types, shaders, colors and
+  persistence.
+- `--describe` prints an emulator's settings as JSON.
+- `ride-sms`: Game Gear, SG-1000, SC-3000 (with its keyboard and tape) and ColecoVision.
+- `ride-dos`: MDA, Hercules, CGA composite monitor, border color and snow.
+
+#### Changed
+- `ride-sms`: Master System II by default.
+- `ride-dos`: 16 MB by default; `--ram` and `--mhz` take listed values.
+
+#### Fixed
+- An emulator that cannot start says why in its window.
+
+### z51c
+
+#### Added
+- New machines: `gg`, `sg1000`, `sc3000`, `coleco`, `nes`, `c64`, `snes`, `atari`, `gb` and `zx81`,
+  each with its library and the common layer.
+- Banked programs on Master System, Game Gear, MSX, NES, SNES and Game Boy.
+- More hardware: SNES mode 7, HDMA and sound, raster interrupts, hardware scroll.
+- `copy(a, b)` for arrays and structs; `CODE_IN_ROM`.
+
+#### Changed
+- A line break ends a statement only where it could end.
+- `=` no longer copies arrays (`copy(a, b)`).
+- Commands' outputs: `#include output "cmd"` and `embed output "cmd"`.
+- MSX: screen, text, graphics and sprites named as TMS9918's (`tms_`).
+- Start-ups set no colors: palettes are the program's.
+
+#### Fixed
+- A runtime routine that only a bank's code calls is in the program.
+- A global named `LOW` or `HIGH` read with an offset.
+- `#if` computes its operators as the language does.
+- A function both the program and the interrupt call is no longer refused.
+- SG-1000 and ColecoVision: common sprites, lines and circles; division and square root in ROM code.
+
+### imgconv
+
+#### Added
+- Game Gear, SG-1000, SC-3000, ColecoVision, NES, C64, SNES, Game Boy and Atari.
+- Sprite sheets, background tiles, palette files, several files in one run, `--preview`.
+
+#### Changed
+- One image by its path, `imgconv MACHINE FILE.png`; no standard input.
+
 ## [0.13.0] - 2026-12-10
 
 ride51 0.13.0, z51c 0.9.0, msx51 0.1.0, sms51 0.1.0, nes51 0.1.0, imgconv 0.1.0,
 zx51 1.2.0, cpc51 0.11.0, dos51 0.11.0.
-
-**Now on macOS**: RIDE51 and all its programs on macOS 10.13 or later
-(Intel) and 11 or later (Apple silicon), the tools downloaded for it;
-shortcuts with ⌘.
 
 **Security**: a Z51 file's external commands (`embed "f" | "cmd"`,
 `#include "f" | "cmd"`) run when the file is opened and when it is
@@ -20,23 +107,25 @@ built: open only projects you trust.
 ### ride51
 
 #### Added
-- The MSX platform: cartridges with SjASMPlus and z88dk, tapes with
+- macOS: RIDE51 and all its programs on macOS 10.13 or later (Intel) and
+  11 or later (Apple silicon); shortcuts with ⌘.
+- MSX platform: cartridges with SjASMPlus and z88dk, tapes with
   z88dk, Z51 projects; run and debugged in msx51.
-- The Master System platform: cartridges with SjASMPlus and z88dk, Z51
+- Master System platform: cartridges with SjASMPlus and z88dk, Z51
   projects (the code in the ROM or the RAM); run and debugged in sms51.
-- The NES platform: cartridges with cc65 and asm6f; run and debugged in
+- NES platform: cartridges with cc65 and asm6f; run and debugged in
   nes51, banked code included.
-- The 6502's assembly in the editor; help on the 6502, the NES's
+- 6502 assembly in the editor; help on the 6502, NES
   hardware, asm6f and ca65.
-- Examples for the MSX, the Master System and the NES.
+- Examples for MSX, Master System and NES.
 - File ▸ Recent projects.
 - Window ▸ Toolbar.
-- Help: the MSX's and MSX2's hardware and the Master System's.
+- Help: MSX, MSX2 and Master System hardware.
 
 #### Changed
 - The Z51 examples build for every machine.
 - The debugger tells banked code apart: breakpoints and lines in the
-  bank they are in (the 128K's and CPC's banks, cartridges' ROM banks).
+  bank they are in (128K and CPC banks, cartridges' ROM banks).
 - The toolbar in the retro style, with the run configuration list.
 - Copy and Cut without a selection take the current line.
 - Home alternates the line's first character and column 0; Shift+Tab
@@ -67,7 +156,7 @@ built: open only projects you trust.
 ### msx51 (new)
 
 #### Added
-- The MSX1 and MSX2 emulator, with C-BIOS (MSX1 and MSX2) included; the
+- MSX1 and MSX2 emulator, with C-BIOS (MSX1 and MSX2) included; the
   Philips VG 8020 and NMS 8245 with your own ROMs, recognized by their
   SHA-1.
 - Cartridges with or without a mapper (ASCII8, ASCII16, ASCII16-X,
@@ -83,7 +172,7 @@ built: open only projects you trust.
 ### sms51 (new)
 
 #### Added
-- The Master System emulator: cartridges (no mapper, Sega, Codemasters,
+- Master System emulator: cartridges (no mapper, Sega, Codemasters,
   Korean; guessed or chosen) and cards, `.bin` ROMs with a Master System
   header; booting through your own BIOS.
 - Cartridge saves, kept in `config/sms51/saves`.
@@ -95,12 +184,12 @@ built: open only projects you trust.
 ### nes51 (new)
 
 #### Added
-- The NES and Famicom emulator: NTSC, PAL, Famicom and Dendy; iNES and
+- NES and Famicom emulator: NTSC, PAL, Famicom and Dendy; iNES and
   NES 2.0 cartridges with the mappers NROM, MMC1-5, UxROM, CNROM, AxROM,
   Konami's VRCs, Sunsoft's FME-7 and Namco's 163, and their sound chips.
-- The Famicom Disk System, with your own BIOS; disks kept as written.
+- Famicom Disk System, with your own BIOS; disks kept as written.
 - Battery saves, kept in `config/nes51/saves`.
-- Pads 1 and 2 and the Famicom's microphone from gamepads or keys
+- Pads 1 and 2 and Famicom microphone from gamepads or keys
   (Options ▸ Input...).
 - Debugging from RIDE51.
 
@@ -125,16 +214,16 @@ built: open only projects you trust.
 ### z51c
 
 #### Added
-- The MSX (`--machine msx1`, `msx2`): cartridges (up to 32 KB) or tapes;
+- MSX (`--machine msx1`, `msx2`): cartridges (up to 32 KB) or tapes;
   SCREEN 0, 1, 2, 3 and 5, the BIOS's routines, sprites.
-- The Master System (`--machine sms`): cartridges, the code in the ROM
+- Master System (`--machine sms`): cartridges, the code in the ROM
   or the RAM; screen, tiles, sprites, text, pads and the PSG.
 - The common modules `screen`, `text`, `graphics`, `keys`, `sound`,
   `sprites` and `input`, the same on every machine.
-- `print_tall` and `print_big` on the Master System.
+- `print_tall` and `print_big` on Master System.
 - The screen mode changed as the program runs (`set_screen_mode`), on
-  the CPC and the MSX.
-- The Spectrum's and the CPC's sprites.
+  CPC and MSX.
+- Spectrum and CPC sprites.
 - Files through external commands: `embed "f" | "cmd"` and
   `#include "f" | "cmd"`.
 - `imgconv`: PNG images made a machine's sprites, tiles and palette
@@ -147,13 +236,13 @@ built: open only projects you trust.
 - 0.12.0's programs need changing: a machine's library module is
   imported with its folder (`import "zx/screen"`), and its names have
   the machine's prefix (`zx_print`, `cpc_set_pen`).
-- 0.12.0's programs need changing: the Spectrum's `sound` is `zx/beeper`.
+- 0.12.0's programs need changing: Spectrum `sound` is `zx/beeper`.
 
 #### Fixed
 - A call through a pointer from code in the ROM.
 - A word expression computed twice in a row.
 - A value loaded into HL before a block output.
-- `--memory` with an interrupt fn on the MSX.
+- `--memory` with an interrupt fn on MSX.
 
 ## [0.12.0] - 2026-12-04
 
@@ -232,7 +321,7 @@ ride51 0.11.0, cpc51 0.9.0 (new), z51c 0.7.0, zx51 1.0.1, dos51 0.9.0.
 ### ride51
 
 #### Added
-- The Amstrad CPC as a platform: projects for the CPC 464 and 6128 with
+- Amstrad CPC as a platform: projects for the CPC 464 and 6128 with
   Z51, SjASMPlus or z88dk; their tapes (`.cdt`), snapshots (`.sna`) and
   AMSDOS disks (`.dsk`); Run and Debug in cpc51, its picture in the
   Screen panel and the Gate Array's registers in the CPU panel. A tape's
@@ -252,7 +341,7 @@ ride51 0.11.0, cpc51 0.9.0 (new), z51c 0.7.0, zx51 1.0.1, dos51 0.9.0.
 The new Amstrad CPC emulator.
 
 #### Added
-- The CPC 464 and 6128 with their ROMs, the five CRTC types (`--crtc`),
+- CPC 464 and 6128 with their ROMs, the five CRTC types (`--crtc`),
   the color and green monitors.
 - Tapes (`.cdt`, `.tzx`), disks (`.dsk`: the 3" drives, or a 3.5" one for
   disks of 80 tracks), snapshots (`.sna`) and ZIP archives of them;
@@ -262,10 +351,10 @@ The new Amstrad CPC emulator.
 ### z51c
 
 #### Added
-- The Amstrad CPC 464 and 6128 (`--machine cpc464`, `cpc6128`): the
+- Amstrad CPC 464 and 6128 (`--machine cpc464`, `cpc6128`): the
   library's screen, text, graphics, sprites, keys and sound on the CPC,
   `import "rom"` to keep its firmware, and `bank 4..7 { }` on the 6128.
-- Sound: notes and tunes, the 128K's AY.
+- Sound: notes and tunes, 128K AY.
 - `sin`, `cos` and `sqrt` at run time in fixed point; `random(n)` and
   `get_random_word(n)`.
 
@@ -294,8 +383,8 @@ ride51 0.10.0, zx51 1.0.0, dos51 0.9.0 (unchanged), z51 0.6.0.
 ### ride51
 
 #### Added
-- The ZX Spectrum +2A and +3 as machines of a project or a file, with
-  their ROMs; the +3's disk (`.dsk`) as an output, made from the
+- ZX Spectrum +2A and +3 as machines of a project or a file, with
+  their ROMs; +3 disk (`.dsk`) as an output, made from the
   toolchain's tape and booted when the program runs.
 - Search ▸ Recent files (Ctrl+E): the files you were in, the last one
   first.
@@ -319,10 +408,10 @@ ride51 0.10.0, zx51 1.0.0, dos51 0.9.0 (unchanged), z51 0.6.0.
 ### zx51
 
 #### Added
-- The ZX Spectrum +2A and +3 (`--machine plus2a`, `plus3`): port 1FFDh's
+- ZX Spectrum +2A and +3 (`--machine plus2a`, `plus3`): port 1FFDh's
   paging, the gate array's timing, the ROMs 4.0, 4.1 and Spanish
   (`--roms plus3`, `plus3-41`, `plus3-spanish`).
-- The +3's disk drives and `.dsk` images (standard and extended);
+- +3 disk drives and `.dsk` images (standard and extended);
   `--auto-load` boots a disk; Z80 and SZX snapshots of both machines.
 
 ### z51

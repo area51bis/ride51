@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-palette",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "gg": {
+      "platform": "gg",
+      "settings": {}
+    }
+  }
+}

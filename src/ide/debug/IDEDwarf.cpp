@@ -3,6 +3,8 @@
  */
 #include "ide/debug/IDEDwarf.h"
 
+#include "ide/debug/IDEElf.h"
+
 #include "core/alloc.h"
 #include "core/array.h"
 #include "core/path.h"
@@ -15,12 +17,14 @@
 
 /* ---- Bytes ---------------------------------------------------------------------------- */
 
-/* Little-endian numbers and LEB128 inside [0, size); past it `bad`. */
+/* Numbers (little-endian, or big-endian: `big`, DWARF of a big-endian ELF image) and
+ * LEB128 inside [0, size); past it `bad`. */
 struct ByteReader {
     const uint8_t *data;
     size_t         size;
     size_t         at;
     bool           bad;
+    bool           big;
 
     unsigned u8()
     {
@@ -30,14 +34,15 @@ struct ByteReader {
         }
         return data[at++];
     }
-    unsigned u16() { unsigned lo = u8(); return lo | u8() << 8; }
-    uint32_t u32() { uint32_t lo = u16(); return lo | (uint32_t)u16() << 16; }
+    unsigned u16() { return (unsigned)value(2); }
+    uint32_t u32() { return value(4); }
     uint32_t value(unsigned bytes)
     {
         uint32_t v = 0;
         unsigned i;
         for (i = 0; i < bytes; i++) {
-            v |= (uint32_t)u8() << (8 * i);
+            uint32_t b = u8();
+            v = big ? v << 8 | b : v | b << (8 * i);
         }
         return v;
     }
@@ -78,45 +83,6 @@ struct ByteReader {
         return bad ? "" : s;
     }
 };
-
-/* ---- The ELF container -------------------------------------------------------------- */
-
-/* The section `name` of the ELF image `elf` (Open Watcom's container). */
-static bool elfSection(const uint8_t *elf, size_t size, const char *name, size_t *offset,
-                       size_t *length)
-{
-    ByteReader r = { elf, size, 0x20, false };
-    uint32_t shoff;
-    unsigned entsize, count, strndx, i;
-    size_t strings;
-    if (size < 0x34 || memcmp(elf, "\x7F" "ELF", 4) != 0) {
-        return false;
-    }
-    shoff = r.u32();
-    r.at = 0x2E;
-    entsize = r.u16();
-    count = r.u16();
-    strndx = r.u16();
-    if (strndx >= count || shoff + (size_t)count * entsize > size) {
-        return false;
-    }
-    r.at = shoff + (size_t)strndx * entsize + 16;
-    strings = r.u32();
-    for (i = 0; i < count && !r.bad; i++) {
-        uint32_t nameAt;
-        r.at = shoff + (size_t)i * entsize;
-        nameAt = r.u32();
-        r.at += 12;
-        *offset = r.u32();
-        *length = r.u32();
-        if (strings + nameAt < size &&
-            strncmp((const char *)elf + strings + nameAt, name, size - strings - nameAt) == 0 &&
-            *offset + *length <= size) {
-            return true;
-        }
-    }
-    return false;
-}
 
 /* ---- .debug_line ---------------------------------------------------------------------- */
 
@@ -233,8 +199,8 @@ static bool lineProgram(IDESymbols &s, ByteReader &r, bool watcom, CoreArray *ro
     lineBase = (int8_t)r.u8();
     lineRange = r.u8();
     opcodeBase = r.u8();
-    if (version < 2 || lineRange == 0 || opcodeBase == 0) {
-        r.at = end;
+    if (version < 2 || version > 3 || lineRange == 0 || opcodeBase == 0) {
+        r.at = end;   /* (DWARF 4's header has another field; 5's another layout) */
         return !r.bad;
     }
     for (i = 1; i < opcodeBase; i++) {
@@ -392,12 +358,46 @@ struct Die {
     bool     finished;    /* its type's size and alias are final */
 };
 
+/* A processor's DWARF: its registers by number, the columns of the frame register and the
+ * stack pointer in .debug_frame, the segment registers of the frame's addresses and of a near
+ * pointer's to code and to data (NULL: flat). */
+struct DwarfCpu {
+    unsigned           elfMachine;   /* e_machine */
+    const char *const *registers;
+    unsigned           registerCount;
+    unsigned           frameColumn, stackColumn;
+    const char        *frameSegment, *codeSegment, *dataSegment;
+};
+
+/* The i386's numbers, and Open Watcom's after them. */
+static const char *const X86_REGISTERS[] = {
+    "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "eip", "eflags", "trapno",
+    "st0", "st1", "st2", "st3", "st4", "st5", "st6", "st7",
+    "al", "ah", "bl", "bh", "cl", "ch", "dl", "dh",
+    "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
+    "cs", "ss", "ds", "es", "fs", "gs",
+};
+
+/* GCC's for the 68000: A6 the frame register, A7 the stack pointer. */
+static const char *const M68K_REGISTERS[] = {
+    "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
+    "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
+};
+
+static const DwarfCpu CPUS[] = {
+    { 3, X86_REGISTERS, CORE_ARRAY_COUNT(X86_REGISTERS), 5, 4, "ss", "cs", "ds" },
+    { 4, M68K_REGISTERS, CORE_ARRAY_COUNT(M68K_REGISTERS), 14, 15, NULL, NULL, NULL },
+};
+static const DwarfCpu &X86 = CPUS[0];
+
 /* What the reader is given: the sections, and whose DWARF it is. */
 struct CodeImage;
 struct DwarfInput {
     const uint8_t   *line, *info, *abbrev, *str, *loc, *frame;
     size_t           lineSize, infoSize, abbrevSize, strSize, locSize, frameSize;
     bool             watcom;   /* Open Watcom's: its segments, frames read from its code */
+    bool             big;      /* big-endian (the 68000's) */
+    const DwarfCpu  *cpu;
     const CodeImage *code;     /* Open Watcom's program's code */
 };
 
@@ -412,6 +412,8 @@ struct Dwarf {
     const uint8_t *info, *abbrev, *str, *loc, *frame;
     size_t         infoSize, abbrevSize, strSize, locSize, frameSize;
     bool           watcom;
+    bool           big;
+    const DwarfCpu *cpu;
     unsigned       addressSize;
     CoreArray      fdes;      /* Fde */
     CoreArray      abbrevs;   /* Abbrev of the unit */
@@ -465,7 +467,7 @@ struct Dwarf {
 
 static bool readAbbrevs(Dwarf &w, size_t from)
 {
-    ByteReader r = { w.abbrev, w.abbrevSize, from, false };
+    ByteReader r = { w.abbrev, w.abbrevSize, from, false, w.big };
     core_array_clear(&w.abbrevs);
     core_array_clear(&w.specs);
     for (;;) {
@@ -623,14 +625,14 @@ static bool readDies(Dwarf &w, ByteReader &r, size_t unit, size_t end)
  * that realigned its stack), or a constant (members' offsets, segments: evaluated from
  * `start`). */
 struct Location {
-    enum Kind { NONE, ADDRESS, FRAME, REGISTER, BASED, CONSTANT, OTHER } kind;
+    enum Kind { NONE, ADDRESS, FRAME, REGISTER, BASED, CONSTANT, CFA, OTHER } kind;
     uint64_t value;    /* ADDRESS, CONSTANT */
     int64_t  offset;   /* FRAME, BASED */
     unsigned reg;      /* REGISTER, BASED */
     bool     deref;    /* BASED: the pointer at reg + offset */
 };
 
-static Location evaluate(const Attr *a, unsigned addressSize, uint64_t start)
+static Location evaluate(const Attr *a, unsigned addressSize, uint64_t start, bool big)
 {
     Location l = { Location::NONE, 0, 0, 0, false };
     uint64_t stack[16];
@@ -642,7 +644,7 @@ static Location evaluate(const Attr *a, unsigned addressSize, uint64_t start)
         }
         return l;
     }
-    ByteReader r = { a->block, a->length, 0, false };
+    ByteReader r = { a->block, a->length, 0, false, big };
     stack[depth++] = start;
     while (r.at < r.size && !r.bad) {
         unsigned op = r.u8();
@@ -691,6 +693,7 @@ static Location evaluate(const Attr *a, unsigned addressSize, uint64_t start)
                 pushes = false;
                 break;
             case 0x91: l.kind = Location::FRAME; l.offset = r.sleb(); pushes = false; break;
+            case 0x9C: l.kind = Location::CFA; pushes = false; break;   /* call_frame_cfa */
             default:
                 l.kind = Location::OTHER;   /* pieces, other registers' bases, ... */
                 return l;
@@ -707,18 +710,9 @@ static Location evaluate(const Attr *a, unsigned addressSize, uint64_t start)
     return l;
 }
 
-/* Open Watcom's register numbers. */
-static const char *const REGISTERS[] = {
-    "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "eip", "eflags", "trapno",
-    "st0", "st1", "st2", "st3", "st4", "st5", "st6", "st7",
-    "al", "ah", "bl", "bh", "cl", "ch", "dl", "dh",
-    "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
-    "cs", "ss", "ds", "es", "fs", "gs",
-};
-
-static const char *registerName(unsigned n)
+static const char *registerName(const Dwarf &w, unsigned n)
 {
-    return n < CORE_ARRAY_COUNT(REGISTERS) ? REGISTERS[n] : NULL;
+    return n < w.cpu->registerCount ? w.cpu->registers[n] : NULL;
 }
 
 /* ---- Types -------------------------------------------------------------------------------- */
@@ -765,13 +759,16 @@ static void pointerType(Dwarf &w, int d, IDEType *t)
     bool     code = to >= 0 && w.die(to).tag == TAG_SUBROUTINE_TYPE;
     t->kind = IDE_TYPE_POINTER;
     switch (cls) {
-    case ADDR_NEAR16: t->size = 2; t->segment = code ? "cs" : "ds"; break;
+    case ADDR_NEAR16:
+        t->size = 2;
+        t->segment = code ? w.cpu->codeSegment : w.cpu->dataSegment;
+        break;
     case ADDR_FAR16:
     case ADDR_HUGE16: t->size = 4; t->far = true; break;
     case ADDR_FAR32:  t->size = 6; break;
     default:   /* near: in the segment of its code or its data (a selector's, 32-bit) */
         t->size = cls == ADDR_NEAR32 ? 4 : w.addressSize;
-        t->segment = code ? "cs" : "ds";
+        t->segment = code ? w.cpu->codeSegment : w.cpu->dataSegment;
         break;
     }
     t->size = (unsigned)w.number(d, AT_BYTE_SIZE, t->size);
@@ -890,7 +887,7 @@ static void linkTypes(Dwarf &w, IDEVariables &v, int *voidType)
                 if (w.die(c).tag != TAG_MEMBER) {
                     continue;
                 }
-                Location at = evaluate(w.attr(c, AT_MEMBER_LOCATION), w.addressSize, 0);
+                Location at = evaluate(w.attr(c, AT_MEMBER_LOCATION), w.addressSize, 0, w.big);
                 int      ft = typeOf(w, v, c, voidType);
                 unsigned bits = (unsigned)w.number(c, AT_BIT_SIZE, 0);
                 unsigned storage = (unsigned)w.number(c, AT_BYTE_SIZE, v.type(ft).size);
@@ -984,7 +981,7 @@ static void finishType(Dwarf &w, IDEVariables &v, int d, int depth)
 /* A segment from DW_AT_segment (a constant); 0 without one. */
 static uint32_t segmentOf(Dwarf &w, int d)
 {
-    Location l = evaluate(w.attr(d, AT_SEGMENT), w.addressSize, 0);
+    Location l = evaluate(w.attr(d, AT_SEGMENT), w.addressSize, 0, w.big);
     return l.kind == Location::CONSTANT ? (uint32_t)l.value : 0;
 }
 
@@ -1011,7 +1008,7 @@ static bool makeVariable(Dwarf &w, IDEVariables &v, int d, int *voidType,
     out->type = typeOf(w, v, d, voidType);
     out->parameter = w.die(d).tag == TAG_FORMAL_PARAMETER;
     const Attr *at = w.attr(d, AT_LOCATION);
-    Location    l = evaluate(at, w.addressSize, 0);
+    Location    l = evaluate(at, w.addressSize, 0, w.big);
     switch (at != NULL && !at->isBlock ? Location::OTHER : l.kind) {   /* data: a location list */
     case Location::ADDRESS:
         out->where = IDE_IN_MEMORY;
@@ -1032,7 +1029,7 @@ static bool makeVariable(Dwarf &w, IDEVariables &v, int d, int *voidType,
         break;
     case Location::REGISTER:
         out->where = IDE_IN_REGISTER;
-        out->reg = registerName(l.reg);
+        out->reg = registerName(w, l.reg);
         out->gone = out->reg == NULL;
         break;
     default:
@@ -1169,7 +1166,7 @@ static Location widestLocation(Dwarf &w, uint64_t at)
 {
     Location   best = { Location::NONE, 0, 0, 0, false };
     uint64_t   widest = 0, selector = w.addressSize == 2 ? 0xFFFFu : 0xFFFFFFFFu;
-    ByteReader r = { w.loc, w.locSize, (size_t)at, at >= w.locSize };
+    ByteReader r = { w.loc, w.locSize, (size_t)at, at >= w.locSize, w.big };
     while (!r.bad) {
         uint64_t low = r.value(w.addressSize), high = r.value(w.addressSize);
         if (low == 0 && high == 0) {
@@ -1189,14 +1186,17 @@ static Location widestLocation(Dwarf &w, uint64_t at)
         r.at += e.length;
         if (high > low && high - low > widest) {
             widest = high - low;
-            best = evaluate(&e, w.addressSize, 0);
+            best = evaluate(&e, w.addressSize, 0, w.big);
         }
     }
     return best;
 }
 
-/* A function's frame base: DW_AT_frame_base, an expression (Open Watcom's register) or a
- * location list (GCC's: the frame register plus an offset over the body). */
+static bool bodyCfa(Dwarf &w, uint64_t low, unsigned *reg, int64_t *offset);
+
+/* A function's frame base: DW_AT_frame_base, an expression (Open Watcom's register; GCC's
+ * CFA for the 68000, which over the body is the frame register plus an offset) or a location
+ * list (DJGPP's GCC's: the frame register plus an offset over the body). */
 static FrameBase frameBaseOf(Dwarf &w, int d)
 {
     FrameBase   fb = { false, 0, 0, false };
@@ -1204,12 +1204,15 @@ static FrameBase frameBaseOf(Dwarf &w, int d)
     if (a == NULL) {
         return fb;
     }
-    Location l = a->isBlock ? evaluate(a, w.addressSize, 0) : widestLocation(w, a->value);
+    Location l = a->isBlock ? evaluate(a, w.addressSize, 0, w.big) : widestLocation(w, a->value);
     if (l.kind == Location::REGISTER || l.kind == Location::BASED) {
-        fb.known = registerName(l.reg) != NULL;
+        fb.known = registerName(w, l.reg) != NULL;
         fb.reg = l.reg;
         fb.offset = l.kind == Location::BASED ? l.offset : 0;
         fb.deref = l.kind == Location::BASED && l.deref;
+    } else if (l.kind == Location::CFA && bodyCfa(w, w.number(d, AT_LOW_PC, 0), &fb.reg,
+                                                  &fb.offset)) {
+        fb.known = registerName(w, fb.reg) != NULL;
     }
     return fb;
 }
@@ -1217,7 +1220,7 @@ static FrameBase frameBaseOf(Dwarf &w, int d)
 /* The entries of .debug_frame for functions (FDEs); CIEs are read when one names them. */
 static void readFdes(Dwarf &w)
 {
-    ByteReader r = { w.frame, w.frameSize, 0, false };
+    ByteReader r = { w.frame, w.frameSize, 0, false, w.big };
     while (r.at + 8 <= r.size && !r.bad) {
         uint32_t length = r.u32();
         size_t   end = r.at + length;
@@ -1248,7 +1251,7 @@ struct Cie {
 
 static bool readCie(Dwarf &w, size_t at, Cie *out)
 {
-    ByteReader r = { w.frame, w.frameSize, at, false };
+    ByteReader r = { w.frame, w.frameSize, at, false, w.big };
     uint32_t   length = r.u32();
     size_t     end = r.at + length;
     if (end > r.size || r.u32() != 0xFFFFFFFFu) {
@@ -1266,8 +1269,7 @@ static bool readCie(Dwarf &w, size_t at, Cie *out)
     return !r.bad;
 }
 
-/* The x86's frame register (EBP) in DWARF's numbers. */
-enum { FRAME_COLUMN = 5, STACK_COLUMN = 4 };
+
 
 /* A register's rule, for the return address and the frame register: still in the register,
  * saved at the CFA plus `offset`, saved at the frame register's own address (GCC's main: the
@@ -1290,12 +1292,12 @@ struct CfiState {
  * frame register (the CFA is it plus an offset, or the frame chain where the CFA is
  * computed); false where neither is known (the frame register's place in a stack being
  * realigned: the call stack looks for the return address then). */
-static bool unwindRow(const CfiState &st, unsigned slot, IDEUnwind *row)
+static bool unwindRow(const DwarfCpu &cpu, const CfiState &st, unsigned slot, IDEUnwind *row)
 {
     if (st.ret.kind != CfiRule::SAVED && !(st.cfaComputed && st.frame.kind == CfiRule::AT_FRAME)) {
         return false;
     }
-    if (!st.cfaComputed && st.cfaRegister == STACK_COLUMN && st.frame.kind != CfiRule::OTHER &&
+    if (!st.cfaComputed && st.cfaRegister == cpu.stackColumn && st.frame.kind != CfiRule::OTHER &&
         st.frame.kind != CfiRule::AT_FRAME) {
         row->fromFrame = false;
         row->returnAt = (int32_t)(st.cfaOffset + st.ret.offset);
@@ -1303,7 +1305,7 @@ static bool unwindRow(const CfiState &st, unsigned slot, IDEUnwind *row)
                             ? (int32_t)(st.cfaOffset + st.frame.offset) : -1;
         return true;
     }
-    if (!st.cfaComputed && st.cfaRegister == FRAME_COLUMN && st.frame.kind == CfiRule::SAVED) {
+    if (!st.cfaComputed && st.cfaRegister == cpu.frameColumn && st.frame.kind == CfiRule::SAVED) {
         row->fromFrame = true;
         row->returnAt = (int32_t)(st.cfaOffset + st.ret.offset);
         row->callerAt = (int32_t)(st.cfaOffset + st.frame.offset);
@@ -1322,13 +1324,13 @@ static bool unwindRow(const CfiState &st, unsigned slot, IDEUnwind *row)
  * code of the function `scope` (from its start `low`) up to `high`; *loc is where the
  * instructions stand (advanced by them). `initial` is the state after the CIE's (the rules
  * DW_CFA_restore goes back to). */
-static void runCfi(Dwarf &w, IDEVariables &v, int scope, const Cie &cie, ByteReader &r,
+static void runCfi(Dwarf &w, IDEVariables *v, int scope, const Cie &cie, ByteReader &r,
                    size_t end, CfiState *st, const CfiState &initial, uint32_t low,
-                   uint32_t *loc, bool rows)
+                   uint32_t *loc)
 {
     CfiState saved[8];
     unsigned depth = 0;
-    unsigned slot = v.scope(scope).slot;
+    unsigned slot = v != NULL ? v->scope(scope).slot : 0;
     r.size = end < r.size ? end : r.size;
     while (r.at < r.size && !r.bad) {
         unsigned op = r.u8(), reg = 0;
@@ -1411,8 +1413,9 @@ static void runCfi(Dwarf &w, IDEVariables &v, int scope, const Cie &cie, ByteRea
                 } else {
                     uint64_t n = r.uleb();
                     /* DW_OP_breg5 0: saved where the frame register points */
-                    if (op == 0x10 && reg == FRAME_COLUMN && n == 2 && r.at + 2 <= r.size &&
-                        r.data[r.at] == 0x70 + FRAME_COLUMN && r.data[r.at + 1] == 0) {
+                    if (op == 0x10 && reg == w.cpu->frameColumn && n == 2 &&
+                        r.at + 2 <= r.size && r.data[r.at] == 0x70 + w.cpu->frameColumn &&
+                        r.data[r.at + 1] == 0) {
                         rule.kind = CfiRule::AT_FRAME;
                     }
                     r.at += (size_t)n;
@@ -1426,54 +1429,89 @@ static void runCfi(Dwarf &w, IDEVariables &v, int scope, const Cie &cie, ByteRea
         }
         if (hasRule && reg == cie.returnColumn) {
             st->ret = rule;
-        } else if (hasRule && reg == FRAME_COLUMN) {
+        } else if (hasRule && reg == w.cpu->frameColumn) {
             st->frame = rule;
         }
         if (advance > 0) {
             IDEUnwind row;
-            if (rows && unwindRow(*st, slot, &row)) {
+            if (v != NULL && unwindRow(*w.cpu, *st, slot, &row)) {
                 row.low = *loc - low;
                 row.high = (uint32_t)(*loc + advance) - low;
-                v.addUnwind(scope, row);
+                v->addUnwind(scope, row);
             }
             *loc += (uint32_t)advance;
         }
     }
 }
 
+/* The FDE of the function at `low` and its CIE; NULL without one. */
+static const Fde *fdeAt(Dwarf &w, uint64_t low, Cie *cie)
+{
+    for (size_t i = 0; i < w.fdes.count; i++) {
+        const Fde *fde = CORE_ARRAY_AT(&w.fdes, Fde, i);
+        if (fde->low == low && readCie(w, fde->cie, cie)) {
+            return fde;
+        }
+    }
+    return NULL;
+}
+
+/* Runs `fde`'s instructions after its CIE's: rows of IDEUnwind for the function `scope` when
+ * `v` is given; *st the state at their end (the function's body: GCC writes nothing for an
+ * epilogue that keeps the frame register's CFA), *loc where they stand. */
+static void runFde(Dwarf &w, const Fde &fde, const Cie &cie, IDEVariables *v, int scope,
+                   CfiState *st, uint32_t *loc)
+{
+    CfiState   initial;
+    ByteReader r = { w.frame, w.frameSize, cie.program, false, w.big };
+    *loc = fde.low;
+    memset(st, 0, sizeof(*st));
+    st->ret.kind = CfiRule::OTHER;
+    st->frame.kind = CfiRule::SAME;
+    runCfi(w, NULL, scope, cie, r, cie.end, st, *st, fde.low, loc);
+    initial = *st;
+    r.size = w.frameSize;
+    r.at = fde.program;
+    runCfi(w, v, scope, cie, r, fde.end, st, initial, fde.low, loc);
+}
+
+/* The CFA over the body of the function at `low`: a register plus an offset. */
+static bool bodyCfa(Dwarf &w, uint64_t low, unsigned *reg, int64_t *offset)
+{
+    Cie        cie;
+    CfiState   st;
+    uint32_t   loc;
+    const Fde *fde = fdeAt(w, low, &cie);
+    if (fde == NULL) {
+        return false;
+    }
+    runFde(w, *fde, cie, NULL, -1, &st, &loc);
+    *reg = st.cfaRegister;
+    *offset = st.cfaOffset;
+    return !st.cfaComputed;
+}
+
 /* The unwinding of the function `scope` from its FDE in .debug_frame: a row over each stretch
  * of its code where the CFA and the rules are known. False without an FDE. */
 static bool unwindCfi(Dwarf &w, IDEVariables &v, int scope)
 {
-    const IDEScope &f = v.scope(scope);
-    for (size_t i = 0; i < w.fdes.count; i++) {
-        const Fde *fde = CORE_ARRAY_AT(&w.fdes, Fde, i);
-        Cie        cie;
-        if (fde->low != f.low.offset || !readCie(w, fde->cie, &cie)) {
-            continue;
-        }
-        CfiState   st, initial;
-        uint32_t   loc = fde->low, low = fde->low;
-        ByteReader r = { w.frame, w.frameSize, cie.program, false };
-        memset(&st, 0, sizeof(st));
-        st.ret.kind = CfiRule::OTHER;
-        st.frame.kind = CfiRule::SAME;
-        runCfi(w, v, scope, cie, r, cie.end, &st, st, low, &loc, false);
-        initial = st;
-        r.size = w.frameSize;
-        r.at = fde->program;
-        runCfi(w, v, scope, cie, r, fde->end, &st, initial, low, &loc, true);
-        if (loc < fde->high) {
-            IDEUnwind row;
-            if (unwindRow(st, v.scope(scope).slot, &row)) {
-                row.low = loc - low;
-                row.high = fde->high - low;
-                v.addUnwind(scope, row);
-            }
-        }
-        return true;
+    Cie        cie;
+    CfiState   st;
+    uint32_t   loc;
+    const Fde *fde = fdeAt(w, v.scope(scope).low.offset, &cie);
+    if (fde == NULL) {
+        return false;
     }
-    return false;
+    runFde(w, *fde, cie, &v, scope, &st, &loc);
+    if (loc < fde->high) {
+        IDEUnwind row;
+        if (unwindRow(*w.cpu, st, v.scope(scope).slot, &row)) {
+            row.low = loc - fde->low;
+            row.high = fde->high - fde->low;
+            v.addUnwind(scope, row);
+        }
+    }
+    return true;
 }
 
 /* ---- Scopes -------------------------------------------------------------------------------- */
@@ -1502,8 +1540,8 @@ static void makeScope(Dwarf &w, IDEVariables &v, int d, int parent, FrameBase fr
                       w.number(d, AT_ADDRESS_CLASS, 0) == ADDR_FAR32;
         s.ready = (uint32_t)w.number(d, AT_START_SCOPE, 0);
         if (frame.known) {
-            s.frameRegister = registerName(frame.reg);
-            s.frameSegment = "ss";
+            s.frameRegister = registerName(w, frame.reg);
+            s.frameSegment = w.cpu->frameSegment;
         }
     }
     for (int c = w.die(d).firstChild; c >= 0; c = w.die(c).next) {
@@ -1522,7 +1560,7 @@ static void makeScope(Dwarf &w, IDEVariables &v, int d, int parent, FrameBase fr
     } else if (parent < 0 && v.scope(scope).frameRegister != NULL &&
                !unwindFrame(v, scope, *code)) {
         /* code of another shape: the frame from where DWARF says it is ready */
-        Location ret = evaluate(w.attr(d, AT_RETURN_ADDR), w.addressSize, 0);
+        Location ret = evaluate(w.attr(d, AT_RETURN_ADDR), w.addressSize, 0, w.big);
         const IDEScope &f = v.scope(scope);
         if (ret.kind == Location::FRAME) {
             addRow(v, scope, f.ready, (uint32_t)(f.high - f.low.offset), true,
@@ -1606,13 +1644,16 @@ static bool readInfo(IDESymbols &s, const DwarfInput &in, UIString *why)
     w.loc = in.loc, w.locSize = in.locSize;
     w.frame = in.frame, w.frameSize = in.frameSize;
     w.watcom = in.watcom;
+    w.big = in.big;
+    w.cpu = in.cpu;
     core_array_init(&w.abbrevs, sizeof(Abbrev));
     core_array_init(&w.specs, sizeof(AttrSpec));
     core_array_init(&w.dies, sizeof(Die));
     core_array_init(&w.attrs, sizeof(Attr));
     core_array_init(&w.fdes, sizeof(Fde));
     s.variables().setLanguage(IDE_LANGUAGE_C);
-    ByteReader r = { w.info, w.infoSize, 0, false };
+    s.variables().setBigEndian(w.big);
+    ByteReader r = { w.info, w.infoSize, 0, false, w.big };
     while (r.at + 11 <= r.size) {
         size_t   unit = r.at;
         uint32_t unitLength = r.u32();
@@ -1697,9 +1738,10 @@ static void unitDirs(const DwarfInput &in, CoreArray *out)
     w.info = in.info, w.infoSize = in.infoSize;
     w.abbrev = in.abbrev, w.abbrevSize = in.abbrevSize;
     w.str = in.str, w.strSize = in.strSize;
+    w.big = in.big;
     core_array_init(&w.abbrevs, sizeof(Abbrev));
     core_array_init(&w.specs, sizeof(AttrSpec));
-    ByteReader r = { w.info, w.infoSize, 0, false };
+    ByteReader r = { w.info, w.infoSize, 0, false, w.big };
     while (r.at + 11 <= r.size && !r.bad) {
         size_t   unit = r.at;
         size_t   end = r.at + 4 + r.u32();
@@ -1743,7 +1785,7 @@ static bool readDwarf(IDESymbols &s, const DwarfInput &in, UIString *why)
         why->set("the program's debugging information has no lines");
         return false;
     }
-    ByteReader r = { in.line, in.lineSize, 0, false };
+    ByteReader r = { in.line, in.lineSize, 0, false, in.big };
     CoreArray  rows, dirs;
     bool       ok = true;
     core_array_init(&rows, sizeof(LineRow));
@@ -1770,18 +1812,29 @@ static bool readDwarf(IDESymbols &s, const DwarfInput &in, UIString *why)
     return ok;
 }
 
-/* Section `name` of the ELF image `elf` into *data and *size (NULL, 0 without it). */
-static void elfInput(const uint8_t *elf, size_t size, const char *name, const uint8_t **data,
+/* Section `name` of the ELF image `e` into *data and *size (NULL, 0 without it). */
+static void elfInput(const IDEElfImage &e, const char *name, const uint8_t **data,
                      size_t *length)
 {
-    size_t offset;
+    IDEElfSection section;
     *data = NULL;
     *length = 0;
-    if (elfSection(elf, size, name, &offset, length)) {
-        *data = elf + offset;
-    } else {
-        *length = 0;
+    if (ideElfFind(e, name, &section)) {
+        *data = e.data + section.offset;
+        *length = section.size;
     }
+}
+
+/* The DWARF sections of the ELF image `e`. */
+static void elfInputs(const IDEElfImage &e, DwarfInput *in)
+{
+    elfInput(e, ".debug_line", &in->line, &in->lineSize);
+    elfInput(e, ".debug_info", &in->info, &in->infoSize);
+    elfInput(e, ".debug_abbrev", &in->abbrev, &in->abbrevSize);
+    elfInput(e, ".debug_str", &in->str, &in->strSize);
+    elfInput(e, ".debug_loc", &in->loc, &in->locSize);
+    elfInput(e, ".debug_frame", &in->frame, &in->frameSize);
+    in->big = e.big;
 }
 
 bool ideReadWatcomDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
@@ -1797,19 +1850,22 @@ bool ideReadWatcomDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIStrin
     r.size = size;
     r.at = size - 4;
     r.bad = false;
+    r.big = false;
     debugSize = r.u32();
     if (debugSize > size) {
         why->set("broken debugging information");
         return false;
     }
-    const uint8_t *elf = data + size - debugSize;
-    CodeImage      code = codeImage(data, size - debugSize);
+    IDEElfImage elf;
+    CodeImage   code = codeImage(data, size - debugSize);
     memset(&in, 0, sizeof(in));
-    elfInput(elf, debugSize, ".debug_line", &in.line, &in.lineSize);
-    elfInput(elf, debugSize, ".debug_info", &in.info, &in.infoSize);
-    elfInput(elf, debugSize, ".debug_abbrev", &in.abbrev, &in.abbrevSize);
-    elfInput(elf, debugSize, ".debug_str", &in.str, &in.strSize);
+    if (ideElfOpen(data + size - debugSize, debugSize, &elf, why)) {
+        elfInputs(elf, &in);
+        in.loc = in.frame = NULL;          /* Open Watcom writes neither */
+        in.locSize = in.frameSize = 0;
+    }
     in.watcom = true;
+    in.cpu = &X86;
     in.code = &code;
     return readDwarf(s, in, why);
 }
@@ -1841,6 +1897,32 @@ bool ideReadDjgppDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIString
     coffInput(c, ".debug_str", &in.str, &in.strSize);
     coffInput(c, ".debug_loc", &in.loc, &in.locSize);
     coffInput(c, ".debug_frame", &in.frame, &in.frameSize);
+    in.cpu = &X86;
+    if (in.line == NULL) {
+        why->set("the program has no DWARF information (build with -g)");
+        return false;
+    }
+    return readDwarf(s, in, why);
+}
+
+bool ideReadElfDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIString *why)
+{
+    IDEElfImage elf;
+    DwarfInput  in;
+    if (!ideElfOpen(data, size, &elf, why)) {
+        return false;
+    }
+    memset(&in, 0, sizeof(in));
+    elfInputs(elf, &in);
+    for (size_t i = 0; i < CORE_ARRAY_COUNT(CPUS); i++) {
+        if (CPUS[i].elfMachine == elf.machine) {
+            in.cpu = &CPUS[i];
+        }
+    }
+    if (in.cpu == NULL) {
+        why->set("the program is for a processor the debugger does not know");
+        return false;
+    }
     if (in.line == NULL) {
         why->set("the program has no DWARF information (build with -g)");
         return false;

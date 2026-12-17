@@ -1,0 +1,805 @@
+# The 65816's instructions: what each does. Their forms, opcodes, bytes, cycles and the flags
+# they change come from w65816isa (forms 65816: IDEHelp65816), checked against emu/w65816.
+# The format: ide/help/IDEHelpBook.h.
+book 65816 instructions
+shelf 65816 assembly
+place 28
+languages 65816asm
+ignorecase
+forms 65816
+text
+    The WDC 65816's instructions, as ca65 writes them. SNES's CPU, the 5A22, is a 65816:
+    a 6502 grown to 16-bit registers and 24-bit addresses ([[Banks]]), starting as a 6502
+    ([[Emulation mode]]).
+
+    Each topic lists the instruction's forms, one an addressing mode ([[Addressing modes]]):
+
+        #n       a number: 8 or 16 bits by the register's width ([[Widths]])
+        dp       an address in the direct page: one byte ([[Direct page]])
+        sr,S     an offset from the stack pointer: one byte
+        abs      an address in the data bank: two bytes, the low one first
+        long     an address with its bank: three bytes
+        rel      a branch's target, -128 to 127 bytes from the next instruction
+        rell     BRL's and PER's, -32768 to 32767
+        #sb,#db  MVN's and MVP's source and target banks
+        A        the accumulator itself
+
+    The bytes and cycles are those with 8-bit registers in emulation mode, plus:
+
+        m   1 with the accumulator 16-bit (2m: 2, a read-modify-write)
+        x   1 with the index registers 16-bit
+        d   1 when D's low byte is not 0
+        p   1 when the index crosses a page, or X is 16-bit
+        n   1 in native mode (the bank BRK, COP and RTI push or pull)
+        t   1 when the branch is taken
+        e   1 when a taken branch crosses a page in emulation mode
+
+    MVN's and MVP's are each byte's. A cycle is a memory access or an internal cycle: on SNES each takes 6, 8 or 12 master cycles by its address ([[Memory map (SNES)|memory
+    map]]).
+
+    The flags, a letter for each flag the instruction changes ([[P]]):
+
+        N  negative     V  overflow     M  accumulator 8-bit    X  index registers 8-bit
+        D  decimal      I  interrupts off     Z  zero      C  carry
+
+# ---------------------------------------------------------------------------------------
+section The processor
+
+topic Registers
+also A, B, C, X, Y, S, D, DBR, PBR, PC
+text
+    The 65816's registers:
+
+    - A, the accumulator: 8 or 16 bits by M ([[Widths]]). 16-bit, it is also called C; its
+      high byte B is kept when A is 8-bit (XBA swaps them).
+    - X and Y, the index registers: 8 or 16 bits by X. Made 8-bit, their high bytes become
+      0.
+    - S, the stack pointer: 16 bits, in bank 0 ([[Stack]]).
+    - D, the direct page: 16 bits, where dp addresses start ([[Direct page]]).
+    - DBR, the data bank: the bank of abs addresses ([[Banks]]).
+    - PBR, the program bank, and PC: where the program runs.
+    - P, the flags ([[P]]), and E, emulation mode ([[Emulation mode]]).
+see P, Widths, Banks, Direct page, Stack
+
+topic P
+also flags, status register, E
+text
+    The processor's status: a flag a bit.
+
+        bit 7  N  the result's top bit (negative)
+        bit 6  V  a signed overflow of ADC or SBC; BIT's next to top bit
+        bit 5  M  the accumulator and memory 8-bit (1) or 16-bit (0)
+        bit 4  X  the index registers 8-bit (1) or 16-bit (0)
+        bit 3  D  decimal mode for ADC and SBC
+        bit 2  I  maskable interrupts (IRQ) off
+        bit 1  Z  the result was zero
+        bit 0  C  carry: out of an addition or a shift; no borrow in a subtraction
+
+    In emulation mode M and X are 1, and bit 4 is B on the stack as on a 6502. E, beside
+    them, is emulation mode: only XCE reaches it.
+
+    REP clears the flags its operand names, SEP sets them; PHP and PLP move P to and from the
+    stack.
+see Widths, rep, sep, xce, Emulation mode
+
+topic Emulation mode
+also native mode
+text
+    At reset the 65816 is in emulation mode (E 1): it runs as a 6502. Its registers are
+    8-bit, the stack is page 1 and the interrupts take the 6502's vectors.
+
+    Native mode (E 0) unlocks it: 16-bit registers, a stack anywhere in bank 0, COP's and
+    the native vectors. XCE swaps C and E, so a program starts with:
+
+        clc
+        xce             ; native mode
+        rep #$30        ; A, X and Y 16-bit
+        .a16
+        .i16
+
+    Back in emulation mode M and X become 1, the high bytes of X, Y and S 0 and 1.
+see xce, Widths, Interrupts
+
+topic Widths
+also 16-bit, 8-bit
+text
+    In native mode P's M chooses the accumulator's width, X the index registers': 1 is 8
+    bits, 0 16. REP clears them, SEP sets them:
+
+        rep #$20        ; A 16-bit       sep #$20        ; A 8-bit
+        rep #$10        ; X, Y 16-bit    sep #$10        ; X, Y 8-bit
+        rep #$30        ; all three 16   sep #$30        ; all three 8
+
+    The width changes what instructions do: a 16-bit LDA reads two bytes, a 16-bit
+    immediate takes two. The assembler cannot see P, so the program tells it: ca65's
+    [[.a16]], [[.a8]], [[.i16]] and [[.i8]] (or [[.smart]], which follows REP and SEP).
+    An immediate assembled with the wrong width puts every instruction after it off.
+see rep, sep, P, Emulation mode
+
+topic Banks
+also bank, 24-bit
+text
+    Addresses are 24 bits: a bank (the top byte) and 64 KB in it.
+
+    - Instructions run in the program bank (PBR). Only JML, JSL, RTL, RTI and the
+      interrupts change it; a program never runs off its bank's end.
+    - abs addresses are in the data bank (DBR), which PLB sets. An index can carry into the
+      next bank.
+    - long addresses name their bank.
+    - The direct page and the stack are in bank 0.
+
+    ca65's ^ takes a name's bank ([[.bankbyte]]).
+example
+    phk
+    plb             ; the data bank: this code's
+    lda #^table     ; another bank
+    pha
+    plb
+see Registers, plb, jml, jsl
+
+topic Direct page
+also dp, zero page
+text
+    dp addresses are an offset from D, in bank 0: the 6502's page zero, but movable. Each
+    takes one byte. With D's low byte 0 they take a cycle less (d).
+
+    Pointing D at a structure makes its fields dp addresses; on SNES, at 2100h, the
+    PPU's registers.
+example
+    pea $2100
+    pld             ; D = 2100h
+    lda #$0F
+    sta $00         ; INIDISP: the screen on
+see Addressing modes, tcd, pld
+
+topic Stack
+text
+    The stack is in bank 0. A push writes at S, then S goes down; a pull takes S up, then
+    reads. In emulation mode it stays in page 1 (0100h-01FFh).
+
+    Pushes and pulls are as wide as their register: PHA and PLA by M, PHX and PLX by X; PHD,
+    PLD, PEA, PEI and PER two bytes; PHB, PLB, PHK and PHP one.
+
+    JSR pushes the return address minus one, JSL also the bank; RTS and RTL pull them. An
+    interrupt pushes PC and P, in native mode the bank first.
+example
+    php             ; keep P and the widths
+    rep #$30
+    pha
+    phx
+    ; ...
+    plx
+    pla
+    plp
+see Registers, tcs, tsc
+
+topic Addressing modes
+text
+    Where an instruction's operand is:
+
+        #n          the number n itself
+        dp          the byte at D + dp, in bank 0
+        dp,X        the byte at D + dp + X (dp,Y: LDX and STX only)
+        (dp)        the byte at the address read from D + dp, in the data bank
+        (dp,X)      the same, read from D + dp + X
+        (dp),Y      the address read from D + dp, plus Y
+        [dp]        the long address read from D + dp (three bytes)
+        [dp],Y      the long address read from D + dp, plus Y
+        sr,S        the byte at S + sr, in bank 0
+        (sr,S),Y    the address read from S + sr, in the data bank, plus Y
+        abs         the byte at abs in the data bank
+        abs,X       the byte at abs + X (abs,Y: + Y)
+        long        the byte at a full address
+        long,X      the byte at a full address + X
+        (abs)       JMP only: the address read from abs in bank 0
+        (abs,X)     JMP and JSR: the address read from abs + X in the program bank
+        [abs]       JML only: the long address read from abs in bank 0
+
+    A 16-bit operand is the byte there and the next. ca65 picks dp, abs or long from the
+    address's size; z:, a: and f: before it force one.
+example
+    lda #$20        ; the number 20h
+    lda $20         ; the byte at D + 20h
+    lda $2100       ; the byte at 2100h in the data bank
+    lda $7E2000     ; the byte at 7E2000h
+    lda [$20],y     ; a long pointer at D + 20h, plus Y
+    lda $03,s       ; the byte at S + 3
+see Direct page, Banks
+
+topic Interrupts
+also NMI, IRQ, RESET, vectors, ABORT
+text
+    The 65816 takes its vectors from bank 0, at the end of its first 64 KB; they differ by
+    mode:
+
+        native   emulation
+        FFE4h    FFF4h     COP
+        FFE6h    FFFEh     BRK (emulation: with IRQ)
+        FFE8h    FFF8h     ABORT
+        FFEAh    FFFAh     NMI (on SNES: the vertical blank's start)
+        FFEEh    FFFEh     IRQ (on SNES: the H/V timer)
+                 FFFCh     RESET
+
+    An interrupt in native mode pushes PBR, PC and P, sets I, clears D and goes on at the
+    vector's address in bank 0. RTI returns and pulls the bank back. In emulation mode it
+    is the 6502's, with B on the stack telling BRK from an IRQ.
+example
+        .segment "VECTORS"
+        .addr 0, 0, cop, brk, 0, nmi, 0, irq     ; native: FFE0h-FFEFh
+        .addr 0, 0, 0, 0, 0, 0, reset, 0         ; emulation: FFF0h-FFFFh
+see rti, brk, cop, sei, cli, wai
+
+# ---------------------------------------------------------------------------------------
+section Load and store
+
+topic lda
+text
+    Loads A from memory or a number: a byte or two by M. N and Z follow the value.
+example
+    sep #$20
+    lda #$80
+    sta $2100       ; INIDISP: the screen off
+see ldx, ldy, sta, Widths
+
+topic ldx
+text
+    Loads X from memory or a number: a byte or two by X. N and Z follow the value.
+see lda, ldy, stx
+
+topic ldy
+text
+    Loads Y from memory or a number: a byte or two by X. N and Z follow the value.
+see lda, ldx, sty
+
+topic sta
+text
+    Stores A in memory: a byte or two by M. No flag changes.
+see lda, stx, sty, stz
+
+topic stx
+text
+    Stores X in memory: a byte or two by X. No flag changes.
+see ldx, sta, sty
+
+topic sty
+text
+    Stores Y in memory: a byte or two by X. No flag changes.
+see ldy, sta, stx
+
+topic stz
+text
+    Stores zero in memory: a byte or two by M. No register is needed and no flag changes.
+example
+    stz $4200       ; NMITIMEN: no interrupts
+see sta
+
+# ---------------------------------------------------------------------------------------
+section Transfers
+
+topic tax
+text
+    Copies A to X, as wide as X. N and Z follow it.
+see txa, tay
+
+topic tay
+text
+    Copies A to Y, as wide as X. N and Z follow it.
+see tya, tax
+
+topic txa
+text
+    Copies X to A, as wide as A. N and Z follow it.
+see tax, tya
+
+topic tya
+text
+    Copies Y to A, as wide as A. N and Z follow it.
+see tay, txa
+
+topic txy
+text
+    Copies X to Y. N and Z follow it.
+see tyx
+
+topic tyx
+text
+    Copies Y to X. N and Z follow it.
+see txy
+
+topic tsx
+text
+    Copies S to X, as wide as X. N and Z follow it.
+see txs, Stack
+
+topic txs
+text
+    Copies X to S: all 16 bits in native mode, the low byte in emulation mode. No flag
+    changes.
+see tsx, tcs, Stack
+
+topic tcd
+text
+    Copies the 16-bit accumulator (C) to D, whatever M. N and Z follow it.
+see tdc, Direct page
+
+topic tdc
+text
+    Copies D to the 16-bit accumulator (C), whatever M. N and Z follow it.
+see tcd, Direct page
+
+topic tcs
+text
+    Copies the 16-bit accumulator (C) to S, whatever M; in emulation mode only its low byte.
+    No flag changes.
+see tsc, txs, Stack
+
+topic tsc
+text
+    Copies S to the 16-bit accumulator (C), whatever M. N and Z follow it.
+see tcs, Stack
+
+topic xba
+text
+    Swaps the accumulator's two bytes, A and B. N and Z follow the new low byte. With A
+    8-bit, B keeps a second byte.
+see Registers
+
+# ---------------------------------------------------------------------------------------
+section Stack
+
+topic pha
+text
+    Pushes A: a byte or two by M.
+see pla, Stack
+
+topic pla
+text
+    Pulls A: a byte or two by M. N and Z follow it.
+see pha, Stack
+
+topic phx
+text
+    Pushes X: a byte or two by X.
+see plx, Stack
+
+topic plx
+text
+    Pulls X: a byte or two by X. N and Z follow it.
+see phx, Stack
+
+topic phy
+text
+    Pushes Y: a byte or two by X.
+see ply, Stack
+
+topic ply
+text
+    Pulls Y: a byte or two by X. N and Z follow it.
+see phy, Stack
+
+topic php
+text
+    Pushes P (in emulation mode with B set).
+see plp, P
+
+topic plp
+text
+    Pulls P: every flag, the widths too. In emulation mode M and X stay 1.
+see php, P
+
+topic phb
+text
+    Pushes the data bank (DBR).
+see plb, Banks
+
+topic plb
+text
+    Pulls the data bank (DBR): the only way to set it. N and Z follow it.
+example
+    lda #$7E
+    pha
+    plb             ; abs addresses: in bank 7Eh, the work RAM
+see phb, phk, Banks
+
+topic phd
+text
+    Pushes D: two bytes.
+see pld, Direct page
+
+topic pld
+text
+    Pulls D: two bytes. N and Z follow it.
+see phd, pea, Direct page
+
+topic phk
+text
+    Pushes the program bank (PBR). With PLB: the data bank as the code's.
+example
+    phk
+    plb
+see plb, Banks
+
+topic pea
+text
+    Pushes a 16-bit number (its operand: an address or any value). No flag changes.
+example
+    pea $0000
+    pld             ; D = 0
+see pei, per
+
+topic pei
+text
+    Pushes the 16-bit word at D + dp. No flag changes.
+see pea, per
+
+topic per
+text
+    Pushes the address PC + its 16-bit offset: an address in the program, wherever the
+    program runs. No flag changes.
+see pea, brl
+
+# ---------------------------------------------------------------------------------------
+section Arithmetic
+
+topic adc
+text
+    Adds memory or a number and the carry to A: A = A + M + C, 8 or 16 bits by M. C is the
+    carry out, V a signed overflow (two numbers of one sign giving the other). Clear C
+    first (CLC) for a plain addition.
+
+    With D set it adds in decimal (BCD), 2 or 4 digits.
+example
+    rep #$21        ; A 16-bit, C clear
+    lda score
+    adc #100
+    sta score
+see sbc, clc, inc
+
+topic sbc
+text
+    Subtracts memory or a number and the borrow from A: A = A - M - (1 - C), 8 or 16 bits by
+    M. C is 1 when no borrow was needed, V a signed overflow. Set C first (SEC) for a plain
+    subtraction.
+
+    With D set it subtracts in decimal (BCD).
+example
+    sec
+    lda lives
+    sbc #1
+    sta lives
+see adc, sec, dec
+
+topic cmp
+text
+    Compares A with memory or a number, as a subtraction whose result is dropped: Z when
+    equal, C when A is greater or equal (unsigned), N the result's top bit.
+see cpx, cpy, beq, bcs
+
+topic cpx
+text
+    Compares X with memory or a number, as CMP does A.
+see cmp, cpy
+
+topic cpy
+text
+    Compares Y with memory or a number, as CMP does A.
+see cmp, cpx
+
+topic inc
+text
+    Adds 1 to memory or to A (inc a). N and Z follow it; C does not.
+see dec, inx, iny
+
+topic dec
+text
+    Subtracts 1 from memory or from A (dec a). N and Z follow it; C does not.
+see inc, dex, dey
+
+topic inx
+text
+    Adds 1 to X. N and Z follow it.
+see dex, iny
+
+topic iny
+text
+    Adds 1 to Y. N and Z follow it.
+see dey, inx
+
+topic dex
+text
+    Subtracts 1 from X. N and Z follow it.
+example
+            ldx #16
+    loop:   ; ...
+            dex
+            bne loop
+see inx, dey
+
+topic dey
+text
+    Subtracts 1 from Y. N and Z follow it.
+see iny, dex
+
+# ---------------------------------------------------------------------------------------
+section Logic
+
+topic and
+text
+    ANDs A with memory or a number. N and Z follow the result.
+see ora, eor, bit
+
+topic ora
+text
+    ORs A with memory or a number. N and Z follow the result.
+see and, eor
+
+topic eor
+text
+    XORs A with memory or a number. N and Z follow the result.
+see and, ora
+
+topic bit
+text
+    Tests bits: Z when A AND memory is zero; N and V copy the memory's top two bits. BIT #n
+    sets only Z.
+see and, trb, tsb
+
+topic trb
+text
+    Clears in memory the bits set in A (memory = memory AND NOT A). Z as BIT's: when A AND
+    the memory was zero.
+see tsb, bit
+
+topic tsb
+text
+    Sets in memory the bits set in A (memory = memory OR A). Z as BIT's: when A AND the
+    memory was zero.
+see trb, bit
+
+# ---------------------------------------------------------------------------------------
+section Shifts and rotations
+
+topic asl
+text
+    Shifts memory or A one bit left: bit 0 becomes 0, the top bit goes to C. N and Z follow
+    the result.
+see lsr, rol
+
+topic lsr
+text
+    Shifts memory or A one bit right: the top bit becomes 0, bit 0 goes to C. Z follows the
+    result; N becomes 0.
+see asl, ror
+
+topic rol
+text
+    Rotates memory or A one bit left through C: C into bit 0, the top bit into C.
+see ror, asl
+
+topic ror
+text
+    Rotates memory or A one bit right through C: C into the top bit, bit 0 into C.
+see rol, lsr
+
+# ---------------------------------------------------------------------------------------
+section Jumps and calls
+
+topic jmp
+text
+    Goes on at an address in the program bank. JMP (abs) reads it from bank 0; JMP (abs,X)
+    from a table in the program bank.
+example
+    jmp (handlers,x)    ; X: a handler's number times two
+see jml, jsr
+
+topic jml
+text
+    Goes on at a full address, the program bank too: JML long, or JML [abs] reading it from
+    bank 0.
+see jmp, jsl, Banks
+
+topic jsr
+text
+    Calls a subroutine in the program bank: pushes the address of its own last byte (the
+    return address minus one), then jumps. RTS returns.
+see rts, jsl, Stack
+
+topic jsl
+text
+    Calls a subroutine anywhere: pushes the program bank and the address of its own last
+    byte, then jumps. RTL returns.
+see rtl, jsr, Banks
+
+topic rts
+text
+    Returns from a JSR: pulls the address and goes on one byte after it, in the same bank.
+see jsr, rtl
+
+topic rtl
+text
+    Returns from a JSL: pulls the address and the bank and goes on one byte after it.
+see jsl, rts
+
+topic rti
+text
+    Returns from an interrupt: pulls P, then PC (unlike RTS, not one more), and in native mode
+    the program bank.
+see Interrupts, brk, cop
+
+topic brk
+text
+    A software interrupt: pushes (in native mode the bank,) PC + 2 and P, sets I, clears D and
+    jumps through BRK's vector. The byte after it is a signature: ca65 writes it as BRK's
+    operand (brk #$00).
+see Interrupts, cop, rti
+
+topic cop
+text
+    A software interrupt like BRK, through its own vector (FFE4h native, FFF4h emulation):
+    meant for a coprocessor's or a system's calls, the byte after it naming which.
+see Interrupts, brk, rti
+
+# ---------------------------------------------------------------------------------------
+section Branches
+
+topic bra
+text
+    Branches always, -128 to 127 bytes away: shorter than JMP and position-independent.
+see brl, jmp
+
+topic brl
+text
+    Branches always, anywhere in the program bank (a 16-bit offset).
+see bra, per
+
+topic bcc
+text
+    Branches if C is 0: after a compare, the register was lower (unsigned).
+see bcs, cmp
+
+topic bcs
+text
+    Branches if C is 1: after a compare, the register was greater or equal (unsigned).
+see bcc, cmp
+
+topic beq
+text
+    Branches if Z is 1: the result was zero; after a compare, equal.
+see bne, cmp
+
+topic bne
+text
+    Branches if Z is 0: the result was not zero; after a compare, not equal.
+see beq
+
+topic bmi
+text
+    Branches if N is 1: the result's top bit is set (negative).
+see bpl
+
+topic bpl
+text
+    Branches if N is 0: the result's top bit is clear.
+example
+    wait:   lda $4212       ; HVBJOY
+            bpl wait        ; until the vertical blank
+see bmi
+
+topic bvc
+text
+    Branches if V is 0: no signed overflow.
+see bvs, clv
+
+topic bvs
+text
+    Branches if V is 1: a signed overflow.
+see bvc
+
+# ---------------------------------------------------------------------------------------
+section Flags
+
+topic clc
+text
+    Clears C: before ADC, and with XCE to enter native mode.
+see sec, xce
+
+topic sec
+text
+    Sets C: before SBC, and with XCE to go back to emulation mode.
+see clc, xce
+
+topic cli
+text
+    Clears I: IRQs are taken.
+see sei, Interrupts
+
+topic sei
+text
+    Sets I: IRQs wait. NMIs are taken still.
+see cli, Interrupts
+
+topic cld
+text
+    Clears D: ADC and SBC in binary.
+see sed
+
+topic sed
+text
+    Sets D: ADC and SBC in decimal (BCD).
+see cld, adc
+
+topic clv
+text
+    Clears V.
+see bvc
+
+topic rep
+text
+    Clears the flags set in its operand: rep #$30 makes A, X and Y 16-bit, rep #$20 A only.
+    The assembler must be told the widths ([[Widths]]).
+see sep, Widths, P
+
+topic sep
+text
+    Sets the flags set in its operand: sep #$30 makes A, X and Y 8-bit, sep #$20 A only.
+    Made 8-bit, X's and Y's high bytes become 0.
+see rep, Widths, P
+
+topic xce
+text
+    Swaps C and E: CLC then XCE enters native mode, SEC then XCE goes back to emulation
+    mode. C ends with the mode that was.
+see Emulation mode, clc, sec
+
+# ---------------------------------------------------------------------------------------
+section Block moves
+
+topic mvn
+text
+    Copies A + 1 bytes from X in the source bank to Y in the target bank, going up: X and Y
+    move on, A ends FFFFh. The data bank ends as the target's. Each byte takes 7 cycles, and
+    an interrupt may come between them.
+
+    ca65 writes the source's bank first: mvn #^source, #^target (or mvn source, target:
+    each address's bank).
+example
+    rep #$30
+    lda #size - 1
+    ldx #.loword(source)
+    ldy #.loword(target)
+    mvn #^source, #^target
+see mvp
+
+topic mvp
+text
+    As MVN, going down: X and Y are the blocks' last bytes. For copies whose target overlaps
+    the source higher up.
+see mvn
+
+# ---------------------------------------------------------------------------------------
+section Other
+
+topic nop
+text
+    Does nothing, in one byte and 2 cycles.
+see wdm
+
+topic wdm
+text
+    Reserved for later processors: two bytes that do nothing.
+see nop
+
+topic wai
+text
+    Waits for an interrupt: the CPU stops until an NMI or an IRQ (an IRQ even with I set,
+    then going on after WAI).
+example
+    loop:   wai             ; until the next NMI
+            jsr update
+            bra loop
+see stp, Interrupts
+
+topic stp
+text
+    Stops the CPU until a reset.
+see wai

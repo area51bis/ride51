@@ -11,10 +11,12 @@
 #define UI_SURFACE_H
 
 #include "plat/display.h"
+#include "ui/UIImage.h"
 #include "ui/UIPainter.h"
 
 class UISurface {
 public:
+    UISurface();
     virtual ~UISurface();
 
     virtual UIPainter *painter() = 0;
@@ -28,6 +30,26 @@ public:
     virtual void resize(int widthPx, int heightPx) = 0;
 
     virtual void present(PlatWindow *window) = 0;
+
+    /* The picture the window's GPU draws (UIImage::gpu): its pixels, given to the window at
+     * the next present (they must stay valid until then), where they were last painted
+     * (picturePlace: the painters tell it, UIImage::placed). */
+    void    setPicture(const UIImage &image);
+    UIRect *picturePlace() { return &_pictureAt; }
+    /* Whether a picture waits for the present. */
+    bool    picturePending() const { return _picturePending; }
+
+protected:
+    /* plat_window_present of `rects`, with the picture set since (alone if none changed). */
+    void show(PlatWindow *window, const PlatRect *rects, size_t count);
+
+private:
+    UIImage _picture;
+    UIRect  _pictureAt;
+    bool    _picturePending;
+
+    UISurface(const UISurface &);
+    UISurface &operator=(const UISurface &);
 };
 
 #endif /* UI_SURFACE_H */

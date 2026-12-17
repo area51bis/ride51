@@ -1,0 +1,32 @@
+// window — the Game Boy's window: a map of its own over the background from a corner, which the
+// background's scroll does not move. The background scrolls a pixel a frame; the window's two
+// rows at the bottom stay.
+
+import "gb/screen"
+import "gb/tiles"
+import "text"
+
+/// tile 1: every pixel color 3 (both bits of each line), the window's bar
+const BAR: byte[16] = { 0xFF }
+
+fn main() {
+    gb_set_screen_visible(false)        // (the tiles and maps written at once)
+    gb_set_grays()
+    gb_set_tiles(1, &BAR[0], 1)
+    print(" \0")                        // (the font's tiles made)
+    for y in 0..<GB_MAP_SIZE {
+        gb_put_tiles(0, y, GB_MAP_SIZE, 1, "THE BACKGROUND SCROLLS ACROSS.  ")
+    }
+    gb_fill_window_tiles(0, 0, GB_COLUMNS, 1, 1)
+    gb_put_window_tiles(0, 1, GB_COLUMNS, 1, "  THE WINDOW STAYS  ")
+    gb_set_window(0, GB_SCREEN_H - 16)
+    gb_set_screen_visible(true)
+    var x: byte = 0
+    var y: byte = 0
+    loop {
+        halt()
+        gb_set_background_scroll(x, y)
+        x += 1
+        if x & 1 == 0 { y += 1 }
+    }
+}

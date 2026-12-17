@@ -5,12 +5,39 @@
 
 #include "core/alloc.h"
 #include "core/str.h"
+#include "z80isa/z80isa.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 const char *const z51_rg_names[Z51_RG_N] = { "b", "c", "d", "e", "ixh", "ixl", "h", "l" };
+
+/* z80isa's units of the registers z51_rg_names has, in its order */
+static const uint32_t RG_UNITS[Z51_RG_N] = { Z80ISA_UNIT_B,   Z80ISA_UNIT_C,   Z80ISA_UNIT_D,
+                                             Z80ISA_UNIT_E,   Z80ISA_UNIT_IXH, Z80ISA_UNIT_IXL,
+                                             Z80ISA_UNIT_H,   Z80ISA_UNIT_L };
+
+int z51_rg_of_name(const char *name, size_t length)
+{
+    int reg = z80isa_reg_by_name(name, length), m = 0;
+    uint32_t units = reg > 0 ? z80isa_reg_units((Z80IsaReg)reg) : 0;
+    for (int g = 0; g < Z51_RG_N; g++) {
+        m |= units & RG_UNITS[g] ? 1 << g : 0;
+    }
+    return m;
+}
+
+int z51_byte_reg(const char *name)
+{
+    int m = z51_rg_of_name(name, strlen(name));
+    for (int g = 0; m && g < Z51_RG_N; g++) {
+        if (m == 1 << g) {
+            return g;
+        }
+    }
+    return -1;
+}
 
 /* ---------------------------------------------------------------- byte locals in registers
  *
@@ -34,6 +61,23 @@ bool z51_cond_word(const char *w)
 
 /* an instruction line's mnemonic and its operands' text (after a label on the same line); false for
  * labels alone, comments, directives */
+void z51_lower_ops(const char *ops, char *out, size_t n)
+{
+    size_t k = 0;
+    char quote = 0;
+    for (const char *q = ops; *q && k + 1 < n; q++) {
+        if (!quote && *q == ';') {
+            break;
+        }
+        quote = quote ? (*q == quote ? 0 : quote) : (*q == '"' || *q == '\'') ? *q : 0;
+        out[k++] = quote ? *q : (char)z51_lower(*q);
+    }
+    while (k && (out[k - 1] == ' ' || out[k - 1] == '\t')) {
+        k--;
+    }
+    out[k] = 0;
+}
+
 bool z51_split_insn(const char *l, char *mn, size_t mnn, const char **ops)
 {
     const char *p = l;
@@ -146,31 +190,9 @@ int z51_line_regs(const char *l, char *call_target, size_t ctn)
             snprintf(call_target, ctn, "%.*s", (int)(p - st), st);
             continue;
         }
-        if (!strcmp(w, "b")) {
-            m |= Z51_RG_B;
-        } else if (!strcmp(w, "c")) {
-            m |= Z51_RG_C | (st > ops && st[-1] == '(' ? Z51_RG_B : 0); /* (c): BC is the port */
-        } else if (!strcmp(w, "d")) {
-            m |= Z51_RG_D;
-        } else if (!strcmp(w, "e")) {
-            m |= Z51_RG_E;
-        } else if (!strcmp(w, "bc")) {
-            m |= Z51_RG_B | Z51_RG_C;
-        } else if (!strcmp(w, "de")) {
-            m |= Z51_RG_D | Z51_RG_E;
-        } else if (!strcmp(w, "ix")) {
-            m |= Z51_RG_IXH | Z51_RG_IXL;
-        } else if (!strcmp(w, "h")) {
-            m |= Z51_RG_H;
-        } else if (!strcmp(w, "l")) {
-            m |= Z51_RG_L;
-        } else if (!strcmp(w, "hl")) {
-            m |= Z51_RG_H | Z51_RG_L;
-        } else if (!strcmp(w, "ixh") || !strcmp(w, "xh") || !strcmp(w, "hx")) {
-            m |= Z51_RG_IXH;
-        } else if (!strcmp(w, "ixl") || !strcmp(w, "xl") || !strcmp(w, "lx")) {
-            m |= Z51_RG_IXL;
-        }
+        int rg = z51_rg_of_name(w, k);
+        m |= rg == Z51_RG_C && st > ops && st[-1] == '(' ? Z51_RG_B | Z51_RG_C /* (c): BC */
+                                                          : rg;
     }
     if (!strcmp(mn, "ex") && strstr(ops, "de")) {
         m |= Z51_RG_D | Z51_RG_E;
@@ -225,10 +247,7 @@ static bool hl_op_to_reg(const char *l, const char *reg, bool ixreg, char *out, 
         return false;
     }
     char o[64];
-    snprintf(o, sizeof o, "%s", ops);
-    for (char *q = o; *q; q++) {
-        *q = (char)z51_lower(*q);
-    }
+    z51_lower_ops(ops, o, sizeof o);
     static const char *const alu[] = { "cp", "sub", "and", "or", "xor", "inc", "dec", NULL };
     for (int i = 0; alu[i]; i++) {
         if (!strcmp(mn, alu[i]) && !strcmp(o, "(hl)")) {
@@ -283,10 +302,7 @@ static bool hl_dead_after(const char *l)
         return true;
     }
     char o[64];
-    snprintf(o, sizeof o, "%s", ops);
-    for (char *q = o; *q; q++) {
-        *q = (char)z51_lower(*q);
-    }
+    z51_lower_ops(ops, o, sizeof o);
     for (const char *q = o; *q; q++) { /* h, l, hl as a word */
         if ((*q == 'h' || *q == 'l') && (q == o || !z51_ident_char(q[-1]))) {
             const char *e = q + 1;
@@ -665,7 +681,10 @@ void z51_regs_pass(Z51 *r)
         int marks[192][2]; /* line, +range (its start) or -range (its end) */
         int nmarks = 0;
         for (int a = 0; a < nc; a++) {
-            int busy = 0, de_busy = 0; /* de_busy: D and E, not counting what reads its own DE */
+            /* de_busy: D and E, not counting what reads its own DE; IXH and IXL never free where
+             * IX is the ROM's or not the CPU's */
+            int busy = r->profile->rom_ix || !z51_z80_family(r)->ix ? Z51_RG_IXH | Z51_RG_IXL : 0,
+                de_busy = 0;
             bool de_own = false;       /* DE holds it just now (LD DE,(x)), nothing written since */
             char own_de[320];
             snprintf(own_de, sizeof own_de, "\tld de,(%s)", cs[a].s->label);

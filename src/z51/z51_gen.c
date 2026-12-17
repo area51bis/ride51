@@ -22,6 +22,7 @@ void z51_out_line(Z51 *r, const char *s)
     r->out[r->outlen] = 0;
     r->map = z51_grow(r->map, &r->capmap, r->nmap + 1, sizeof *r->map);
     r->map[r->nmap++] = r->at;
+    z51_piece_line(r, s);
 }
 
 void z51_emit(Z51 *r, const char *fmt, ...)
@@ -67,13 +68,96 @@ void z51_at_line(Z51 *r, int line)
 
 /* ---------------------------------------------------------------- places */
 
+/* The address a pointer to f holds: its label; on the 6502 its .@via entry when a parameter is
+ * in memory (a call through a pointer gives them in registers, D-129) */
+const char *z51_fn_entry(Z51 *r, const Z51Fn *f)
+{
+    return z51_m6_via(r, f) ? z51_strf(r, "%s.@via", f->s->label) : f->s->label;
+}
+
+bool z51_bank0_const(const Z51 *r, const Z51Node *e)
+{
+    for (;;) {   /* (to the place: through *(*T)&x and ((*T)&x)[k] too) */
+        const Z51Node *p = e->kind == Z51_N_DEREF || e->kind == Z51_N_INDEX ? e->a : NULL;
+        while (p && p->kind == Z51_N_CAST) {
+            p = p->a;
+        }
+        if (p && p->kind == Z51_N_ADDR && (e->kind == Z51_N_DEREF ||
+                                           z51_kind_of(r, e->a->type) != Z51_TY_ARRAY)) {
+            e = p->a;
+        } else if (e->kind == Z51_N_FIELD || e->kind == Z51_N_CAST ||
+                   (e->kind == Z51_N_INDEX && z51_kind_of(r, e->a->type) == Z51_TY_ARRAY)) {
+            e = e->a;
+        } else {
+            break;
+        }
+    }
+    const Z51Sym *s = e->kind == Z51_N_NAME ? e->sym : NULL;
+    return s && z51_banks_apart(r) && r->cur && z51_fn_bank(r->cur) >= 0 &&
+           s->kind != Z51_S_FN && s->readonly && !s->at && z51_sym_bank(s) < 0;
+}
+
+bool z51_bank_reaches(Z51 *r, const Z51Node *e)
+{
+    if (r->far_ptrs || !z51_bank0_const(r, e)) {   /* (far: the pointer has its bank) */
+        return true;
+    }
+    if (r->told_unit != r->unit || r->told_line != e->line || r->told_col != e->col) {
+        r->told_unit = r->unit, r->told_line = e->line, r->told_col = e->col;   /* (once) */
+        z51_err_at(r, e->line, e->col,
+                   "the code of bank %d reads bank 0's constants by name (an element by an "
+                   "index), not through their address: on the SNES its pointers are "
+                   "its own bank's (--pointers far: pointers of 3 bytes, their bank too)",
+                   z51_fn_bank(r->cur));
+    }
+    return false;
+}
+
+/* ---- far pointers' banks (D-142) */
+
+int z51_code_bank(const Z51 *r)
+{
+    int b = r->cur ? z51_fn_bank(r->cur) : -1;
+    return b < 0 ? 0 : b;
+}
+
+int z51_number_bank(const Z51 *r, int32_t v)
+{
+    return (v & 0xFFFF) >= 0x8000 ? z51_code_bank(r) : 0;
+}
+
+int z51_place_bank(Z51 *r, Z51Node *e)
+{
+    while (e->kind == Z51_N_FIELD || e->kind == Z51_N_CAST ||
+           (e->kind == Z51_N_INDEX && z51_kind_of(r, e->a->type) == Z51_TY_ARRAY)) {
+        e = e->a;
+    }
+    switch (e->kind) {
+    case Z51_N_NAME: {
+        const Z51Sym *s = e->sym;
+        return s && s->kind != Z51_S_FN && s->readonly && z51_sym_bank(s) > 0 ? z51_sym_bank(s)
+                                                                              : 0;
+    }
+    case Z51_N_STR:
+    case Z51_N_LIT:
+    case Z51_N_ARRAY: return z51_data_bank(r, z51_data_label(r, e));
+    case Z51_N_DEREF: {
+        const Z51Node *a = e->a->kind == Z51_N_CAST ? e->a->a : e->a;
+        return a->kind == Z51_N_NUM ? z51_number_bank(r, a->value) : 0;
+    }
+    }
+    return 0;
+}
+
+static bool fixed_pointee(Z51 *r, Z51Node *p, const char **base, int32_t *off);
+
 /* an address the assembler knows: label + offset */
 bool z51_fixed(Z51 *r, Z51Node *e, const char **base, int32_t *off)
 {
     switch (e->kind) {
     case Z51_N_NAME:
         if (e->sym && e->sym->kind == Z51_S_FN) {
-            return *base = e->sym->label, *off = 0, true; /* a function's address */
+            return *base = z51_fn_entry(r, e->sym->f), *off = 0, true; /* a function's address */
         }
         if (!e->sym || (e->sym->kind != Z51_S_VAR && !e->sym->readonly)) {
             return false;
@@ -96,22 +180,30 @@ bool z51_fixed(Z51 *r, Z51Node *e, const char **base, int32_t *off)
         *off += e->f->off;
         return true;
     case Z51_N_INDEX:
-        if (z51_kind_of(r, e->a->type) != Z51_TY_ARRAY || e->b->kind != Z51_N_NUM ||
-            !z51_fixed(r, e->a, base, off)) {
+        if (e->b->kind != Z51_N_NUM ||
+            (z51_kind_of(r, e->a->type) == Z51_TY_ARRAY ? !z51_fixed(r, e->a, base, off)
+                                                         : !fixed_pointee(r, e->a, base, off))) {
             return false;
         }
         *off += e->b->value * z51_size_of(r, e->type);
         return true;
-    case Z51_N_DEREF: { /* mem[n], *(*T)n: a number's address */
-        const Z51Node *a = e->a->kind == Z51_N_CAST ? e->a->a : e->a;
-        if (a->kind != Z51_N_NUM) {
-            return false;
-        }
-        *base = z51_strf(r, "%d", (int)(a->value & 0xFFFF)), *off = 0;
-        return true;
-    }
+    case Z51_N_DEREF: return fixed_pointee(r, e->a, base, off);
     }
     return false;
+}
+
+/* where pointer p points when the assembler knows it: a number's address (mem[n], *(*T)n), a
+ * place's (*(*T)&x, ((*T)&x)[k]: x's bytes) */
+static bool fixed_pointee(Z51 *r, Z51Node *p, const char **base, int32_t *off)
+{
+    while (p->kind == Z51_N_CAST) {
+        p = p->a;
+    }
+    if (p->kind == Z51_N_NUM) {
+        *base = z51_strf(r, "%d", (int)(p->value & 0xFFFF)), *off = 0;
+        return true;
+    }
+    return p->kind == Z51_N_ADDR && z51_fixed(r, p->a, base, off);
 }
 
 const char *z51_addr_text(Z51 *r, const char *base, int32_t off)

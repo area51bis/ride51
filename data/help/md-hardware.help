@@ -1,0 +1,607 @@
+# Mega Drive's hardware (D-149): its memory, the VDP's ports, registers and memory, the
+# Z80's bus, the YM2612 and the PSG, the pads, the version register and the TMSS, the
+# cartridge's header, SRAM and mapper, as programs use them; checked against ride-md
+# (src/emu/md). The format: ide/help/IDEHelpBook.h.
+book Mega Drive hardware
+shelf Mega Drive
+place 85
+platforms megadrive
+languages 68kasm c
+ignorecase
+text
+    Mega Drive's (and Genesis's) hardware, for programs that talk to it straight:
+
+    - the 68000's memory: the cartridge, the Z80's space, the I/O registers, the VDP, 64 KB
+      of work RAM;
+    - the VDP: its ports at C00000h, its registers, its memory (VRAM, CRAM, VSRAM), the
+      planes, the sprites, DMA;
+    - the Z80 and its 8 KB, the YM2612 and the PSG;
+    - the pads, the version register, the TMSS, the cartridge's header.
+
+    The main CPU is a 68000 ([[Registers|68000 instructions]]); the Z80 is the sound's.
+    Addresses are the 68000's unless a topic says the Z80's.
+
+# ---------------------------------------------------------------------------------------
+section Memory and timing
+
+topic Memory map (Mega Drive)
+also memory map, 68000 memory map
+text
+    What the 68000 sees (24-bit addresses):
+
+        000000h-3FFFFFh  the cartridge's ROM, 4 MB ([[Cartridge header (Mega Drive)|header]]
+                         at 100h); its SRAM ([[A130F1h]]), more through [[Sega mapper]]
+        A00000h-A0FFFFh  the Z80's space, while the 68000 holds its bus ([[A11100h]]):
+                         its RAM at A00000h ([[Z80 RAM]]), the YM2612 at A04000h
+        A10001h          the version ([[A10001h]])
+        A10003h-A1000Dh  the control ports: the pads ([[A10003h]], [[A10009h]])
+        A11100h          the Z80's bus ([[A11100h]]); A11200h its reset ([[A11200h]])
+        A130F1h-A130FFh  the SRAM's switch and the mapper's banks
+        A14000h          the TMSS ([[A14000h]])
+        C00000h-C0001Fh  the VDP ([[C00000h]], [[C00004h]], [[C00008h]]); the PSG at
+                         C00011h ([[C00011h]])
+        E00000h-FFFFFFh  the work RAM, 64 KB, mirrored: FF0000h-FFFFFFh
+
+    The rest is unused: reading or writing there may lock a real console. Words and longs
+    at even addresses only. The work RAM's top 32K (FF8000h up) is reached with (abs).w.
+see Timing (Mega Drive), Interrupts (Mega Drive)
+
+topic Timing (Mega Drive)
+also clock, frame, lines, NTSC, PAL
+text
+    Everything runs from one master clock: 53.69 MHz on an NTSC console, 53.20 MHz on a
+    PAL one. The 68000 takes a seventh of it (7.67 or 7.60 MHz), the Z80 and the PSG a
+    fifteenth (3.58 or 3.55 MHz), the YM2612 a seventh with its own dividers.
+
+        a line            3420 master cycles: about 488 of the 68000's, 228 of the Z80's
+        a frame (NTSC)    262 lines, 224 shown: 60 Hz
+        a frame (PAL)     313 lines, 224 or 240 shown (V30, [[Mode registers]]): 50 Hz
+
+    The vertical blank starts after the last line shown: the VDP's memory may be written
+    fast then ([[DMA]]), and the vertical interrupt comes ([[Interrupts (Mega Drive)]]).
+see Interrupts (Mega Drive), C00004h
+
+topic Interrupts (Mega Drive)
+also VINT, HINT, vertical interrupt, horizontal interrupt, external interrupt
+text
+    The 68000's interrupt levels ([[Exceptions]]):
+
+        level 6  vector 30 (78h)  the VDP's vertical interrupt, at the vertical blank's start
+        level 4  vector 28 (70h)  the VDP's horizontal one, every n + 1 lines ([[VDP register 0Ah]])
+        level 2  vector 26 (68h)  the external one: a control port's TH pin
+
+    Each is let in by its VDP register (VINT: register 1's bit 5; HINT: register 0's bit 4;
+    the external: register 0Bh's bit 3) and by SR's mask: move #0x2500,sr lets in level 6,
+    #0x2300 levels 4 and 6 too. The 68000 acknowledges an interrupt by itself. The Z80
+    gets the vertical one as its INT, for one line.
+example
+    vblank:                 | vector 30
+            addq.w  #1,frames
+            rte
+see Mode registers, Timing (Mega Drive)
+
+# ---------------------------------------------------------------------------------------
+section The VDP's ports
+
+topic C00000h
+also VDP data port, 0xC00000, $C00000, C00002h, 0xC00002
+text
+    The VDP's data port: a word to or from VRAM, CRAM or VSRAM at the address the last
+    command gave ([[VDP commands]]); after each, the address moves on by [[VDP register
+    0Fh|the auto-increment]]. A long is two words. C00002h is the same port.
+example
+    move.l  #0x40000000,0xc00004    | VRAM from 0000h, to write
+    move.w  #0x1111,0xc00000
+see C00004h, VDP commands
+
+topic C00004h
+also VDP control port, 0xC00004, $C00004, C00006h, 0xC00006
+text
+    The VDP's control port. A word written:
+
+        100r rrrr vvvv vvvv  register r (00h-17h) gets v ([[VDP registers]])
+        anything else        the first word of a command ([[VDP commands]])
+
+    Read, the VDP's status ([[VDP status]]); reading it also forgets a command's first
+    word. C00006h is the same port.
+example
+    move.w  #0x8174,0xc00004        | register 1: display on, VINT, DMA, mode 5
+see VDP registers, VDP commands, VDP status
+
+topic VDP status
+text
+    Read at C00004h:
+
+        bit 9  the FIFO is empty           bit 8  the FIFO is full
+        bit 7  a vertical interrupt is due bit 6  more sprites on a line than it shows
+        bit 5  two sprites' pixels met     bit 4  an odd frame (interlace)
+        bit 3  in the vertical blank       bit 2  in the horizontal blank
+        bit 1  a DMA is running            bit 0  a PAL console
+example
+    1:      move.w  0xc00004,d0
+            btst    #3,d0
+            beq.s   1b              | until the vertical blank
+see C00004h, Timing (Mega Drive)
+
+topic C00008h
+also HV counter, 0xC00008, $C00008
+text
+    The HV counter, a word: the line in the high byte, the dot (halved) in the low one.
+    The line count jumps after the visible ones (NTSC: EAh to E5h); with register 0's bit
+    1, it holds still. In interlace, the line is shifted and bit 0 is the line's ninth bit.
+see Timing (Mega Drive), Mode registers
+
+topic VDP commands
+also VRAM write, CRAM write, VSRAM write, VRAM read
+text
+    A command, two words to [[C00004h]] (or a long), says what the data port reaches and
+    from which address:
+
+        first word   CD1 CD0 A13-A0
+        second word  0000 0000 CD5 CD4 CD3 CD2 00 A15 A14
+
+        CD3-CD0  0001 VRAM write   0000 VRAM read
+                 0011 CRAM write   1000 CRAM read
+                 0101 VSRAM write  0100 VSRAM read
+        CD5      a [[DMA]] instead (with register 1's bit 4)
+
+    As longs, for an address a:
+
+        VRAM write   0x40000000 | (a & 0x3FFF) << 16 | a >> 14
+        CRAM write   0xC0000000 | a << 16
+        VSRAM write  0x40000010 | a << 16
+example
+    move.l  #0xC0000000,0xc00004    | CRAM from 0, to write
+    move.w  #0x0E00,0xc00000        | color 0: blue
+see C00000h, DMA, VRAM, CRAM, VSRAM
+
+# ---------------------------------------------------------------------------------------
+section The VDP's registers
+
+topic VDP registers
+also VDP register
+text
+    Written as words 8000h + register x 100h + value to [[C00004h]]; none is read.
+
+        00h  [[Mode registers|mode 1]]: HINT, the HV counter's hold
+        01h  [[Mode registers|mode 2]]: display, VINT, DMA, 30 cells high, mode 5
+        02h  plane A's name table      03h  the window's     04h  plane B's
+        05h  the sprites' table        0Dh  the horizontal scroll table ([[Table addresses]])
+        07h  the background color ([[VDP register 07h]])
+        0Ah  the horizontal interrupt's count ([[VDP register 0Ah]])
+        0Bh  [[Mode registers|mode 3]]: the external interrupt, the scroll modes
+        0Ch  [[Mode registers|mode 4]]: 32 or 40 cells wide, shadow, interlace
+        0Fh  the auto-increment ([[VDP register 0Fh]])
+        10h  the planes' size ([[VDP register 10h]])
+        11h  12h  the window's place ([[Window]])
+        13h-17h  DMA's length and source ([[DMA]])
+
+    06h, 08h, 09h and 0Eh are not used in mode 5.
+example
+    vdp_registers:
+            dc.w    0x8004, 0x8174, 0x8230, 0x8334, 0x8407, 0x8578
+            dc.w    0x8700, 0x8a00, 0x8b00, 0x8c81, 0x8d3f, 0x8f02
+            dc.w    0x9001, 0x9100, 0x9200
+see C00004h, Mode registers
+
+topic Mode registers
+also VDP register 00h, VDP register 01h, VDP register 0Bh, VDP register 0Ch, H40, H32, V30
+text
+    Register 00h:
+
+        bit 5  the leftmost 8 dots blanked (with the background color)
+        bit 4  the horizontal interrupt let in ([[Interrupts (Mega Drive)]])
+        bit 2  1 (0 keeps only the colors' low bits)
+        bit 1  the HV counter holds ([[C00008h]])
+
+    Register 01h:
+
+        bit 6  the display on (off: the background color)
+        bit 5  the vertical interrupt let in
+        bit 4  DMA allowed ([[DMA]])
+        bit 3  30 cells high, 240 lines (PAL only)
+        bit 2  mode 5, Mega Drive's (0: Master System's mode 4)
+
+    Register 0Bh:
+
+        bit 3     the external interrupt let in
+        bit 2     vertical scroll by 2-cell columns (0: the whole plane, [[VSRAM]])
+        bits 1-0  horizontal scroll: 00 the whole plane, 10 by cells, 11 by lines
+                  ([[Horizontal scroll]])
+
+    Register 0Ch:
+
+        bits 7, 0  both 1: 40 cells wide (320 dots); both 0: 32 (256)
+        bit 3      shadow and highlight ([[Shadow and highlight]])
+        bits 2-1   interlace: 00 none, 01 interlace, 11 double resolution (16-dot tiles)
+example
+    move.w  #0x8174,0xc00004        | display, VINT, DMA, mode 5
+    move.w  #0x8c81,0xc00004        | 40 cells wide
+see VDP registers
+
+topic Table addresses
+also VDP register 02h, VDP register 03h, VDP register 04h, VDP register 05h, VDP register 0Dh
+text
+    Where the VDP's tables are in VRAM:
+
+        02h  plane A's name table     bits 5-3: the address / 2000h
+        03h  the window's name table  bits 5-1: / 800h (40 wide: bits 5-2, / 1000h)
+        04h  plane B's name table     bits 2-0: / 2000h
+        05h  the sprites' table       bits 6-0: / 200h (40 wide: bits 6-1, / 400h)
+        0Dh  the horizontal scroll    bits 5-0: / 400h
+
+    A common map (40 cells wide): plane A at C000h (8230h), the window at D000h (8334h),
+    plane B at E000h (8407h), the sprites at F000h (8578h), the scroll at FC00h (8D3Fh).
+see VRAM, Name table entry, Sprites (Mega Drive)
+
+topic VDP register 07h
+also background color
+text
+    The background color, shown where no plane or sprite has a pixel:
+
+        bits 5-4  the palette   bits 3-0  the color ([[CRAM]])
+example
+    move.w  #0x8700,0xc00004        | palette 0's color 0
+see CRAM
+
+topic VDP register 0Ah
+also horizontal interrupt counter
+text
+    The horizontal interrupt comes every n + 1 lines shown: the count starts again from n
+    each time and in the vertical blank. 0: every line.
+see Interrupts (Mega Drive), Mode registers
+
+topic VDP register 0Fh
+also auto-increment
+text
+    How far the address moves after each word through [[C00000h]], in bytes: usually 2;
+    80h to go down a column of a 64-cell plane.
+see VDP commands, DMA
+
+topic VDP register 10h
+also plane size
+text
+    The planes' size, in cells:
+
+        bits 5-4  their height   bits 1-0  their width:  00 32, 01 64, 11 128
+
+    A plane holds at most 4096 cells: 64 x 64, 128 x 32 ...
+see Name table entry, Table addresses
+
+topic Window
+also VDP register 11h, VDP register 12h
+text
+    The window is a part of plane A that does not scroll (a status bar):
+
+        11h  bit 7: right of the column (0: left of it); bits 4-0: the column / 2 cells
+        12h  bit 7: below the line (0: above it); bits 4-0: the line, in cells
+
+    11h and 12h both 0: no window. Its name table: register 03h ([[Table addresses]]).
+see Table addresses
+
+topic DMA
+also VDP register 13h, VDP register 14h, VDP register 15h, VDP register 16h, VDP register 17h, VRAM fill, VRAM copy
+text
+    The VDP copies by itself, with register 1's bit 4 set:
+
+        13h 14h  the length, in words (bytes for a fill or a copy): low, high
+        15h 16h  the source's address / 2: bits 8-1, 16-9
+        17h      bits 6-0: bits 23-17; bits 7-6: 0x from the 68000's memory, 10 a fill,
+                 11 a copy within VRAM
+
+    Then a [[VDP commands|command]] with CD5 set starts it:
+
+    - from the 68000's memory (ROM or RAM) to VRAM, CRAM or VSRAM: the 68000 waits until
+      it ends. The source must not cross a 128 KB line.
+    - a fill: after the command, a word written to [[C00000h]] fills VRAM.
+    - a copy: VRAM to VRAM, the source's address in 15h-16h.
+
+    It is fast in the vertical blank (about 7 KB a frame, NTSC, 40 wide), slow while the
+    display is on.
+example
+    lea     0xc00004,a0
+    move.l  #0x94009340,(a0)        | 14h, 13h: 64 words
+    move.l  #0x96809500,(a0)        | 16h, 15h ...
+    move.w  #0x977f,(a0)            | ... 17h: from FF0000h
+    move.l  #0x40000080,(a0)        | to VRAM 0000h, by DMA
+see VDP commands, Mode registers
+
+# ---------------------------------------------------------------------------------------
+section The VDP's memory
+
+topic VRAM
+text
+    64 KB, written and read through [[C00000h]]: the tiles, the planes' name tables, the
+    sprites' table and the horizontal scroll ([[Table addresses]]). A tile is 32 bytes:
+    tile n at n x 20h.
+see Tiles (Mega Drive), VDP commands
+
+topic Tiles (Mega Drive)
+also tile, cell, patterns
+text
+    A tile (a cell) is 8 x 8 dots, 4 bits a dot (its color in the palette, 0
+    transparent): 4 bytes a row, the leftmost dot in the first byte's high nibble.
+
+        row 0   0x11111111   a row of color 1
+        row 1   0x12222221
+example
+    tile:
+            dc.l    0x11111111, 0x12222221, 0x12222221, 0x12222221
+            dc.l    0x12222221, 0x12222221, 0x12222221, 0x11111111
+see Name table entry, CRAM
+
+topic Name table entry
+also plane, plane A, plane B, name table
+text
+    Planes A and B, and the window, are tables of words, a cell each, row by row:
+
+        bit 15     priority: in front of the sprites and the plane without it
+        bits 14-13 the palette
+        bit 12     flipped vertically     bit 11  flipped horizontally
+        bits 10-0  the tile
+
+    Plane B is behind plane A. A row is as long as the plane is wide ([[VDP register 10h]]).
+see Tiles (Mega Drive), Table addresses
+
+topic Sprites (Mega Drive)
+also sprite table, sprite attribute table, SAT
+text
+    The sprites' table ([[Table addresses]]): 8 bytes a sprite, 80 of them (40 wide; 64
+    when 32 wide):
+
+        word 0  bits 9-0: y + 128
+        word 1  bits 11-10: its width - 1, bits 9-8: its height - 1, in cells;
+                bits 6-0: the next sprite (0: the last)
+        word 2  as a [[Name table entry]]: priority, palette, flips, the first tile
+        word 3  bits 8-0: x + 128
+
+    The VDP follows the links from sprite 0. A sprite's tiles go down its columns first.
+    20 sprites and 320 dots on a line (40 wide; 16 and 256 when 32 wide); a sprite at x 0
+    hides those after it on its lines.
+example
+    sprite:
+            dc.w    128 + 100           | y
+            dc.w    0x0500              | 2 x 2 cells, the last
+            dc.w    0x8000 | 1          | priority, tile 1
+            dc.w    128 + 150           | x
+see Name table entry, VDP status
+
+topic Horizontal scroll
+also hscroll
+text
+    The horizontal scroll table ([[Table addresses]]): two words a line, plane A's then
+    plane B's, how far right the plane moves (10 bits). Register 0Bh says which are used
+    ([[Mode registers]]): the first pair for the whole plane, a pair every 8 lines by cells,
+    every line by lines.
+see VSRAM, Mode registers
+
+topic VSRAM
+also vertical scroll
+text
+    The vertical scroll: 40 words, plane A's and plane B's for each 2-cell column (20 of
+    them), how far up the plane moves (10 bits, 11 in double resolution). Scrolling the
+    whole plane, the first two count.
+example
+    move.l  #0x40000010,0xc00004    | VSRAM 0
+    move.w  d0,0xc00000             | plane A up by d0
+see Horizontal scroll, VDP commands
+
+topic CRAM
+also colors, palette
+text
+    64 colors, four palettes of 16, a word each: 0000 BBB0 GGG0 RRR0 (blue, green, red, 0-7
+    each). A palette's color 0 is transparent in the planes and the sprites; the
+    background color is any ([[VDP register 07h]]).
+example
+    move.l  #0xC0000000,0xc00004    | CRAM 0
+    move.w  #0x0EEE,0xc00000        | white
+see VDP commands, Shadow and highlight
+
+topic Shadow and highlight
+text
+    With register 0Ch's bit 3, a dot without priority on both planes is shadowed (half
+    as bright). A sprite's colors 14 and 15 of palette 3 change what is behind them
+    instead: 14 highlights it, 15 shadows it; the sprite is not drawn.
+see Mode registers, CRAM
+
+# ---------------------------------------------------------------------------------------
+section The Z80 and the sound
+
+topic A11100h
+also Z80 BUSREQ, Z80 bus, 0xA11100, $A11100
+text
+    The Z80's bus. Writing 0100h asks for it: the Z80 stops after its instruction, and
+    the 68000 may then reach its space (A00000h-A0FFFFh). Bit 8 reads 0 once the bus is
+    the 68000's. Writing 0 gives it back.
+example
+            move.w  #0x100,0xa11100     | the Z80's bus asked for
+    1:      btst    #0,0xa11100
+            bne.s   1b                  | until it is given
+            ...                         | the Z80's RAM, the YM2612
+            move.w  #0,0xa11100         | given back
+see A11200h, Z80 RAM
+
+topic A11200h
+also Z80 RESET, 0xA11200, $A11200
+text
+    The Z80's reset: writing 0 holds it (and resets the YM2612), 0100h lets it run from
+    address 0. A program loads the Z80's code with the reset held and the bus asked for,
+    then lets it go.
+example
+    move.w  #0x100,0xa11100         | the bus
+    move.w  #0x000,0xa11200         | the reset held
+    | ... the code copied to 0xa00000 ...
+    move.w  #0x100,0xa11200         | the reset let go
+    move.w  #0x000,0xa11100         | the bus given back
+see A11100h, Z80 RAM
+
+topic Z80 RAM
+also 0xA00000, $A00000, A00000h
+text
+    The Z80's 8 KB, at A00000h-A01FFFh for the 68000 (while it holds the bus,
+    [[A11100h]]): bytes only.
+
+    What the Z80 sees:
+
+        0000h-1FFFh  its RAM (and again at 2000h-3FFFh)
+        4000h-4003h  the YM2612 ([[YM2612]])
+        6000h        the bank register ([[Z80 bank]])
+        7F11h        the PSG ([[C00011h]])
+        8000h-FFFFh  32 KB of the 68000's space, by the bank
+see A11100h, Z80 bank
+
+topic Z80 bank
+also bank register, 6000h
+text
+    The Z80's window on the 68000's space (8000h-FFFFh): which 32 KB, bits 23-15 of the
+    address, written to 6000h one bit at a time (bit 0 of each byte, bit 15 first): nine
+    writes. The Z80 reaching the 68000's space slows the 68000.
+see Z80 RAM
+
+topic YM2612
+also FM, 0xA04000, $A04000, A04000h, A04001h, A04002h, A04003h
+text
+    The FM sound chip: six channels of four operators. Its ports (the 68000's while it
+    holds the Z80's bus; the Z80's at 4000h-4003h):
+
+        A04000h  a register of part I (channels 1-3), then its value at A04001h
+        A04002h  a register of part II (channels 4-6), then its value at A04003h
+
+    Read, A04000h is the status: bit 7 busy (wait before writing), bits 1-0 timers B, A.
+
+        22h      the LFO            24h-27h  the timers, channel 3's mode
+        28h      keys: bits 7-4 the operators, bits 2-0 the channel (0-2, 4-6)
+        2Ah      the DAC's sample   2Bh      bit 7: channel 6 is the DAC
+        30h-9Fh  the operators' (detune, multiple, level, envelope)
+        A0h-A6h  frequencies (A4h-A6h first, then A0h-A2h)
+        B0h-B2h  feedback, algorithm   B4h-B6h  left, right, LFO's sensitivity
+see Z80 RAM, C00011h
+
+topic C00011h
+also PSG, SN76489, 0xC00011, $C00011
+text
+    The PSG: three square waves and a noise, as Master System's. Bytes written:
+
+        1 cc 0 ffff   channel c's frequency, low 4 bits; then 0 0 ffffff, the high 6
+        1 cc 1 vvvv   channel c's volume: 0 loudest, 15 silent
+        1 11 0 0 f rr the noise: f white (0 periodic), rr the rate (3: channel 2's)
+
+    A tone's frequency is 3 579 545 / (32 x f) Hz (NTSC). The Z80 writes it at 7F11h.
+example
+    move.b  #0x9f,0xc00011          | channel 0 silent
+see YM2612
+
+# ---------------------------------------------------------------------------------------
+section Pads and the console
+
+topic A10001h
+also version register, 0xA10001, $A10001
+text
+    The console's version, read:
+
+        bit 7     not Japan's (1: an overseas console)
+        bit 6     PAL, 50 Hz
+        bit 5     no Mega CD
+        bits 3-0  the version: 0 the first consoles, 1 and up with the [[A14000h|TMSS]]
+example
+    move.b  0xa10001,d0
+    andi.b  #0x0f,d0
+    beq.s   1f                      | no TMSS
+see A14000h
+
+topic A14000h
+also TMSS, 0xA14000, $A14000
+text
+    The TMSS (the Trademark Security System): on a console of version 1 and up
+    ([[A10001h]]), the VDP stays locked until the long "SEGA" (53454741h) is written here.
+    The console's boot ROM checks that the cartridge's header starts with "SEGA" or
+    " SEGA" first ([[Cartridge header (Mega Drive)]]).
+example
+    move.l  #0x53454741,0xa14000    | "SEGA"
+see A10001h, Cartridge header (Mega Drive)
+
+topic A10003h
+also pad data, 0xA10003, $A10003, A10005h, 0xA10005
+text
+    The control ports' data: A10003h port 1, A10005h port 2 (A10007h the extension
+    port), a byte. Bit 6 is TH, written when [[A10009h]] makes it an output; bits 5-0
+    the pad's buttons, 0 when held ([[Three-button pad]]).
+see A10009h, Three-button pad, Six-button pad
+
+topic A10009h
+also pad control, 0xA10009, $A10009, A1000Bh, 0xA1000B
+text
+    The control ports' directions: A10009h port 1, A1000Bh port 2: a bit 1 is an
+    output. A pad wants 40h: TH out. Bit 7 lets TH's falling edge interrupt (level 2).
+example
+    move.b  #0x40,0xa10009          | port 1's TH an output
+    move.b  #0x40,0xa10003          | TH high
+see A10003h
+
+topic Three-button pad
+also pad, joypad
+text
+    The pad answers by TH ([[A10003h]]), 0 when held:
+
+        TH high  bit 5 C, 4 B, 3 right, 2 left, 1 down, 0 up
+        TH low   bit 5 Start, 4 A, 1 down, 0 up (bits 3-2 read 0)
+
+    After TH changes, wait a few cycles (two nops) before reading.
+example
+    read_pad:
+            lea     0xa10003,a0
+            move.b  #0x40,(a0)          | TH high
+            nop
+            nop
+            move.b  (a0),d0             | ..CBRLDU
+            move.b  #0x00,(a0)          | TH low
+            nop
+            nop
+            move.b  (a0),d1             | ..SA..DU
+            rts
+see Six-button pad, A10003h
+
+topic Six-button pad
+text
+    The six-button pad counts TH's changes: the third time TH goes low, bits 3-0 read 0
+    (it is a six-button one); the next TH high gives bit 3 Mode, 2 X, 1 Y, 0 Z. The count
+    starts again 1.5 ms after TH last changed: read it once a frame.
+see Three-button pad
+
+# ---------------------------------------------------------------------------------------
+section The cartridge
+
+topic Cartridge header (Mega Drive)
+also header, ROM header
+text
+    At 100h-1FFh, after the 68000's vectors ([[Exceptions]]):
+
+        100h  "SEGA MEGA DRIVE " or "SEGA GENESIS    " (the TMSS wants "SEGA" or " SEGA")
+        110h  "(C)SEGA 1990.JAN": the maker, the date
+        120h  the name in Japan, 48 bytes      150h  the name elsewhere, 48
+        180h  "GM 00000000-00": kind, serial, version
+        18Eh  the checksum: the words from 200h added (the console does not check it)
+        190h  the devices: "J" a three-button pad, "6" a six-button one
+        1A0h  the ROM's first and last addresses (longs)
+        1A8h  the RAM's: FF0000h, FFFFFFh
+        1B0h  the SRAM: "RA", its kind, its first and last addresses ([[A130F1h]])
+        1BCh  a modem's; 1C8h notes
+        1F0h  the regions: "JUE"
+see A14000h, A130F1h
+
+topic A130F1h
+also SRAM, 0xA130F1, $A130F1
+text
+    A cartridge's SRAM (battery-backed RAM), said in the header ("RA" at 1B0h), usually on
+    the odd bytes from 200001h. Past the ROM's end (a ROM of 2 MB or less) it is always
+    there; otherwise it shows in place of the ROM while bit 0 of A130F1h is set. Bit 1 set
+    protects it from writes.
+see Cartridge header (Mega Drive), Sega mapper
+
+topic Sega mapper
+also mapper, A130F3h, 0xA130F3
+text
+    A ROM larger than 4 MB is seen in eight windows of 512 KB: 000000h-07FFFFh is always
+    its first, and A130F3h, A130F5h ... A130FFh give the bank (512 KB each) of windows 1-7
+    (080000h-3FFFFFh).
+see A130F1h

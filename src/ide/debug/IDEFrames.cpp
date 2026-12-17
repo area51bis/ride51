@@ -43,7 +43,7 @@ bool IDEFrames::registerValue(const char *name, uint64_t *out) const
     if (!registerSlot(name, &reg, &bit, &width)) {
         return false;
     }
-    *out = ideRegisterBits(_registers, reg, bit, width);
+    *out = rdp_register_bits(_registers, reg, bit, width);
     return true;
 }
 
@@ -64,7 +64,7 @@ bool IDEFrames::registersValue(const char *names, uint64_t *out) const
         if (!registerSlot(name, &reg, &bit, &width)) {
             return false;
         }
-        *out |= ideRegisterBits(_registers, reg, bit, width) << shift;
+        *out |= rdp_register_bits(_registers, reg, bit, width) << shift;
         shift += width;
         names += length + (comma ? 1 : 0);
     }
@@ -90,31 +90,26 @@ bool IDEFrames::read(const RdpAddress &at, unsigned size, uint64_t *out) const
         rdp_client_read(_session->client(), &r, 1, NULL) != CORE_STATUS_OK || !r.ok) {
         return false;
     }
-    *out = 0;
-    for (unsigned i = size; i > 0; i--) {
-        *out = *out << 8 | bytes[i - 1];
-    }
+    *out = ideBytesNumber(bytes, size, big());
     return true;
+}
+
+bool IDEFrames::big() const
+{
+    return _session->symbols().variables().bigEndian();
 }
 
 /* Where the stack pointer points: the description's first stack pointer (SS:SP). */
 bool IDEFrames::stackPointer(RdpAddress *out) const
 {
     const RdpDescription *d = _session->description();
-    int view = ideDefaultView(d, _registers, _registerCount);
-    for (unsigned i = 0; d != NULL && i < d->pointer_count; i++) {
-        const RdpPointer &p = d->pointers[i];
-        if (p.kind == RDP_POINT_STACK && p.offset < _registerCount &&
-            (p.views == RDP_ALWAYS || (p.views >> view & 1))) {
-            out->space = p.space;
-            out->segment = p.segment != RDP_NO_REGISTER && p.segment < _registerCount
-                               ? (uint32_t)rdp_value_u64(&_registers[p.segment])
-                               : 0;
-            out->offset = (p.base + rdp_value_u64(&_registers[p.offset])) & offsetMask(d, p.space);
-            return true;
-        }
+    int stack;
+    if (d == NULL) {
+        return false;
     }
-    return false;
+    stack = rdp_pointer_of(d, RDP_POINT_STACK,
+                           rdp_default_view(d, _registers, _registerCount, _session->cpu()));
+    return stack >= 0 && rdp_pointer_address(d, (unsigned)stack, _registers, _registerCount, out);
 }
 
 /* ---- Unwinding ---------------------------------------------------------------------------- */
@@ -174,10 +169,7 @@ bool IDEFrames::scan(const IDEFrame &f, IDEFrame *out) const
         return false;
     }
     for (unsigned k = 0; k < SCAN_SLOTS; k++) {
-        uint64_t offset = 0;
-        for (unsigned i = slot; i > 0; i--) {
-            offset = offset << 8 | bytes[k * slot + i - 1];
-        }
+        uint64_t offset = ideBytesNumber(bytes + k * slot, slot, big());
         for (int far = 0; far < 2; far++) {
             IDEFrame c;
             memset(&c, 0, sizeof(c));
@@ -364,9 +356,7 @@ void IDEFrames::place(const IDEVariable &v, int index, IDEValuePlace *out) const
         } else {
             out->kind = IDE_PLACE_BYTES;
             out->size = vars.type(v.type).size < 8 ? vars.type(v.type).size : 8;
-            for (unsigned i = 0; i < out->size; i++) {
-                out->bytes[i] = (uint8_t)(value >> (8 * i));
-            }
+            ideNumberBytes(value, out->size, big(), out->bytes);
         }
         return;
     }
@@ -375,11 +365,8 @@ void IDEFrames::place(const IDEVariable &v, int index, IDEValuePlace *out) const
 
 bool IDEFrames::pointee(const IDEType &t, const uint8_t *bytes, RdpAddress *out) const
 {
-    uint64_t value = 0, segment;
-    unsigned size = t.size < 8 ? t.size : 8;
-    for (unsigned i = size; i > 0; i--) {
-        value = value << 8 | bytes[i - 1];
-    }
+    uint64_t segment;
+    uint64_t value = ideBytesNumber(bytes, t.size < 8 ? t.size : 8, big());
     if (value == 0 || t.kind != IDE_TYPE_POINTER) {
         return false;
     }

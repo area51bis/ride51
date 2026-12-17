@@ -9,15 +9,25 @@
  *                       .cdt (RUN" loads it), .dsk (an AMSDOS disk with it),
  *                       .sna or .bin; on the MSX .rom (the default: a
  *                       cartridge), .cas (BLOAD"CAS:",R) or .bin; on the
- *                       Master System .sms (a cartridge)
- *   --machine zx48|zx128|cpc464|cpc6128|msx1|msx2|sms
+ *                       Master System .sms, on the Game Gear .gg, on the SG-1000
+ *                       and the SC-3000 .sg (a cartridge), on the ColecoVision .col,
+ *                       on the NES .nes, on the C64 .prg (LOAD and RUN), on the SNES .sfc,
+ *                       on the ZX81 .p (LOAD runs it), on the Atari .xex (DOS loads and runs it),
+ *                       on the Game Boy .gb
+ *   --machine zx48|zx128|cpc464|cpc6128|msx1|msx2|sms|gg|sg1000|sc3000|coleco|nes|c64|snes|zx81
+ *             |atari|gb
  *   -O balanced|speed|size   (also -Obalanced, -Ospeed, -Osize; B-10)
  *   -D NAME[=N]         a #define (also -DNAME[=N])
  *   -I DIR              another folder where import and #include look
- *   --org ADDR          where the program starts (default 0x8000)
+ *   --org ADDR          where the program starts (default 0x8000; the C64's 0x080D, the
+ *                       Atari's 0x2000)
  *   --code rom|ram      the Master System's: its code in the cartridge's ROM
  *                       (the default; the variables in the RAM) or copied to
  *                       the RAM
+ *   --mapper nrom|uxrom|mmc1|mmc3   the NES's cartridge (default nrom; bank { }
+ *                       needs a mapper)
+ *   --pointers near|far the SNES's pointers: 2 bytes (default), or 3 with
+ *                       their bank (D-142)
  *   --lib DIR           the library's folder (default: data/z51/lib beside
  *                       the program): common/ for import "name", the
  *                       machines' modules as import "zx/name"
@@ -171,13 +181,20 @@ static void usage(FILE *f)
 {
     fputs("usage: z51c [options] FILE.z51\n"
           "  -o FILE             the program: .sna (default), .tap, .bin; .cdt, .dsk (CPC);\n"
-          "                      .rom (default), .cas (MSX); .sms (Master System)\n"
-          "  --machine zx48|zx128|cpc464|cpc6128|msx1|msx2|sms\n"
+          "                      .rom (default), .cas (MSX); .sms (Master System);\n"
+          "                      .gg (Game Gear); .sg (SG-1000, SC-3000); .col (ColecoVision);\n"
+          "                      .nes (NES); .prg (C64); .sfc (SNES); .p (ZX81); .xex (Atari);\n"
+          "                      .gb (Game Boy)\n"
+          "  --machine zx48|zx128|cpc464|cpc6128|msx1|msx2|sms|gg|sg1000|sc3000|coleco|nes|c64\n"
+          "            |snes|zx81|atari|gb\n"
           "  -O balanced|speed|size\n"
           "  -D NAME[=N]         a #define\n"
           "  -I DIR              also look there for import and #include\n"
-          "  --org ADDR          where the program starts (default 0x8000)\n"
+          "  --org ADDR          where the program starts (default 0x8000; C64: 0x080D;\n"
+          "                      ZX81: 0x4082; Atari: 0x2000)\n"
           "  --code rom|ram      where the code runs (Master System: rom by default)\n"
+          "  --mapper NAME       the NES's cartridge: nrom (default), uxrom, mmc1, mmc3\n"
+          "  --pointers near|far the SNES's pointers: 2 bytes (default), or 3 with a bank\n"
           "  --lib DIR           the library's folder (default: data/z51/lib beside z51c)\n"
           "  --asm FILE          the assembly the compiler wrote\n"
           "  --map FILE          the symbols: address, kind, size, file and calls\n"
@@ -295,9 +312,9 @@ static void add_library(Z51 *r, const Options *o)
     }
     base = dir.len;
     core_path_append(&dir, CORE_STR_LIT("common"));
-    z51_add_path(r, core_strbuf_cstr(&dir));
+    z51_add_library(r, core_strbuf_cstr(&dir));
     core_strbuf_truncate(&dir, base);
-    z51_add_path(r, core_strbuf_cstr(&dir));
+    z51_add_library(r, core_strbuf_cstr(&dir));
     core_strbuf_fini(&dir);
 }
 
@@ -306,7 +323,11 @@ static void print_messages(const Z51 *r)
     for (size_t i = 0; i < z51_message_count(r); i++) {
         const Z51Message *m = z51_message_at(r, i);
         const char *kind = m->info ? "info" : m->warning ? "warning" : "error";
-        if (m->line > 0) {
+        int line = m->line, col = m->col, file = z51_file_on_disk(r, m->file_id, &line, &col);
+        if (m->line > 0 && file != m->file_id) {   /* in a command's output: at its #include */
+            fprintf(stderr, "%s:%d:%d: %s: %s, line %d: %s\n", z51_file_name(r, file), line,
+                    col > 0 ? col : 1, kind, m->file, m->line, m->text);
+        } else if (m->line > 0) {
             fprintf(stderr, "%s:%d:%d: %s: %s\n", m->file, m->line, m->col > 0 ? m->col : 1, kind,
                     m->text);
         } else {
@@ -413,7 +434,8 @@ static int run(const Options *o)
     /* --symbols only reads: the commands' outputs a build left */
     Z51CommandRunner *runner =
         z51_runner_create(NULL, has_tools ? core_strbuf_cstr(&tools) : NULL,
-                          o->cache ? o->cache : ".ride51/commands", o->symbols != NULL);
+                          o->cache ? o->cache : ".ride51/commands",
+                          o->symbols ? "its commands' output is made by a build" : NULL);
     core_strbuf_fini(&tools);
     z51_set_runner(r, z51_runner_run, runner);
     z51_options_apply(r, &o->compiler); /* its -I before the library */

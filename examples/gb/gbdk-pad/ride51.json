@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "gbdk-pad",
+  "settings": {
+    "toolchain": "gbdk"
+  },
+  "targets": {
+    "gb": {
+      "platform": "gb",
+      "settings": {}
+    }
+  }
+}

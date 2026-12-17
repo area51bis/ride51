@@ -8,7 +8,9 @@
  * which of its groups hold the file, line, column, severity word, code and
  * message. A rule either makes a diagnostic of each line it matches or only
  * marks the line's severity (the summary a tool prints, "Error: Linker
- * returned a bad status"). The first rule that matches decides. A
+ * returned a bad status"), or only gives the place of the diagnostics
+ * before it that have none (WLA-DX's "  at main.asm:12" after its
+ * errors). The first rule that matches decides. A
  * diagnostic of severity "note" belongs to the diagnostic before it (GCC
  * and Open Watcom explain an error with notes on the lines after it); one
  * of severity "info" is information of its own (VS Code's third severity).
@@ -18,8 +20,9 @@
  * stored absolute and normalized. A diagnostic said again, the same in
  * every part (SjASMPlus repeats some in each pass), is the one there is.
  *
- * Limits: one line per rule (a format whose messages take several lines
- * needs a code adapter, none so far).
+ * Limits: one line per rule (a message of several lines is its first, its
+ * notes, or its place after it; any other needs a code adapter, none so
+ * far).
  * Ownership: the parser owns its diagnostics and compiled rules; formats
  * are the catalog's. Thread-safety: one thread at a time per parser.
  */
@@ -54,7 +57,9 @@ struct IDEDiagnostic {
 /* What a rule does with the lines it matches. */
 enum IDERuleKind {
     IDE_RULE_DIAGNOSTIC,   /* a diagnostic (or a note of the one before) */
-    IDE_RULE_MARK          /* only the line's severity */
+    IDE_RULE_MARK,         /* only the line's severity */
+    IDE_RULE_PLACE         /* the file and line of the diagnostics before it that name none,
+                              since its tool started (WLA-DX says where after what) */
 };
 
 /* One rule. Groups are numbers of the expression's groups; 0: none. */
@@ -104,10 +109,13 @@ private:
     UIString                   _workingDir;
     int                        _counts[IDE_SEVERITY_COUNT];
     int                        _noteTarget;    /* the diagnostic a note joins, or -1 */
+    int                        _firstOfTool;   /* the first diagnostic of the tool running */
 
     void        dropRules();
     int         add(const IDEDiagnosticRule &rule, CoreStr line, const CoreRegexMatch &m,
                     IDESeverity severity, int outputLine);
+    int         place(const IDEDiagnosticRule &rule, CoreStr line, const CoreRegexMatch &m);
+    void        setFile(IDEDiagnostic *d, CoreStr file) const;
     static CoreStr group(CoreStr line, const CoreRegexMatch &m, int index);
     static int     number(CoreStr text);
 

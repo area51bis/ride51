@@ -272,6 +272,7 @@ CoreStatus rdp_client_describe(RdpClient *c, const RdpDescription **out, CoreErr
         c->flags[i].reg = (uint8_t)rdp_get_u8(&r);
         c->flags[i].bit = (uint8_t)rdp_get_u8(&r);
         c->flags[i].width = (uint8_t)rdp_get_u8(&r);
+        c->flags[i].views = (uint8_t)rdp_get_u8(&r);
     }
     c->desc.flag_count = n;
     n = rdp_get_u8(&r);
@@ -302,6 +303,7 @@ CoreStatus rdp_client_describe(RdpClient *c, const RdpDescription **out, CoreErr
         at[total++] = take_name(&r, &names);
         c->views[i].flag = (uint8_t)rdp_get_u8(&r);
         c->views[i].value = (uint8_t)rdp_get_u8(&r);
+        c->views[i].cpu = (uint8_t)rdp_get_u8(&r);
     }
     c->desc.view_count = n;
     n = rdp_get_u8(&r);
@@ -586,6 +588,7 @@ CoreStatus rdp_client_go(RdpClient *c, const RdpGoal *goal, CoreError *err)
     unsigned i;
     rdp_put_u8(&c->out, goal->kind);
     rdp_put_u16(&c->out, goal->range_count);
+    rdp_put_u8(&c->out, (uint8_t)goal->cpu);
     for (i = 0; i < goal->range_count; i++) {
         rdp_put_address(&c->out, &goal->ranges[i].start);
         rdp_put_u64(&c->out, goal->ranges[i].length);

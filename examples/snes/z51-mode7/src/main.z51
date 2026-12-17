@@ -1,0 +1,43 @@
+// mode7 — the SNES's mode 7: a map of 128 x 128 cells (a checkerboard of two tiles) turned and
+// scaled by the PPU's matrix each frame, about the map's middle; the program only changes the
+// angle and the scale.
+
+import "snes/screen"
+import "snes/mode7"
+
+const LIGHT = 1                         // the CGRAM's colors the tiles' pixels take
+const DARK = 2
+
+var tile: byte[64]
+var row: byte[128]
+
+fn main() {
+    snes_set_screen_visible(false)      // (the 16 KB of the map written at once)
+    snes_set_palette_color(LIGHT, snes_get_rgb(28, 24, 8))
+    snes_set_palette_color(DARK, snes_get_rgb(4, 10, 20))
+    for t in 0..<2 {                    // tile 0 light, tile 1 dark, each with a border
+        for i in 0..<64 {
+            tile[i] = LIGHT + t
+            if i < 8 || i & 7 == 0 { tile[i] = DARK - t }
+        }
+        snes_set_mode7_tiles(t, &tile[0], 1)
+    }
+    for y in 0..<128 {
+        for x in 0..<128 { row[x] = ((x >> 2) ^ (y >> 2)) & 1 }
+        snes_put_mode7_map(0, y, 128, 1, &row[0])
+    }
+    snes_set_mode(7)
+    snes_set_mode7_center(512, 512)
+    snes_set_mode7_scroll(512 - 128, 512 - 112)
+    snes_set_screen_visible(true)
+    var angle: byte = 0
+    var scale: byte = 32
+    var grow: bool = true
+    loop {
+        halt()
+        snes_set_mode7_rotation(angle, scale)
+        angle++
+        if grow { scale++ } else { scale-- }
+        if scale == 96 || scale == 12 { grow = !grow }
+    }
+}

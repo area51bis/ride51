@@ -2,8 +2,8 @@
 
 The language's library (14-z51-language.md): its compiler, its assembler,
 later the editor's language service. C99 (D-017). Prefix (D-030): `z51_` /
-`Z51` / `Z51_`. Depends on `core`, `z80isa` (the instruction set) and
-`fileformat` (the Spectrum's files). Split by responsibility (14 §A,
+`Z51` / `Z51_`. Depends on `core`, `z80isa`, `m6502isa`, `w65816isa`, `spc700isa` and
+`sm83isa` (the instruction sets) and `fileformat` (the Spectrum's files). Split by responsibility (14 §A,
 06 §5).
 
 The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
@@ -22,13 +22,17 @@ The compiler (`z51.h`, the API; `z51_internal.h`, what its files share):
 | `z51_check_type.c`, `_expr.c`, `_asm.c`, `_stmt.c`, `_fn.c` | Checking: names, expressions and constants, asm blocks, statements, functions (call graph, frames, overlays) |
 | `z51_check_uninit.c` | A local read before it is written (D-10): every path through a function followed |
 | `z51_gen.c`, `_expr.c`, `_stmt.c`, `_data.c` | Code generation: places, expressions, statements and functions, data and the runtime's routines |
+| `z51_m6502_expr.c`, `_stmt.c`, `_program.c` | The 6502's code (D-129; the 65816's too, D-141): operands and places, values, conditions, calls and built-ins; assignments, statements, functions; its runtime (the 65816's multiplications and divisions by the 5A22's, the interrupt's code with the 6502's copies), its zero page, its branches made short |
+| `z51_z80_cpu.c`, `z51_sm83_cpu.c` | The Z80 family's CPUs' own forms (D-154): what the shared generator asks each for (the sign without S and P/V, what an interrupt keeps, its return) |
+| `z51_sm83_lower.c` | The SM83's lines from the Z80 family's (D-154), last: LD rr,(nn) and its store, EX DE,HL, SBC/ADC HL, NEG, DJNZ, LDIR/LDDR by its instructions, each by the registers free at its line |
+| `z51_w65816_words.c` | The 65816's words (D-141): the 6502's byte pairs as instructions of 16 bits between REP and SEP, where what differs after is not read and the group gains (its lines' cycles and bytes as assembled) |
 | `z51_pass.c` | The passes' lines, the peephole (with jumps to jumps threaded), relaxing jumps, assembling and the line table |
 | `z51_pass_regs.c`, `_flags.c`, `_known.c`, `_ix.c`, `_unread.c`, `_hl.c` | One pass each: byte locals in registers, A and the flags still needed, values already in a register, a record's pointer in IX, locals never read, HL plus a little |
 | `z51_imm_cost.c` | What `imm` costs (D-071): the program compiled again without it in Z51 functions, each function's calls and loops compared as assembled: a warning when it is slower, information otherwise |
 | `z51_pass_imm.c` | `imm` parameters (D-071): their checks, their places made just before assembling (each use a label and its value's address, each call's store one store per place), each place checked once assembled (z80isa) |
-| `z51_debug.c` | Debug information: types, globals, functions |
+| `z51_debug.c` | Debug information: types, globals, functions, each line's cost (z80isa, m6502isa, w65816isa) |
 | `z51_names.c` | The program's names, for an editor (z51_analyze_file) |
-| `z51_output.c` | .sna, .bin, .tap |
+| `z51_output.c` | .sna, .bin, .tap, the cartridges, .nes, .prg |
 | `z51_map.c` | The map and the memory summary |
 | `z51_json.c` | The debug information and the names as JSON (z51c --debug, --symbols) |
 | `z51_options.c` | The compiler's options as a command line writes them (-O, -D, -I, --org, --machine): z51's and the IDE's analysis's |
@@ -43,7 +47,10 @@ The assembler:
 | `z51_asm_internal.h` | What its files share |
 | `z51_asm.c` | Passes, lines, labels and symbols, messages, files through the caller's reader, the API |
 | `z51_asm_expr.c` | Numbers, characters, expressions, operand lists |
-| `z51_asm_insn.c` | Instructions: the text read into z80isa's form, encoded by z80isa |
+| `z51_asm_insn.c` | The Z80's instructions: the text read into z80isa's form, encoded by z80isa |
+| `z51_asm_m6502.c` | The 6502's (`CPU 6502`, D-129): ca65's syntax read into m6502isa's form, encoded by m6502isa |
+| `z51_asm_sm83.c` | The SM83's (`CPU SM83`, D-154): RGBDS's brackets or the Z80's parentheses read into sm83isa's form, encoded by sm83isa |
+| `z51_asm_w65816.c` | The 65816's (`CPU 65816`, D-141): ca65's syntax read into w65816isa's form, the immediates' widths by `A8`...`I16` and REP/SEP, encoded by w65816isa |
 | `z51_asm_directive.c` | Directives (a table), IF / IFDEF / IFNDEF / ELSE / ENDIF |
 | `z51_asm_zx.c` | Where bytes go (64K, the 128K's banks), the Spectrum's memory after BASIC, .sna files |
 

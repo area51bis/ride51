@@ -1,0 +1,327 @@
+/// graphics.z51 — the ZX81's block pixels: points, lines, rectangles and circles; graphics of any
+/// size at any pixel with XOR, OR or a mask; rectangles of pixels kept and put back. Each cell
+/// is 2 x 2 pixels, its block character (codes 0-7 and their inverse, 128-135) the four quarters
+/// set; a cell holding another character has none set, and a pixel drawn there makes it a block.
+///
+/// x 0-63 and y 0-47 from the top left; what falls outside the screen is not drawn. Points,
+/// lines and shapes are drawn in the draw mode: set (ZX81_DRAW_SET, the default), cleared
+/// (ZX81_DRAW_RESET) or turned over (ZX81_DRAW_XOR: drawn twice, a shape is gone). No pixel of a
+/// shape is drawn twice, so a shape drawn with ZX81_DRAW_XOR is whole.
+///
+/// A graphic is `w` bytes (8 pixels each) by `h` lines, its lines from the top, each of `w` bytes,
+/// the left one first, the byte's bit 7 its left pixel; a masked one has two bytes for each one,
+/// its mask and then its graphic (the mask's 1s are what it covers, its 0s where the screen shows
+/// through).
+import "zx81/screen"
+
+const ZX81_DRAW_SET = 0
+const ZX81_DRAW_RESET = 1
+const ZX81_DRAW_XOR = 2
+
+/// a cell's block character from its quarters set: bit 0 the top left, 1 the top right, 2 the
+/// bottom left, 3 the bottom right
+const ZX81_BLOCKS: byte[16] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                               0x87, 0x86, 0x85, 0x84, 0x83, 0x82, 0x81, 0x80]
+
+var _mode: byte = ZX81_DRAW_SET
+
+/// how the next points, lines and shapes are drawn: ZX81_DRAW_SET, ZX81_DRAW_RESET or
+/// ZX81_DRAW_XOR
+fn zx81_set_draw_mode(m: byte) {
+    _mode = m
+}
+
+/// the draw mode
+fn zx81_get_draw_mode(): byte {
+    return _mode
+}
+
+/// the cell of the pixel (x, y) (on the screen) in HL, the pixel's quarter's bit in D, the
+/// quarters set in A
+asm fn _quarters(x: byte in C, y: byte in B): *byte in HL {
+    ld a,1
+    srl c               ; the column; the carry: the right half
+    jr nc,left
+    add a,a
+left:
+    srl b               ; the row; the carry: the bottom half
+    jr nc,top
+    add a,a
+    add a,a
+top:
+    push af
+    call zx81_get_cell_addr
+    pop de
+    ld a,(hl)
+    ld e,a
+    and 0x78
+    jr nz,none          ; not a block character
+    ld a,e
+    and 7
+    bit 7,e
+    ret z
+    xor 15              ; inverse: the quarters not set
+    ret
+none:
+    xor a
+    ret
+}
+
+/// the point (x, y) in the draw mode; past the screen nothing
+asm fn zx81_draw_pixel(x: byte in C, y: byte in B) {
+    ld a,c
+    cp 64
+    ret nc
+    ld a,b
+    cp 48
+    ret nc
+    call _quarters
+    ld e,a
+    ld a,(_mode)
+    or a
+    jr z,set
+    dec a
+    jr z,reset
+    ld a,e
+    xor d
+    jr put
+set:
+    ld a,e
+    or d
+    jr put
+reset:
+    ld a,d
+    cpl
+    and e
+put:
+    ex de,hl
+    ld hl,ZX81_BLOCKS
+    add a,l
+    ld l,a
+    adc a,h
+    sub l
+    ld h,a
+    ld a,(hl)
+    ld (de),a
+    ret
+}
+
+/// whether the point is set (false past the screen)
+asm fn zx81_get_pixel(x: byte in C, y: byte in B): bool in carry {
+    ld a,c
+    cp 64
+    ret nc
+    ld a,b
+    cp 48
+    ret nc
+    call _quarters
+    and d
+    ret z               ; (the carry clear: AND's)
+    scf
+    ret
+}
+
+/// a line from (x1, y1) to (x2, y2), both ends drawn (Bresenham's: from the top end down, the
+/// error starting at half the longer side). Past the bottom it stops
+fn zx81_draw_line(x1: byte, y1: byte, x2: byte, y2: byte) {
+    if y1 > y2 {
+        var t = x1
+        x1 = x2
+        x2 = t
+        t = y1
+        y1 = y2
+        y2 = t
+    }
+    var dy: byte = y2 - y1
+    var dx: byte
+    var step: byte = 1
+    if x2 >= x1 {
+        dx = x2 - x1
+    } else {
+        dx = x1 - x2
+        step = 0xFF
+    }
+    var x = x1
+    var y = y1
+    if dx >= dy {
+        var err: byte = dx >> 1
+        repeat dx + 1 {
+            if y >= ZX81_SCREEN_H { return }
+            zx81_draw_pixel(x, y)
+            x += step
+            if err < dy {
+                err += dx - dy
+                y++
+            } else {
+                err -= dy
+            }
+        }
+    } else {
+        var err: byte = dy >> 1
+        repeat dy + 1 {
+            if y >= ZX81_SCREEN_H { return }
+            zx81_draw_pixel(x, y)
+            y++
+            if err < dx {
+                err += dy - dx
+                x += step
+            } else {
+                err -= dx
+            }
+        }
+    }
+}
+
+/// a rectangle's outline: w x h pixels from (x, y), each pixel once; what is past the screen is
+/// not drawn
+fn zx81_draw_rect(x: byte, y: byte, w: byte, h: byte) {
+    if w == 0 || h == 0 { return }
+    zx81_fill_rect(x, y, w, 1)
+    if h == 1 { return }
+    zx81_fill_rect(x, y + h - 1, w, 1)
+    if h == 2 { return }
+    zx81_fill_rect(x, y + 1, 1, h - 2)
+    if w > 1 { zx81_fill_rect(x + w - 1, y + 1, 1, h - 2) }
+}
+
+/// a filled rectangle: w x h pixels from (x, y); what is past the screen is not drawn
+fn zx81_fill_rect(x: byte, y: byte, w: byte, h: byte) {
+    if x >= 64 || y >= ZX81_SCREEN_H { return }
+    if w > 64 - x { w = 64 - x }
+    if h > ZX81_SCREEN_H - y { h = ZX81_SCREEN_H - y }
+    repeat h {
+        var px = x
+        repeat w {
+            zx81_draw_pixel(px, y)
+            px++
+        }
+        y++
+    }
+}
+
+/// a circle's outline: its center (cx, cy), its radius r; its points past the screen are not
+/// drawn
+fn zx81_draw_circle(cx: byte, cy: byte, r: byte) {
+    var a: byte = 0
+    var b: byte = r
+    var d: sword = 1 - (sword)r
+    while a <= b {
+        _eight(cx, cy, a, b)
+        if d < 0 {
+            d += ((sword)a << 1) + 3
+        } else {
+            d += (((sword)a - (sword)b) << 1) + 5
+            b--
+        }
+        a++
+    }
+}
+
+/// the 8 points (cx ± a, cy ± b) and (cx ± b, cy ± a), each once (a 0: 4; a = b: 4)
+fn _eight(cx: byte, cy: byte, a: byte, b: byte) {
+    _four(cx, cy, a, b)
+    if a != b { _four(cx, cy, b, a) }
+}
+
+/// (cx ± a, cy ± b), each once (a or b 0: 2)
+fn _four(cx: byte, cy: byte, a: byte, b: byte) {
+    zx81_draw_pixel(cx + a, cy + b)
+    if b != 0 { zx81_draw_pixel(cx + a, cy - b) }
+    if a != 0 {
+        zx81_draw_pixel(cx - a, cy + b)
+        if b != 0 { zx81_draw_pixel(cx - a, cy - b) }
+    }
+}
+
+/// with XOR: drawn again at the same place, it is gone and the screen as it was
+fn zx81_draw_xor(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
+    _blit(x, y, w, h, gfx, ZX81_DRAW_XOR)
+}
+
+/// its 1s over the screen (OR): what was there stays
+fn zx81_draw_or(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
+    _blit(x, y, w, h, gfx, ZX81_DRAW_SET)
+}
+
+/// each 1 of the graphic drawn in the mode m
+fn _blit(x: byte, y: byte, w: byte, h: byte, gfx: *byte, m: byte) {
+    var keep = _mode
+    _mode = m
+    repeat h {
+        var px = x
+        repeat w {
+            var pattern = *gfx
+            gfx++
+            repeat 8 {
+                if pattern & 0x80 != 0 { zx81_draw_pixel(px, y) }
+                pattern <<= 1
+                px++
+            }
+        }
+        y++
+    }
+    _mode = keep
+}
+
+/// a masked graphic: under its mask's 1s the screen becomes its graphic
+fn zx81_draw_mask(x: byte, y: byte, w: byte, h: byte, gfx: *byte) {
+    var keep = _mode
+    repeat h {
+        var px = x
+        repeat w {
+            var mask = gfx[0]
+            var pattern = gfx[1]
+            gfx += 2
+            repeat 8 {
+                if mask & 0x80 != 0 {
+                    _mode = (pattern >> 7) ^ 1      // ZX81_DRAW_SET for a 1, _RESET for a 0
+                    zx81_draw_pixel(px, y)
+                }
+                mask <<= 1
+                pattern <<= 1
+                px++
+            }
+        }
+        y++
+    }
+    _mode = keep
+}
+
+/// `w` bytes by `h` lines of pixels from (x, y) (8 pixels a byte, the left one its bit 7) into
+/// `buf`, to be put back with zx81_restore_rect: w * h bytes (those past the screen 0)
+fn zx81_save_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
+    repeat h {
+        var px = x
+        repeat w {
+            var pattern: byte = 0
+            repeat 8 {
+                pattern <<= 1
+                if zx81_get_pixel(px, y) { pattern |= 1 }
+                px++
+            }
+            *buf = pattern
+            buf++
+        }
+        y++
+    }
+}
+
+/// puts back what zx81_save_rect kept, at the same place
+fn zx81_restore_rect(x: byte, y: byte, w: byte, h: byte, buf: *byte) {
+    var keep = _mode
+    repeat h {
+        var px = x
+        repeat w {
+            var pattern = *buf
+            buf++
+            repeat 8 {
+                _mode = (pattern >> 7) ^ 1          // ZX81_DRAW_SET for a 1, _RESET for a 0
+                zx81_draw_pixel(px, y)
+                pattern <<= 1
+                px++
+            }
+        }
+        y++
+    }
+    _mode = keep
+}

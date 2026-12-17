@@ -1,0 +1,41 @@
+// MADS (D-148, D-097; the format: docs/05 §8): the whole program from its main file and what
+// it includes (icl), a XEX file (its blocks, RUN's and INI's addresses in the source). It
+// runs in the source's directory. Its names are in its label table (-t), its lines in its
+// listing (-l, -p: the files' whole paths). Warnings: unused labels (-u) for all; it has no
+// warnings as errors.
+{
+    "format": 1,
+    "order": 50,
+    "id": "mads",
+    "name": "MADS",
+    "symbols": "${build}/${name}.lab",
+    "symbolFormat": "mads-labels",
+    "profiles": [
+        {
+            "platform": "atari",
+            "output": "${build}/${name}.xex",
+            "lineFormat": "mads-listing",
+            "newProject": { "main": "src/main.asm", "template": "atari-mads.asm" },
+            "steps": [
+                { "kind": "program", "sources": "*.asm;*.a65", "tool": "mads",
+                  "command": "${bin}/mads${exe} -p -s",
+                  "inputs": "${source} -o:${output}",
+                  "options": [
+                      ["build.defines", null, "-d:${item}"],
+                      ["build.includeDirs", null, "-i:${item}"],
+                      ["build.warnings", "none", ""], ["build.warnings", "default", ""],
+                      ["build.warnings", "all", "-u"],
+                      ["build.warningsAsErrors", "false", ""],
+                      ["tool.mads.flags", null, "${item}"]
+                  ],
+                  "after": [
+                      ["build.debugInfo", "none", ""],
+                      ["build.debugInfo", "lines", "-t:${symbols} -l:${lines}"],
+                      ["build.debugInfo", "full", "-t:${symbols} -l:${lines}"]
+                  ],
+                  "dependencies": "scan", "verb": "Assembling", "workingDir": "${sourceDir}",
+                  "lines": "${build}/${name}.lst" }
+            ]
+        }
+    ]
+}

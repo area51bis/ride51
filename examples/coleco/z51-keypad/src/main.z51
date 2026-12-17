@@ -1,0 +1,25 @@
+// keypad — the ColecoVision controller's keypad: the key held on controller 1 (0-9, * or #)
+// printed as it is pressed.
+
+import "coleco/controllers"
+import "text"
+
+fn main() {
+    set_cursor_pos(0, 0)
+    print("PRESS A KEY OF THE KEYPAD\0")
+    loop {
+        halt()
+        var k = coleco_get_keypad(1)
+        set_cursor_pos(0, 2)
+        print("KEY: \0")
+        if k == COLECO_KEY_NONE {
+            print_char(' ')
+        } else if k == COLECO_KEY_STAR {
+            print_char('*')
+        } else if k == COLECO_KEY_HASH {
+            print_char('#')
+        } else {
+            print_char('0' + k)
+        }
+    }
+}

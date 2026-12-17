@@ -1,53 +1,173 @@
-/// text.z51 — text at the cursor, the same on every machine: characters, texts, numbers, text
-/// tall and big, and on a bitmap (not the Master System's) text at any pixel. Made of the
-/// machine's module (zx/text, cpc/text, msx/text, sms/text). It prints in the colors the machine's
-/// module set; what else a machine's text does (the Spectrum's control codes) is there.
+/// text.z51 — text at the cursor, the same on every machine: characters, texts, numbers, text tall
+/// and big (not the ZX81's: its ROM's characters alone, no other font either), and on a bitmap
+/// (not the Master System's, the Game Gear's, the NES's, the SNES's or the Game Boy's; the
+/// C64's with C64_SCREEN 3 or 4, the Atari's with ATARI_SCREEN 2 or 3) text at any pixel. Made
+/// of the machine's module (zx/text, cpc/text, msx/text, sms/text, gg/text, nes/text, snes/text,
+/// c64/text, zx81/text, atari/text, gb/text). It prints in the colors the machine's module set;
+/// what else a machine's text does (the Spectrum's control codes, the ZX81's inverse) is there.
 #if ZX
 import "zx/text"
 #elif CPC
+import "cpc/screen"
 import "cpc/text"
 #elif MSX
+import "msx/screen"
 import "msx/text"
+#elif SG_1000
+import "sg/screen"
+import "sg/text"
+#elif COLECOVISION
+import "coleco/screen"
+import "coleco/text"
 #elif MASTER_SYSTEM
 import "sms/screen"
 import "sms/text"
+#elif GAME_GEAR
+import "gg/screen"
+import "gg/text"
+#elif NES
+import "nes/screen"
+import "nes/text"
+#elif GAME_BOY
+import "gb/screen"
+import "gb/text"
+#elif SNES
+import "snes/screen"
+import "snes/text"
+#elif C64
+import "c64/screen"
+import "c64/text"
+#elif ATARI
+import "atari/screen"
+import "atari/text"
+#elif ZX81
+import "zx81/text"
 #endif
 import "screen"
 import "strings"
 
-/// the cells: columns and rows
+/// the cells: columns and rows. A constant when the program's modes all have the same; with
+/// modes of others (more than one mode: the CPC's, the TMS9918's SCREEN 0 and another, the
+/// MSX2's SCREEN 5 and another, the C64's multicolor bitmap and another) there is no constant,
+/// and get_columns() and get_rows() give the mode's as it runs (each a constant's value when it
+/// does not change)
+#if (CPC && CPC_MODES > 1) || (C64 && C64_SCREENS > 1 && defined(C64_SCREEN_4))
+#define _COLUMNS_CHANGE
+#elif ATARI && ATARI_SCREENS > 1 && defined(ATARI_SCREEN_3)
+#define _COLUMNS_CHANGE
+#elif MSX && MSX_SCREENS > 1 && defined(MSX_SCREEN_0)
+#define _COLUMNS_CHANGE
+#elif SG_1000 && SG_SCREENS > 1 && defined(SG_SCREEN_0)
+#define _COLUMNS_CHANGE
+#elif COLECOVISION && COLECO_SCREENS > 1 && defined(COLECO_SCREEN_0)
+#define _COLUMNS_CHANGE
+#endif
+#if MSX && MSX_SCREENS > 1 && defined(MSX_SCREEN_5)
+#define _ROWS_CHANGE
+#endif
+
+#if !defined(_COLUMNS_CHANGE)
 #if ZX
 const COLUMNS = ZX_COLUMNS
 #elif CPC
 const COLUMNS = CPC_COLUMNS
-#elif MSX
-const COLUMNS = MSX_COLUMNS
+#elif MSX || SG_1000 || COLECOVISION
+const COLUMNS = TMS_COLUMNS
 #elif MASTER_SYSTEM
 const COLUMNS = SMS_COLUMNS
+#elif GAME_GEAR
+const COLUMNS = GG_COLUMNS
+#elif NES
+const COLUMNS = NES_TEXT_COLUMNS
+#elif GAME_BOY
+const COLUMNS = GB_TEXT_COLUMNS
+#elif SNES
+const COLUMNS = SNES_TEXT_COLUMNS
+#elif C64
+const COLUMNS = C64_TEXT_COLUMNS
+#elif ATARI
+const COLUMNS = ATARI_TEXT_COLUMNS
+#elif ZX81
+const COLUMNS = ZX81_COLUMNS
+#endif
 #endif
 
+#if !defined(_ROWS_CHANGE)
 #if ZX
 const ROWS = ZX_ROWS
 #elif CPC
 const ROWS = CPC_ROWS
-#elif MSX
-const ROWS = MSX_ROWS
+#elif MSX || SG_1000 || COLECOVISION
+const ROWS = TMS_ROWS
 #elif MASTER_SYSTEM
 const ROWS = SMS_ROWS
+#elif GAME_GEAR
+const ROWS = GG_ROWS
+#elif NES
+const ROWS = NES_TEXT_ROWS
+#elif GAME_BOY
+const ROWS = GB_TEXT_ROWS
+#elif SNES
+const ROWS = SNES_TEXT_ROWS
+#elif C64
+const ROWS = C64_TEXT_ROWS
+#elif ATARI
+const ROWS = ATARI_TEXT_ROWS
+#elif ZX81
+const ROWS = ZX81_ROWS
+#endif
 #endif
 
+/// the text's columns in the mode now
+inline fn get_columns(): byte {
+#if !defined(_COLUMNS_CHANGE)
+    return COLUMNS
+#elif CPC
+    return CPC_COLUMNS
+#elif C64
+    return C64_TEXT_COLUMNS
+#elif ATARI
+    return ATARI_TEXT_COLUMNS
+#else
+    return TMS_COLUMNS
+#endif
+}
+
+/// the text's rows in the mode now
+inline fn get_rows(): byte {
+#if !defined(_ROWS_CHANGE)
+    return ROWS
+#else
+    return TMS_ROWS
+#endif
+}
+
+#if !ZX81
 /// another font: 96 characters of 8 bytes, from the space (32)
 inline fn set_font(f: *byte) {
 #if ZX
     zx_set_font(f)
 #elif CPC
     cpc_set_font(f)
-#elif MSX
-    msx_set_font(f)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_font(f)
 #elif MASTER_SYSTEM
     sms_set_font(f)
+#elif GAME_GEAR
+    gg_set_font(f)
+#elif NES
+    nes_set_font(f)
+#elif GAME_BOY
+    gb_set_font(f)
+#elif SNES
+    snes_set_font(f)
+#elif C64
+    c64_set_font(f)
+#elif ATARI
+    atari_set_font(f)
 #endif
 }
+#endif
 
 /// the 8 bytes of a character in the font (from its top line)
 inline fn get_char_gfx(c: byte): *byte {
@@ -55,10 +175,24 @@ inline fn get_char_gfx(c: byte): *byte {
     return zx_get_char_gfx(c)
 #elif CPC
     return cpc_get_char_gfx(c)
-#elif MSX
-    return msx_get_char_gfx(c)
+#elif MSX || SG_1000 || COLECOVISION
+    return tms_get_char_gfx(c)
 #elif MASTER_SYSTEM
     return sms_get_char_gfx(c)
+#elif GAME_GEAR
+    return gg_get_char_gfx(c)
+#elif NES
+    return nes_get_char_gfx(c)
+#elif GAME_BOY
+    return gb_get_char_gfx(c)
+#elif SNES
+    return snes_get_char_gfx(c)
+#elif C64
+    return c64_get_char_gfx(c)
+#elif ATARI
+    return atari_get_char_gfx(c)
+#elif ZX81
+    return zx81_get_char_gfx(c)
 #endif
 }
 
@@ -68,10 +202,24 @@ inline fn set_cursor_pos(x: byte, y: byte) {
     zx_set_cursor_pos(x, y)
 #elif CPC
     cpc_set_cursor_pos(x, y)
-#elif MSX
-    msx_set_cursor_pos(x, y)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_cursor_pos(x, y)
 #elif MASTER_SYSTEM
     sms_set_cursor_pos(x, y)
+#elif GAME_GEAR
+    gg_set_cursor_pos(x, y)
+#elif NES
+    nes_set_cursor_pos(x, y)
+#elif GAME_BOY
+    gb_set_cursor_pos(x, y)
+#elif SNES
+    snes_set_cursor_pos(x, y)
+#elif C64
+    c64_set_cursor_pos(x, y)
+#elif ATARI
+    atari_set_cursor_pos(x, y)
+#elif ZX81
+    zx81_set_cursor_pos(x, y)
 #endif
 }
 
@@ -82,10 +230,24 @@ inline fn print_char(c: byte) {
     zx_print_char(c)
 #elif CPC
     cpc_print_char(c)
-#elif MSX
-    msx_print_char(c)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_char(c)
 #elif MASTER_SYSTEM
     sms_print_char(c)
+#elif GAME_GEAR
+    gg_print_char(c)
+#elif NES
+    nes_print_char(c)
+#elif GAME_BOY
+    gb_print_char(c)
+#elif SNES
+    snes_print_char(c)
+#elif C64
+    c64_print_char(c)
+#elif ATARI
+    atari_print_char(c)
+#elif ZX81
+    zx81_print_char(c)
 #endif
 }
 
@@ -95,10 +257,24 @@ inline fn print(s: *byte, n: byte = LEN_Z) {
     zx_print(s, n)
 #elif CPC
     cpc_print(s, n)
-#elif MSX
-    msx_print(s, n)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print(s, n)
 #elif MASTER_SYSTEM
     sms_print(s, n)
+#elif GAME_GEAR
+    gg_print(s, n)
+#elif NES
+    nes_print(s, n)
+#elif GAME_BOY
+    gb_print(s, n)
+#elif SNES
+    snes_print(s, n)
+#elif C64
+    c64_print(s, n)
+#elif ATARI
+    atari_print(s, n)
+#elif ZX81
+    zx81_print(s, n)
 #endif
 }
 
@@ -108,10 +284,24 @@ inline fn print_num(n: word) {
     zx_print_num(n)
 #elif CPC
     cpc_print_num(n)
-#elif MSX
-    msx_print_num(n)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_num(n)
 #elif MASTER_SYSTEM
     sms_print_num(n)
+#elif GAME_GEAR
+    gg_print_num(n)
+#elif NES
+    nes_print_num(n)
+#elif GAME_BOY
+    gb_print_num(n)
+#elif SNES
+    snes_print_num(n)
+#elif C64
+    c64_print_num(n)
+#elif ATARI
+    atari_print_num(n)
+#elif ZX81
+    zx81_print_num(n)
 #endif
 }
 
@@ -121,10 +311,24 @@ inline fn print_digits(n: word, count: byte) {
     zx_print_digits(n, count)
 #elif CPC
     cpc_print_digits(n, count)
-#elif MSX
-    msx_print_digits(n, count)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_digits(n, count)
 #elif MASTER_SYSTEM
     sms_print_digits(n, count)
+#elif GAME_GEAR
+    gg_print_digits(n, count)
+#elif NES
+    nes_print_digits(n, count)
+#elif GAME_BOY
+    gb_print_digits(n, count)
+#elif SNES
+    snes_print_digits(n, count)
+#elif C64
+    c64_print_digits(n, count)
+#elif ATARI
+    atari_print_digits(n, count)
+#elif ZX81
+    zx81_print_digits(n, count)
 #endif
 }
 
@@ -134,10 +338,24 @@ inline fn print_hex(b: byte) {
     zx_print_hex(b)
 #elif CPC
     cpc_print_hex(b)
-#elif MSX
-    msx_print_hex(b)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_hex(b)
 #elif MASTER_SYSTEM
     sms_print_hex(b)
+#elif GAME_GEAR
+    gg_print_hex(b)
+#elif NES
+    nes_print_hex(b)
+#elif GAME_BOY
+    gb_print_hex(b)
+#elif SNES
+    snes_print_hex(b)
+#elif C64
+    c64_print_hex(b)
+#elif ATARI
+    atari_print_hex(b)
+#elif ZX81
+    zx81_print_hex(b)
 #endif
 }
 
@@ -147,10 +365,24 @@ inline fn print_hex_word(w: word) {
     zx_print_hex_word(w)
 #elif CPC
     cpc_print_hex_word(w)
-#elif MSX
-    msx_print_hex_word(w)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_hex_word(w)
 #elif MASTER_SYSTEM
     sms_print_hex_word(w)
+#elif GAME_GEAR
+    gg_print_hex_word(w)
+#elif NES
+    nes_print_hex_word(w)
+#elif GAME_BOY
+    gb_print_hex_word(w)
+#elif SNES
+    snes_print_hex_word(w)
+#elif C64
+    c64_print_hex_word(w)
+#elif ATARI
+    atari_print_hex_word(w)
+#elif ZX81
+    zx81_print_hex_word(w)
 #endif
 }
 
@@ -161,14 +393,35 @@ inline fn set_scroll(on: bool) {
     zx_set_scroll(on)
 #elif CPC
     cpc_set_scroll(on)
-#elif MSX
-    msx_set_scroll(on)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_scroll(on)
 #elif MASTER_SYSTEM
     sms_set_scroll(on)
+#elif GAME_GEAR
+    gg_set_scroll(on)
+#elif NES
+    nes_set_scroll(on)
+#elif GAME_BOY
+    gb_set_scroll(on)
+#elif SNES
+    snes_set_scroll(on)
+#elif C64
+    c64_set_scroll(on)
+#elif ATARI
+    atari_set_scroll(on)
+#elif ZX81
+    zx81_set_scroll(on)
 #endif
 }
 
-#if ZX || CPC || MSX
+/// (text at any pixel: on a bitmap)
+#if ZX || CPC || MSX || SG_1000 || COLECOVISION || defined(C64_SCREEN_3) || defined(C64_SCREEN_4)
+#define _PX_TEXT
+#elif defined(ATARI_SCREEN_2) || defined(ATARI_SCREEN_3)
+#define _PX_TEXT
+#endif
+
+#if defined(_PX_TEXT)
 /// a text at any pixel (x 0-255, y 0-191), its 1s over the screen (OR); the attributes are not
 /// touched. n characters, or (LEN_Z) up to its 0, as print
 inline fn print_px(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
@@ -176,48 +429,84 @@ inline fn print_px(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
     zx_print_px(x, y, s, n)
 #elif CPC
     cpc_print_px(x, y, s, n)
-#elif MSX
-    msx_print_px(x, y, s, n)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_px(x, y, s, n)
+#elif C64
+    c64_print_px(x, y, s, n)
+#elif ATARI
+    atari_print_px(x, y, s, n)
 #endif
 }
 #endif
 
-#if ZX || CPC || MSX
+#if defined(_PX_TEXT)
 /// the same with XOR: printed again at the same place, it is gone
 inline fn print_px_xor(x: ScreenX, y: byte, s: *byte, n: byte = LEN_Z) {
 #if ZX
     zx_print_px_xor(x, y, s, n)
 #elif CPC
     cpc_print_px_xor(x, y, s, n)
-#elif MSX
-    msx_print_px_xor(x, y, s, n)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_px_xor(x, y, s, n)
+#elif C64
+    c64_print_px_xor(x, y, s, n)
+#elif ATARI
+    atari_print_px_xor(x, y, s, n)
 #endif
 }
 #endif
 
+#if !ZX81
 /// a text twice as tall, at the cell (x, y): it takes rows y and y + 1, in the colors set
 inline fn print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
 #if ZX
     zx_print_tall(x, y, s, n)
 #elif CPC
     cpc_print_tall(x, y, s, n)
-#elif MSX
-    msx_print_tall(x, y, s, n)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_tall(x, y, s, n)
 #elif MASTER_SYSTEM
     sms_print_tall(x, y, s, n)
+#elif GAME_GEAR
+    gg_print_tall(x, y, s, n)
+#elif NES
+    nes_print_tall(x, y, s, n)
+#elif GAME_BOY
+    gb_print_tall(x, y, s, n)
+#elif SNES
+    snes_print_tall(x, y, s, n)
+#elif C64
+    c64_print_tall(x, y, s, n)
+#elif ATARI
+    atari_print_tall(x, y, s, n)
 #endif
 }
+#endif
 
+#if !ZX81
 /// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
 inline fn print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
 #if ZX
     zx_print_big(x, y, s, n)
 #elif CPC
     cpc_print_big(x, y, s, n)
-#elif MSX
-    msx_print_big(x, y, s, n)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_print_big(x, y, s, n)
 #elif MASTER_SYSTEM
     sms_print_big(x, y, s, n)
+#elif GAME_GEAR
+    gg_print_big(x, y, s, n)
+#elif NES
+    nes_print_big(x, y, s, n)
+#elif GAME_BOY
+    gb_print_big(x, y, s, n)
+#elif SNES
+    snes_print_big(x, y, s, n)
+#elif C64
+    c64_print_big(x, y, s, n)
+#elif ATARI
+    atari_print_big(x, y, s, n)
 #endif
 }
+#endif
 

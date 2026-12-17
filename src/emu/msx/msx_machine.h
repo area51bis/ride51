@@ -52,6 +52,7 @@
 #include "emu/common/emu_beeper.h"
 #include "emu/common/emu_sched.h"
 #include "emu/common/emu_sound.h"
+#include "emu/common/emu_stop.h"
 #include "emu/common/emu_typing.h"
 #include "emu/msx/msx_cart.h"
 #include "emu/msx/msx_cas.h"
@@ -77,13 +78,6 @@ CORE_EXTERN_C_BEGIN
 #define MSX_JOY_RIGHT  0x08u
 #define MSX_JOY_A      0x10u
 #define MSX_JOY_B      0x20u
-
-typedef enum MsxStop {
-    MSX_STOP_TIME,       /* the time asked for was reached */
-    MSX_STOP_BREAK,      /* before an instruction at a breakpoint */
-    MSX_STOP_REQUEST,    /* msx_machine_request_stop */
-    MSX_STOP_WATCH       /* after an instruction that met a watch (msx_machine_watch_hit) */
-} MsxStop;
 
 /* A half of the CPU's 64 KB as mapped now. */
 typedef struct MsxHalf {
@@ -179,10 +173,10 @@ CORE_INLINE uint32_t msx_machine_frame_tstates(const MsxMachine *machine)
 }
 
 /* Runs until master time `until`, or until something stops it. */
-MsxStop msx_machine_run(MsxMachine *machine, EmuTime until);
+EmuStop msx_machine_run(MsxMachine *machine, EmuTime until);
 
 /* Runs a frame's time. */
-MsxStop msx_machine_run_frame(MsxMachine *machine);
+EmuStop msx_machine_run_frame(MsxMachine *machine);
 
 /* From a callback during a run: stops after the current instruction. */
 void msx_machine_request_stop(MsxMachine *machine);
@@ -350,17 +344,17 @@ bool msx_machine_start_tape_program(MsxMachine *machine);
 
 /* ---- For a debugger ----------------------------------------------------------- */
 
-/* Breakpoints: a run stops before the instruction at one (MSX_STOP_BREAK);
+/* Breakpoints: a run stops before the instruction at one (EMU_STOP_BREAK);
  * the next run goes on from it after z80_skip_mark(&machine->z). */
 void msx_machine_set_breakpoint(MsxMachine *machine, uint16_t address, bool on);
 bool msx_machine_breakpoint(const MsxMachine *machine, uint16_t address);
 
 /* The watches (copied; none: count 0; RAM bytes numbered as the RAM's own
  * addresses, 0000h-FFFFh, met wherever its slot is selected): a run stops
- * after the instruction that meets one (MSX_STOP_WATCH). The interrupt is
+ * after the instruction that meets one (EMU_STOP_WATCH). The interrupt is
  * watched at 38h (IM 0 and 1) or 1FFh (IM 2: nothing drives the bus). */
 void msx_machine_set_watches(MsxMachine *machine, const EmuWatch *watches, unsigned count);
-/* After MSX_STOP_WATCH: the watch met (false if none). */
+/* After EMU_STOP_WATCH: the watch met (false if none). */
 bool msx_machine_watch_hit(const MsxMachine *machine, unsigned *index);
 
 /* A byte as the CPU reads its memory now (devices' registers: their

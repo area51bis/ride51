@@ -43,15 +43,17 @@ static unsigned paeth(unsigned a, unsigned b, unsigned c)
     return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-/* Row `row` (its bytes) filtered by `filter` into `out`, `above` the row before (zeros for the
- * first); the sum of the filtered bytes as signed values, the smaller the better. */
-static unsigned long filter_row(const uint8_t *row, const uint8_t *above, size_t n,
+/* Row `row` (its bytes, `bpp` a pixel) filtered by `filter` into `out`, `above` the row before
+ * (zeros for the first); the sum of the filtered bytes as signed values, the smaller the
+ * better. */
+static unsigned long filter_row(const uint8_t *row, const uint8_t *above, size_t n, size_t bpp,
                                 unsigned filter, uint8_t *out)
 {
     unsigned long sum = 0;
     size_t i;
     for (i = 0; i < n; i++) {
-        unsigned a = i >= 3 ? row[i - 3] : 0, b = above[i], c = i >= 3 ? above[i - 3] : 0;
+        unsigned a = i >= bpp ? row[i - bpp] : 0, b = above[i];
+        unsigned c = i >= bpp ? above[i - bpp] : 0;
         unsigned predicted;
         switch (filter) {
         case 0:  predicted = 0; break;
@@ -66,10 +68,12 @@ static unsigned long filter_row(const uint8_t *row, const uint8_t *above, size_t
     return sum;
 }
 
-void core_png_encode(const uint32_t *pixels, int stride, int width, int height, CoreStrBuf *out)
+/* the pixels as a PNG of `bpp` bytes a pixel: 3 RGB, 4 RGBA (the pixels' alpha) */
+static void encode(const uint32_t *pixels, int stride, int width, int height, size_t bpp,
+                   CoreStrBuf *out)
 {
     static const uint8_t SIGNATURE[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
-    size_t   n = (size_t)width * 3;
+    size_t   n = (size_t)width * bpp;
     uint8_t *rows = (uint8_t *)core_alloc((n + 1) * (size_t)height + 1);
     uint8_t *line = (uint8_t *)core_alloc(n + 1);
     uint8_t *above = (uint8_t *)core_alloc(n + 1);
@@ -81,7 +85,7 @@ void core_png_encode(const uint32_t *pixels, int stride, int width, int height, 
     put32(header, (uint32_t)width);
     put32(header + 4, (uint32_t)height);
     header[8] = 8;    /* bits per sample */
-    header[9] = 2;    /* RGB */
+    header[9] = bpp == 4 ? 6 : 2;   /* RGBA, RGB */
     header[10] = 0;   /* deflate */
     header[11] = 0;   /* adaptive filters */
     header[12] = 0;   /* not interlaced */
@@ -93,12 +97,16 @@ void core_png_encode(const uint32_t *pixels, int stride, int width, int height, 
         unsigned f;
         for (x = 0; x < width; x++) {
             uint32_t p = pixels[(size_t)y * (size_t)stride + (size_t)x];
-            line[x * 3] = (uint8_t)(p >> 16);
-            line[x * 3 + 1] = (uint8_t)(p >> 8);
-            line[x * 3 + 2] = (uint8_t)p;
+            uint8_t *at = line + (size_t)x * bpp;
+            at[0] = (uint8_t)(p >> 16);
+            at[1] = (uint8_t)(p >> 8);
+            at[2] = (uint8_t)p;
+            if (bpp == 4) {
+                at[3] = (uint8_t)(p >> 24);
+            }
         }
         for (f = 0; f < 5; f++) {
-            unsigned long sum = filter_row(line, above, n, f, best);
+            unsigned long sum = filter_row(line, above, n, bpp, f, best);
             if (sum < least) {
                 least = sum;
                 to[0] = (uint8_t)f;
@@ -116,6 +124,17 @@ void core_png_encode(const uint32_t *pixels, int stride, int width, int height, 
     core_free(line);
     core_free(above);
     core_free(best);
+}
+
+void core_png_encode(const uint32_t *pixels, int stride, int width, int height, CoreStrBuf *out)
+{
+    encode(pixels, stride, width, height, 3, out);
+}
+
+void core_png_encode_rgba(const uint32_t *pixels, int stride, int width, int height,
+                          CoreStrBuf *out)
+{
+    encode(pixels, stride, width, height, 4, out);
 }
 
 /* ---- Reading ------------------------------------------------------------ */

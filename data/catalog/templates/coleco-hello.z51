@@ -1,0 +1,25 @@
+// A Z51 program for ColecoVision (14-z51-language.md, D-128): it starts in mode 2 (the
+// TMS9918's graphics II), white on dark blue; halt() waits for the next frame. Controller 1's
+// stick moves the sprite left and right.
+
+import "coleco/screen"
+import "coleco/text"
+import "coleco/sprites"
+import "coleco/controllers"
+
+/// a ball: 8 x 8 pixels, a byte a line
+const BALL: byte[8] = [0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C]
+
+fn main() {
+    tms_set_cursor_pos((TMS_COLUMNS - 13) / 2, TMS_ROWS / 2)
+    tms_print("Hello, world!\0")
+    tms_set_sprite_pattern(0, &BALL[0])
+    var x: byte = 124
+    loop {
+        tms_put_sprite_plane(0, (sword)x, 120, 0, TMS_WHITE)
+        halt()
+        var c: byte = coleco_get_controller(1)
+        if c & COLECO_STICK_LEFT != 0 { x -= 1 }
+        if c & COLECO_STICK_RIGHT != 0 { x += 1 }
+    }
+}

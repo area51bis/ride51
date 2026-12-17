@@ -164,8 +164,6 @@ void ideFormatAddress(const RdpDescription *d, const RdpAddress &a, UIString *ou
 void ideFormatHex(const RdpValue &v, unsigned bits, char *out);
 /* The low `width` bits set (all of them from 64). */
 uint64_t ideWidthMask(unsigned width);
-/* Bits [bit, bit + width) of register `reg` of `values` (a register's field: IXH of IX). */
-uint64_t ideRegisterBits(const RdpValue *values, unsigned reg, unsigned bit, unsigned width);
 /* Which register and bits [bit, bit + width) the register or field `name` (any case) of the
  * description is; false when it has none of that name. */
 bool ideRegisterSlot(const RdpDescription *d, const char *name, unsigned *reg, unsigned *bit,
@@ -177,9 +175,6 @@ bool ideAddressFromNumber(const IDEDebugSession &session, uint64_t value, RdpAdd
 int ideSpaceNamed(const RdpDescription *d, const char *name);
 /* A hex number of all of `text`'s `n` bytes (optionally ending in 'h'). */
 bool ideParseHex(const char *text, size_t n, uint64_t *out);
-/* The view (RdpView) the registers `values` (`count`) are in: the first whose flag has its
- * value, or that is always. */
-int ideDefaultView(const RdpDescription *d, const RdpValue *values, unsigned count);
 /* What a panel shows while nothing can be read. */
 const char *ideDebugStateText(const IDEDebugSession &session);
 

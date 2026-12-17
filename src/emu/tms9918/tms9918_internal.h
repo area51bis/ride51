@@ -10,7 +10,7 @@
 
 #include "emu/tms9918/tms9918.h"
 
-#define TMS_GFX_ACTIVE_COL 13u     /* picture columns before the active area */
+#define TMS_GFX_ACTIVE_COL TMS_ACTIVE_COLUMN
 #define TMS_MODE4_INDEX    0x1Fu   /* a mode 4 line's byte: its CRAM index */
 #define TMS_PLANAR_BANK    0x10000u /* graphics 6 and 7: the odd addresses' bank */
 
@@ -68,23 +68,6 @@ CORE_INLINE uint8_t tms_backdrop(const Tms9918 *t)
 {
     return (uint8_t)((t->reg[7] & 0x0Fu) | (tms_mode4(t) ? 0x10u : 0u));
 }
-
-/* Active line `y` in mode 4 (the display on) into `p` (its 256 pixels: CRAM indices, bit 7
- * set where the background is in front of sprites: TMS_MODE4_INDEX masks it off), `hit`
- * marking the columns where two sprites' opaque pixels meet; the sprites evaluated unless
- * `evaluated`. Records the pattern rows and name rows the line reads. */
-void tms_mode4_line(Tms9918 *t, unsigned y, bool evaluated, uint8_t *p, uint8_t *hit);
-
-/* The sprites on active line `y` evaluated, as the chip does as the line starts (the V
- * counter's step), the display on or off: the ninth's flag set. */
-void tms_mode4_evaluate(Tms9918 *t, unsigned y);
-
-/* A border line's sprites (its V counter `v`, the display on): not shown, their collisions
- * marked in `hit` (the 315-5124's, FluBBa's VDP test); no overflow. */
-void tms_mode4_border(Tms9918 *t, unsigned v, uint8_t *hit);
-
-/* Whether VRAM byte `address` is one a mode 4 line built reads. */
-bool tms_mode4_reads(const Tms9918 *t, unsigned address);
 
 /* How a V9938 line holds its pixels: a palette index a pixel, a half pixel (text 2, graphics
  * 6), graphics 5's half pixels of 2 bits, graphics 7's colors (GGGRRRBB). */

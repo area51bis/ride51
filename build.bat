@@ -403,7 +403,7 @@ function Generate-Versions
     foreach ($l in Get-Content 'VERSION') {
         $w = @($l.Trim() -split '\s+' | Where-Object { $_ })
         if ($w.Count -lt 2) { continue }
-        $lines += "#define APP_VERSION_$($w[0].ToUpper()) `"$($w[1])$suffix`""
+        $lines += "#define APP_VERSION_$($w[0].ToUpper().Replace('-', '_')) `"$($w[1])$suffix`""
     }
     $text = ($lines -join "`n") + "`n"
     $out = "$Gen\app_versions.h"

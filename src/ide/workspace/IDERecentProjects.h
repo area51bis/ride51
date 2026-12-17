@@ -15,30 +15,25 @@
 #ifndef IDE_WORKSPACE_RECENT_PROJECTS_H
 #define IDE_WORKSPACE_RECENT_PROJECTS_H
 
-#include "core/json.h"
-#include "ui/UIStringList.h"
+#include "ide/workspace/IDEStoredList.h"
 
 class IDERecentProjects {
 public:
     enum { MAX_PROJECTS = 10 };
 
-    IDERecentProjects() {}
+    IDERecentProjects() : _files("recent", MAX_PROJECTS) {}
 
     /* Where the list is kept (absolute; "": nowhere), read now. */
-    void            setFile(const char *path);
-    int             count() const { return _files.count(); }
-    const UIString &at(int index) const { return _files.at(index); }
+    void            setFile(const char *path) { _files.setFile(path); }
+    int             count() const { return _files.items().count(); }
+    const UIString &at(int index) const { return _files.items().at(index); }
     /* `file` (a project's, absolute) becomes the most recent; written when the list changed. */
     void            add(const char *file);
     /* Whether project file `index` is on the disk. */
     bool            exists(int index) const;
 
 private:
-    UIString     _path;
-    UIStringList _files;
-
-    void        write() const;
-    static void writeMembers(CoreJsonWriter *w, void *user);
+    IDEStoredList _files;
 
     IDERecentProjects(const IDERecentProjects &);
     IDERecentProjects &operator=(const IDERecentProjects &);

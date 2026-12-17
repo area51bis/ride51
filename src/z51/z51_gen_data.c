@@ -3,6 +3,8 @@
  */
 #include "z51/z51_internal.h"
 
+#include "core/alloc.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -83,8 +85,7 @@ static const char *const rt_divfix =
     ".sub:\n\tor a\n\tsbc hl,de\n"
     ".set:\n\tinc a\n"
     ".next:\n\tpush hl\n\tld hl,.n\n\tdec (hl)\n\tpop hl\n\tjr nz,.loop\n\tld h,c\n\tld l,a\n"
-    "\tret\n"
-    ".n:\tdb 0\n";
+    "\tret\n";   /* (.n: runtime_vars) */
 static const char *const rt_divsfix =
     "@divsfix:\t\t; HL = HL * 256 / DE, signed\n"
     "\tld a,h\n\txor d\n\tpush af\n\tbit 7,h\n\tjr z,.p1\n" NEG_HL
@@ -123,8 +124,8 @@ static const char *const rt_sqrtfix =
     "\tsla c\n\trl b\n\tpush de\n\tld d,b\n\tld e,c\n\tsla e\n\trl d\n\tinc e\n"
     "\tor a\n\tsbc hl,de\n\tjr nc,.one\n\tadd hl,de\n\tjr .next\n"
     ".one:\n\tinc c\n"
-    ".next:\n\tpop de\n\tld a,(.n)\n\tdec a\n\tjr nz,.loop\n\tld h,b\n\tld l,c\n\tret\n"
-    ".n:\tdb 0\n";
+    ".next:\n\tpop de\n\tld a,(.n)\n\tdec a\n\tjr nz,.loop\n\tld h,b\n\tld l,c\n\tret\n";
+    /* (.n: runtime_vars) */
 
 /* ---------------------------------------------------------------- data */
 
@@ -223,6 +224,27 @@ static void init_data(Z51 *r, dbuf *d, Z51Node *e, int type)
         }
         return;
     }
+    if (z51_is_far(r, type)) {   /* its address, then its bank (D-142) */
+        const char *b;
+        int32_t o;
+        char tx[16];
+        if (e->kind == Z51_N_NUM || (e->kind == Z51_N_CAST && e->a->kind == Z51_N_NUM)) {
+            int32_t v = e->kind == Z51_N_NUM ? e->value : e->a->value;
+            snprintf(tx, sizeof tx, "%d", (int)(v & 0xFFFF));
+            db_item(d, 2, tx);
+            db_byte(d, v ? z51_number_bank(r, v) : 0);
+        } else if ((e->kind == Z51_N_ADDR || e->kind == Z51_N_DECAY) &&
+                   z51_fixed(r, e->a, &b, &o)) {
+            db_item(d, 2, z51_addr_text(r, b, o));
+            db_byte(d, z51_place_bank(r, e->a));
+        } else if (e->kind == Z51_N_STR) {
+            db_item(d, 2, z51_data_label(r, e));
+            db_byte(d, z51_place_bank(r, e));
+        } else {
+            db_zeros(d, 3);
+        }
+        return;
+    }
     if (z51_word_like(r, type)) {
         const char *b;
         int32_t o;
@@ -270,7 +292,8 @@ const char *z51_data_label(Z51 *r, Z51Node *e)
         return e->label;
     }
     Z51BankDecl *bd = NULL;
-    if (!r->far_args && r->ctx_bank >= 0) { /* with the code that uses it, in its bank */
+    if ((!r->far_args || r->far_ptrs) && r->ctx_bank >= 0) {   /* with the code that uses it,
+                                                                   in its bank */
         for (int i = 0; i < r->nbds && !bd; i++) {
             if (r->bds[i]->bank == r->ctx_bank) {
                 bd = r->bds[i];
@@ -290,14 +313,19 @@ const char *z51_data_label(Z51 *r, Z51Node *e)
     return s->label;
 }
 
+int z51_data_bank(const Z51 *r, const char *label)
+{
+    for (int i = 0; i < r->ndatas; i++) {
+        if (r->datas[i]->label == label || !strcmp(r->datas[i]->label, label)) {
+            return r->datas[i]->bd ? r->datas[i]->bd->bank : 0;
+        }
+    }
+    return 0;
+}
+
 static void data_sym(Z51 *r, Z51Sym *s, bool with_label)
 {
     dbuf d = { r, "", 0, 0 };
-    char buf[300];
-    if (s->align) {
-        snprintf(buf, sizeof buf, "\talign %d", (int)s->align);
-        z51_out_line(r, buf);
-    }
     if (with_label) {
         z51_label(r, s->label);
     }
@@ -305,17 +333,63 @@ static void data_sym(Z51 *r, Z51Sym *s, bool with_label)
     db_flush(&d);
 }
 
-/* the data of one place: the memory always there (bank -1) or a bank. The program's globals and
- * constant data, then the literals its code made (more may come while writing these) */
-static int around_begin(Z51 *r);
-static void around_end(Z51 *r, int n);
+static int32_t data_from(const Z51 *r, const Z51Sym *s);
+static bool hole_data(const Z51 *r, const Z51Sym *s);
 
-/* a global's data; in the memory always there, a part round the banks' window */
+/* a global's data, a piece of the layout's (its alignment, its lowest address, whether it may go
+ * in a hole) */
 static void data_part(Z51 *r, Z51Sym *s, int bank)
 {
-    int part = bank < 0 ? around_begin(r) : -1;
+    int n = z51_piece_begin(r, Z51_PIECE_DATA, s->align, data_from(r, s), hole_data(r, s), bank);
     data_sym(r, s, true);
-    around_end(r, part);
+    z51_piece_end(r, n);
+}
+
+/* what the needed globals' first values name needed too (again after a bank's code: what it
+ * names, its constants' values name) */
+static void need_named(Z51 *r)
+{
+    for (bool more = true; more;) { /* what the needed ones' first values name */
+        more = false;
+        for (int i = 0; i < r->nsyms; i++) {
+            Z51Sym *s = r->syms[i];
+            if (!s->needed || !s->e || (!s->has_init && !s->readonly)) {
+                continue;
+            }
+            Z51Node *st[64];
+            int n = 0;
+            st[n++] = s->e;
+            while (n) {
+                Z51Node *x = st[--n];
+                if (!x) {
+                    continue;
+                }
+                if (x->kind == Z51_N_NAME && x->sym && !x->sym->needed &&
+                    (x->sym->kind == Z51_S_VAR || x->sym->readonly)) {
+                    x->sym->needed = more = true;
+                }
+                if (n < 60) {
+                    st[n++] = x->a, st[n++] = x->b;
+                }
+                for (int k = 0; k < x->nargs && n < 62; k++) {
+                    st[n++] = x->args[k];
+                }
+            }
+        }
+    }
+}
+
+/* The NES's DMC reads its samples from C000h-FFFFh, at 64 bytes' steps: there its constants
+ * aligned to 64 or more */
+enum { NES_DMC_FROM = 0xC000, NES_DMC_ALIGN = 64 };
+
+/* the lowest address a global's data may start at (0: any) */
+static int32_t data_from(const Z51 *r, const Z51Sym *s)
+{
+    return r->profile->family == Z51_NES_FAMILY && s->kind == Z51_S_CONST &&
+                   s->align >= NES_DMC_ALIGN && z51_sym_bank(s) == -1
+               ? NES_DMC_FROM
+               : 0;
 }
 
 /* the constants and the literals the code made */
@@ -323,13 +397,12 @@ static void gen_consts(Z51 *r, int bank)
 {
     for (int i = 0; i < r->nsyms; i++) {
         Z51Sym *s = r->syms[i];
-        if (s->kind == Z51_S_CONST && s->readonly && s->needed && !s->in_hole &&
-            z51_sym_bank(s) == bank) {
+        if (s->kind == Z51_S_CONST && s->readonly && s->needed && z51_sym_bank(s) == bank) {
             r->unit = s->unit, data_part(r, s, bank);
         }
     }
     for (int i = 0; i < r->ndatas; i++) { /* (the list may grow) */
-        if (z51_sym_bank(r->datas[i]) == bank && !r->datas[i]->in_hole) {
+        if (z51_sym_bank(r->datas[i]) == bank) {
             data_part(r, r->datas[i], bank);
         }
     }
@@ -341,7 +414,7 @@ static void gen_data(Z51 *r, int bank)
     for (int i = 0; i < r->nsyms; i++) {
         Z51Sym *s = r->syms[i];
         r->unit = s->unit;
-        if (s->kind == Z51_S_VAR && !s->at && s->needed && !s->in_hole && z51_sym_bank(s) == bank) {
+        if (s->kind == Z51_S_VAR && !s->at && s->needed && z51_sym_bank(s) == bank) {
             data_part(r, s, bank);
         }
     }
@@ -358,8 +431,9 @@ static int around_begin(Z51 *r)
         return -1;
     }
     int n = r->narounds++;
-    snprintf(buf, sizeof buf, "\taround %d,%d,@part%d.end-@part%d",
-             (int)r->profile->banks->window, (int)r->profile->banks->window + 0x4000, n, n);
+    int window = r->profile->banks->window;
+    snprintf(buf, sizeof buf, "\taround %d,%d,@part%d.end-@part%d", window,
+             window + r->profile->banks->size, n, n);
     z51_out_line(r, buf);
     snprintf(buf, sizeof buf, "@part%d:", n);
     z51_out_line(r, buf);
@@ -375,57 +449,72 @@ static void around_end(Z51 *r, int n)
     }
 }
 
+/* The paging's value in A given to the machine and kept in @bankm (it cannot be read): out to
+ * the profile's port (BC kept), or written to its register in memory (the Sega mapper's) */
+static void gen_paging(Z51 *r)
+{
+    char buf[120];
+    const Z51Banks *b = r->profile->banks;
+    if (b->port) {
+        snprintf(buf, sizeof buf, "\tld (@bankm),a\n\tpush bc\n\tld bc,%d\n\tout (c),a\n\tpop bc",
+                 (int)b->port);
+    } else {
+        snprintf(buf, sizeof buf, "\tld (@bankm),a\n\tld (%d),a", (int)b->reg);
+    }
+    z51_out_text(r, buf);
+}
+
 /* a call into another bank: the bank paged in around it, every register kept both ways (the
  * bank to go back to waits on the stack: recursion and the interrupt can go through it too).
- * The paging's value is @bankm's with its bank bits (0-2) the bank's, out to the profile's
- * port (the 128K's 7FFDh; the Gate Array's 7Fxxh, C4h-C7h) */
+ * The paging's value is @bankm's with its bank bits (0-2) the bank's (the 128K's 7FFDh; the
+ * Gate Array's 7Fxxh, C4h-C7h), or the bank itself (the Sega mapper's FFFFh) */
 static void gen_far(Z51 *r, Z51Fn *f)
 {
     char buf[300];
-    int part = around_begin(r);
+    int part = z51_piece_begin(r, Z51_PIECE_CODE, 1, 0, true, -1);
     snprintf(buf, sizeof buf, "@far.%s:\t\t; %s in bank %d", f->s->label, f->s->name,
              z51_fn_bank(f));
     z51_out_line(r, buf);
-    z51_out_text(
-        r,
-        "\tpush hl\n\tld hl,(@bankm)\n\tex (sp),hl\n\tpush af\n\tpush bc\n\tld a,(@bankm)\n\tand "
-        "0xF8\n");
-    snprintf(buf, sizeof buf, "\tor %d", z51_fn_bank(f));
-    z51_out_line(r, buf);
-    snprintf(buf, sizeof buf, "\tld (@bankm),a\n\tld bc,%d\n\tout (c),a\n\tpop bc\n\tpop af",
-             (int)r->profile->banks->port);
+    z51_out_text(r, z51_z80_family(r)->far_keep);
+    if (r->profile->banks->mask == 0xFF) {
+        snprintf(buf, sizeof buf, "\tld a,%d", z51_fn_bank(f));
+    } else {
+        snprintf(buf, sizeof buf, "\tld a,(@bankm)\n\tand %d\n\tor %d",
+                 0xFF & ~r->profile->banks->mask, z51_fn_bank(f));
+    }
     z51_out_text(r, buf);
+    gen_paging(r);
+    z51_out_text(r, z51_z80_family(r)->far_back);
     snprintf(buf, sizeof buf, "\tcall %s", f->s->label);
     z51_out_line(r, buf);
     z51_out_line(r, "\tjp @farret");
     snprintf(buf, sizeof buf, "@far.%s.@end:", f->s->label);
     z51_out_line(r, buf);
-    around_end(r, part);
+    z51_piece_end(r, part);
 }
 
 /* back from a bank: the one before paged in again */
 static void gen_farret(Z51 *r)
 {
-    char buf[200];
-    int part = around_begin(r);
+    int part = z51_piece_begin(r, Z51_PIECE_CODE, 1, 0, true, -1);
     z51_out_line(r, "; back from a bank: the one before paged in again");
     z51_out_line(r, "@farret:");
-    snprintf(buf, sizeof buf,
-             "\tex (sp),hl\n\tpush af\n\tpush bc\n\tld a,l\n\tld (@bankm),a\n\tld bc,%d\n"
-             "\tout (c),a\n\tpop bc\n\tpop af\n\tpop hl\n\tret",
-             (int)r->profile->banks->port);
-    z51_out_text(r, buf);
+    z51_out_text(r, z51_z80_family(r)->ret_take);
+    gen_paging(r);
+    z51_out_text(r, z51_z80_family(r)->ret_back);
     z51_out_line(r, "@farret.@end:");
-    around_end(r, part);
+    z51_piece_end(r, part);
 }
 
 /* the locals' area: functions never active together share this memory */
-static void gen_locals(Z51 *r)
+static void gen_locals(Z51 *r, bool holes)
 {
     char buf[300];
     z51_out_line(r, "; the locals: functions never active together share this memory");
+    int n = z51_piece_begin(r, Z51_PIECE_LOCALS, 1, 0, holes, -1);
     snprintf(buf, sizeof buf, "@locals:\tds %d", r->overlay);
     z51_out_line(r, buf);
+    z51_piece_end(r, n);
     for (int i = 0; i < r->nfns; i++) {
         Z51Fn *f = r->fns[i];
         if (!f->reach || f->is_inline) { /* (an inline fn's locals are its callers' copies) */
@@ -443,100 +532,60 @@ static void gen_locals(Z51 *r)
     }
 }
 
-/* data that may go in a hole of the code: the memory always there's, not aligned; with the code
- * in the ROM only what is never written (constants, literals) */
+/* data that may go in a hole (the memory always there's): with the code in the ROM only what is
+ * never written (constants, literals) */
 static bool hole_data(const Z51 *r, const Z51Sym *s)
 {
-    if (s->align || z51_sym_bank(s) != -1 || !s->needed || s->in_hole) {
-        return false;
-    }
-    return !s->at && ((s->kind == Z51_S_VAR && !r->in_rom) || s->readonly);
-}
-
-/* one hole of n bytes filled, the largest pieces first (the locals' area one of them), the rest
- * zeros; what goes there is left out of the rest of the data */
-void z51_fill_hole(Z51 *r, int n)
-{
-    char buf[300];
-    for (;;) {
-        Z51Sym *best = NULL;
-        int best_n = 0;
-        for (int pass = 0; pass < 2; pass++) {
-            int count = pass ? r->ndatas : r->nsyms;
-            for (int i = 0; i < count; i++) {
-                Z51Sym *s = pass ? r->datas[i] : r->syms[i];
-                int size = hole_data(r, s) ? z51_size_of(r, s->type) : 0;
-                if (size > best_n && size <= n) {
-                    best = s, best_n = size;
-                }
-            }
-        }
-        if (r->overlay && !r->locals_in_hole && !r->in_rom && r->overlay <= n &&
-            r->overlay > best_n) {
-            r->locals_in_hole = true;
-            gen_locals(r);
-            n -= r->overlay;
-            continue;
-        }
-        if (!best) {
-            break;
-        }
-        best->in_hole = true;
-        r->unit = best->unit;
-        data_sym(r, best, true);
-        r->im2_vars += best_n;
-        n -= best_n;
-    }
-    if (n) {
-        snprintf(buf, sizeof buf, "\tds %d,0", n);
-        z51_out_line(r, buf);
-        r->im2_lost += n;
-    }
+    return z51_sym_bank(s) == -1 && ((s->kind == Z51_S_VAR && !r->in_rom) || s->readonly);
 }
 
 /* the interrupt's table at its page boundary (257 bytes, each the page after it: the bus may give
- * any one), before the interrupt fn where they point; before the table (an org not at a page's
- * start) and between it and the interrupt fn, the data that fits */
+ * any one), before the interrupt fn where they point (r->im2_jp); before the table (an org not
+ * at a page's start) and between it and the interrupt fn, holes the layout fills */
 static void place_holes(Z51 *r)
 {
     char buf[300];
-    int page = (r->im2_table >> 8) + 1;
-    r->ctx_bank = -1, r->cur = NULL;
     z51_out_line(r, "@code.end:");
     snprintf(buf, sizeof buf, "\torg %d", (int)r->org);
     z51_out_line(r, buf);
-    z51_fill_hole(r, r->im2_table - r->org);
-    snprintf(buf, sizeof buf, "@im2table:\tds 257,%d", page);
+    z51_hole(r, r->im2_table - r->org);
+    snprintf(buf, sizeof buf, "@im2table:\tds 257,%d", (r->im2_table >> 8) + 1);
     z51_out_line(r, buf);
-    z51_fill_hole(r, r->im2_jp - (r->im2_table + 257));
-    snprintf(buf, sizeof buf, "\tassert $ == %s", r->interrupt->s->label);
+    z51_hole(r, r->im2_jp - (r->im2_table + 257));
+    snprintf(buf, sizeof buf, "\tassert $ == %d", (int)r->im2_jp);
     z51_out_line(r, buf);
     z51_out_line(r, "\torg @code.end");
 }
 
-/* a runtime routine, as a part round the banks' window */
-static void out_rt_part(Z51 *r, const char *t)
-{
-    int part = around_begin(r);
-    z51_out_rt(r, t);
-    around_end(r, part);
-}
+/* Each CPU's start-up lines round the machine's (Z51Cpu's order): the interrupts held, given
+ * back (the 6502's IRQ stays held: the NMI is the frame's), main called, the stop. */
+static const Z51StartLines START_LINES[] = {
+    { "\tdi", "\tei", "\tcall main", "\tdi\n\thalt" },
+    { "\tsei", NULL, "\tjsr main", "\tjmp @stop" },
+    { "\tsei", NULL, "\tjsr main", "\tjmp @stop" },
+    /* the SM83's: the NOP read twice by HALT's bug */
+    { "\tdi", "\tei", "\tcall main", "\tdi\n\thalt\n\tnop\n\tjr @stop" },
+};
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(START_LINES) == Z51_CPU_COUNT, start_lines_by_cpu);
 
 /* The start-up: the machine's, then main; its stop */
 static void gen_start(Z51 *r)
 {
+    const Z51StartLines *lines = z51_startup(r)->lines ? z51_startup(r)->lines
+                                                       : &START_LINES[r->profile->cpu];
     z51_out_line(r, "@start:");
     z51_startup(r)->load(r);
     z51_out_line(r, "@take:");   /* where a snapshot starts: with the loading done */
-    z51_out_line(r, "\tdi");
+    z51_out_line(r, lines->hold);
     z51_startup(r)->start(r);
-    z51_out_line(r, "\tei");
+    if (lines->give) {
+        z51_out_line(r, lines->give);
+    }
     if (!r->module_allowed || z51_lookup(r, "main")) { /* (a module alone has none) */
-        z51_out_line(r, "\tcall main");
+        z51_out_line(r, lines->call);
     }
     z51_out_line(r, "@stop:"); /* main returned: the program stops here */
-    z51_out_line(r, "\tdi");
-    z51_out_line(r, "\thalt");
+    z51_out_text(r, lines->stop);
     z51_startup(r)->loads(r);
 }
 
@@ -579,44 +628,121 @@ static bool ram_var(const Z51Sym *s, bool with_value)
            z51_sym_bank(s) == -1 && (s->has_init && !zero_value(s->e)) == with_value;
 }
 
-/* The bytes the start-up copies; an aligned one is refused (its copy would not be aligned) */
-static int ram_init_size(Z51 *r)
+/* @bankm has a first value: the bank shown at the start, which a call back from a bank pages in;
+ * a NES mapper's is any (code runs in a bank only after a call paged it in) */
+static bool bankm_init(const Z51 *r)
 {
-    int n = 0;
-    for (int i = 0; i < r->nsyms; i++) {
-        Z51Sym *s = r->syms[i];
-        if (!ram_var(s, true)) {
-            continue;
-        }
-        if (s->align) {
-            z51_err_at(r, s->line, s->col,
-                       "%s is aligned and has a value: with the code in the ROM its value is "
-                       "copied to the RAM, and the copy is not aligned (give it its values in "
-                       "main)", s->name);
-        }
-        n += z51_size_of(r, s->type);
-    }
-    return n + 3 * r->nram_jumps;
+    return r->banks && !r->profile->mapper;
 }
 
-/* The ROM's data: the values the start-up copies to the RAM (@init), the constants */
+/* The variables with a value in the RAM, in their order there (z51_place's from the RAM's
+ * start: the aligned first, the others in their gaps): the symbols' indices in order; their count.
+ * @init has their values in the same order, at the same offsets (the copy is one block). */
+static int ram_init_order(Z51 *r, int *order)
+{
+    int n = 0;
+    int *sym = core_alloc(((size_t)r->nsyms + 1) * sizeof *sym);
+    Z51PlaceItem *it = core_alloc(((size_t)r->nsyms + 1) * sizeof *it);
+    for (int i = 0; i < r->nsyms; i++) {
+        Z51Sym *s = r->syms[i];
+        if (ram_var(s, true)) {
+            sym[n] = i;
+            it[n++] = (Z51PlaceItem){ z51_size_of(r, s->type), s->align ? s->align : 1, 0 };
+        }
+    }
+    bool *done = core_alloc_zero((size_t)n + 1);
+    int m = z51_place(it, n, done, r->profile->ram, NULL, order);
+    for (int k = 0; k < m; k++) {
+        order[k] = sym[order[k]];
+    }
+    core_free(sym), core_free(it), core_free(done);
+    return m;
+}
+
+/* whether the start-up copies values to the RAM (@init: variables', a call through a pointer's
+ * JP, @bankm's) */
+static bool ram_has_init(const Z51 *r)
+{
+    for (int i = 0; i < r->nsyms; i++) {
+        if (ram_var(r->syms[i], true)) {
+            return true;
+        }
+    }
+    return r->nram_jumps > 0 || bankm_init(r);
+}
+
+/* The values the start-up copies to the RAM (@init), in the ROM */
 static void gen_rom_data(Z51 *r)
 {
+    char buf[300];
     r->ctx_bank = -1, r->cur = NULL;
     z51_out_line(r, "; the variables' values, copied to the RAM by the start-up");
     z51_out_line(r, "@init:");
-    for (int i = 0; i < r->nsyms; i++) {
-        if (ram_var(r->syms[i], true)) {
-            r->unit = r->syms[i]->unit;
-            data_sym(r, r->syms[i], false);
-        }
+    int *order = core_alloc(((size_t)r->nsyms + 1) * sizeof *order);
+    for (int k = 0, n = ram_init_order(r, order); k < n; k++) {
+        Z51Sym *s = r->syms[order[k]];
+        snprintf(buf, sizeof buf, "\tds %s-@data-($-@init)", s->label);   /* (its alignment) */
+        z51_out_line(r, buf);
+        r->unit = s->unit;
+        data_sym(r, s, false);
     }
+    core_free(order);
     for (int i = 0; i < r->nram_jumps; i++) { /* (gen_ram's JPs) */
         z51_out_line(r, "\tdb 0xC3,0,0");
     }
-    z51_out_line(r, "; the constants");
-    z51_out_line(r, "@consts:");
-    gen_consts(r, -1);
+    if (bankm_init(r)) {   /* (gen_ram's @bankm) */
+        snprintf(buf, sizeof buf, "\tdb %d", r->profile->banks->start);
+        z51_out_line(r, buf);
+    }
+}
+
+/* After the variables (@data.end): on a 6502 the zero page's bytes (the generator's), then the
+ * locals in the fast page while they fit there (the zero page, the SM83's HRAM), else in the
+ * memory */
+static void gen_locals_where(Z51 *r)
+{
+    bool zp = z51_m6(r), hram = r->overlay && r->fast_locals && !zp;
+    if (zp) {
+        z51_m6_zero_page(r);
+    } else if (hram) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "\torg %d", Z51_SM83_HRAM_LOCALS);
+        z51_out_line(r, buf);
+    }
+    if (r->overlay && r->fast_locals) {
+        gen_locals(r, false);
+    }
+    if (zp || hram) {
+        z51_out_line(r, "\torg @data.end");
+    }
+    if (r->overlay && !r->fast_locals) {
+        gen_locals(r, !r->in_rom);
+    }
+}
+
+/* Whether the locals go in the fast page: the 6502's zero page with the generator's bytes, the
+ * SM83's HRAM */
+static bool locals_fast(const Z51 *r)
+{
+    return z51_m6(r) ? z51_m6_locals_fit(r)
+           : r->profile->cpu == Z51_CPU_SM83
+               ? r->overlay <= Z51_SM83_HRAM_END - Z51_SM83_HRAM_LOCALS
+               : false;
+}
+
+/* The Z80 family's runtime's bytes in the RAM (not in its code: the ROM's): the turns left of
+ * @divfix's and @sqrtfix's loops */
+static void runtime_vars(Z51 *r)
+{
+    if (z51_m6(r)) {
+        return;
+    }
+    if (r->use_divfix || r->use_divsfix) {
+        z51_out_line(r, "@divfix.n:\tds 1");
+    }
+    if (r->use_sqrtfix) {
+        z51_out_line(r, "@sqrtfix.n:\tds 1");
+    }
 }
 
 /* The RAM: the variables (those with a value first, as @init has them; the cleared from @zero),
@@ -628,40 +754,56 @@ static void gen_ram(Z51 *r)
     z51_out_line(r, buf);
     z51_out_line(r, "; the variables");
     z51_out_line(r, "@data:");
+    int *order = core_alloc(((size_t)r->nsyms + 1) * sizeof *order);
+    int ninit = ram_init_order(r, order);
+    for (int k = 0; k < ninit; k++) {   /* (@init's order: placed here, not by the layout) */
+        Z51Sym *s = r->syms[order[k]];
+        if (s->align) {
+            snprintf(buf, sizeof buf, "\talign %d", (int)s->align);
+            z51_out_line(r, buf);
+        }
+        snprintf(buf, sizeof buf, "%s:\tds %d", s->label, z51_size_of(r, s->type));
+        z51_out_line(r, buf);
+    }
+    core_free(order);
     for (int pass = 0; pass < 2; pass++) {
         if (pass) {
             z51_out_line(r, "@zero:");
         }
-        for (int i = 0; i < r->nsyms; i++) {
+        for (int i = 0; pass && i < r->nsyms; i++) {
             Z51Sym *s = r->syms[i];
-            if (!ram_var(s, !pass)) {
+            if (!ram_var(s, false)) {
                 continue;
             }
-            if (s->align) {
-                snprintf(buf, sizeof buf, "\talign %d", (int)s->align);
-                z51_out_line(r, buf);
-            }
+            int n = z51_piece_begin(r, Z51_PIECE_VARS, s->align, 0, false, -1);
             snprintf(buf, sizeof buf, "%s:\tds %d", s->label, z51_size_of(r, s->type));
             z51_out_line(r, buf);
+            z51_piece_end(r, n);
         }
         for (int i = 0; !pass && i < r->nram_jumps; i++) { /* a call through a pointer's JP */
             snprintf(buf, sizeof buf, "%s:\tds 3", r->ram_jumps[i]);
             z51_out_line(r, buf);
         }
+        if (r->banks && !z51_banks_apart(r) && pass == !bankm_init(r)) {   /* the bank paged in
+                                                                         (gen_paging, @page) */
+            z51_out_line(r, "@bankm:\tds 1");
+        }
     }
+    runtime_vars(r);
     z51_startup(r)->vars(r);
     z51_out_line(r, "@data.end:");
-    if (r->overlay) {
-        gen_locals(r);
-    }
+    gen_locals_where(r);
 }
 
-/* With the code in the ROM: its vectors, its data, the start-up and the machine's tail, then the
- * RAM's */
+/* With the code in the ROM: the constants (in the code's region), its vectors, the values the
+ * start-up copies, the start-up and the machine's tail, then the RAM's */
 static void gen_rom(Z51 *r)
 {
+    r->ctx_bank = -1, r->cur = NULL;
+    z51_out_line(r, "; the constants (with the code: they fill its gaps)");
+    gen_consts(r, -1);
     z51_startup(r)->vectors(r);
-    r->ram_init = ram_init_size(r);
+    r->ram_init = ram_has_init(r);
     gen_rom_data(r);
     r->at = (Z51SourcePos){ -1, 0, 0 };
     r->ctx_bank = -1;
@@ -676,27 +818,25 @@ static void gen_rom(Z51 *r)
 static void gen_memory(Z51 *r)
 {
     char buf[300];
-    z51_out_line(r, "; the variables");
-    z51_out_line(r, "@data:");
+    z51_out_line(r, "; the variables and the constants (with the code: they fill its gaps)");
     gen_data(r, -1);
     r->ctx_bank = -1;
     int part = around_begin(r);
+    z51_out_line(r, "@vars:");   /* (what is always here: the bank paged in, the machine's) */
     if (r->banks) { /* the bank paged in, as the port has it (it cannot be read) */
-        if (r->rom) {
-            z51_out_line(r, "@bankm\tequ 0x5B5C"); /* the 128 ROM's BANKM */
+        if (r->rom && r->profile->banks->kept) {   /* the ROM's (the 128's BANKM) */
+            snprintf(buf, sizeof buf, "@bankm\tequ %d", (int)r->profile->banks->kept);
+            z51_out_line(r, buf);
         } else {
             snprintf(buf, sizeof buf, "@bankm:\tdb %d,0", r->profile->banks->start);
             z51_out_line(r, buf);
         }
     }
+    runtime_vars(r);
     z51_startup(r)->vars(r);
     z51_out_line(r, "@data.end:");
     around_end(r, part);
-    if (r->overlay && !r->locals_in_hole) {
-        part = around_begin(r);
-        gen_locals(r);
-        around_end(r, part);
-    }
+    gen_locals_where(r);
     part = around_begin(r);
     z51_startup(r)->tail(r);
     around_end(r, part);
@@ -705,6 +845,56 @@ static void gen_memory(Z51 *r)
         "@common.end:"); /* where the memory always there ends: the stack is above (the summary) */
 }
 
+/* The Z80 family's runtime routines the code uses (the SM83's lines made from them, D-154) */
+static void z80_runtime(Z51 *r)
+{
+    if (r->use_div16) {
+        r->use_div8 = true; /* (its division of bytes) */
+    }
+    if (r->use_mul8) {
+        z51_out_rt(r, rt_mul8);
+    }
+    if (r->use_div8) {
+        z51_out_rt(r, rt_div8);
+    }
+    if (r->use_mul16) {
+        z51_out_rt(r, rt_mul16);
+    }
+    if (r->use_div16) {
+        z51_out_rt(r, rt_div16);
+    }
+    if (r->use_div8s) {
+        z51_out_rt(r, rt_div8s);
+    }
+    if (r->use_div16s) {
+        z51_out_rt(r, rt_div16s);
+    }
+    if (r->use_sincos) {
+        r->use_mulfix = true; /* (the angle in turns) */
+        z51_out_rt(r, rt_sincos);
+    }
+    if (r->use_sqrtfix) {
+        z51_out_rt(r, rt_sqrtfix);
+    }
+    if (r->use_mulfix) {
+        z51_out_rt(r, rt_mulfix);
+    }
+    if (r->use_mulsfix) {
+        z51_out_rt(r, rt_mulsfix);
+    }
+    if (r->use_divfix) {
+        z51_out_rt(r, rt_divfix);
+    }
+    if (r->use_divsfix) {
+        z51_out_rt(r, rt_divsfix);
+    }
+}
+
+/* each CPU's runtime routines (Z51Cpu's order) */
+static void (*const RUNTIME[])(Z51 *r) = { z80_runtime, z51_m6_runtime, z51_m6_runtime,
+                                           z80_runtime };
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(RUNTIME) == Z51_CPU_COUNT, runtime_by_cpu);
+
 void z51_gen_program(Z51 *r)
 {
     char buf[600];
@@ -712,11 +902,20 @@ void z51_gen_program(Z51 *r)
     snprintf(buf, sizeof buf, "; Z51: %s", r->files[r->units[0].file].path);
     z51_out_line(r, buf);
     z51_startup(r)->device(r);
+    r->fast_locals = locals_fast(r);
+    r->m6_tmax[0] = r->m6_tmax[1] = r->m6_fa[0] = r->m6_fa[1] = 0;
+    for (int i = 0; i < r->nfns; i++) {
+        r->fns[i]->m6_far = 0;
+    }
+    memset(r->m6_brt, 0, sizeof r->m6_brt), memset(r->m6_birt, 0, sizeof r->m6_birt);
+    r->m6_near_icall = r->m6_near_halt = false;
     /* the interrupt's table first, from the first page boundary (org's own, 8000h by default), the
      * interrupt fn where its entries point ((page + 1) * 257), and the rest of the code after it;
-     * the holes round them hold data (place_holes). Under 8000h (the I register there makes the
-     * 48K's screen snow) the table goes after the data, with a jump to the interrupt fn */
-    r->im2_table = r->im2_jp = -1, r->im2_lost = r->im2_vars = 0, r->locals_in_hole = false;
+     * the holes round them hold pieces (place_holes, D-152). Under 8000h (the I register there
+     * makes the 48K's screen snow) the table goes after the data, with a jump to the interrupt fn
+     */
+    r->im2_table = r->im2_jp = -1;
+    r->npieces = r->nregions = r->nholes = 0, r->piece_open = -1, r->region_open = false;
     int32_t code = r->org;
     if (r->interrupt && z51_startup(r)->im2 && r->org >= 0x8000 &&
         ((r->org + 255) & ~255) <= 0xFD00) {
@@ -738,61 +937,24 @@ void z51_gen_program(Z51 *r)
         if (r->fns[i]->reach && !r->fns[i]->external && !r->fns[i]->is_inline &&
             !r->fns[i]->is_sig && z51_fn_bank(r->fns[i]) < 0 &&
             !(r->fns[i] == r->interrupt && r->im2_table >= 0)) {
-            int part = around_begin(r);
+            int n = z51_piece_begin(r, Z51_PIECE_CODE, 1, 0, true, -1);
             z51_gen_fn(r, r->fns[i]); /* only what the program uses */
-            around_end(r, part);
+            z51_piece_end(r, n);
         }
     }
     r->at = (Z51SourcePos){ -1, 0, 0 };
     r->cur = NULL, r->ctx_bank = -1;
     z51_out_line(r, "");
-    if (r->use_div16) {
-        r->use_div8 = true; /* (its division of bytes) */
-    }
-    if (r->use_mul8) {
-        out_rt_part(r, rt_mul8);
-    }
-    if (r->use_div8) {
-        out_rt_part(r, rt_div8);
-    }
-    if (r->use_mul16) {
-        out_rt_part(r, rt_mul16);
-    }
-    if (r->use_div16) {
-        out_rt_part(r, rt_div16);
-    }
-    if (r->use_div8s) {
-        out_rt_part(r, rt_div8s);
-    }
-    if (r->use_div16s) {
-        out_rt_part(r, rt_div16s);
-    }
-    if (r->use_sincos) {
-        r->use_mulfix = true; /* (the angle in turns) */
-        out_rt_part(r, rt_sincos);
-    }
-    if (r->use_sqrtfix) {
-        out_rt_part(r, rt_sqrtfix);
-    }
-    if (r->use_mulfix) {
-        out_rt_part(r, rt_mulfix);
-    }
-    if (r->use_mulsfix) {
-        out_rt_part(r, rt_mulsfix);
-    }
-    if (r->use_divfix) {
-        out_rt_part(r, rt_divfix);
-    }
-    if (r->use_divsfix) {
-        out_rt_part(r, rt_divsfix);
+    if (!r->banks) {   /* (with banks after theirs: what their code calls too) */
+        RUNTIME[r->profile->cpu](r);
     }
     for (int i = 0; i < r->nasm_files; i++) { /* import asm */
-        int part = around_begin(r);
+        int n = z51_piece_begin(r, Z51_PIECE_CODE, 1, 0, true, -1);
         snprintf(buf, sizeof buf, "\tinclude \"%s\"", r->asm_files[i]);
         z51_out_line(r, buf);
-        around_end(r, part);
+        z51_piece_end(r, n);
     }
-    if (r->banks) {
+    if (r->banks && !z51_m6(r)) {   /* (the 6502's after the banks') */
         bool any = false;
         for (int i = 0; i < r->nfns; i++) {
             if (r->fns[i]->reach && r->fns[i]->far) {
@@ -809,39 +971,12 @@ void z51_gen_program(Z51 *r)
             r->syms[i]->needed = true;
         }
     }
-    for (bool more = true; more;) { /* what the needed ones' first values name */
-        more = false;
-        for (int i = 0; i < r->nsyms; i++) {
-            Z51Sym *s = r->syms[i];
-            if (!s->needed || !s->e || (!s->has_init && !s->readonly)) {
-                continue;
-            }
-            Z51Node *st[64];
-            int n = 0;
-            st[n++] = s->e;
-            while (n) {
-                Z51Node *x = st[--n];
-                if (!x) {
-                    continue;
-                }
-                if (x->kind == Z51_N_NAME && x->sym && !x->sym->needed &&
-                    (x->sym->kind == Z51_S_VAR || x->sym->readonly)) {
-                    x->sym->needed = more = true;
-                }
-                if (n < 60) {
-                    st[n++] = x->a, st[n++] = x->b;
-                }
-                for (int k = 0; k < x->nargs && n < 62; k++) {
-                    st[n++] = x->args[k];
-                }
-            }
-        }
-    }
+    need_named(r);
     /* each bank's code and data at its window (C000h, 4000h); then back to the memory always
      * there for its data (the banks' code may still add literals to it) */
     if (r->banks) {
         z51_out_line(r, "@common.code:");
-        for (int b = 0; b < 8; b++) {
+        for (int b = 0; b < Z51_BANK_COUNT; b++) {
             bool used = false;
             for (int i = 0; i < r->nbds; i++) {
                 used |= r->bds[i]->bank == b;
@@ -861,8 +996,11 @@ void z51_gen_program(Z51 *r)
                 }
             }
             r->at = (Z51SourcePos){ -1, 0, 0 };
-            snprintf(buf, sizeof buf, "@bank%d.data:", b);
-            z51_out_line(r, buf);
+            r->cur = NULL;
+            if (z51_m6(r) && z51_banks_apart(r)) {
+                z51_m6_bank_code(r, b);
+            }
+            need_named(r);
             gen_data(r, b);
             snprintf(buf, sizeof buf, "@bank%d.end:", b);
             z51_out_line(r, buf);
@@ -871,6 +1009,10 @@ void z51_gen_program(Z51 *r)
         snprintf(buf, sizeof buf, "\tpage %d", r->profile->banks->home);
         z51_out_line(r, buf);
         z51_out_line(r, "\torg @common.code");
+        if (z51_m6(r)) {   /* (the calls the banks' code made too, its runtime) */
+            z51_m6_fars(r);
+        }
+        RUNTIME[r->profile->cpu](r);
     }
     if (r->im2_table >= 0) {
         place_holes(r);

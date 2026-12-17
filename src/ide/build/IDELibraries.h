@@ -8,7 +8,9 @@
  * (the release build's and the debugging build's), what that build needs
  * of the settings (Open Watcom's protected mode) and its traits, words the
  * profile's rows test (IDEToolchains::holds: "trait:stack-calls" gives Open
- * Watcom's -3s). A library may need others (JGMOD plays through Allegro).
+ * Watcom's -3s). A library may need others (JGMOD plays through Allegro). A build may
+ * bring sources the project compiles with its own (SGDK's boot), a project's file of the
+ * same name in place of one.
  *
  * A project chooses them in build.libraries, the list of the libraries it
  * links (D-097): an item that names a library of the catalog ("allegro",
@@ -53,6 +55,10 @@ struct IDELibraryBuild {
     const IDELibraryRequirement *requirements;
     int                          requirementCount;
     const char *const           *traits;      /* NULL-terminated */
+    /* Files compiled with the project's sources (templates, ${root} the library's; SGDK's
+     * boot), unless the project has one of the same name: its own then (NULL-terminated;
+     * NULL none). */
+    const char *const           *sources;
 };
 
 struct IDELibrary {

@@ -30,6 +30,10 @@ CORE_EXTERN_C_BEGIN
  * file, appended to `out`. */
 void core_png_encode(const uint32_t *pixels, int stride, int width, int height, CoreStrBuf *out);
 
+/* The same of 0xAARRGGBB pixels, their alpha kept. */
+void core_png_encode_rgba(const uint32_t *pixels, int stride, int width, int height,
+                          CoreStrBuf *out);
+
 /* The largest picture read: sides of at most this many pixels. */
 enum { CORE_PNG_MAX_SIDE = 1024 };
 

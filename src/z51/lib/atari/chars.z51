@@ -1,0 +1,195 @@
+/// chars.z51 — the Atari's characters and the cells showing them. A character is 8 x 8 pixels, 8
+/// bytes (its top line first, bit 7 the pixel on the left); a cell's byte is its character
+/// (0-127), bit 7 shows it inverse. On the tiles' screen (ATARI_SCREEN 1) a character is a tile,
+/// 4 x 8 pixels twice as wide, two bits each (its pen: 0 the background, 1-3 COLPF0-2), a cell's
+/// bit 7 making pen 3 COLPF3; imgconv's tiles (Type Tiles: NAME_TILES) are these. The 128 characters are at C400h (screen.z51), cleared at the
+/// start; the OS ROM's can be copied there (atari_copy_rom_chars). ANTIC reads them as it draws:
+/// they can be written any time. On a bitmap a character put in a cell is drawn into it (its 8
+/// bytes; on the multicolor bitmap 2 a line, its 1s pen 1's, a cell 16 pixels wide).
+import "atari/screen"
+#include "_modes.inc"
+
+/// n characters from `first` (0-127), 8 bytes each from `data`
+fn atari_set_chars(first: byte, data: *byte, n: word) {
+    var p: *byte = (*byte)ATARI_CHARS + ((word)first << 3)
+    var bytes: word = n << 3
+    for i in 0..<bytes { p[i] = data[i] }
+}
+
+/// (atari_copy_rom_chars') a page of the ROM's characters on its way, and where each goes
+var _rom_page: byte[256]
+const _ROM_TO: byte[4] = [0xC5, 0xC6, 0xC4, 0xC7]
+
+/// the OS ROM's 128 characters, in ASCII's order: character 65 is A (the screen's codes of the
+/// ROM moved: its 0-63 to 32-95, its 64-95 to 0-31). The ROM is switched in to read each page
+/// (a write there is lost: the page goes through the RAM), the interrupts and ANTIC's DMA off
+/// meanwhile (from the vertical blank: a frame without picture)
+asm fn atari_copy_rom_chars() {
+    php
+    sei
+wait:
+    lda 0xD40B
+    cmp #124
+    bcc wait
+    lda #0
+    sta 0xD40E
+    sta 0xD400
+    sta @ptr
+    sta @r0
+    lda #0xE0
+    sta @ptr+1
+    ldx #0
+next:
+    lda 0xD301
+    ora #1
+    sta 0xD301
+    ldy #0
+read:
+    lda (@ptr),y
+    sta _rom_page,y
+    iny
+    bne read
+    lda 0xD301
+    and #0xFE
+    sta 0xD301
+    lda _ROM_TO,x
+    sta @r0+1
+write:
+    lda _rom_page,y
+    sta (@r0),y
+    iny
+    bne write
+    inc @ptr+1
+    inx
+    cpx #4
+    bne next
+    lda atari_dmactl
+    sta 0xD400
+    lda #0x40
+    sta 0xD40E
+    plp
+    rts
+}
+
+/// the cell's place from the screen's start (ATARI_SCREEN_MEMORY's)
+inline fn atari_get_cell_offset(x: byte, y: byte): word {
+    return ATARI_ROW_OFFSETS[y] + (word)x
+}
+
+#if !defined(_ATARI_TEXT_ONLY)
+#if defined(_ATARI_MULTI)
+/// a nibble of a character's line as 4 pixels of pen 1 (01 each)
+const _PEN1: byte[16] = [0x00, 0x01, 0x04, 0x05, 0x10, 0x11, 0x14, 0x15, 0x40, 0x41, 0x44, 0x45,
+                         0x50, 0x51, 0x54, 0x55]
+#endif
+
+/// character c drawn into the bitmap's cell (x, y): its 8 lines 40 bytes apart (inverse, bit 7,
+/// its bits turned over; the multicolor bitmap's two bytes a line, each nibble pen 1's or 0's)
+fn _draw_char(x: byte, y: byte, c: byte) {
+    var g: *byte = (*byte)ATARI_CHARS + ((word)(c & 0x7F) << 3)
+    var inv: byte = 0
+    if c >= 128 { inv = 0xFF }
+    var p: *byte = (*byte)ATARI_BITMAP + (ATARI_ROW_OFFSETS[y] << 3)
+#if defined(_ATARI_MULTI)
+    if atari_is_multicolor_bitmap() {
+        p += (word)x << 1
+        for i in 0..7 {
+            var b = g[i] ^ inv
+            p[0] = _PEN1[b >> 4]
+            p[1] = _PEN1[b & 15]
+            p += ATARI_COLUMNS
+        }
+        return
+    }
+#endif
+    p += (word)x
+    for i in 0..7 {
+        p[0] = g[i] ^ inv
+        p += ATARI_COLUMNS
+    }
+}
+#endif
+
+/// the cell at column x, row y shows character c (bit 7: inverse)
+fn atari_put_char(x: byte, y: byte, c: byte) {
+#if !defined(_ATARI_TEXT_ONLY)
+    if atari_is_bitmap() {
+        _draw_char(x, y, c)
+        return
+    }
+#endif
+#if !defined(_ATARI_BITMAP_ONLY)
+    mem[ATARI_SCREEN_MEMORY + atari_get_cell_offset(x, y)] = c
+#endif
+}
+
+#if !defined(_ATARI_BITMAP_ONLY)
+/// the character the cell (x, y) shows (the text's: a bitmap has none)
+fn atari_get_char(x: byte, y: byte): byte {
+    return mem[ATARI_SCREEN_MEMORY + atari_get_cell_offset(x, y)]
+}
+#endif
+
+/// a rectangle of cells from (x, y), w x h, shows `chars`, a row after another
+fn atari_put_chars(x: byte, y: byte, w: byte, h: byte, chars: *byte) {
+#if !defined(_ATARI_TEXT_ONLY)
+    if atari_is_bitmap() {
+        while h != 0 {
+            for i in 0..<w { _draw_char(x + i, y, chars[i]) }
+            chars += w
+            y += 1
+            h -= 1
+        }
+        return
+    }
+#endif
+#if !defined(_ATARI_BITMAP_ONLY)
+    var s: *byte = (*byte)ATARI_SCREEN_MEMORY + atari_get_cell_offset(x, y)
+    while h != 0 {
+        for i in 0..<w { s[i] = chars[i] }
+        chars += w
+        s += ATARI_COLUMNS
+        h -= 1
+    }
+#endif
+}
+
+/// a rectangle of cells from (x, y), w x h, all character c
+fn atari_fill_chars(x: byte, y: byte, w: byte, h: byte, c: byte) {
+#if !defined(_ATARI_TEXT_ONLY)
+    if atari_is_bitmap() {
+        while h != 0 {
+            for i in 0..<w { _draw_char(x + i, y, c) }
+            y += 1
+            h -= 1
+        }
+        return
+    }
+#endif
+#if !defined(_ATARI_BITMAP_ONLY)
+    var s: *byte = (*byte)ATARI_SCREEN_MEMORY + atari_get_cell_offset(x, y)
+    while h != 0 {
+        for i in 0..<w { s[i] = c }
+        s += ATARI_COLUMNS
+        h -= 1
+    }
+#endif
+}
+
+/// a column of n cells from (x, y) down shows `chars` (the cells that come in when the screen
+/// scrolls sideways)
+fn atari_put_char_column(x: byte, y: byte, chars: *byte, n: byte) {
+#if !defined(_ATARI_TEXT_ONLY)
+    if atari_is_bitmap() {
+        for i in 0..<n { _draw_char(x, y + i, chars[i]) }
+        return
+    }
+#endif
+#if !defined(_ATARI_BITMAP_ONLY)
+    var s: *byte = (*byte)ATARI_SCREEN_MEMORY + atari_get_cell_offset(x, y)
+    for i in 0..<n {
+        s[0] = chars[i]
+        s += ATARI_COLUMNS
+    }
+#endif
+}

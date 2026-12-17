@@ -18,7 +18,8 @@ static const char LOOSE_PLATFORM[] = "msdos";   /* the global selector, for now 
 IDEWorkspaceListener::~IDEWorkspaceListener() {}
 
 IDEWorkspace::IDEWorkspace(IDEPlatformGlobals *globals)
-    : _globals(globals), _editor(NULL), _open(false), _globalPlatform(LOOSE_PLATFORM)
+    : _globals(globals), _editor(NULL), _open(false), _trusted(false),
+      _globalPlatform(LOOSE_PLATFORM)
 {
     for (int l = 0; l < IDE_LIST_COUNT; l++) {
         _active[l] = 0;
@@ -95,7 +96,7 @@ void IDEWorkspace::changed(unsigned what)
 
 /* ---- Opening and closing ------------------------------------------------------- */
 
-bool IDEWorkspace::open(const char *file, CoreError *err)
+bool IDEWorkspace::open(const char *file, CoreError *err, bool trusted)
 {
     IDEProject loaded;
     if (!loaded.load(file, err)) {
@@ -103,6 +104,7 @@ bool IDEWorkspace::open(const char *file, CoreError *err)
     }
     _project.assign(loaded);
     _open = true;
+    _trusted = trusted;
     readState();
     changed(IDE_WORKSPACE_PROJECT | IDE_WORKSPACE_ACTIVE | IDE_WORKSPACE_CONTENTS);
     return true;
@@ -114,9 +116,18 @@ void IDEWorkspace::close()
         return;
     }
     _open = false;
+    _trusted = false;
     _project.create("", "");
     readState();   /* the loose files' */
     changed(IDE_WORKSPACE_PROJECT | IDE_WORKSPACE_ACTIVE | IDE_WORKSPACE_CONTENTS);
+}
+
+void IDEWorkspace::trust()
+{
+    if (_open && !_trusted) {
+        _trusted = true;
+        changed(IDE_WORKSPACE_TRUST);
+    }
 }
 
 bool IDEWorkspace::save(CoreError *err)
@@ -368,21 +379,30 @@ static bool usable(const char *dir)
     return info.is_dir && plat_dir_list(dir, listOne, &any, NULL) == CORE_STATUS_OK && !any;
 }
 
-/* Writes the first source of `toolchain` (its profile's starter) into the project and sets
- * what it needs. */
+/* Writes template `templateFile` (absolute) to `path`. */
+static bool writeTemplate(const char *templateFile, const char *path, CoreError *err)
+{
+    char  *text = NULL;
+    size_t size = 0;
+    bool   ok;
+    if (plat_file_read_all(templateFile, &text, &size, err) != CORE_STATUS_OK) {
+        return false;
+    }
+    ok = plat_file_write_atomic(path, text, size, err) == CORE_STATUS_OK;
+    core_free(text);
+    return ok;
+}
+
+/* Writes the first source of `toolchain` (its profile's starter) and its other files into the
+ * project and sets what it needs. */
 bool IDEWorkspace::writeStarter(const IDEToolchain &toolchain, UIString *path, CoreError *err)
 {
     const IDEToolchainStarter &starter = toolchain.starter;
     CoreArena                  arena;
     const CoreJsonValue       *settings;
     CoreStrBuf                 relative;
-    char                      *text = NULL;
-    size_t                     size = 0, i;
-    bool                       ok;
+    size_t                     i;
 
-    if (plat_file_read_all(starter.templateFile, &text, &size, err) != CORE_STATUS_OK) {
-        return false;
-    }
     core_arena_init(&arena, 0);
     settings = core_json_parse(&arena, starter.settings, strlen(starter.settings), NULL, NULL);
     CORE_ASSERT(settings != NULL && settings->type == CORE_JSON_OBJECT);   /* the catalog's */
@@ -398,9 +418,14 @@ bool IDEWorkspace::writeStarter(const IDEToolchain &toolchain, UIString *path, C
     }
     _project.absolute(core_strbuf_cstr(&relative), path);
     core_strbuf_fini(&relative);
-    ok = plat_file_write_atomic(path->cStr(), text, size, err) == CORE_STATUS_OK;
-    core_free(text);
-    return ok;
+    for (const char *const *f = starter.files; f != NULL && *f != NULL; f += 2) {
+        UIString other;
+        _project.absolute(f[0], &other);
+        if (!writeTemplate(f[1], other.cStr(), err)) {
+            return false;
+        }
+    }
+    return writeTemplate(starter.templateFile, path->cStr(), err);
 }
 
 bool IDEWorkspace::create(const IDENewProjectSpec &spec, UIString *starter, CoreError *err)
@@ -449,5 +474,5 @@ bool IDEWorkspace::create(const IDENewProjectSpec &spec, UIString *starter, Core
         _project.create("", "");
         return false;
     }
-    return open(file.cStr(), err);
+    return open(file.cStr(), err, true);
 }

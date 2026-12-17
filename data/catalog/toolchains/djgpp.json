@@ -29,8 +29,6 @@
             "platform": "msdos",
             "object": "${objectDir}/${stem}.o",
             "output": "${build}/${name}.exe",
-            "includes": ["${root}/i586-pc-msdosdjgpp/sys-include",
-                         "${root}/lib/gcc/i586-pc-msdosdjgpp/12.2.0/include"],
             "symbols": "${output}",
             "symbolFormat": "coff-symbols",
             "lines": "${output}",

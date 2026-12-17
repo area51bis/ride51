@@ -11,6 +11,14 @@
  * build prints as it comes, without taking the focus from the editor; at
  * the end the Problems panel shows the diagnostics, if there are any.
  *
+ * A project not trusted (D-114) builds nothing: Build, and Run and Debug
+ * through it, ask first whether to trust it (IntelliJ's safe mode); Cancel
+ * builds nothing. Only a trusted project's files run their external
+ * commands as they are analysed (commandsRefused). The editor reads Z51's
+ * resources' module (`import "res"`, D-143) as the build of the active
+ * target will write it (madeFiles), built or not; the documents are
+ * analysed again when the project, its files or the active target change.
+ *
  * Build all targets (build.buildAllTargets, Visual Studio's Batch Build)
  * builds the project's targets one after the other in the active build
  * configuration, stopping at the first that fails; their output and
@@ -51,6 +59,8 @@
 #include "ide/build/IDEBuild.h"
 #include "ide/build/IDEOutputPanel.h"
 #include "ide/build/IDEProblemsPanel.h"
+#include "ide/build/IDEResourcePreview.h"
+#include "ide/build/IDEToolIncludes.h"
 #include "ide/editor/IDEDocuments.h"
 #include "ide/workspace/IDEWorkspace.h"
 #include "ui/dock/UIDockArea.h"
@@ -64,6 +74,7 @@ public:
 
 class IDEBuilder : public UICommandHandler,
                    public IDEBuildContext,
+                   public IDEResourcePreviewer,
                    private IDEDocumentsListener,
                    private IDEWorkspaceListener,
                    private IDEBuildListener,
@@ -105,8 +116,17 @@ public:
     virtual void sources(const char *file, UIStringList *out);
     virtual void buildDir(const char *file, UIString *out);
     virtual void commandTools(const char *file, UIString *out);
+    virtual const char *commandsRefused(const char *file);
+    virtual void madeFiles(const char *file, UIStringList *paths, UIStringList *texts);
+
+    /* IDEResourcePreviewer: imgconv with the target's z51c machine and defines */
+    virtual bool previewResource(const IDEProject &project, int target, const char *file,
+                                 UITooltipImage *image, UIStringList *told);
 
 protected:
+    /* The open project is not trusted (D-114): asks whether to trust it ("Trust project?");
+     * true to trust it. Virtual so tests answer. */
+    virtual bool askTrust();
     /* `tool`, which a build needs, is nowhere: asks whether to install it
      * and opens Platforms and tools on it. True if it is there afterwards.
      * Virtual so tests answer. */
@@ -122,6 +142,7 @@ private:
     IDETools         &_tools;
     AppLoop          *_loop;
     IDEBuild          _build;
+    IDEToolIncludes   _toolIncludes;   /* its compilers' own header directories */
     IDEOutputPanel   *_output;
     IDEProblemsPanel *_problems;
     int               _current;
@@ -159,6 +180,10 @@ private:
     void runNext();
     void runPrevious();
     bool canBuild() const { return _workspace->project() && !_build.running(); }
+    void readToolIncludes(const char *file, const IDEToolchainStep *as, bool header,
+                          UIStringList *out);
+    /* Whether the open project is trusted, asking first when it is not (askTrust). */
+    bool trusted();
     bool isRunning() const { return _build.running(); }
     bool hasDiagnostics() const { return _build.diagnostics().count() > 0; }
 

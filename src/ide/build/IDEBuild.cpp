@@ -1,6 +1,5 @@
 #include "ide/build/IDEBuild.h"
 
-#include "ide/build/IDEResources.h"
 
 #include "core/alloc.h"
 #include "core/path.h"
@@ -11,6 +10,9 @@
 #include <string.h>
 
 static const char RECORD_FILE[] = "build-state.json";
+
+/* How a step ended (IDEBuild::_previous). */
+enum { STEP_UP_TO_DATE, STEP_RAN, STEP_FAILED };
 
 IDEBuildListener::~IDEBuildListener() {}
 
@@ -54,6 +56,18 @@ static bool makeParent(const char *path, CoreError *err)
     return dir.empty() || plat_dir_create_all(dir.cStr(), err) == CORE_STATUS_OK;
 }
 
+/* `text` into the file `path` unless it has it already; false (with why) if it cannot. */
+static bool writeChanged(const char *path, const char *text, CoreError *err)
+{
+    char  *had = NULL;
+    size_t size = 0, n = strlen(text);
+    bool   same = plat_file_read_all(path, &had, &size, NULL) == CORE_STATUS_OK && size == n &&
+                memcmp(had, text, n) == 0;
+    core_free(had);
+    return same || (makeParent(path, err) &&
+                    plat_file_write_atomic(path, text, n, err) == CORE_STATUS_OK);
+}
+
 bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener, bool after)
 {
     CoreStrBuf line;
@@ -77,11 +91,14 @@ bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener,
     _planned = false;
     _built = 0;
     _upToDate = 0;
+    _written.clear();
+    _previous = STEP_UP_TO_DATE;
     _startNs = plat_time_ns();
     _durationNs = 0;
     _source = request.main;   /* the plan's PROGRAM step says which, below */
     _dist = request.dist;
-    _resources.assign(request.resources);
+    _copyFrom.assign(request.copyFrom);
+    _copyTo.assign(request.copyTo);
     core_strbuf_clear(&_partial);
 
     core_strbuf_init(&line);
@@ -109,6 +126,16 @@ bool IDEBuild::start(const IDEBuildRequest &request, IDEBuildListener *listener,
     tell(core_strbuf_cstr(&line), IDE_SEVERITY_NONE);
     core_strbuf_fini(&line);
     tellTools();
+    if (!request.module.empty()) {   /* Z51's resources (D-143) */
+        UIString  file;
+        CoreError err;
+        request.modulePath(&file);
+        core_error_clear(&err);
+        if (!writeChanged(file.cStr(), request.module.cStr(), &err)) {
+            end(IDE_BUILD_FAILED, err.message);
+            return true;
+        }
+    }
     /* where included files are: the settings' include directories, the request's */
     _includeDirs.clear();
     {
@@ -165,26 +192,40 @@ void IDEBuild::tellTools()
     core_strbuf_fini(&line);
 }
 
+/* The command a step's output is recorded with: its arguments, and its list's lines. */
+static void commandOf(const IDEPlannedStep &s, UIStringList *out)
+{
+    out->assign(s.arguments);
+    for (int i = 0; i < s.listLines.count(); i++) {
+        out->add(s.listLines.at(i).cStr());
+    }
+}
+
 /* Runs the next step that is not up to date, or ends. */
 void IDEBuild::next()
 {
-    UIString why;
+    UIString     why;
+    UIStringList command;
     for (; _step < _plan.count(); _step++) {
         const IDEPlannedStep &s = _plan.at(_step);
+        bool goesOn = s.step->kind == IDE_STEP_THEN;
         if (s.step->kind == IDE_STEP_LINK && _failed) {
             break;   /* no link of what did not compile */
         }
-        /* a link after a step that ran reads new files, whatever their times say (a file
-         * system's may count whole seconds: the same as the old output's) */
-        if (!(s.step->kind == IDE_STEP_LINK && _built > 0) &&
-            _record.upToDate(s.output.cStr(), s.arguments)) {
-            _upToDate++;
+        if (goesOn && _previous == STEP_FAILED) {
+            continue;   /* nothing to go on with */
+        }
+        commandOf(s, &command);
+        if (_record.upToDate(s.output.cStr(), command, _written)) {
+            _upToDate += goesOn ? 0 : 1;
+            _previous = STEP_UP_TO_DATE;
             continue;
         }
         if (runStep(s)) {
             return;
         }
         _failed = true;
+        _previous = STEP_FAILED;
     }
     if (_failed) {
         end(IDE_BUILD_FAILED, _parser.errorCount() == _errorsAtStart && !_failure.empty()
@@ -202,8 +243,10 @@ bool IDEBuild::runStep(const IDEPlannedStep &s)
 {
     CoreStrBuf line;
     CoreError  err;
-    CoreStr    what = core_path_filename(
-        core_str_from_cstr((s.step->kind == IDE_STEP_LINK ? s.output : s.source).cStr()));
+    CoreStr    what = core_path_filename(core_str_from_cstr(
+        (s.step->kind == IDE_STEP_LINK   ? s.output
+         : s.step->kind == IDE_STEP_THEN ? s.inputs.at(0)
+                                         : s.source).cStr()));
 
     core_error_clear(&err);
     _record.forget(s.output.cStr());
@@ -217,6 +260,7 @@ bool IDEBuild::runStep(const IDEPlannedStep &s)
     core_strbuf_fini(&line);
     if (!makeParent(s.output.cStr(), &err) ||
         (!s.depfile.empty() && !makeParent(s.depfile.cStr(), &err)) ||
+        (!s.list.empty() && !writeList(s, &err)) ||
         !_parser.setFormat(s.step->tool, s.workingDir.cStr(), &err)) {
         tell(err.message, IDE_SEVERITY_ERROR);
         if (_failure.empty()) {
@@ -229,26 +273,46 @@ bool IDEBuild::runStep(const IDEPlannedStep &s)
     return true;
 }
 
+/* Writes the file of `s`'s inputs (IDEPlannedStep::list), a line each. */
+bool IDEBuild::writeList(const IDEPlannedStep &s, CoreError *err)
+{
+    CoreStrBuf text;
+    bool       ok;
+    core_strbuf_init(&text);
+    for (int i = 0; i < s.listLines.count(); i++) {
+        core_strbuf_append_fmt(&text, "%s\n", s.listLines.at(i).cStr());
+    }
+    ok = makeParent(s.list.cStr(), err) &&
+         plat_file_write_atomic(s.list.cStr(), text.data, text.len, err) == CORE_STATUS_OK;
+    core_strbuf_fini(&text);
+    return ok;
+}
+
 /* Records what made `s`'s output: its command and the files it read. */
 void IDEBuild::stepDone(const IDEPlannedStep &s)
 {
-    UIStringList inputs;
+    UIStringList inputs, command, dirs;
     inputs.assign(s.inputs);
     switch (s.step->dependencies) {
     case IDE_DEPENDENCIES_MAKE:
         IDEBuildRecord::readMakeDependencies(s.depfile.cStr(), s.workingDir.cStr(), &inputs);
         break;
     case IDE_DEPENDENCIES_SCAN:
-        if (s.tool != NULL && s.tool->includes != NULL) {
-            IDEBuildRecord::scanIncludes(*s.tool->includes, s.source.cStr(), _includeDirs,
+        if (s.tool != NULL && s.tool->includes != NULL) {   /* what it read first */
+            dirs.assign(_includeDirs);
+            dirs.add(s.workingDir.cStr());   /* a name the tool opens from where it runs */
+            IDEBuildRecord::scanIncludes(*s.tool->includes, s.inputs.at(0).cStr(), dirs,
                                          &inputs);
         }
         break;
     case IDE_DEPENDENCIES_NONE:
         break;
     }
-    _record.record(s.output.cStr(), s.arguments, inputs);
-    _built++;
+    commandOf(s, &command);
+    _record.record(s.output.cStr(), command, inputs);
+    _built += s.step->kind == IDE_STEP_THEN ? 0 : 1;
+    _written.add(s.output.cStr());
+    _previous = STEP_RAN;
 }
 
 void IDEBuild::cancel()
@@ -325,6 +389,7 @@ void IDEBuild::processFinished(IDEProcessRun &run, int exitCode, bool cancelled,
             _failure.set(error.message);
         }
         _failed = true;
+        _previous = STEP_FAILED;
     } else if (exitCode != 0 || _parser.errorCount() > _errorsBefore) {
         if (_parser.errorCount() == _errorsBefore && _failure.empty()) {
             CoreStrBuf why;
@@ -335,6 +400,7 @@ void IDEBuild::processFinished(IDEProcessRun &run, int exitCode, bool cancelled,
             core_strbuf_fini(&why);
         }
         _failed = true;
+        _previous = STEP_FAILED;
     } else {
         stepDone(s);
     }
@@ -358,7 +424,7 @@ bool IDEBuild::made(UIString *why) const
 }
 
 /* The program made of the toolchain's (the plan's conversion), when it is not already
- * made of this one: it has its time. */
+ * made of this one: it has its time, and this build did not write the toolchain's. */
 bool IDEBuild::convert(UIString *why)
 {
     const IDEProgramConversion *c = _plan.conversion();
@@ -373,7 +439,7 @@ bool IDEBuild::convert(UIString *why)
         return true;
     }
     core_error_clear(&err);
-    if (plat_file_info(from, &built, &err) == CORE_STATUS_OK &&
+    if (plat_file_info(from, &built, &err) == CORE_STATUS_OK && _written.find(from) < 0 &&
         plat_file_info(to, &made, NULL) == CORE_STATUS_OK && made.mtime_ns == built.mtime_ns) {
         return true;
     }
@@ -411,6 +477,7 @@ bool IDEBuild::convert(UIString *why)
         why->set(err.message);
     } else {
         _built++;
+        _written.add(to);
     }
     return ok;
 }
@@ -431,9 +498,11 @@ void IDEBuild::distProgram(const UIString &dist, const UIString &program, UIStri
     core_strbuf_fini(&copy);
 }
 
-/* Copies `from` to `to` unless `to` is already its copy (same size and
- * time); counts it in `*copied`. */
-static bool copyFile(const char *from, const char *to, int *copied, CoreError *err)
+/* Copies `from` to `to` unless `to` is already its copy (same size and time) and `from`
+ * is not of `written` (made by this build: a file system's time may count whole seconds);
+ * counts it in `*copied`. */
+static bool copyFile(const char *from, const char *to, const UIStringList &written,
+                     int *copied, CoreError *err)
 {
     PlatFileInfo src, dst;
     char        *data = NULL;
@@ -443,8 +512,8 @@ static bool copyFile(const char *from, const char *to, int *copied, CoreError *e
     if (plat_file_info(from, &src, err) != CORE_STATUS_OK) {
         return false;
     }
-    if (plat_file_info(to, &dst, NULL) == CORE_STATUS_OK && dst.size == src.size &&
-        dst.mtime_ns == src.mtime_ns) {
+    if (written.find(from) < 0 && plat_file_info(to, &dst, NULL) == CORE_STATUS_OK &&
+        dst.size == src.size && dst.mtime_ns == src.mtime_ns) {
         return true;
     }
     ok = makeParent(to, err) && plat_file_read_all(from, &data, &size, err) == CORE_STATUS_OK &&
@@ -463,8 +532,9 @@ struct DistCopy {
     bool       ok;
 };
 
-/* Copies each of `files` into the directory `dir`. */
-static bool copyInto(const UIStringList &files, CoreStr dir, int *copied, CoreError *err)
+/* Copies each of `files` into the directory `dir` (copyFile). */
+static bool copyInto(const UIStringList &files, CoreStr dir, const UIStringList &written,
+                     int *copied, CoreError *err)
 {
     CoreStrBuf to;
     bool       ok = true;
@@ -474,7 +544,7 @@ static bool copyInto(const UIStringList &files, CoreStr dir, int *copied, CoreEr
         core_strbuf_clear(&to);
         core_strbuf_append_str(&to, dir);
         core_path_append(&to, core_path_filename(core_str_from_cstr(files.at(i).cStr())));
-        ok = copyFile(files.at(i).cStr(), core_strbuf_cstr(&to), copied, err);
+        ok = copyFile(files.at(i).cStr(), core_strbuf_cstr(&to), written, copied, err);
     }
     core_strbuf_fini(&to);
     return ok;
@@ -491,7 +561,7 @@ bool IDEBuild::copyToDist(UIString *why)
     core_error_clear(&err);
     /* the toolchain's runtime goes beside the program, to run it there */
     if (!copyInto(_plan.runtime(), core_path_parent(core_str_from_cstr(output().cStr())),
-                  &beside, &err)) {
+                  _written, &beside, &err)) {
         why->set(err.message);
         return false;
     }
@@ -504,21 +574,16 @@ bool IDEBuild::copyToDist(UIString *why)
     d.err = &err;
     core_strbuf_append_cstr(&d.to, _dist.cStr());
     core_path_append(&d.to, program);
-    d.ok = copyFile(_plan.program().cStr(), core_strbuf_cstr(&d.to), &d.copied, &err) &&
-           copyInto(_plan.runtime(), core_str_from_cstr(_dist.cStr()), &d.copied, &err);
-    if (d.ok) {   /* the resources, as cp takes them (IDEResources) */
-        IDEResources files;
-        UIString     problem;
-        if (!files.expand("", _resources, &problem)) {
-            core_error_set(&err, CORE_STATUS_INVALID_ARGUMENT, "%s", problem.cStr());
-            d.ok = false;
-        }
-        for (i = 0; d.ok && i < files.count(); i++) {
-            core_strbuf_clear(&d.to);
-            core_strbuf_append_cstr(&d.to, _dist.cStr());
-            core_path_append(&d.to, core_str_from_cstr(files.to(i).cStr()));
-            d.ok = copyFile(files.from(i).cStr(), core_strbuf_cstr(&d.to), &d.copied, &err);
-        }
+    d.ok = copyFile(_plan.program().cStr(), core_strbuf_cstr(&d.to), _written, &d.copied,
+                    &err) &&
+           copyInto(_plan.runtime(), core_str_from_cstr(_dist.cStr()), _written, &d.copied,
+                    &err);
+    for (i = 0; d.ok && i < _copyFrom.count(); i++) {   /* the resources (D-143) */
+        core_strbuf_clear(&d.to);
+        core_strbuf_append_cstr(&d.to, _dist.cStr());
+        core_path_append(&d.to, core_str_from_cstr(_copyTo.at(i).cStr()));
+        d.ok = copyFile(_copyFrom.at(i).cStr(), core_strbuf_cstr(&d.to), _written, &d.copied,
+                        &err);
     }
     core_strbuf_fini(&d.from);
     core_strbuf_fini(&d.to);

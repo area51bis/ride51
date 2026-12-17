@@ -1,0 +1,114 @@
+/// text.z51 — text on the NES's screen, at the cursor in the cells (print, numbers): the 28 rows
+/// a TV shows, the nametable's 1-28 (the text's row 0 its row 1). The characters are tiles
+/// 32-127, made the first time one is printed from a font (RIDE51's 8 x 8 one, or nes_set_font's:
+/// 96 characters of 8 bytes, from the space) in the colors set (nes_set_ink, nes_set_paper: each
+/// makes the 96 tiles again, at the next character); the paper is also tile 0's at once.
+/// Made while the screen is shown, the 96 tiles take some 20 frames (screen.z51's queue): blank
+/// (nes_set_screen_visible(false)), at once. Tall and big characters (nes_print_tall,
+/// nes_print_big) are tiles from NES_BIG_TEXT_TILES (128-255), each character's made the first
+/// time it is printed so and kept (2 tiles a tall one, 4 a big one; when they are all taken they
+/// are taken again from the first), made again in new colors as the others are. The cursor
+/// (nes_set_cursor_pos) is where the next character goes; NES_TEXT_COLUMNS x NES_TEXT_ROWS
+/// cells. Past the last row the screen scrolls by the PPU's scroll (nes_scroll_up).
+import "nes/screen"
+import "nes/tiles"
+import "strings"
+
+/// the text's cells
+const NES_TEXT_COLUMNS = 32
+const NES_TEXT_ROWS = 28
+
+/// (tile_text.inc's: the cells, the first ink (palette 0's white), its calls)
+const _COLUMNS = NES_TEXT_COLUMNS
+const _ROWS = NES_TEXT_ROWS
+const _START_INK = 3
+
+inline fn _set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    nes_set_mono_tiles(first, data, n, ink, paper)
+}
+
+inline fn _put_tile(x: byte, y: byte, tile: word) {
+    nes_put_tile(x, y + 1, lo(tile))
+}
+
+inline fn _scroll_up() {
+    nes_scroll_up()
+}
+
+#include "tile_text.inc"
+
+/// the tall and big characters' tiles
+const NES_BIG_TEXT_TILES = _BIG_TEXT_TILES
+
+/// another font: 96 characters of 8 bytes, from the space (32)
+inline fn nes_set_font(f: *byte) {
+    _set_font(f)
+}
+
+/// the characters' color (the background palette's, 0-3)
+inline fn nes_set_ink(c: byte) {
+    _set_ink(c)
+}
+
+/// the color behind them, and tile 0's (the cleared cells')
+inline fn nes_set_paper(c: byte) {
+    _set_paper(c)
+}
+
+/// the 8 bytes of a character in the font (from its top line)
+inline fn nes_get_char_gfx(c: byte): *byte {
+    return _get_char_gfx(c)
+}
+
+/// where the next character goes: column x (0-31), row y (0-27) from the top left
+inline fn nes_set_cursor_pos(x: byte, y: byte) {
+    _set_cursor_pos(x, y)
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with nes_set_scroll); \n goes to the next row
+inline fn nes_print_char(c: byte) {
+    _print_char(c)
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+inline fn nes_set_scroll(on: bool) {
+    _set_scroll(on)
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn nes_print(s: *byte, n: byte = LEN_Z) {
+    _print(s, n)
+}
+
+/// a number in decimal
+inline fn nes_print_num(n: word) {
+    _print_num(n)
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: nes_print_digits(120, 5) is 00120
+inline fn nes_print_digits(n: word, count: byte) {
+    _print_digits(n, count)
+}
+
+/// a byte in hexadecimal, two digits
+inline fn nes_print_hex(b: byte) {
+    _print_hex(b)
+}
+
+/// a word in hexadecimal, four digits
+inline fn nes_print_hex_word(w: word) {
+    _print_hex_word(w)
+}
+
+/// a text twice as tall, at the cell (x, y): it takes rows y and y + 1
+inline fn nes_print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_tall(x, y, s, n)
+}
+
+/// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
+inline fn nes_print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_big(x, y, s, n)
+}
+

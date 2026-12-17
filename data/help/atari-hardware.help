@@ -1,0 +1,989 @@
+# Atari 8-bit computers' hardware (D-091, D-148): the memory and PORTB, ANTIC, GTIA,
+# POKEY, the PIA, the OS's shadow registers, vectors and calls, XEX files and cartridges, as
+# programs use them; checked against ride-atari (src/emu/atari, src/emu/pokey, src/emu/pia).
+# Register names as "Mapping Atari" gives them.
+# The format: ide/help/IDEHelpBook.h.
+book Atari 8-bit hardware
+shelf Atari 8-bit
+place 77
+platforms atari
+languages 6502asm c
+ignorecase
+text
+    Atari 8-bit computers' hardware (400, 800, 800XL, 65XE, 130XE, XE Game System), for
+    programs that talk to it straight:
+
+    - the memory: the RAM, the OS ROM, BASIC, cartridges, the 130XE's banks, which
+      [[PORTB]] maps (D000h-D7FFh the chips);
+    - ANTIC: the display list, the screen's modes, scrolling, players' and missiles' DMA,
+      the interrupts of the display (D400h-D40Fh);
+    - GTIA: the colors, players and missiles, priorities, collisions, the triggers and the
+      console keys (D000h-D01Fh);
+    - POKEY: four sound channels, timers, the keyboard, the paddles, the serial bus
+      (D200h-D20Fh);
+    - the PIA: the joysticks and, on the XL/XE, the memory's control (D300h-D303h);
+    - the OS: its shadow registers, vectors and calls; XEX files and cartridges.
+
+    Each register's topic is named as "Mapping Atari" names it, its address beside it.
+    The OS copies many registers from its shadows in the RAM each frame: a program running
+    with the OS writes the shadow ([[Shadow registers]]).
+
+# ---------------------------------------------------------------------------------------
+section Memory and timing
+
+topic CPU memory map
+also memory map
+text
+    What the 6502 sees on the XL/XE, as the OS leaves it (BASIC off):
+
+        0000h-007Fh  page zero: the OS's
+        0080h-00FFh  page zero: BASIC's or a program's
+        0100h-01FFh  the stack
+        0200h-047Fh  the OS's vectors, shadow registers, IOCBs and buffers
+        0480h-06FFh  free (0600h-06FFh: page 6, the usual place of small routines)
+        0700h-...    DOS, then the program; up to [[MEMTOP]] (the screen below the top)
+        4000h-7FFFh  the RAM, or on the 130XE an extended bank ([[130XE banks]])
+        5000h-57FFh  the self-test ROM when [[PORTB]] bit 7 is 0
+        8000h-9FFFh  the RAM, or a 16 KB cartridge's lower half
+        A000h-BFFFh  BASIC when PORTB bit 1 is 0, a cartridge, else the RAM
+        C000h-CFFFh  the OS ROM (PORTB bit 0 is 1), else the RAM
+        D000h-D0FFh  [[GTIA]] (32 registers, repeated)
+        D200h-D2FFh  [[POKEY]] (16 registers, repeated)
+        D300h-D3FFh  the [[PIA]] (4 registers, repeated)
+        D400h-D4FFh  [[ANTIC]] (16 registers, repeated)
+        D500h-D5FFh  the cartridge's control area ([[CCTL]])
+        D800h-FFFFh  the OS ROM: the floating point at D800h, the characters at E000h, the
+                     OS from E400h (or the RAM when PORTB bit 0 is 0)
+        FFFAh-FFFFh  the vectors: NMI, RESET, IRQ
+
+    A write to a ROM is lost (no RAM under it is written). The 400 and 800: [[400/800 memory
+    map]].
+see PORTB, 130XE banks, 400/800 memory map
+
+topic 400/800 memory map
+also 400 memory, 800 memory
+text
+    The 400 and 800 have no PORTB banking: the RAM from 0000h up to its size (16 KB on the
+    400, up to 48 KB on the 800; nothing above it), the left cartridge at A000h-BFFFh (8 KB,
+    or 16 KB from 8000h), the 800's right one at 8000h-9FFFh, C000h-CFFFh nothing, the 10 KB
+    OS at D800h-FFFFh. BASIC is a cartridge. Port B of the [[PIA]] reads joysticks 3 and 4.
+see CPU memory map
+
+topic PORTB
+also $D301, D301h, 0xD301, memory control
+syntax
+    lda #$fe
+    sta $d301       ; the OS off: the RAM under it (the interrupts off first)
+text
+    On the XL/XE, the PIA's port B is the memory's control (an output: the OS sets
+    [[PBCTL]] so):
+
+        bit 0    1: the OS ROM at C000h-CFFFh and D800h-FFFFh; 0: the RAM
+        bit 1    0: BASIC at A000h-BFFFh (no cartridge there)
+        bits 2-3 the 130XE's extended bank at 4000h-7FFFh
+        bit 4    0: the CPU sees the extended bank (130XE)
+        bit 5    0: ANTIC sees the extended bank (130XE)
+        bit 6    XE Game System: 0 the game ROM at A000h when BASIC is off
+        bit 7    0: the self-test ROM at 5000h-57FFh (with the OS on)
+
+    The OS sets FFh, bit 1 at 0 when BASIC starts (the machine switched on without Option
+    held). With the OS ROM off, its interrupts' handlers are gone: set the vectors in the RAM
+    first (FFFAh, FFFEh) or disable the interrupts ([[NMIEN]] 0, SEI). On the 400/800 port B
+    is joysticks 3 and 4.
+example
+    sei
+    lda #0
+    sta $d40e       ; no NMI
+    lda $d301
+    and #%11111110  ; the OS off
+    sta $d301
+see 130XE banks, CPU memory map, PBCTL
+
+topic 130XE banks
+also extended memory, banks
+text
+    The 130XE's 64 extra KB are four banks of 16 KB, shown at 4000h-7FFFh by [[PORTB]]: bits
+    2-3 choose the bank; bit 4 at 0 shows it to the CPU, bit 5 at 0 to ANTIC (so the screen
+    may be in a bank while the CPU works on the main RAM, or the other way round).
+
+        PORTB    the CPU sees (BASIC off, OS on)
+        E3h      bank 0
+        E7h      bank 1
+        EBh      bank 2
+        EFh      bank 3
+        FFh      the main RAM
+example
+    lda #$e7
+    sta $d301       ; bank 1 at 4000h
+    lda #1
+    sta $4000
+    lda #$ff
+    sta $d301       ; the main RAM again
+see PORTB
+
+topic Timing
+also scan lines, frame, cycles
+text
+    The CPU runs at 1.79 MHz (NTSC) or 1.77 MHz (PAL). A scan line is 114 CPU cycles (228
+    color clocks); a frame 262 lines (NTSC, 59.92 Hz) or 312 (PAL, 49.86 Hz). ANTIC draws
+    lines 8-247; the vertical blank starts at line 248 (its NMI, the [[VBI]]).
+
+    ANTIC stops the CPU for its DMA: the refresh (9 cycles a line), the display list, the
+    players and missiles, the screen's bytes and the characters' shapes. A program's speed
+    depends on the screen's mode and width: with [[DMACTL]] 0 the CPU has every cycle but
+    the refresh's. [[WSYNC]] waits for a line's end; [[VCOUNT]] says the line.
+see VCOUNT, WSYNC, DMACTL
+
+topic Interrupts
+also NMI, IRQ
+text
+    The NMI comes from ANTIC: the vertical blank ([[VBI]], line 248), a display list
+    interrupt ([[DLI]]) and, on the 400/800, the Reset key; [[NMIEN]] enables them and
+    [[NMIST]] says which. The OS's handler jumps through VDSLST (0200h) for a DLI and
+    through VVBLKI (0222h) for the VBI.
+
+    The IRQ comes from POKEY (its timers, the keyboard, Break, the serial bus; [[IRQEN]],
+    IRQST) and the PIA (the serial bus's lines). The OS's handler jumps through VIMIRQ
+    (0216h), and to the vectors for each source (VKEYBD 0208h, VTIMR1 0210h, ...).
+see VBI, DLI, NMIEN, IRQEN
+
+# ---------------------------------------------------------------------------------------
+section ANTIC
+
+topic ANTIC
+also display processor
+text
+    ANTIC reads a [[Display list]] and the screen's memory by DMA and gives GTIA what to
+    draw, line by line; it reads the players' and missiles' shapes, scrolls finely, gives
+    the NMIs ([[VBI]], [[DLI]]) and holds the CPU on [[WSYNC]]. Its registers, at D400h:
+
+        D400h  [[DMACTL]]   D401h  [[CHACTL]]   D402h  [[DLISTL]]   D403h  DLISTH
+        D404h  [[HSCROL]]   D405h  [[VSCROL]]   D407h  [[PMBASE]]   D409h  [[CHBASE]]
+        D40Ah  [[WSYNC]]    D40Bh  [[VCOUNT]]   D40Ch  [[PENH]]     D40Dh  PENV
+        D40Eh  [[NMIEN]]    D40Fh  [[NMIST]]
+see Display list, ANTIC modes
+
+topic Display list
+also display list instructions, LMS, JVB
+text
+    ANTIC's program: an instruction a mode line, from [[DLISTL]]:
+
+        00h-70h  1-8 blank lines (bits 4-6: the lines less 1): 70h is 8
+        01h      jump to the address that follows (a blank line)
+        41h      jump to the address that follows and wait for the next frame (JVB):
+                 the list's end
+        02h-0Fh  a mode line of [[ANTIC modes|ANTIC mode]] 2-F
+          +40h   LMS: the screen's memory from the address that follows (2 bytes)
+          +20h   vertical scroll ([[VSCROL]])
+          +10h   horizontal scroll ([[HSCROL]])
+          +80h   a [[DLI]] on the mode line's last line (also on a blank or a jump)
+
+    The list's 1 KB, and the screen's 4 KB, wrap within themselves: an LMS is needed to
+    cross a 4 KB boundary. The OS's lists start with 3 × 70h (24 blank lines).
+example
+    dlist   .byte $70,$70,$70       ; 24 blank lines
+            .byte $42               ; mode 2 and LMS
+            .word screen
+            .rept 23
+            .byte $02               ; 23 more lines of mode 2
+            .endr
+            .byte $41               ; JVB
+            .word dlist
+see DLISTL, ANTIC modes, DLI
+
+topic ANTIC modes
+also ANTIC mode, GRAPHICS modes, screen modes
+text
+    A mode line's mode (the OS's GRAPHICS number beside it), its scan lines, its bytes on a
+    normal width (40 or 20 or 10) and its pixels:
+
+        2  (GR. 0)   8 lines  40  text, 8 × 8 hires: 1 bits COLPF1's luma on COLPF2
+        3            10       40  text, characters 60h-7Fh 2 lines lower (descenders)
+        4  (GR. 12)  8        40  text, 4 × 8 pixels of 2 bits: BAK, PF0-PF2 (PF3 for 11
+                                  with the name's bit 7)
+        5  (GR. 13)  16       40  as mode 4, twice as tall
+        6  (GR. 1)   8        20  text, 64 characters, 1 bits in PF0-PF3 by the name's bits
+                                  6-7
+        7  (GR. 2)   16       20  as mode 6, twice as tall
+        8  (GR. 3)   8        10  4 pixels of 2 bits: BAK, PF0-PF2
+        9  (GR. 4)   4        10  8 pixels of 1 bit: BAK, PF0
+        A  (GR. 5)   4        20  4 pixels of 2 bits
+        B  (GR. 6)   2        20  8 pixels of 1 bit
+        C  (GR. 14)  1        20  8 pixels of 1 bit
+        D  (GR. 7)   2        40  4 pixels of 2 bits
+        E  (GR. 15)  1        40  4 pixels of 2 bits (160 × 192 with 192 lines)
+        F  (GR. 8)   1        40  hires: 320 × 192, as mode 2's colors
+
+    Text modes take the characters' shapes from [[CHBASE]]; the screen's codes are not
+    ATASCII (20h-5Fh are 00h-3Fh, 00h-1Fh are 40h-5Fh). GTIA's modes (GRAPHICS 9-11) are
+    mode F with [[PRIOR]] bits 6-7.
+see Display list, CHBASE, Colors
+
+topic DMACTL
+also $D400, D400h, 0xD400, SDMCTL, $022F, 022Fh
+text
+    ANTIC's DMA (the OS's shadow SDMCTL at 022Fh):
+
+        bits 1-0 the playfield's width: 00 none, 01 narrow (128 color clocks, 32 bytes),
+                 10 normal (160, 40), 11 wide (192, 48)
+        bit 2    the missiles' DMA
+        bit 3    the players' DMA
+        bit 4    players and missiles of one line (0: two lines)
+        bit 5    the display list's DMA
+
+    The OS leaves 22h. 0 gives the CPU nearly every cycle (a blank screen); GTIA takes the
+    players' and missiles' bytes only with [[GRACTL]].
+example
+    lda #0
+    sta $022f       ; the screen off at the next VBI (faster)
+see GRACTL, PMBASE, Timing
+
+topic CHACTL
+also $D401, D401h, 0xD401, CHACT, $02F3, 02F3h
+text
+    The characters (modes 2 and 3; the OS's shadow CHACT at 02F3h): bit 0 a character with
+    bit 7 set is blank, bit 1 such a character is inverse, bit 2 every character upside
+    down. The OS leaves 2: inverse characters.
+see ANTIC modes, CHBASE
+
+topic DLISTL
+also $D402, D402h, 0xD402, DLISTH, $D403, D403h, SDLSTL, $0230, 0230h, SDLSTH
+text
+    The [[Display list]]'s address (D402h low, D403h high; the OS's shadow SDLSTL at
+    0230h-0231h, copied in the VBI). Write the shadow, or the registers with the display
+    list's DMA off or within the vertical blank, so ANTIC does not read half an address.
+example
+    lda #<dlist
+    sta $0230
+    lda #>dlist
+    sta $0231       ; the new list from the next frame
+see Display list
+
+topic HSCROL
+also $D404, D404h, 0xD404, fine scroll
+text
+    The horizontal fine scroll, 0-15 color clocks, of the mode lines with bit 4 (10h): a
+    higher value moves the picture right. Such a line reads a wider screen (a normal width
+    as a wide one), so the bytes beyond the edges come in as it scrolls; past 16 (or 4
+    bytes), move the line's LMS address instead.
+see VSCROL, Display list
+
+topic VSCROL
+also $D405, D405h, 0xD405
+text
+    The vertical fine scroll, 0-15 lines: the first mode line with bit 5 (20h) after one
+    without starts at its line VSCROL (the picture moved up), the first line without it
+    after them ends at its line VSCROL. Past a mode line's height, move the LMS address.
+see HSCROL, Display list
+
+topic PMBASE
+also $D407, D407h, 0xD407, player missile base
+text
+    The players' and missiles' memory, its page's high byte: 2 KB aligned with one-line
+    resolution, 1 KB with two lines ([[DMACTL]] bit 4). Within it:
+
+                   two lines   one line
+        missiles   +180h       +300h      (2 bits each, missile 0 bits 1-0)
+        player 0   +200h       +400h
+        player 1   +280h       +500h
+        player 2   +300h       +600h
+        player 3   +380h       +700h
+
+    A byte a line (or two): its bits are the player's 8 pixels in that line; the line
+    number is the offset (the top of the screen is about 16 with two lines, 32 with one).
+see Players and missiles, DMACTL, GRACTL
+
+topic CHBASE
+also $D409, D409h, 0xD409, CHBAS, $02F4, 02F4h, character set, font
+text
+    The characters' shapes, their page's high byte (the OS's shadow CHBAS at 02F4h; E0h, the
+    ROM's): 1 KB aligned (modes 2-5, 128 characters of 8 bytes), 512 bytes (modes 6 and 7,
+    64 characters). Each character's 8 bytes are its rows, from the top.
+example
+    lda #>font      ; a font of the program's, 1 KB aligned
+    sta $02f4
+see ANTIC modes, CHACTL
+
+topic WSYNC
+also $D40A, D40Ah, 0xD40A, wait for sync
+syntax
+    sta $d40a       ; any value
+text
+    A write holds the CPU until the end of the line ANTIC draws (its cycle 105), so the next
+    instruction runs at the start of the next line's horizontal blank: colors changed so
+    reach the screen from the next line. In a [[DLI]], a write before changing a color keeps
+    the change off the visible line.
+example
+    loop:   lda $d40b       ; the rainbow: a color a line
+            sta $d40a
+            sta $d01a
+            jmp loop
+see VCOUNT, DLI
+
+topic VCOUNT
+also $D40B, D40Bh, 0xD40B
+text
+    The line ANTIC draws, halved: 0-130 (NTSC) or 0-155 (PAL). The visible picture is 4-123.
+example
+    wait:   lda $d40b
+            cmp #124
+            bne wait        ; the vertical blank's start
+see WSYNC, Timing
+
+topic PENH
+also $D40C, D40Ch, 0xD40C, PENV, $D40D, D40Dh, light pen
+text
+    The light pen's position when its trigger was last seen: PENH the color clock, PENV the
+    line halved (as [[VCOUNT]]).
+
+topic NMIEN
+also $D40E, D40Eh, 0xD40E
+text
+    The NMIs enabled: bit 7 a [[DLI]], bit 6 the [[VBI]] (bit 5 the Reset key, on the
+    400/800, is always on). The OS leaves 40h; a program that uses DLIs writes C0h after
+    setting VDSLST ([[DLI]]).
+example
+    lda #<dli
+    sta $0200
+    lda #>dli
+    sta $0201
+    lda #$c0
+    sta $d40e
+see NMIST, DLI, VBI
+
+topic NMIST
+also $D40F, D40Fh, 0xD40F, NMIRES
+text
+    Read: which NMI came (bit 7 a DLI, bit 6 the VBI, bit 5 the Reset key on the 400/800).
+    A write (NMIRES) clears it. The OS's NMI handler reads it to jump through VDSLST
+    ([[DLI]]) or VVBLKI ([[VBI]]).
+see NMIEN
+
+topic DLI
+also display list interrupt, VDSLST, $0200, 0200h
+text
+    A mode line with bit 7 (80h) gives an NMI on its last scan line (cycle 8), when
+    [[NMIEN]] bit 7 is set; the OS's handler jumps through VDSLST (0200h-0201h). A DLI
+    changes registers for the lines below it (colors, [[CHBASE]], [[HPOSP0|positions]]);
+    a write to [[WSYNC]] first waits for the line's end. The handler keeps the registers it
+    uses and ends with RTI.
+example
+    dli:    pha
+            lda #$34        ; red
+            sta $d40a       ; WSYNC
+            sta $d01a       ; COLBK
+            pla
+            rti
+see NMIEN, Display list, WSYNC
+
+topic VBI
+also vertical blank interrupt, VVBLKI, $0222, 0222h, VVBLKD, $0224, 0224h, SETVBV, $E45C
+text
+    The NMI at line 248, the vertical blank. The OS's handler jumps through VVBLKI
+    (0222h-0223h: the OS's own, SYSVBV E45Fh: the clock, the shadow registers, the
+    timers, the keys repeated), which ends through VVBLKD (0224h-0225h: the program's
+    deferred one, XITVBV E462h to end). Set them through SETVBV (E45Ch): A 6 (VVBLKI) or 7
+    (VVBLKD), X the address's high byte, Y its low; a deferred handler ends with JMP
+    XITVBV, an immediate one with JMP SYSVBV.
+example
+    ldy #<vbi
+    ldx #>vbi
+    lda #7
+    jsr $e45c       ; SETVBV: vbi deferred
+    ...
+    vbi:    inc count
+            jmp $e462       ; XITVBV
+see NMIEN, Shadow registers, RTCLOK
+
+# ---------------------------------------------------------------------------------------
+section GTIA
+
+topic GTIA
+also color chip, CTIA
+text
+    GTIA draws what ANTIC gives with its colors, adds the players and missiles, decides
+    their priorities and collisions, reads the triggers and the console keys. Written:
+
+        D000h-D003h  [[HPOSP0]]   D004h-D007h  [[HPOSM0]]   D008h-D00Bh  [[SIZEP0]]
+        D00Ch        [[SIZEM]]    D00Dh-D010h  [[GRAFP0]]   D011h        [[GRAFM]]
+        D012h-D015h  [[COLPM0]]   D016h-D019h  [[COLPF0]]   D01Ah        [[COLBK]]
+        D01Bh        [[PRIOR]]    D01Ch        [[VDELAY]]   D01Dh        [[GRACTL]]
+        D01Eh        [[HITCLR]]   D01Fh        [[CONSOL]]
+
+    Read: D000h-D00Fh the [[Collisions]], D010h-D013h [[TRIG0]]-TRIG3, D014h [[PAL]],
+    D01Fh CONSOL.
+see Colors, Players and missiles
+
+topic Colors
+also color, palette, hue, luminance
+text
+    A color is a byte: bits 7-4 the hue, bits 3-1 the luminance (bit 0 unused but in the
+    GTIA's 16-luma mode):
+
+        hue  0 gray       4 red-orange    8 blue        C green
+             1 gold       5 pink          9 light blue  D yellow-green
+             2 orange     6 purple        A turquoise   E orange-green
+             3 red        7 purple-blue   B green-blue  F light orange
+
+    luma 0 is dark, 14 (0Eh) bright: 00h black, 0Eh white, 34h a red, 94h a blue, C6h a
+    green. The registers: [[COLPM0]] (players), [[COLPF0]] (the playfield), [[COLBK]] (the
+    background); the OS's shadows: [[Shadow registers]].
+see COLPF0, COLBK, Shadow registers
+
+topic Players and missiles
+also player missile graphics, PMG, sprites
+text
+    Four players of 8 pixels and four missiles of 2, as tall as the screen: each a byte a
+    line ([[GRAFP0]], [[GRAFM]]) at a horizontal position ([[HPOSP0]], [[HPOSM0]]) and
+    width ([[SIZEP0]], [[SIZEM]]), a color ([[COLPM0]]; a missile its player's). Moved
+    down by where their bytes are in their memory.
+
+    With DMA, ANTIC reads their bytes each line from [[PMBASE]]: set PMBASE, [[DMACTL]]'s
+    bits 2-3 (and 4: one-line resolution) and [[GRACTL]] bits 0-1. Without it, write
+    GRAFP0 in each line ([[WSYNC]], a [[DLI]]). [[PRIOR]] orders them and the playfield;
+    [[Collisions]] say what they touched.
+example
+            lda #>pm        ; 2 KB of PM memory, one-line resolution
+            sta $d407
+            lda #$3e
+            sta $022f       ; SDMCTL: players, missiles, one line, normal width
+            lda #3
+            sta $d01d       ; GRACTL: GTIA takes them
+            lda #120
+            sta $d000       ; player 0 at 120
+            lda #$46
+            sta $02c0       ; PCOLR0: its color
+see PMBASE, HPOSP0, GRAFP0, PRIOR
+
+topic HPOSP0
+also $D000, D000h, 0xD000, HPOSP1, $D001, HPOSP2, $D002, HPOSP3, $D003, horizontal position
+text
+    Written: player n's horizontal position (D000h + n), in color clocks: 48 is the normal
+    playfield's left edge, 208 its right one (32-223 on a wide one); 0, or 222 and above,
+    hide it. Read, the same addresses are [[Collisions]].
+see HPOSM0, Players and missiles
+
+topic HPOSM0
+also $D004, D004h, 0xD004, HPOSM1, $D005, HPOSM2, $D006, HPOSM3, $D007
+text
+    Written: missile n's horizontal position (D004h + n), as [[HPOSP0]]'s.
+see HPOSP0, GRAFM
+
+topic SIZEP0
+also $D008, D008h, 0xD008, SIZEP1, $D009, SIZEP2, $D00A, SIZEP3, $D00B
+text
+    Player n's width (D008h + n), bits 1-0: 00 or 10 normal (a pixel a color clock), 01
+    double, 11 four times.
+see SIZEM
+
+topic SIZEM
+also $D00C, D00Ch, 0xD00C
+text
+    The missiles' widths, 2 bits each as [[SIZEP0]]'s: missile 0 bits 1-0, missile 3 bits
+    7-6.
+
+topic GRAFP0
+also $D00D, D00Dh, 0xD00D, GRAFP1, $D00E, GRAFP2, $D00F, GRAFP3
+text
+    Player n's 8 pixels (D00Dh + n; GRAFP3 is D010h), bit 7 the leftmost: what it shows on
+    each line until written again. With the players' DMA ([[GRACTL]] bit 1), ANTIC writes
+    them every line or two.
+see Players and missiles, GRAFM
+
+topic GRAFM
+also $D011, D011h, 0xD011
+text
+    The missiles' pixels: missile 0 bits 1-0, missile 3 bits 7-6 (bits 7 and 6 its left and
+    right pixels).
+see GRAFP0, SIZEM
+
+topic COLPM0
+also $D012, D012h, 0xD012, COLPM1, $D013, COLPM2, $D014, COLPM3, $D015, PCOLR0, $02C0, PCOLR1, $02C1, PCOLR2, $02C2, PCOLR3, $02C3
+text
+    Player and missile n's color (D012h + n; the OS's shadows PCOLR0-PCOLR3 at
+    02C0h-02C3h). Read, D014h is [[PAL]].
+see Colors, Players and missiles
+
+topic COLPF0
+also $D016, D016h, 0xD016, COLPF1, $D017, COLPF2, $D018, COLPF3, $D019, COLOR0, $02C4, COLOR1, $02C5, COLOR2, $02C6, COLOR3, $02C7
+text
+    The playfield's four colors (D016h + n; the OS's shadows COLOR0-COLOR3 at
+    02C4h-02C7h). In text mode 2 (and hires F), COLPF2 is the background and COLPF1's
+    luminance the characters'; COLPF3 is the fifth player's ([[PRIOR]] bit 4).
+example
+    lda #$94
+    sta $02c6       ; COLOR2: a blue background for the text
+    lda #$0e
+    sta $02c5       ; COLOR1: white characters
+see Colors, COLBK
+
+topic COLBK
+also $D01A, D01Ah, 0xD01A, COLOR4, $02C8, 02C8h, background
+text
+    The background's and the border's color (the OS's shadow COLOR4 at 02C8h). In the GTIA
+    16-luma and 16-hue modes, its hue or luminance.
+see Colors, COLPF0
+
+topic PRIOR
+also $D01B, D01Bh, 0xD01B, GPRIOR, $026F, 026Fh, priority
+text
+    Who covers whom, and GTIA's modes (the OS's shadow GPRIOR at 026Fh):
+
+        bit 0    players 0-3 over the whole playfield
+        bit 1    players 0-1, the playfield, players 2-3
+        bit 2    the playfield over the players
+        bit 3    PF0-PF1, the players, PF2-PF3
+        bit 4    the fifth player: the missiles in COLPF3's color
+        bit 5    multicolor players: 0 with 1, 2 with 3, their colors ORed where they meet
+        bits 7-6 GTIA's modes on mode F: 01 16 lumas of COLBK's hue (GR. 9), 10 nine colors
+                 from the registers (GR. 10), 11 16 hues of COLBK's luma (GR. 11)
+
+    With none of bits 0-3 (or several), the colors are ORed where they meet.
+see Players and missiles, Colors
+
+topic VDELAY
+also $D01C, D01Ch, 0xD01C
+text
+    With two-line players and missiles: bit n (missiles 0-3 in bits 0-3, players 0-3 in
+    bits 4-7) takes the object's bytes on odd lines only, moving it a line down.
+
+topic GRACTL
+also $D01D, D01Dh, 0xD01D
+text
+    Bit 0: GTIA takes the missiles' bytes from ANTIC's DMA; bit 1: the players'; bit 2: the
+    triggers latch (a press read as held until bit 2 is cleared).
+see DMACTL, Players and missiles
+
+topic HITCLR
+also $D01E, D01Eh, 0xD01E
+text
+    Any write clears every [[Collisions|collision]] bit.
+
+topic Collisions
+also M0PF, M1PF, M2PF, M3PF, P0PF, P1PF, P2PF, P3PF, M0PL, M1PL, M2PL, M3PL, P0PL, P1PL, P2PL, P3PL, collision
+text
+    Read at D000h-D00Fh, what each object has touched since [[HITCLR]], a bit each (bit n:
+    playfield color n, or player n):
+
+        D000h-D003h  M0PF-M3PF   missile n with the playfield
+        D004h-D007h  P0PF-P3PF   player n with the playfield
+        D008h-D00Bh  M0PL-M3PL   missile n with players
+        D00Ch-D00Fh  P0PL-P3PL   player n with other players
+
+    Only what is drawn on the visible screen collides; in hires modes the 1 bits are PF2.
+example
+    lda $d004       ; P0PF
+    and #%0001      ; player 0 met COLPF0's color?
+    bne hit
+    sta $d01e       ; HITCLR, for the next frame
+see HITCLR, Players and missiles
+
+topic TRIG0
+also $D010, D010h, 0xD010, TRIG1, TRIG2, TRIG3, STRIG0, $0284, 0284h, STRIG1, $0285, trigger, fire button
+text
+    Read: joystick n's trigger (D010h + n), bit 0: 0 while pressed (the OS's shadows
+    STRIG0-STRIG1 at 0284h-0285h). On the XL/XE TRIG2 reads 1 and TRIG3 a cartridge's
+    presence (1: in). [[GRACTL]] bit 2 latches them.
+example
+    lda $d010
+    beq fire        ; joystick 1's trigger down
+see PORTA, GRACTL
+
+topic PAL
+also PAL register
+text
+    Read at D014h: bits 3-1 are 000 on a PAL machine, 111 on an NTSC one.
+example
+    lda $d014
+    and #$0e
+    beq pal
+see Timing
+
+topic CONSOL
+also $D01F, D01Fh, 0xD01F, console keys, Start, Select, Option
+text
+    Read: the console keys, 0 while pressed: bit 0 Start, bit 1 Select, bit 2 Option.
+    Written: bit 3 moves the speaker's cone (the OS's key click); write 8 to read the keys.
+    The OS writes 8 each frame.
+example
+    lda $d01f
+    and #1
+    beq start       ; Start pressed
+see PORTA
+
+# ---------------------------------------------------------------------------------------
+section POKEY
+
+topic POKEY
+also sound chip
+text
+    POKEY makes the sound (four channels), counts its timers, scans the keyboard, counts the
+    paddles and runs the serial bus. Written:
+
+        D200h-D207h  [[AUDF1]] and [[AUDC1]] for channels 1-4 (pairs)
+        D208h  [[AUDCTL]]   D209h  [[STIMER]]   D20Ah  SKRES    D20Bh  [[POTGO]]
+        D20Dh  [[SEROUT]]   D20Eh  [[IRQEN]]    D20Fh  [[SKCTL]]
+
+    Read: D200h-D207h [[POT0]]-POT7, D208h ALLPOT, D209h [[KBCODE]], D20Ah [[RANDOM]],
+    D20Dh SERIN, D20Eh IRQST, D20Fh SKSTAT.
+see Sound
+
+topic Sound
+also tone, frequency, note
+text
+    Each channel divides a clock by AUDF + 1 and changes its output at each count's end;
+    AUDC gives the output's kind (a pure tone, or noise) and its volume. The pure tone's
+    frequency:
+
+        on the 64 kHz clock    63 921 / (2 × (AUDF + 1)) Hz (NTSC; PAL 63 337)
+        on the 15 kHz clock    15 700 / (2 × (AUDF + 1)) Hz (AUDCTL bit 0)
+        on 1.79 MHz            1 789 790 / (2 × (AUDF + 4)) Hz (channels 1 and 3)
+        a joined pair          1 789 790 / (2 × (AUDF + 7)) Hz (16 bits)
+
+    So A (440 Hz) on the 64 kHz clock is AUDF 71. The OS leaves [[AUDCTL]] 0 and [[SKCTL]]
+    3 (a must for sound).
+example
+    lda #71
+    sta $d200       ; AUDF1: A, 440 Hz
+    lda #$a8
+    sta $d201       ; AUDC1: a pure tone, volume 8
+see AUDF1, AUDC1, AUDCTL
+
+topic AUDF1
+also $D200, D200h, 0xD200, AUDF2, $D202, AUDF3, $D204, AUDF4, $D206
+text
+    Channel n's divisor (D200h + 2 × (n - 1)): its period is AUDF + 1 clocks ([[Sound]]).
+    Two joined channels ([[AUDCTL]] bits 4 and 3) make a 16-bit divisor, the low byte in
+    channel 1 (or 3).
+see Sound, AUDC1
+
+topic AUDC1
+also $D201, D201h, 0xD201, AUDC2, $D203, AUDC3, $D205, AUDC4, $D207
+text
+    Channel n's control (D201h + 2 × (n - 1)):
+
+        bits 7-5 the distortion: 101 or 111 a pure tone (A0h); noises: 000 the 5- and
+                 17-bit, 001 or 011 the 5-bit, 010 the 5- and 4-bit, 100 the 17-bit, 110
+                 the 4-bit
+        bit 4    the volume alone: the output held on (for samples: write the volume)
+        bits 3-0 the volume, 0-15
+see Sound, AUDF1
+
+topic AUDCTL
+also $D208, D208h, 0xD208, ALLPOT
+text
+    The channels' clocks and links (POKEY's audio control):
+
+        bit 7    the 17-bit noise made 9-bit
+        bit 6    channel 1 on 1.79 MHz
+        bit 5    channel 3 on 1.79 MHz
+        bit 4    channels 1 and 2 joined (16 bits, heard on 2)
+        bit 3    channels 3 and 4 joined (16 bits, heard on 4)
+        bit 2    a high-pass filter on channel 1, clocked by channel 3
+        bit 1    a high-pass filter on channel 2, clocked by channel 4
+        bit 0    the 15 kHz clock (0: 64 kHz)
+
+    Read at D208h, ALLPOT: bit n is 1 while paddle n is still being counted.
+see Sound, POT0
+
+topic STIMER
+also $D209, D209h, 0xD209
+text
+    Any write starts every channel's count again from its AUDF (and their outputs): the
+    timers' IRQs then come in step. Read, D209h is [[KBCODE]].
+see IRQEN
+
+topic POTGO
+also $D20B, D20Bh, 0xD20B
+text
+    Any write starts counting the paddles again: [[POT0]]'s values are ready a frame later.
+    The OS writes it each frame.
+see POT0
+
+topic POT0
+also POT1, POT2, POT3, POT4, POT5, POT6, POT7, PADDL0, $0270, 0270h, paddles
+text
+    Read at D200h-D207h: paddle n's position, 1-228 (the lines counted since [[POTGO]]); 228
+    with none plugged in. The OS's shadows PADDL0-PADDL7 at 0270h-0277h; their triggers are
+    the joysticks' left and right lines ([[PORTA]]).
+see POTGO, AUDCTL
+
+topic SEROUT
+also $D20D, D20Dh, 0xD20D, SERIN
+text
+    Written: the serial bus's next byte to send; read (SERIN): the byte received. The OS's
+    SIO uses them ([[SIOV]]).
+see SIOV, SKCTL
+
+topic IRQEN
+also $D20E, D20Eh, 0xD20E, IRQST, POKMSK, $0010, 0010h
+text
+    Written: POKEY's IRQs enabled (the OS's copy POKMSK at 0010h); read (IRQST): those that
+    came, 0 the active ones. Clearing a bit clears its IRQ.
+
+        bit 7    Break
+        bit 6    a key
+        bit 5    a byte received
+        bit 4    the next byte to send wanted
+        bit 3    the byte sent
+        bit 2    timer 4 (channel 4's count's end)
+        bit 1    timer 2
+        bit 0    timer 1
+
+    The OS's IRQ handler jumps for timer 1 through VTIMR1 (0210h), timer 2 VTIMR2 (0212h),
+    timer 4 VTIMR4 (0214h), a key VKEYBD (0208h).
+example
+    lda #<timer
+    sta $0210       ; VTIMR1
+    lda #>timer
+    sta $0211
+    lda $10
+    ora #1
+    sta $10         ; POKMSK
+    sta $d20e       ; timer 1's IRQ on
+    sta $d209       ; STIMER
+see Interrupts, STIMER
+
+topic SKCTL
+also $D20F, D20Fh, 0xD20F, SKSTAT, SSKCTL, $0232, 0232h, SKRES
+text
+    Written: the serial port's and keyboard's control (the OS's shadow SSKCTL at 0232h): bit
+    0 the keyboard's debounce, bit 1 the keyboard scanned, bit 2 the paddles' fast count,
+    bit 3 two tones (the tape), bits 6-4 the serial clocks, bit 7 Break on the output. Both
+    bits 1-0 at 0 reset POKEY's counters and noises; the OS leaves 3.
+
+    Read (SKSTAT), 0 when true: bit 7 a framing error, bit 6 an overrun, bit 5 a keyboard
+    overrun, bit 4 the serial input's line, bit 3 Shift down, bit 2 a key down. SKRES
+    (D20Ah, any write) clears bits 7-5.
+see KBCODE, SEROUT
+
+topic KBCODE
+also keyboard, CH, $02FC, 02FCh
+text
+    Read: the last key's code: bits 5-0 the key, bit 6 Shift, bit 7 Control. The OS puts it
+    in CH (02FCh) as the key goes down (FFh: none taken), which a program reads and sets to
+    FFh. Some codes: 0Ch Return, 21h Space, 1Ch Esc, 2Ch Tab, 34h Delete, 3Fh A, 15h B, 12h
+    C, 3Ah D, 2Ah E, 1Fh 1, 1Eh 2, 1Ah 3, 18h 4. The console keys are [[CONSOL]]'s, Break an
+    IRQ ([[IRQEN]] bit 7).
+example
+    wait:   lda $02fc
+            cmp #$ff
+            beq wait        ; until a key
+            ldx #$ff
+            stx $02fc
+see SKCTL, CONSOL
+
+topic RANDOM
+also $D20A, D20Ah, 0xD20A
+text
+    Read: 8 bits of the 17-bit noise (9-bit with [[AUDCTL]] bit 7), new every cycle: a
+    random number.
+example
+    lda $d20a
+    and #$0f        ; 0-15
+
+# ---------------------------------------------------------------------------------------
+section PIA
+
+topic PIA
+also 6520
+text
+    The PIA reads the joysticks and, on the XL/XE, controls the memory:
+
+        D300h  [[PORTA]]   joysticks 1 and 2
+        D301h  [[PORTB]]   the memory (XL/XE); joysticks 3 and 4 (400/800)
+        D302h  [[PACTL]]   port A's control, the tape's motor
+        D303h  [[PBCTL]]   port B's control, the serial bus's command line
+
+topic PORTA
+also $D300, D300h, 0xD300, STICK0, $0278, 0278h, STICK1, $0279, joystick
+text
+    Joysticks 1 (bits 3-0) and 2 (bits 7-4): up, down, left, right, 0 while pushed (the
+    OS's shadows STICK0 and STICK1 at 0278h-0279h, 0-15):
+
+        15  none      14 up         13 down       11 left       7 right
+        10  up left   6 up right    9 down left   5 down right
+
+    The triggers are GTIA's [[TRIG0]].
+example
+    lda $0278       ; STICK0
+    and #%0100      ; left?
+    beq left
+see TRIG0, PACTL
+
+topic PACTL
+also $D302, D302h, 0xD302
+text
+    Port A's control: bit 2 at 1 makes D300h the port (0: its direction register); bit 3
+    the program recorder's motor (0: on); bit 7 the serial bus's proceed line's IRQ (bit 0
+    enables it).
+see PORTA
+
+topic PBCTL
+also $D303, D303h, 0xD303
+text
+    Port B's control: bit 2 at 1 makes D301h the port (0: its direction register, where a 1
+    bit is an output); bit 3 the serial bus's command line (0: a command frame follows); bit
+    7 the interrupt line's IRQ (bit 0 enables it).
+see PORTB
+
+# ---------------------------------------------------------------------------------------
+section OS
+
+topic Shadow registers
+also shadows
+text
+    The OS copies these from the RAM to the chips in each [[VBI]] (or reads them into it):
+    a program running with the OS writes the shadow, as a write to the chip is undone at
+    the next frame.
+
+        022Fh  SDMCTL   [[DMACTL]]        026Fh  GPRIOR   [[PRIOR]]
+        0230h  SDLSTL   [[DLISTL]]        02C0h  PCOLR0   [[COLPM0]] (to 02C3h)
+        02C4h  COLOR0   [[COLPF0]] (to 02C7h)  02C8h  COLOR4   [[COLBK]]
+        02F3h  CHACT    [[CHACTL]]        02F4h  CHBAS    [[CHBASE]]
+        0232h  SSKCTL   [[SKCTL]]         0010h  POKMSK   [[IRQEN]] (its copy)
+        0270h  PADDL0   [[POT0]] (read)   0278h  STICK0   [[PORTA]] (read)
+        0284h  STRIG0   [[TRIG0]] (read)  02FCh  CH       [[KBCODE]] (a key)
+
+    A [[DLI]] writes the chips themselves, for its lines only.
+see VBI
+
+topic RTCLOK
+also $0012, 0012h, $0014, 0014h, clock, jiffies
+text
+    The OS's frame counter, three bytes at 0012h-0014h (0014h the lowest), counted up in
+    each [[VBI]]: 50 a second on PAL, 60 on NTSC.
+example
+            lda $14
+    wait:   cmp $14
+            beq wait        ; the next frame
+see VBI
+
+topic ATRACT
+also $004D, 004Dh, attract mode
+text
+    The attract mode's counter: the OS counts it up every 256 frames; from 80h it changes
+    the colors so the screen does not burn. A key sets it to 0; a game writes 0 to it each
+    frame.
+
+topic SAVMSC
+also $0058, 0058h, screen memory
+text
+    The screen's address (0058h-0059h), where the OS's editor and GRAPHICS put it: the top
+    left byte. In text mode 0, 40 bytes a row, in the screen's codes ([[ANTIC modes]]).
+example
+    lda $58
+    sta $80
+    lda $59
+    sta $81
+    ldy #0
+    lda #$21        ; "A" as a screen code
+    sta ($80),y     ; at the top left
+see ANTIC modes, MEMTOP
+
+topic MEMTOP
+also $02E5, 02E5h, MEMLO, $02E7, 02E7h
+text
+    MEMLO (02E7h-02E8h): the first free byte above the OS and DOS; MEMTOP (02E5h-02E6h): the
+    last below the screen. A program's memory is between them.
+see CPU memory map
+
+topic CIOV
+also $E456, E456h, 0xE456, CIO, IOCB, ICCOM, $0342, ICBAL, $0344, ICBLL, $0348, ICAX1, $034A
+text
+    The OS's central I/O: X the IOCB × 16 (IOCB 0 is the editor, E:, open from the start),
+    its fields set at 0340h + X, then JSR CIOV; Y the status (1: done; above 127 an error,
+    the N flag set).
+
+        0342h  ICCOM  the command: 3 open, 5 get a line, 7 get bytes, 9 put a line (ends
+                      with 9Bh), 11 put bytes, 12 close, 13 status
+        0344h  ICBAL  the buffer's address (a device's name to open: "D:FILE.DAT")
+        0348h  ICBLL  the buffer's length
+        034Ah  ICAX1  open: 4 read, 8 write, 12 both
+
+    ATASCII 7Dh clears the editor's screen; 9Bh is the end of a line.
+example
+    ldx #0          ; IOCB 0, E:
+    lda #9          ; put a line
+    sta $0342,x
+    lda #<text
+    sta $0344,x
+    lda #>text
+    sta $0345,x
+    lda #40
+    sta $0348,x
+    lda #0
+    sta $0349,x
+    jsr $e456
+see SIOV
+
+topic SIOV
+also $E459, E459h, 0xE459, SIO, DCB
+text
+    The OS's serial I/O: a device's command through the device control block at 0300h
+    (DDEVIC 31h a disk drive, DUNIT its number, DCOMND R 52h read a sector, W 57h write,
+    DSTATS 40h read or 80h write, DBUFLO/DBUFHI, DTIMLO, DBYTLO/DBYTHI, DAUX1/DAUX2 the
+    sector), then JSR SIOV; Y the status. ride-atari's fast load does a disk's or the
+    recorder's calls at once.
+see CIOV
+
+topic OS vectors
+also WARMSV, $E474, COLDSV, $E477, VKEYBD, $0208, VIMIRQ, $0216, CDTMV1, $0218
+text
+    The OS's entry points (JSR or JMP):
+
+        E453h  DSKINV  a disk's sector (through SIO)
+        E456h  [[CIOV]]
+        E459h  [[SIOV]]
+        E45Ch  SETVBV  a [[VBI]] vector or a system timer set
+        E45Fh  SYSVBV  the end of an immediate VBI
+        E462h  XITVBV  the end of a deferred VBI
+        E474h  WARMSV  a warm start (Reset)
+        E477h  COLDSV  a cold start
+
+    The RAM's vectors: 0200h VDSLST ([[DLI]]), 0208h VKEYBD (a key's IRQ), 0216h VIMIRQ
+    (every IRQ), 0218h-0221h CDTMV1-CDTMV5 (the system timers, counted down in the VBI),
+    0222h VVBLKI, 0224h VVBLKD.
+see VBI, Interrupts
+
+# ---------------------------------------------------------------------------------------
+section Programs and cartridges
+
+topic XEX files
+also XEX, binary load, RUNAD, $02E0, 02E0h, INITAD, $02E2, 02E2h
+text
+    A program as DOS loads it: segments of FFFFh (before the first, allowed before any),
+    the start and end addresses (low byte first) and the bytes between them. A segment may
+    write INITAD (02E2h-02E3h): DOS calls that address as soon as the segment is in (an
+    RTS goes on loading); RUNAD (02E0h-02E1h) is where the program starts after the last.
+    ride-atari loads a XEX straight into memory as the OS boots, BASIC off.
+example
+            org $2000
+    start:  ...
+            org $02e0
+            .word start     ; RUNAD
+see CPU memory map
+
+topic Cartridges
+also cartridge, CART, $BFFA, BFFAh, $BFFC, $BFFD, $BFFE
+text
+    A standard cartridge is 8 KB at A000h-BFFFh (16 KB: 8000h-BFFFh). Its last bytes say
+    how the OS starts it:
+
+        BFFAh-BFFBh  the start address (where the OS jumps)
+        BFFCh        0: a cartridge is in
+        BFFDh        flags: bit 0 the disk boots first, bit 2 the cartridge starts (else
+                     DOS), bit 7 a diagnostic cartridge (started before the OS)
+        BFFEh-BFFFh  the init address (called with JSR first)
+
+    Bank-switched cartridges switch by reads or writes in [[CCTL]]'s area. A cartridge
+    hides BASIC.
+see CCTL, CPU memory map
+
+topic CCTL
+also $D500, D500h, 0xD500
+text
+    D500h-D5FFh: the cartridge's control area. Bank-switched cartridges (XEGS, OSS,
+    MegaCart, ...) choose their banks by an access here, each kind its own way; a standard
+    cartridge ignores it.
+see Cartridges

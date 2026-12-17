@@ -23,6 +23,18 @@ const char *z51_asm_skip_space(const char *s)
     return s;
 }
 
+size_t z51_asm_trim(const char *s, size_t n, const char **out)
+{
+    while (n && isspace((unsigned char)*s)) {
+        s++, n--;
+    }
+    while (n && isspace((unsigned char)s[n - 1])) {
+        n--;
+    }
+    *out = s;
+    return n;
+}
+
 bool z51_asm_ident_start(int c)
 {
     return isalpha((unsigned char)c) || c == '_' || c == '.' || c == '@';
@@ -294,6 +306,12 @@ static const char *read_label(const char *p, const char **label, size_t *length)
     return p;
 }
 
+/* Each CPU's instructions (Z51AsmCpu's order). */
+static bool (*const INSTRUCTIONS[])(Z51Asm *, const char *, const char *) = {
+    z51_asm_instruction, z51_asm_instruction_6502, z51_asm_instruction_65816,
+    z51_asm_instruction_spc700, z51_asm_instruction_sm83
+};
+
 /* A label on its line: EQU / = / DEFL give it a value, else the address. */
 static bool define_label(Z51Asm *a, const char *label, size_t length, const char *word,
                          const char *rest)
@@ -316,7 +334,7 @@ static bool define_label(Z51Asm *a, const char *label, size_t length, const char
     if (label[0] != '.') {
         snprintf(a->global, sizeof a->global, "%s", name);
     }
-    define(a, name, (int32_t)a->pc, false);
+    define(a, name, (int32_t)a->pc + a->disp, false);
     return false;
 }
 
@@ -326,8 +344,9 @@ static void assemble_line(Z51Asm *a, char *s)
     size_t label_length, wn = 0;
     char word[32];
     cut_comment(s);
-    a->line_pc = a->pc;
+    a->line_pc = (uint32_t)((int32_t)a->pc + a->disp);
     a->line_bytes = 0;
+    a->line_widths = (uint8_t)a->widths;
     p = z51_asm_skip_space(read_label(s, &label, &label_length));
     if (*p == '=') {
         wn = 1;
@@ -362,7 +381,7 @@ static void assemble_line(Z51Asm *a, char *s)
         Z51_ASM_ERROR(a, "%s without a name", word);
         return;
     }
-    if (!z51_asm_directive(a, word, rest) && !z51_asm_instruction(a, word, rest)) {
+    if (!z51_asm_directive(a, word, rest) && !INSTRUCTIONS[a->cpu](a, word, rest)) {
         Z51_ASM_ERROR(a, "unknown instruction: %s", word);
     }
 }
@@ -372,9 +391,10 @@ static void record_line(Z51Asm *a, int file, int line)
     Z51AsmLine *l = (Z51AsmLine *)core_array_push(&a->lines);
     l->file = file;
     l->line = line;
-    l->address = (uint16_t)a->line_pc;
+    l->address = (uint16_t)(a->line_pc - (uint32_t)a->disp);   /* (where it goes) */
     l->length = (uint16_t)a->line_bytes;
-    l->bank = z51_asm_line_bank(a, a->line_pc);
+    l->bank = z51_asm_line_bank(a, a->line_pc - (uint32_t)a->disp);
+    l->widths = a->line_widths;
 }
 
 void z51_asm_run_file(Z51Asm *a, int f)
@@ -420,9 +440,13 @@ static void start_pass(Z51Asm *a)
 {
     a->pc = 0;
     a->pc_wrapped = false;
+    a->displaced = false;
+    a->disp = 0;
     a->global[0] = '\0';
     a->ended = false;
     a->device = 0;
+    a->cpu = a->cpu_start;
+    a->widths = W65816ISA_M8 | W65816ISA_X8;
     a->bank = 0;
     a->nif = 0;
     a->depth = 0;
@@ -434,10 +458,12 @@ static void clear_results(Z51Asm *a)
 {
     memset(a->memory, 0, sizeof a->memory);
     memset(a->used, 0, sizeof a->used);
-    memset(a->banks, 0, sizeof a->banks);
-    memset(a->banks_used, 0, sizeof a->banks_used);
-    a->device128 = false;
-    a->device6128 = false;
+    for (int b = 0; b < Z51_BANK_COUNT; b++) {
+        if (a->banks[b]) {
+            memset(a->banks[b], 0, Z51_ASM_BANK_MAX + Z51_ASM_BANK_MAX / 8u);
+        }
+    }
+    a->banked = NULL;
     core_array_clear(&a->messages);
     a->errors = 0;
     core_array_clear(&a->lines);
@@ -478,6 +504,9 @@ static bool run(Z51Asm *a, int main_file)
         a->zx_ready = false;
         start_pass(a);
         z51_asm_run_file(a, main_file);
+        if (a->displaced) {
+            Z51_ASM_ERROR(a, "DISP without ENT");
+        }
         if (a->errors) {
             break;                        /* errors that do not depend on values */
         }
@@ -489,9 +518,12 @@ static bool run(Z51Asm *a, int main_file)
             a->final = true;
             start_pass(a);
             z51_asm_run_file(a, main_file);
-            if (a->device128) {           /* the 64K view: bank 0 at C000h, as the 128K starts */
-                memcpy(a->memory + 0xC000, a->banks[0], 0x4000);
-                memcpy(a->used + 0xC000 / 8, a->banks_used[0], 0x4000 / 8);
+            /* the 64K view: the window as the machine starts (the 128K's bank 0 at C000h) */
+            if (a->banked && a->banks[a->banked->start]) {
+                const uint8_t *bank = a->banks[a->banked->start];
+                memcpy(a->memory + a->banked->window, bank, a->banked->size);
+                memcpy(a->used + a->banked->window / 8u, bank + Z51_ASM_BANK_MAX,
+                       a->banked->size / 8u);
             }
             break;
         }
@@ -517,6 +549,8 @@ Z51Asm *z51_asm_create(Z51AsmReader reader, void *user)
     core_array_init(&a->lines, sizeof(Z51AsmLine));
     core_array_init(&a->outputs, sizeof(Z51AsmOutputAt));
     a->encoder = z80isa_encoder_create();
+    a->encoder_6502 = m6502isa_encoder_create();
+    a->encoder_sm83 = sm83isa_encoder_create();
     a->file = -1;
     rehash(a);
     return a;
@@ -542,8 +576,18 @@ void z51_asm_destroy(Z51Asm *a)
     core_array_fini(&a->lines);
     core_array_fini(&a->outputs);
     core_free(a->hash);
+    for (i = 0; i < Z51_BANK_COUNT; i++) {
+        core_free(a->banks[i]);
+    }
     z80isa_encoder_destroy(a->encoder);
+    m6502isa_encoder_destroy(a->encoder_6502);
+    sm83isa_encoder_destroy(a->encoder_sm83);
     core_free(a);
+}
+
+void z51_asm_set_cpu(Z51Asm *a, Z51AsmCpu cpu)
+{
+    a->cpu_start = cpu;
 }
 
 void z51_asm_define(Z51Asm *a, const char *name, int32_t value)
@@ -666,32 +710,33 @@ const Z51AsmLine *z51_asm_line_at(const Z51Asm *a, size_t i)
 
 int z51_asm_device(const Z51Asm *a)
 {
-    return a->device128 ? 128 : a->zx_ready ? 48 : 0;
+    return a->banked && a->banked->id == 128 ? 128 : a->zx_ready ? 48 : 0;
 }
+
+static const uint8_t ZEROS[Z51_ASM_BANK_MAX] = { 0 };   /* a bank never written */
 
 const uint8_t *z51_asm_bank(const Z51Asm *a, int bank)
 {
-    if (a->device6128) {   /* the 6128's extra 4-7 */
-        return bank >= 4 && bank < 8 ? a->banks[bank] : NULL;
+    int32_t same;
+    if (!a->banked || bank < 0 || bank >= Z51_BANK_COUNT || !z51_asm_page_ok(a->banked, bank)) {
+        return NULL;
     }
-    if (bank == 5) {
-        return a->memory + 0x4000;
-    }
-    if (bank == 2) {
-        return a->memory + 0x8000;
-    }
-    return bank >= 0 && bank < 8 ? a->banks[bank] : NULL;
+    same = z51_asm_same(a->banked, bank);
+    return same >= 0 ? a->memory + same : a->banks[bank] ? a->banks[bank] : ZEROS;
 }
 
 bool z51_asm_bank_used(const Z51Asm *a, int bank, uint16_t offset)
 {
-    if (offset >= 0x4000 || bank < 0 || bank > 7) {
+    int32_t same;
+    if (!z51_asm_bank(a, bank) || offset >= a->banked->size) {
         return false;
     }
-    if ((bank == 5 || bank == 2) && !a->device6128) {
-        return z51_asm_used(a, (uint16_t)((bank == 5 ? 0x4000 : 0x8000) + offset));
+    same = z51_asm_same(a->banked, bank);
+    if (same >= 0) {
+        return z51_asm_used(a, (uint16_t)(same + offset));
     }
-    return (a->banks_used[bank][offset >> 3] >> (offset & 7)) & 1;
+    return a->banks[bank] &&
+           (a->banks[bank][Z51_ASM_BANK_MAX + (offset >> 3)] >> (offset & 7)) & 1;
 }
 
 size_t z51_asm_output_count(const Z51Asm *a)

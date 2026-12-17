@@ -29,6 +29,26 @@
     "sms": {
       "platform": "sms",
       "settings": {}
+    },
+    "gg": {
+      "platform": "gg",
+      "settings": {}
+    },
+    "sg1000": {
+      "platform": "sg1000",
+      "settings": {}
+    },
+    "coleco": {
+      "platform": "coleco",
+      "settings": {}
+    },
+    "c64": {
+      "platform": "c64",
+      "settings": {}
+    },
+    "atari": {
+      "platform": "atari",
+      "settings": {}
     }
   }
 }

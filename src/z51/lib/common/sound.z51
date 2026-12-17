@@ -1,8 +1,14 @@
 /// sound.z51 — notes and tunes (notes.z51's) on the machine's sound chip, the same on every
 /// machine: SOUND_CHANNELS channels of tone, each with its volume. Made of the machine's module:
-/// the AY's (zx/ay on the 128K, cpc/ay, msx/ay), the Master System's PSG (sms/psg); what else
-/// the chip does (the AY's noise and envelope, the PSG's noise channel) is there. The 48K has no
-/// sound chip (zx/beeper plays its speaker, taking the processor).
+/// the AY's (zx/ay on the 128K, cpc/ay, msx/ay), the Master System's, the Game Gear's, the
+/// SG-1000's and the ColecoVision's PSG (sms/psg, gg/psg, sg/psg, coleco/psg), the NES's APU
+/// (nes/apu: its pulses and triangle), the C64's SID (c64/sid: its voices), the SNES's DSP
+/// (snes/apu: voices 0-2, a square wave), the Atari's POKEY (atari/pokey: channels 0-2), the Game
+/// Boy's APU (gb/apu: its pulses and wave); what else the chip does (the AY's noise and
+/// envelope, the PSG's noise, the Game Gear's stereo, the APU's noise and duties, the SID's
+/// waveforms, envelopes and filter, the DSP's other voices, samples, noise and echo, POKEY's
+/// distortions and channel 3, the Game Boy's noise, duties and wave) is there. The 48K has no
+/// sound chip.
 ///
 /// The functions write what the chip is to get; update_sound() gives it to the chip and moves the
 /// tunes on. It is called once a frame: from the program's interrupt fn, or after halt() in its
@@ -15,8 +21,26 @@ import "zx/ay"
 import "cpc/ay"
 #elif MSX
 import "msx/ay"
+#elif SG_1000
+import "sg/psg"
+#elif COLECOVISION
+import "coleco/psg"
 #elif MASTER_SYSTEM
 import "sms/psg"
+#elif GAME_GEAR
+import "gg/psg"
+#elif NES
+import "nes/apu"
+#elif GAME_BOY
+import "gb/apu"
+#elif SNES
+import "snes/apu"
+#elif C64
+import "c64/sid"
+#elif ATARI
+import "atari/pokey"
+#elif ZX81
+#error "the ZX81 has no sound"
 #endif
 
 /// the channels of tone: 0 to SOUND_CHANNELS - 1
@@ -57,6 +81,117 @@ inline fn stop_sound() {
 /// a frame: each tune a frame on, the channels to the chip. Once a frame
 inline fn update_sound() {
     sms_psg_update()
+}
+
+#elif SG_1000
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    sg_psg_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    sg_psg_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    sg_psg_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return sg_psg_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    sg_psg_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    sg_psg_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    sg_psg_update()
+}
+
+#elif COLECOVISION
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    coleco_psg_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    coleco_psg_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    coleco_psg_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return coleco_psg_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    coleco_psg_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    coleco_psg_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    coleco_psg_update()
+}
+
+#elif GAME_GEAR
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    gg_psg_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    gg_psg_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    gg_psg_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return gg_psg_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    gg_psg_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    gg_psg_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    gg_psg_update()
 }
 
 #elif ZX
@@ -174,6 +309,191 @@ inline fn stop_sound() {
 /// a frame: each tune a frame on, the channels to the chip. Once a frame
 inline fn update_sound() {
     msx_ay_update()
+}
+
+#elif NES
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    nes_apu_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    nes_apu_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    nes_apu_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return nes_apu_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    nes_apu_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    nes_apu_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    nes_apu_update()
+}
+
+#elif GAME_BOY
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    gb_apu_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    gb_apu_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    gb_apu_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return gb_apu_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    gb_apu_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    gb_apu_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    gb_apu_update()
+}
+
+#elif SNES
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    snes_apu_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    snes_apu_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    snes_apu_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return snes_apu_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    snes_apu_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    snes_apu_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    snes_apu_update()
+}
+
+#elif C64
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    c64_sid_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    c64_sid_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    c64_sid_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return c64_sid_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    c64_sid_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    c64_sid_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    c64_sid_update()
+}
+
+#elif ATARI
+
+/// a channel's tone at a note (notes.z51: 60 the middle C; from 24)
+inline fn set_note(ch: byte, note: byte) {
+    atari_pokey_set_note(ch, note)
+}
+
+/// a channel's volume: 0 (silent) to 15
+inline fn set_volume(ch: byte, v: byte) {
+    atari_pokey_set_volume(ch, v)
+}
+
+/// a tune on a channel, from its first note, played at the channel's volume
+inline fn play_tune(ch: byte, tune: *byte) {
+    atari_pokey_play(ch, tune)
+}
+
+/// whether the channel's tune is still playing
+inline fn is_tune_playing(ch: byte): bool {
+    return atari_pokey_is_playing(ch)
+}
+
+/// the channel's tune stopped, the channel silent
+inline fn stop_tune(ch: byte) {
+    atari_pokey_stop(ch)
+}
+
+/// every channel silent, every tune stopped
+inline fn stop_sound() {
+    atari_pokey_stop_all()
+}
+
+/// a frame: each tune a frame on, the channels to the chip. Once a frame
+inline fn update_sound() {
+    atari_pokey_update()
 }
 
 #endif

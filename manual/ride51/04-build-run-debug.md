@@ -21,18 +21,32 @@ What each toolchain builds:
 | Open Watcom | C and C++ for real mode (memory models tiny to huge) or 32-bit protected mode with DOS/4GW; its assembler and NASM's objects with them |
 | DJGPP | C and C++ for 32-bit protected mode, with Allegro, JGMOD or MikMod if chosen |
 | Z51 | A Spectrum, CPC, MSX or Master System program from Z51 sources (see the Z51 manual) |
-| SjASMPlus | A Spectrum, CPC, MSX or Master System program from one assembler file and what it includes |
-| z88dk | C (sccz80 or zsdcc) and z80asm assembler for the Spectrum, the CPC, the MSX or the Master System |
+| SjASMPlus | A Spectrum, ZX81, ZX80, CPC, MSX, Master System, Game Gear, SG-1000 or ColecoVision program from one assembler file and what it includes |
+| z88dk | C (sccz80 or zsdcc) and z80asm assembler for Spectrum, ZX81, ZX80, CPC, MSX, Master System, Game Gear, SG-1000 or ColecoVision |
 | cc65 | C (cc65) and ca65 assembler for the NES |
 | asm6f | A NES program from one assembler file and what it includes |
+| GCC (m68k-elf) | C and GNU as's 68000 assembly for the Mega Drive, with SGDK if chosen |
+| MADS | An Atari 8-bit program from one assembler file and what it includes |
+| RGBDS | A Game Boy cartridge from assembler files (rgbasm, rgblink, rgbfix) |
+| GBDK-2020 | A Game Boy cartridge from C and assembler files (lcc, SDCC) |
 
-Spectrum programs are built as a snapshot (`.sna`), a tape (`.tap`), a
-TR-DOS disk (`.trd`, for the Pentagon) or a +3DOS disk (`.dsk`, for the
-+3), as the project's output format says. A disk is made by RIDE51 of
-the tape the toolchain builds: its files, its BASIC loader's loads made
+Spectrum programs are built as a snapshot (`.sna`), a tape (`.tap` or
+`.tzx`), a TR-DOS disk (`.trd`, for the Pentagon) or a +3DOS disk
+(`.dsk`, for the +3), as the project's output format says. A `.tzx` is
+the `.tap` the toolchain builds, made a TZX by RIDE51 (its blocks at the
+ROM's speed). A disk is made by RIDE51 of the tape the toolchain builds: its files, its BASIC loader's loads made
 the disk system's; the disk boots when the program runs (TR-DOS's
 "boot", the +3's Loader). An assembler's source saves its code alone
 for a disk when `RIDE51_DISK` is defined.
+
+ZX81 programs are built as a `.p` and ZX80 programs as a `.o` (what each
+one's SAVE writes) with SjASMPlus (the new project's main.asm writes the
+system variables and the BASIC lines around the code) or z88dk (its classic
+library), and run in ride-zx (**Model**: ZX81, ZX81 (1 KB), ZX80 (8 KB ROM);
+ZX80, ZX80 (1 KB)) with the machine's ROM from `config/ride-zx/roms`. The ROM's
+LOAD loads the program; a ZX81 program runs as it loads, a ZX80 program when
+ride-zx types RUN after it. The ZX80 shows its screen only while it waits for
+a key: a program shows its output by waiting for one.
 
 CPC programs are built as a tape (`.cdt`, which `RUN"` loads) or a
 snapshot (`.sna`, the program in memory: the firmware is not set up in
@@ -51,10 +65,55 @@ z88dk (either library) or Z51; with Z51, **Code location** says where its
 code runs: in the cartridge's ROM (the default) or copied to the RAM
 (about 8 KB at most).
 
+Game Gear programs are built as a cartridge (`.gg`) with SjASMPlus or
+z88dk, and run in ride-sms as a Game Gear (**Model**: export or Japanese).
+
+SG-1000 programs are built as a cartridge (`.sg`) with SjASMPlus or z88dk
+(its classic library), and run in ride-sms as an SG-1000 or an SC-3000
+(**Model**: SG-1000, SC-3000, SC-3000 (PAL)); on the SC-3000 the program
+reads its keyboard too.
+
+ColecoVision programs are built as a cartridge (`.col`) with Z51, SjASMPlus or
+z88dk (its classic library), and run in ride-sms as a ColecoVision (**Model**:
+ColecoVision, ColecoVision (PAL)), with the **Super Game Module** if the
+setting says so. ride-sms boots through the ColecoVision's BIOS when it finds
+yours (see the ride-sms manual); without it it starts the cartridge itself,
+with characters of its own where the BIOS has them, which is enough for
+programs that do not call the BIOS.
+
 NES programs are built as a cartridge (`.nes`, NROM with cc65: 32 KB of
-program, 8 KB of tiles) with cc65 or asm6f; an asm6f source writes its
-own iNES header. Each build copies the program and the resources into
+program, 8 KB of tiles; NROM with Z51: 32 KB of program, the tiles in
+CHR RAM) with Z51, cc65 or asm6f; an asm6f source writes its own iNES
+header. Each build copies the program and the resources into
 `dist/`.
+
+Commodore 64 programs are built as a `.prg` with Z51 or cc65; ride-c64
+loads it, runs it and, under the debugger, stops at main.
+
+Mega Drive programs are built as a cartridge (`.bin`) with GCC for the
+68000: its assembly sources (`.s`, `.S`, through the C preprocessor first)
+and C sources, linked by the project's `md.ld` (a new project's places the
+vectors and the header at the ROM's start and the variables in the RAM).
+The debugger reads the names and the lines of the ELF image the link
+writes beside the cartridge. With SGDK in the project's libraries (Project
+settings ▸ Build ▸ Libraries) its library, md.ld and start come with the
+program: a project has only its C, and a `rom_head.c` or `sega.s` of its
+own replaces SGDK's (the cartridge's header: its name, its regions).
+
+Atari 8-bit programs are built as a `.xex` with Z51, cc65 or MADS; ride-atari
+loads it as the OS boots, runs it and, under the debugger, stops at main
+(MADS's `main` label, in any case).
+
+Game Boy programs are built as a cartridge (`.gb`) with RGBDS: each
+`.asm` assembled, the objects linked, and the header made right by rgbfix
+(the logo and the checksums; Project settings ▸ Build ▸ Tool options
+gives rgbfix `-c` or `-C` for the Color). RGBDS writes no lines, only
+names: the debugger stops where the cartridge starts (0100h) and goes by
+instructions in the Disassembly, its labels there. With GBDK-2020 they
+are built from C: the debugger stops at `main` and goes by lines, the
+globals in the Variables panel; the locals and the call stack are not
+shown yet. With Z51 the cartridge is z51c's (its header and checksums
+its own), debugged by lines from main as on the other machines.
 
 The output format is a setting of the build configuration too (Project
 settings ▸ Build, a configuration, its Platform page): a project with a
@@ -65,11 +124,12 @@ runs the active configuration's.
 ## Running
 
 **Run ▸ Run** (Shift+F10) builds and runs the program in its emulator:
-dos51 for MS-DOS, zx51 for the Spectrum, cpc51 for the CPC (a tape's or
-a disk's program starts at once), msx51 for the MSX (a cartridge in its
-slot, a tape's program started at once), sms51 for the Master System
-(the cartridge in its slot, without a BIOS), nes51 for the NES (the
-cartridge in its slot). Its screen shows in the
+ride-dos for MS-DOS, ride-zx for the Spectrum, ride-cpc for the CPC (a tape's or
+a disk's program starts at once), ride-msx for the MSX (a cartridge in its
+slot, a tape's program started at once), ride-sms for the Master System
+(the cartridge in its slot, without a BIOS), ride-nes for the NES (the
+cartridge in its slot), ride-md for the Mega Drive and ride-gb for the
+Game Boy (the cartridge in its slot). Its screen shows in the
 **Screen** panel (or in the emulator's own window, by the run
 configuration); with the panel focused, keys and the mouse go to the
 program. Ctrl+Alt+G captures them so even the desktop's keys go to it;
@@ -95,7 +155,7 @@ program's start.
 
 Debugging works at source level (lines, variables, types) for Z51, Open
 Watcom, DJGPP, z88dk, NASM and SjASMPlus, at source lines and names for
-cc65 and asm6f, and always at instruction level. A NES program stops
+cc65, asm6f and MADS, and always at instruction level. A NES program stops
 first at its reset vector.
 
 ### Breakpoints
@@ -175,7 +235,7 @@ other panels are in Window ▸ Panels.
 
 ## Running the emulators alone
 
-zx51, cpc51 and dos51 are programs of their own, with their own manuals: they
+ride-zx, ride-cpc and ride-dos are programs of their own, with their own manuals: they
 run games and programs without the IDE.
 
 **Help ▸ About RIDE51** shows the versions of the IDE and of each

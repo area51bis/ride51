@@ -11,10 +11,7 @@
 #include <string.h>
 
 const RdpFlag z80_debug_flags[8] = {
-    { "S", Z80_DEBUG_REG_AF, 7, 1 }, { "Z", Z80_DEBUG_REG_AF, 6, 1 },
-    { "Y", Z80_DEBUG_REG_AF, 5, 1 }, { "H", Z80_DEBUG_REG_AF, 4, 1 },
-    { "X", Z80_DEBUG_REG_AF, 3, 1 }, { "P/V", Z80_DEBUG_REG_AF, 2, 1 },
-    { "N", Z80_DEBUG_REG_AF, 1, 1 }, { "C", Z80_DEBUG_REG_AF, 0, 1 },
+    Z80_DEBUG_FLAGS_IN(0, 0),
 };
 
 const RdpView z80_debug_views[1] = {
@@ -22,12 +19,7 @@ const RdpView z80_debug_views[1] = {
 };
 
 const RdpPointer z80_debug_pointers[6] = {
-    { "PC", 0, RDP_NO_REGISTER, Z80_DEBUG_REG_PC, RDP_POINT_CODE, RDP_ALWAYS },
-    { "SP", 0, RDP_NO_REGISTER, Z80_DEBUG_REG_SP, RDP_POINT_STACK, RDP_ALWAYS },
-    { "HL", 0, RDP_NO_REGISTER, Z80_DEBUG_REG_HL, RDP_POINT_DATA, RDP_ALWAYS },
-    { "DE", 0, RDP_NO_REGISTER, Z80_DEBUG_REG_DE, RDP_POINT_DATA, RDP_ALWAYS },
-    { "IX", 0, RDP_NO_REGISTER, Z80_DEBUG_REG_IX, RDP_POINT_DATA, RDP_ALWAYS },
-    { "IY", 0, RDP_NO_REGISTER, Z80_DEBUG_REG_IY, RDP_POINT_DATA, RDP_ALWAYS },
+    Z80_DEBUG_POINTERS_IN(0, 0, RDP_ALWAYS),
 };
 
 /* Each register's width and place in Z80Regs (the T-state is the CPU's
@@ -108,10 +100,10 @@ static RdpFlow flow_of(const Z80IsaInsn *insn)
     }
 }
 
-static void decode(void *user, uint16_t address, RdpInsn *out)
+static void decode(void *user, uint32_t address, RdpInsn *out)
 {
     Z80IsaInsn insn;
-    decode_at((const Z80Debug *)user, address, &insn);
+    decode_at((const Z80Debug *)user, (uint16_t)address, &insn);
     out->length = insn.length;
     out->flow = (uint8_t)flow_of(&insn);
     z80isa_format(&insn, out->text, sizeof out->text);
@@ -148,10 +140,16 @@ static uint64_t op_after(void *user, unsigned length)
     return (uint16_t)(((Z80Debug *)user)->z->r.pc.w + length);
 }
 
-/* PC stays on the HALT; the interrupt returns after it. */
+/* PC stays on the HALT; the interrupt returns after it. A CPU waiting goes on where it
+ * is. */
 static bool op_halted(void *user, uint64_t *resume)
 {
-    const Z80 *z = ((Z80Debug *)user)->z;
+    const Z80Debug *d = (const Z80Debug *)user;
+    const Z80 *z = d->z;
+    if (d->ops->waiting != NULL && d->ops->waiting(d->base.machine)) {
+        *resume = z->r.pc.w;
+        return true;
+    }
     *resume = (uint16_t)(z->r.pc.w + 1u);
     return z->r.halted;
 }

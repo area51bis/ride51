@@ -1,0 +1,25 @@
+/// text.z51 — text on the ColecoVision's screen (the TMS9918's: tms_, as the MSX's): at the cursor
+/// in the cells (print, numbers); in mode 2 also at any pixel, and two and four times as large. The
+/// characters are RIDE51's 8 x 8 font unless tms_set_font gives others: 96 of 8 bytes, from the
+/// space (mode 0 shows each one's left 6 pixels; modes 0 and 1 get the font in the VRAM the first
+/// time a character is printed after a mode is set). The cursor (tms_set_cursor_pos) is where the
+/// next character goes; in mode 2 it gets the colors set (screen.z51). TMS_COLUMNS x TMS_ROWS
+/// cells: 40 x 24 in mode 0, else 32 x 24. Mode 3 has no text.
+import "coleco/screen"
+#include "_modes.inc"
+#if !defined(_MULTI) && COLECO_SCREEN == 3
+#error "mode 3 has no text (COLECO_SCREEN)"
+#endif
+#if defined(COLECO_SCREEN_2)
+import "coleco/graphics"
+#endif
+import "strings"
+
+#include "font8.inc"
+
+/// (tms_text.inc's) the font as if it began at character 0: RIDE51's, from the space
+inline fn _font_glyphs(): *byte {
+    return &_FONT[0] - 256
+}
+
+#include "tms_text.inc"

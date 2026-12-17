@@ -1,0 +1,120 @@
+// ride-zx's settings, commands and menus (D-135); what each does is apps/ride-zx/app's.
+{
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "48k",
+            "restarts": true, "ide": false,
+            "labels": {
+                "48k": [ "ZX Spectrum &48K", "spectrum" ],
+                "128k": [ "ZX Spectrum &128K", "spectrum" ],
+                "plus2a": [ "ZX Spectrum +2&A", "spectrum" ],
+                "plus3": [ "ZX Spectrum +&3", "spectrum" ],
+                "pentagon": [ "&Pentagon 128", "spectrum" ],
+                "inves": [ "&Inves Spectrum+", "spectrum" ],
+                "zx81": [ "&ZX81", "zx81" ], "zx81-1k": [ "ZX81 (1 K&B)", "zx81" ],
+                "zx80-8k": [ "ZX80 (8 KB ROM)", "zx81" ],
+                "zx80": [ "ZX&80", "zx80" ], "zx80-1k": [ "ZX80 (1 KB)", "zx80" ]
+            }
+        },
+        {
+            "id": "roms", "label": "&ROMs", "values": "roms", "default": "default",
+            "restarts": true, "systems": [ "spectrum" ],
+            "help": "The ROMs the model runs (D-070). Default: the model's own (Sinclair's for the 48K and the 128K, the +3's 4.1 for the +2A and 4.0 for the +3, the 128K's with TR-DOS for Pentagon, Investronica's for Inves, Sinclair's for ZX81 and ZX80, the user's in config/ride-zx/roms); Sinclair's English ROMs run on the 48K, the 128K and Pentagon, the Spanish ones on the 48K and the 128K, the +2's on the 128K, the +3's on the +2A and the +3, Pentagon's (TR-DOS in the 128K's menu) on Pentagon; ride-zx refuses ROMs the model does not run",
+            "labels": {
+                "default": "&Default", "sinclair": "&Sinclair (English)",
+                "spanish": "Sinclair (S&panish)", "plus2": "+&2 (English)",
+                "plus2-spanish": "+2 (Spa&nish)", "plus2-french": "+2 (&French)",
+                "pentagon": "P&entagon's (TR-DOS in the menu)",
+                "inves": "In&vestronica's (Inves)", "plus3": "+&3 v4.0 (English)",
+                "plus3-41": "+3 v4.&1 (English)", "plus3-spanish": "+3 (Spanis&h)"
+            }
+        },
+        {
+            "id": "late-timings", "label": "&Late timings", "systems": [ "spectrum" ],
+            "help": "The ULA one T-state later, as some machines warmed up (multicolor programs may be tuned for one; nothing on Pentagon)"
+        },
+        {
+            "id": "issue2", "label": "&Issue 2 board", "systems": [ "spectrum" ],
+            "help": "An issue 2 board: with no tape, bit 6 of port FEh reads 1 (programs of 1982-83 need it)"
+        },
+        {
+            "id": "kempston", "label": "&Kempston joystick", "systems": [ "spectrum" ],
+            "help": "A Kempston joystick interface (port 1Fh): the arrows move its joystick, Left Alt fires"
+        },
+        {
+            "id": "fast-load", "label": "&Fast load", "ideDefault": true,
+            "help": "A tape's program loads at once (each block the ROM reads put in memory, the machine at full speed while it loads), or as on the machine, at the tape's speed"
+        },
+        {
+            "id": "ay-stereo", "label": "&AY stereo", "default": "mono", "systems": [ "spectrum" ],
+            "help": "The AY's output: mono, or its channels left, center and right",
+            "values": [ [ "mono", "&Mono" ], [ "abc", "&ABC (A left, B center, C right)" ],
+                        [ "acb", "A&CB (A left, C center, B right)" ] ]
+        },
+        {
+            "id": "drive", "label": "&Drive", "option": false,
+            "values": [ [ "a", "Drive &A" ], [ "b", "Drive &B" ], [ "c", "Drive &C" ],
+                        [ "d", "Drive &D" ] ]
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [ [ "Snapshots, tapes, programs, disks and ZIP archives",
+                               "*.sna;*.z80;*.szx;*.tap;*.tzx;*.p;*.81;*.o;*.80;*.trd;*.scl;*.fdi;*.udi;*.td0;*.dsk;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "file.saveSnapshot": {
+            "label": "&Save snapshot...",
+            "file": { "mode": "save", "title": "Save snapshot", "name": "snapshot.z80",
+                      "filters": [ [ "Snapshots", "*.z80;*.szx;*.sna" ] ] }
+        },
+        "machine.resetDos": "Reset to &TR-DOS",
+        "tape.play": "&Play",
+        "tape.rewind": "&Rewind",
+        "tape.browse": "&Browse...",
+        "tape.eject": "&Eject",
+        "tape.detectLoaders": "&Detect loaders",
+        "disk.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert disk", "zip": true,
+                "filters": [ [ "Disks and ZIP archives",
+                               "*.trd;*.scl;*.fdi;*.udi;*.td0;*.dsk;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "disk.eject": "&Eject",
+        "disk.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save disk as", "name": "disk.trd",
+                      "filters": [ [ "Disks (TRD, SCL, FDI, UDI, TD0, DSK)",
+                                     "*.trd;*.scl;*.fdi;*.udi;*.td0;*.dsk" ] ] }
+        },
+        "disk.writeProtect": "&Write protect"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "file.saveSnapshot", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-",
+                       "@machine", "@roms", "@late-timings", "@issue2", "-", "@kempston", "-",
+                       "machine.resetDos" ]
+        },
+        {
+            "label": "&Tape",
+            "items": [ "tape.play", "tape.rewind", "tape.browse", "tape.eject", "-",
+                       "@fast-load", "tape.detectLoaders" ]
+        },
+        {
+            "label": "&Disk",
+            "items": [ "@drive", "-", "disk.insert", "disk.eject", "disk.saveAs", "-",
+                       "disk.writeProtect" ]
+        },
+        { "menu": "options", "more": [ "-", "@ay-stereo" ] },
+        "view"
+    ]
+}

@@ -1,0 +1,30 @@
+// A Z51 program for Game Boy (14-z51-language.md, D-154): a cartridge of 32 KB that runs on
+// the Color too; the VBlank's interrupt comes each frame, and halt() waits for it. The cross's
+// left and right move the sprite.
+
+import "gb/screen"
+import "gb/text"
+import "gb/tiles"
+import "gb/sprites"
+import "gb/pads"
+
+/// a ball: sprite tile 0, its lines' two bytes each (color 3: both bits set)
+const BALL: byte[16] = [0x3C, 0x3C, 0x7E, 0x7E, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                        0x7E, 0x7E, 0x3C, 0x3C]
+
+fn main() {
+    gb_set_screen_visible(false)    // (the font's tiles written at once)
+    gb_set_grays()                  // (the boot ROM's leave the Color's screen white)
+    gb_set_cursor_pos((GB_TEXT_COLUMNS - 13) / 2, GB_TEXT_ROWS / 2)
+    gb_print("Hello, world!\0")
+    gb_set_sprite_tiles(0, &BALL[0], 1)
+    gb_set_screen_visible(true)
+    var x: byte = 76
+    loop {
+        gb_put_oam_sprite(0, x, 110, 0)
+        halt()
+        var pad: byte = gb_get_pad()
+        if pad & GB_PAD_LEFT != 0 && x > 0 { x -= 1 }
+        if pad & GB_PAD_RIGHT != 0 && x < GB_SCREEN_W - 8 { x += 1 }
+    }
+}

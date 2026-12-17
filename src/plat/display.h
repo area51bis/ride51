@@ -8,6 +8,13 @@
  * the last presented contents, so the application only draws when something
  * actually changes.
  *
+ * Drawn by the GPU (D-135; PlatWindowDesc.gpu, where the system has OpenGL):
+ * the framebuffer is shown the same, and a picture (plat_window_set_picture:
+ * a machine's screen) is drawn by the GPU, scaled, where the framebuffer
+ * holds PLAT_PICTURE_HOLE, so what the application paints over it (a menu)
+ * stays on top. Without OpenGL the window is as any other
+ * (plat_window_gpu false) and the application draws the picture itself.
+ *
  * Event loop (02 §7): plat_display_wait blocks until an OS event arrives,
  * another thread calls plat_display_wake, or the timeout expires. Then
  * plat_display_poll drains the queued events.
@@ -64,6 +71,7 @@ typedef struct PlatWindowDesc {
     int         min_height;
     bool        resizable;
     bool        maximized;      /* opens maximized; width x height when restored */
+    bool        gpu;            /* drawn by the GPU if the system can (plat_window_gpu) */
 } PlatWindowDesc;
 
 PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err);
@@ -101,8 +109,51 @@ void plat_window_activate(PlatWindow *window);
 PlatFramebuffer plat_window_framebuffer(PlatWindow *window);
 
 /* Shows the given rectangles of the framebuffer (clipped to it). A NULL
- * `rects` presents the whole framebuffer. */
+ * `rects` presents the whole framebuffer; none (count 0) only the picture
+ * set since (a window drawn by the GPU). */
 void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count);
+
+/* A framebuffer pixel the window's picture shows through (its top byte set: the pixels
+ * painted are 0x00RRGGBB). */
+#define PLAT_PICTURE_HOLE 0xFF000000u
+
+/* A picture the GPU draws: its pixels (0x00RRGGBB, copied when set) and where in the
+ * window (pixels), scaled to fill it. */
+typedef struct PlatPicture {
+    const uint32_t *pixels;
+    int             width, height;
+    int             stride;   /* in pixels */
+    PlatRect        place;
+} PlatPicture;
+
+/* The window as it shows, the framebuffer's size (plat_window_framebuffer), into `out`
+ * (0x00RRGGBB, a row every `stride` pixels): drawn by the GPU, what the GPU draws (the
+ * picture in its holes); else the framebuffer's pixels. */
+void plat_window_read(PlatWindow *window, uint32_t *out, int stride);
+
+/* Whether the GPU draws the window (asked with PlatWindowDesc.gpu, and the system can). */
+bool plat_window_gpu(const PlatWindow *window);
+/* The window's picture, shown from the next present (NULL: none); nothing unless
+ * plat_window_gpu. */
+void plat_window_set_picture(PlatWindow *window, const PlatPicture *picture);
+
+/* The fragment shader the picture is drawn with (GLSL 1.10; NULL: the built-in one, each
+ * pixel the nearest of the picture's), from the next present. It is given
+ *   uniform sampler2D u_texture;    the picture (filtered linearly)
+ *   uniform vec2 u_source_size;     its pixels
+ *   uniform vec2 u_output_size;     the pixels of its place in the window
+ *   varying vec2 v_uv;              where in the picture (0 to 1, from the top left)
+ * and the values set (plat_window_set_shader_value). False and why if it does not compile
+ * (the shader before stays); true and nothing unless plat_window_gpu. */
+bool plat_window_set_shader(PlatWindow *window, const char *fragment, CoreError *err);
+/* A float uniform of the shader (`name`; kept across shaders: at most 16). */
+void plat_window_set_shader_value(PlatWindow *window, const char *name, float value);
+/* The tube the picture's pixels go through before the shader, from the next picture: `tint` a
+ * monochrome tube's color (0x00RRGGBB: each pixel its luminance, Rec. 601, in it; 0: the
+ * pixels' own colors), `persistence` how much of what it showed stays at each new picture (0
+ * none, below 1: a phosphor's afterglow, a slow LCD's trail). Nothing unless plat_window_gpu
+ * and the GPU has framebuffer objects. */
+void plat_window_set_tube(PlatWindow *window, uint32_t tint, float persistence);
 
 /* User data attached to the window (e.g. the owning UI object). */
 void  plat_window_set_user(PlatWindow *window, void *user);

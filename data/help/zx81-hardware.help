@@ -1,0 +1,271 @@
+# ZX81's and ZX80's hardware (D-146): their port, keyboard, picture, memory, system
+# variables and ROM routines, as programs use them; checked against ride-zx (src/emu/zx) and
+# their ROMs. The format: ide/help/IDEHelpBook.h.
+book ZX81 and ZX80 hardware
+shelf ZX81 and ZX80
+place 52
+platforms zx81 zx80
+languages z80asm c
+ignorecase
+text
+    ZX81's and ZX80's hardware, for programs that talk to it straight:
+
+    - the ULA's port: keyboard, tape, the picture's sync;
+    - the picture, which the CPU makes;
+    - the memory and the programs' files;
+    - the system variables the ROM keeps, and the ROM's routines.
+
+    ZX80 is ZX81 without its NMI generator: its ROM makes the picture only while it
+    waits for a key, the screen is blank while a program runs.
+
+# ---------------------------------------------------------------------------------------
+section Ports
+
+topic Port FEh
+also FEh, 0FEh, 0xFE
+syntax
+    in a,(0FEh)       ; read: the keys of the half-rows A8-A15 choose; VSYNC starts
+    out (0FEh),a      ; write: VSYNC ends; ZX81's NMI generator on
+text
+    The ULA. It answers at every even port (A0 low).
+
+    Read:
+
+        bit   7    6    5  4  3  2  1  0
+             EAR  50Hz  -  KEYS (0: pressed)
+
+    - KEYS (bits 0-4): the keys of the half-rows whose address line is low ([[Keyboard half-rows]]).
+    - 50Hz (bit 6): ZX81's link, set at 50 Hz, clear at 60 Hz.
+    - EAR (bit 7): the tape's input.
+
+    A read also starts the TV's vertical sync (VSYNC: the picture black) on ZX81 when its
+    NMI generator is off, on ZX80 always. Any OUT ends it.
+
+    Written (ZX81): the NMI generator on, an NMI at each line's sync ([[FAST and SLOW]]).
+see Port FDh, Keyboard half-rows
+
+topic Port FDh
+also FDh, 0FDh, 0xFD
+syntax
+    out (0FDh),a      ; ZX81's NMI generator off
+text
+    ZX81's NMI generator off (any port with A1 low): no more NMIs, so the CPU runs the
+    program alone and the picture stops ([[FAST and SLOW]]). Needed before a read of
+    [[Port FEh]] starts a VSYNC.
+see Port FEh
+
+topic Keyboard half-rows
+also half-row
+text
+    A read of [[Port FEh]] gives the keys of the half-rows whose address line (A8-A15) is low,
+    bit 0 the key nearest the keyboard's edge, a 0 for a key pressed:
+
+        port    bit 0    1    2    3    4
+        FEFEh   SHIFT    Z    X    C    V
+        FDFEh   A        S    D    F    G
+        FBFEh   Q        W    E    R    T
+        F7FEh   1        2    3    4    5
+        EFFEh   0        9    8    7    6
+        DFFEh   P        O    I    U    Y
+        BFFEh   NEWLINE  L    K    J    H
+        7FFEh   SPACE    .    M    N    B
+example
+            ld bc,0FDFEh      ; A-G
+            in a,(c)
+            bit 0,a           ; A
+            jr z,pressed
+see Port FEh
+
+# ---------------------------------------------------------------------------------------
+section Picture and memory
+
+topic Memory map
+also memory, RAM
+text
+    0000h-1FFFh: ZX81's ROM (8 KB; ZX80's is 4 KB, at 0000h-0FFFh).
+    up to 3FFFh: the ROM again.
+    4000h-7FFFh: the RAM: 16 KB with a RAM pack, else the machine's own 1 KB at 4000h-43FFh,
+    seen again every 1 KB.
+    8000h-FFFFh: the RAM again; the display file runs there ([[Display file]]).
+
+    The system variables start the RAM: ZX81's at 4000h-407Ch, the program after them
+    at 407Dh; ZX80's at 4000h-4027h, the program at 4028h.
+see Display file, Program files
+
+topic Display file
+also display, screen
+text
+    ZX81 has no video memory: the screen is the display file, which [[D_FILE]] points at,
+    in the RAM. It starts with a NEWLINE (76h); then each of the 24 lines is up to 32
+    characters' codes and a NEWLINE. With 16 KB every line has its 32 characters (793 bytes);
+    with 1 KB a line holds only what it shows ("collapsed"), down to its NEWLINE alone.
+
+    The ROM runs the display file at its address + 8000h: an opcode fetched at 8000h-FFFFh
+    with bit 6 clear reaches the CPU as a NOP and is a character for the ULA, its code's
+    bit 7 inverting it; a NEWLINE (HALT) ends the line. The characters are the ROM's, at
+    I x 256 (1E00h on ZX81, 0E00h on ZX80), 8 bytes each.
+
+    Characters 0-63 are ZX81's set: space and graphics (0-0Ah), "£$:?()><=+-*/;,.
+    (0Bh-1Bh), 0-9 (1Ch-25h), A-Z (26h-3Fh); 128-191 the same inverted. ZX80's has the
+    same digits and letters, its symbols in another order.
+see D_FILE, PRINT
+
+topic FAST and SLOW
+also FAST, SLOW, NMI
+text
+    In SLOW mode (ZX81's) the NMI generator interrupts the program at every line of the
+    TV's: the ROM counts the blank lines above and below the screen there, and runs the
+    display file for the 192 lines between. A program has about a quarter of the CPU's time.
+
+    In FAST mode the generator is off: the program has all the time, and the screen shows
+    only while the ROM waits for a key (ZX80 always works so). Bit 6 of [[CDFLAG]] is
+    SLOW's. A program written for SLOW must keep IX (the ROM's display routine) and IY
+    (4000h, the system variables) for the ROM, and the alternate AF.
+see Port FEh, Port FDh, FAST-ROM, SLOW-ROM
+
+topic Program files
+also .p, .o, .81, .80, SAVE, LOAD
+text
+    SAVE writes the RAM from the system variables up to [[E_LINE]]: ZX81's from 4009h
+    (VERSN) with the program's name before it on the tape, ZX80's from 4000h without
+    one. A .p (or .81) is ZX81's bytes without the name, a .o (or .80) ZX80's.
+
+    ZX81's LOAD runs the program from the line in NXTLIN (4029h) as it loads, if any.
+    ZX80's LOAD does not: RIDE51 types RUN once it has loaded it (--auto-load).
+
+    Machine code goes in a REM line, run by RAND USR (ZX81) or RANDOMISE USR (ZX80). A ZX81 line is its number (high byte first), its length and its text; a ZX80
+    line its number and its text up to a NEWLINE, so ZX80's code goes after the last
+    line's NEWLINE, where its listing does not look.
+see E_LINE
+
+# ---------------------------------------------------------------------------------------
+section System variables
+
+topic D_FILE
+also 400Ch, 0x400C
+text
+    The display file's address ([[Display file]]), on both machines.
+
+topic E_LINE
+also 4014h, 0x4014, 400Ah, 0x400A
+text
+    The line being edited: the end of the program and its variables. ZX81's is at 4014h,
+    ZX80's at 400Ah. SAVE writes up to it.
+see Program files
+
+topic CDFLAG
+also 403Bh, 0x403B
+text
+    ZX81's flags of the display: bit 6 set when SLOW is chosen, bit 7 set while the ROM
+    runs in SLOW mode (computing and showing the picture).
+see FAST and SLOW
+
+topic FRAMES
+also 4034h, 0x4034
+text
+    ZX81's frames: counted down at each frame shown; PAUSE waits on it.
+
+topic LAST_K
+also 4025h, 0x4025
+text
+    ZX81's last keys read: the half-rows' bits as [[KEYBOARD]] gives them, FFFFh none.
+see KEYBOARD
+
+topic S_POSN
+also 4039h, 0x4039, 4024h, 0x4024
+text
+    The print position: its column then its line, both counted down from the top left
+    (33 and 24 there on ZX81). ZX81's is at 4039h, ZX80's at 4024h.
+see PRINT
+
+topic DF_CC
+also 400Eh, 0x400E
+text
+    ZX81's (400Eh): the display file's address the next character goes to. ZX80's
+    400Eh is DF_EA, which its PRINT keeps in DE' while it prints.
+see PRINT
+
+# ---------------------------------------------------------------------------------------
+section ROM routines
+
+topic PRINT
+also RST 10h, PRINT-A
+syntax
+    ld a,26h          ; A
+    rst 10h
+text
+    Prints a character at the print position ([[S_POSN]]), a NEWLINE (76h) moving to the
+    next line; ZX81's or ZX80's character codes, not ASCII ([[Display file]]).
+
+    On ZX81 IY must hold 4000h. On ZX80 the print position is in BC' (S_POSN) and DE'
+    (DF_EA) while it prints: load them from 4024h and 400Eh before and store them back after,
+    as the ROM's own PRINT does.
+param A
+    the character's code
+example
+            ld a,2Dh          ; H
+            rst 10h
+            ld a,2Ah          ; E
+            rst 10h
+see PRINT-AT, S_POSN
+
+topic PRINT-AT
+also 08F5h, 0x08F5, 2293
+syntax
+    ld b,line
+    ld c,column
+    call 08F5h
+text
+    ZX81's: moves the print position to a line (0-21) and a column (0-31).
+param B
+    the line
+param C
+    the column
+see PRINT
+
+topic CLS
+also 0A2Ah, 0x0A2A, 2602
+syntax
+    call 0A2Ah
+text
+    ZX81's: clears the screen (with 16 KB the display file made again whole), the
+    print position at the top.
+see PRINT
+
+topic FAST-ROM
+also 0F23h, 0x0F23, 3875
+syntax
+    call 0F23h
+text
+    ZX81's FAST: the NMI generator off, the picture shown only while the ROM waits for a
+    key.
+see FAST and SLOW, SLOW-ROM
+
+topic SLOW-ROM
+also 0F2Bh, 0x0F2B, 3883
+syntax
+    call 0F2Bh
+text
+    ZX81's SLOW: the picture shown while the program runs.
+see FAST and SLOW, FAST-ROM
+
+topic KEYBOARD
+also 02BBh, 0x02BB, 699
+syntax
+    call 02BBh
+text
+    ZX81's: reads the whole keyboard into HL, FFFFh when no key is pressed; [[DECODE]]
+    gives the key's character from it.
+see DECODE, LAST_K
+
+topic DECODE
+also 07BDh, 0x07BD, 1981
+syntax
+    ld b,h
+    ld c,l
+    call 07BDh
+    ld a,(hl)
+text
+    ZX81's: from the keys [[KEYBOARD]] read (in BC), HL at the key's character in the
+    ROM's table, for one key pressed (with SHIFT or not).
+see KEYBOARD

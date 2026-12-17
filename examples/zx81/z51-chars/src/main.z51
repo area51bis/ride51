@@ -1,0 +1,15 @@
+// chars — the ZX81's 64 characters, the ROM's (its own codes, not ASCII: 0 the space, 28-37
+// the digits, 38-63 the letters), and the same in inverse video (bit 7 set).
+
+import "zx81/screen"
+import "text"
+
+fn main() {
+    set_cursor_pos(0, 0)
+    print("THE ZX81 CHARACTERS\0")
+    for c in 0..<64 {
+        zx81_put_char(c & 15, 3 + (c >> 4), c)
+        zx81_put_char(16 + (c & 15), 3 + (c >> 4), c | 0x80)
+    }
+    loop { halt() }
+}

@@ -124,7 +124,8 @@ size_t z80isa_decode(const uint8_t *code, size_t avail, uint16_t address, Z80Isa
 /* Its text (Z80ISA_TEXT_SIZE is always enough); "??" for a length of 0. */
 void z80isa_format(const Z80IsaInsn *insn, char *out, size_t size);
 
-/* Names: lowercase. The lookups take any case and return -1 when unknown. */
+/* Names: lowercase. The lookups take any case and return -1 when unknown; a register's lookup
+ * takes the index registers' halves' other names too (xh, hx, yl, ly...). */
 const char *z80isa_op_name(Z80IsaOp op);
 const char *z80isa_reg_name(Z80IsaReg reg);
 const char *z80isa_cond_name(Z80IsaCond cond);

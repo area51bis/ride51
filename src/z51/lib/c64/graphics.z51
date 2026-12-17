@@ -1,0 +1,164 @@
+/// graphics.z51 — the C64's pixels on its bitmaps (screen.z51's C64_SCREEN 3, and 4: the
+/// multicolor one): points, lines, rectangles and circles; graphics of any size at any pixel,
+/// shifted as they are drawn, with XOR, OR or a mask; rectangles of the bitmap kept and put back.
+/// Text at any pixel (text.z51) is drawn with them.
+///
+/// x 0-319 (the multicolor bitmap's 0-159: C64_BITMAP_W) and y 0-199 from the top left; what
+/// falls outside the screen is not drawn (a y past 199, a circle's points past an edge, a
+/// rectangle or a graphic past the right edge or the bottom). Points, lines and shapes are drawn
+/// in the draw mode: set (C64_DRAW_SET, the default), cleared (C64_DRAW_RESET) or turned over
+/// (C64_DRAW_XOR: drawn twice, a shape is gone). On the multicolor bitmap a pixel is one of 4
+/// pens (two bits): set is the pen's (c64_set_pen: 1 at the start), cleared pen 0, turned over
+/// the pen's bits XORed. No pixel of a shape is drawn twice, so a shape drawn with C64_DRAW_XOR
+/// is whole. The cells' colors are not touched (c64_set_cell_color, c64_fill_cell_colors,
+/// c64_clear_screen set them).
+///
+/// A graphic is `w` bytes (8 pixels each; the multicolor bitmap's 4, as it holds them) by `h`
+/// lines, its lines from the top, each of `w` bytes, the left one first; a masked one has two
+/// bytes for each one, its mask and then its graphic (the mask's 1s are what it covers, its 0s
+/// where the bitmap shows through). It takes `w` + 1 bytes of each line it is drawn on (the
+/// shift).
+import "c64/screen"
+#include "_modes.inc"
+#if defined(_C64_TEXT_ONLY)
+#error "the C64's graphics are drawn on a bitmap: C64_SCREEN 3 or 4 (C64_SCREEN_3, C64_SCREEN_4)"
+#endif
+
+#if defined(_C64_HIRES)
+#define _GFX_HIRES
+#endif
+#if defined(_C64_MULTI)
+#define _GFX_MULTI
+#endif
+#if defined(_C64_BITMAPS)
+#define _GFX_BITMAPS
+#endif
+/// (graphics_6502.inc's: a bitmap of cells; its lines and bytes a line)
+#define _GFX_CELLS
+const _GFX_H = 200
+const _GFX_COLUMNS = C64_COLUMNS
+const _GFX_MULTI_MODE = C64_MODE_MULTICOLOR_BITMAP
+
+/// whether the bitmap the graphics draw on is the multicolor one
+inline fn _multi(): bool {
+#if defined(_C64_BITMAPS)
+    return c64_is_multicolor_bitmap()
+#elif defined(_C64_MULTI)
+    return true
+#else
+    return false
+#endif
+}
+
+inline fn _gfx_w(): word {
+    return C64_BITMAP_W
+}
+
+/// each row of cells' first byte in the bitmap (the row * 320)
+const _ROW: word[25] = [0, 320, 640, 960, 1280, 1600, 1920, 2240, 2560, 2880, 3200, 3520, 3840,
+                        4160, 4480, 4800, 5120, 5440, 5760, 6080, 6400, 6720, 7040, 7360, 7680]
+
+/// the address of the byte that holds pixel (x, y): the pixel is its bit 7 - (x & 7) (the
+/// multicolor bitmap's: bits 7-6 >> 2 * (x & 3)); the bytes of a cell are its 8 lines, the cells
+/// of a row one after another
+fn c64_get_pixel_addr(x: word, y: byte): *byte {
+    return (*byte)C64_BITMAP + (_ROW[y >> 3] + ((word)_byte_of(x) << 3) + (word)(y & 7))
+}
+
+inline fn _pixel_addr(x: word, y: byte): *byte {
+    return c64_get_pixel_addr(x, y)
+}
+
+#include "graphics_6502.inc"
+
+const C64_DRAW_SET = _DRAW_SET
+const C64_DRAW_RESET = _DRAW_RESET
+const C64_DRAW_XOR = _DRAW_XOR
+
+/// how the next points, lines and shapes are drawn: C64_DRAW_SET, C64_DRAW_RESET or C64_DRAW_XOR
+fn c64_set_draw_mode(m: byte) {
+    _mode = m
+}
+
+/// the draw mode now
+fn c64_get_draw_mode(): byte {
+    return _mode
+}
+
+#if defined(_C64_MULTI)
+/// the multicolor bitmap's pen (0-3) the next points, lines, shapes and text at any pixel are
+/// drawn with
+fn c64_set_pen(p: byte) {
+    _set_pen(p)
+}
+#endif
+
+/// the pen's bits in every pixel of a byte (the bitmap's: FFh)
+inline fn c64_get_pen_bits(): byte {
+    return _get_pen_bits()
+}
+
+/// a point
+inline fn c64_draw_pixel(x: word, y: byte) {
+    _draw_pixel(x, y)
+}
+
+/// whether the point is set (not pen 0; false past the screen)
+inline fn c64_get_pixel(x: word, y: byte): bool {
+    return _get_pixel(x, y)
+}
+
+/// the point's pen (the bitmap's: 1 set, 0 not; 0 past the screen)
+inline fn c64_get_pen(x: word, y: byte): byte {
+    return _get_pen(x, y)
+}
+
+/// a line from (x1, y1) to (x2, y2), both ends drawn; past the bottom it stops, its points past
+/// the right edge are not drawn
+inline fn c64_draw_line(x1: word, y1: byte, x2: word, y2: byte) {
+    _draw_line(x1, y1, x2, y2)
+}
+
+/// a rectangle's outline: w x h pixels from (x, y), each pixel once; what is past the screen is
+/// not drawn
+inline fn c64_draw_rect(x: word, y: byte, w: word, h: byte) {
+    _draw_rect(x, y, w, h)
+}
+
+/// a filled rectangle: w x h pixels from (x, y); what is past the screen is not drawn
+inline fn c64_fill_rect(x: word, y: byte, w: word, h: byte) {
+    _fill_rect(x, y, w, h)
+}
+
+/// a circle's outline: its centre (cx, cy), its radius r (0: a point), each point once (a whole
+/// circle with C64_DRAW_XOR); what is past the screen is not drawn
+inline fn c64_draw_circle(cx: word, cy: byte, r: byte) {
+    _draw_circle(cx, cy, r)
+}
+
+/// with XOR: drawn again at the same place, it is gone and the bitmap as it was
+inline fn c64_draw_xor(x: word, y: byte, w: byte, h: byte, gfx: *byte) {
+    _blit(_XOR, x, y, w, h, gfx)
+}
+
+/// its 1s over the bitmap (OR): what was there stays
+inline fn c64_draw_or(x: word, y: byte, w: byte, h: byte, gfx: *byte) {
+    _blit(_OR, x, y, w, h, gfx)
+}
+
+/// a masked graphic: under its mask's 1s the bitmap becomes its graphic (whose 1s are inside its
+/// mask's, as imgconv makes them)
+inline fn c64_draw_mask(x: word, y: byte, w: byte, h: byte, gfx: *byte) {
+    _blit(_MASK, x, y, w, h, gfx)
+}
+
+/// `w` bytes by `h` lines of the bitmap from pixel (x, y) (the byte that holds it) into `buf`,
+/// to be put back with c64_restore_rect: w * h bytes (fewer where the screen ends)
+inline fn c64_save_rect(x: word, y: byte, w: byte, h: byte, buf: *byte) {
+    _save_rect(x, y, w, h, buf)
+}
+
+/// puts back what c64_save_rect kept, at the same place
+inline fn c64_restore_rect(x: word, y: byte, w: byte, h: byte, buf: *byte) {
+    _restore_rect(x, y, w, h, buf)
+}

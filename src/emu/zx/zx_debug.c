@@ -271,6 +271,9 @@ static bool rom_restart(const ZxMachine *m, uint8_t address, unsigned *length)
     if (address == 0x08) {
         return false;                                  /* an error report */
     }
+    if (address == 0x28 && kind == ZX_ROM_ZX81) {
+        return false;                                  /* the ZX81's calculator: stepped into */
+    }
     if (address == 0x28 && kind == ZX_ROM_EDITOR128) {
         *length = 3;                                   /* the ROM 1 routine's word */
     } else if (address == 0x28 && (calc = calc_length(m, (uint16_t)(pc + 1u))) > 0) {
@@ -281,14 +284,14 @@ static bool rom_restart(const ZxMachine *m, uint8_t address, unsigned *length)
 
 /* ---- The machine for the common part --------------------------------------------- */
 
-static uint8_t op_peek(void *machine, uint16_t address)
+static uint8_t op_peek(void *machine, uint32_t address)
 {
-    return zx_machine_peek((const ZxMachine *)machine, address);
+    return zx_machine_peek((const ZxMachine *)machine, (uint16_t)address);
 }
 
-static void op_set_breakpoint(void *machine, uint16_t address, bool on)
+static void op_set_breakpoint(void *machine, uint32_t address, bool on)
 {
-    zx_machine_set_breakpoint((ZxMachine *)machine, address, on);
+    zx_machine_set_breakpoint((ZxMachine *)machine, (uint16_t)address, on);
 }
 
 static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
@@ -296,23 +299,24 @@ static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
     zx_machine_set_watches((ZxMachine *)machine, list, count);
 }
 
-static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
+static EmuStop op_run(void *machine, EmuTime until)
 {
-    ZxMachine *m = (ZxMachine *)machine;
-    EmuTime span = one ? 1u : m->model->cpu_hz / 1000u;
-    unsigned watch;
-    switch (zx_machine_run(m, zx_machine_now(m) + span)) {
-    case ZX_STOP_BREAK:
-        return RDP_STOP_BREAK;
-    case ZX_STOP_WATCH:
-        if (!zx_machine_watch_hit(m, &watch)) {
-            return RDP_STOP_NONE;
-        }
-        info->breakpoint = (int)watch;
-        return RDP_STOP_BREAK;
-    default:
-        return RDP_STOP_NONE;
-    }
+    return zx_machine_run((ZxMachine *)machine, until);
+}
+
+static EmuTime op_now(const void *machine)
+{
+    return zx_machine_now((const ZxMachine *)machine);
+}
+
+static EmuTime op_per_second(const void *machine)
+{
+    return ((const ZxMachine *)machine)->model->cpu_hz;
+}
+
+static bool op_watch_hit(const void *machine, unsigned *watch)
+{
+    return zx_machine_watch_hit((const ZxMachine *)machine, watch);
 }
 
 static bool op_restart(void *machine, uint8_t address, unsigned *length)
@@ -321,7 +325,8 @@ static bool op_restart(void *machine, uint8_t address, unsigned *length)
 }
 
 static const Z80DebugOps OPS = {
-    { op_peek, op_set_breakpoint, op_set_watches, op_execute }, op_restart
+    { op_peek, op_set_breakpoint, op_set_watches, op_run, op_now, op_per_second, op_watch_hit,
+    NULL }, op_restart
 };
 
 /* ---- Object ------------------------------------------------------------------- */

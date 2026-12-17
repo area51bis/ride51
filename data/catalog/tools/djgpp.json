@@ -6,12 +6,14 @@
     "name": "DJGPP",
     "platforms": ["msdos"],
     "version": "GCC 12.2.0 (build-djgpp 3.4)",
-    "description": "C and C++ compilers (GCC), assembler and linker for 32-bit DOS programs, which run on a DPMI host (dos51's own, or CWSDPMI on a real PC)",
+    "description": "C and C++ compilers (GCC), assembler and linker for 32-bit DOS programs, which run on a DPMI host (ride-dos's own, or CWSDPMI on a real PC)",
     "license": "GPL 3 (GCC, binutils), DJGPP's (its C library)",
     "licenseUrl": "https://www.delorie.com/djgpp/dl/ofc/simtel/v2/copying.dj",
     "homeUrl": "https://www.delorie.com/djgpp/",
     "program": "i586-pc-msdosdjgpp-gcc",
     "environment": ["PATH=${bin}${pathsep}${env:PATH}"],
+    // gcc's own search list (D-116)
+    "includesFrom": "gcc",
     // GCC 12.2 and binutils (build-djgpp 3.4). Our Linux build is static, our macOS builds
     // need only the system (scripts/ride51-tools/djgpp.sh); its authors' Windows build is the
     // "standalone" one (its DLLs beside the programs), all of it under djgpp/. GCC finds its parts from where it runs.

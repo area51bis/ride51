@@ -17,18 +17,18 @@
 
 struct Z51CommandRunner {
     char *project, *tools, *cache;
-    bool cached_only;
+    char *refuse;   /* why nothing runs, or NULL */
     CoreArray inputs;   /* char *: the inputs found */
 };
 
 Z51CommandRunner *z51_runner_create(const char *project, const char *tools, const char *cache,
-                                    bool cached_only)
+                                    const char *refuse)
 {
     Z51CommandRunner *u = core_alloc(sizeof *u);
     u->project = project ? core_str_dup(project) : NULL;
     u->tools = tools ? core_str_dup(tools) : NULL;
     u->cache = core_str_dup(cache);
-    u->cached_only = cached_only;
+    u->refuse = refuse ? core_str_dup(refuse) : NULL;
     core_array_init(&u->inputs, sizeof(char *));
     return u;
 }
@@ -45,6 +45,7 @@ void z51_runner_destroy(Z51CommandRunner *u)
     core_free(u->project);
     core_free(u->tools);
     core_free(u->cache);
+    core_free(u->refuse);
     core_free(u);
 }
 
@@ -70,17 +71,24 @@ static char *message(const char *fmt, ...)
     return core_strbuf_detach(&m);
 }
 
-/* the input: the first of dirs/input there, then of the project's folder (z51c's: the current
- * one), a file or a folder; false if none is */
-static bool find_input(const Z51CommandRunner *u, const Z51Command *c, CoreStrBuf *path,
-                       bool *is_dir)
+/* whether a command's word names a file or a folder (an input): as it is when absolute, else
+ * the first of dirs/word, then of the project's folder (z51c's: the current one); its whole
+ * path into `path` */
+static bool find_input(const Z51CommandRunner *u, const Z51Command *c, const char *word,
+                       CoreStrBuf *path, bool *is_dir)
 {
     PlatFileInfo info;
-    for (int i = 0; i <= c->ndirs; i++) {
+    CoreStr w = core_str_from_cstr(word);
+    bool absolute = core_path_is_absolute(w);
+    for (int i = 0; i <= (absolute ? 0 : c->ndirs); i++) {
         core_strbuf_clear(path);
-        core_strbuf_append_cstr(path, i < c->ndirs ? c->dirs[i] : u->project ? u->project : ".");
-        core_path_append(path, core_str_from_cstr(c->input));
-        if (plat_file_info(core_strbuf_cstr(path), &info, NULL) == CORE_STATUS_OK) {
+        if (!absolute) {
+            core_strbuf_append_cstr(path,
+                                    i < c->ndirs ? c->dirs[i] : u->project ? u->project : ".");
+        }
+        core_path_append(path, w);
+        core_path_normalize(path);   /* "build/gg/../../res": found before build/ is made */
+        if (w.len > 0 && plat_file_info(core_strbuf_cstr(path), &info, NULL) == CORE_STATUS_OK) {
             *is_dir = info.is_dir;
             return true;
         }
@@ -135,10 +143,22 @@ static void hash_input(CoreSha1 *sha, const char *path, bool is_dir)
 
 static void find_program(const Z51CommandRunner *u, const char *name, CoreStrBuf *out);
 
-/* the cache's file of these commands on this input (and on their programs as they are: one of
- * the project's or RIDE51's tools changed, its size or its time, runs again) */
-static void cache_path(const Z51CommandRunner *u, const Z51Command *c, const char *input,
-                       bool is_dir, CoreStrBuf *out)
+/* A command's words with its inputs' whole paths, and the inputs (each a path and whether it
+ * is a folder). */
+typedef struct {
+    char **words[Z51_MAX_COMMANDS];   /* each core_alloc'd, NULL-ended */
+    CoreArray inputs;                        /* Input */
+} Resolved;
+
+typedef struct {
+    char *path;
+    bool is_dir;
+} Input;
+
+/* the cache's file of these commands on these inputs (and on their programs as they are: one
+ * of the project's or RIDE51's tools changed, its size or its time, runs again) */
+static void cache_path(const Z51CommandRunner *u, const Z51Command *c, const Resolved *res,
+                       CoreStrBuf *out)
 {
     CoreSha1 sha;
     uint8_t digest[CORE_SHA1_SIZE];
@@ -158,8 +178,10 @@ static void cache_path(const Z51CommandRunner *u, const Z51Command *c, const cha
         core_sha1_update(&sha, "|", 1);
     }
     core_strbuf_fini(&program);
-    core_sha1_update(&sha, c->input, strlen(c->input) + 1);
-    hash_input(&sha, input, is_dir);
+    for (size_t i = 0; i < res->inputs.count; i++) {
+        const Input *in = CORE_ARRAY_AT(&res->inputs, Input, i);
+        hash_input(&sha, in->path, in->is_dir);
+    }
     core_sha1_final(&sha, digest);
     core_strbuf_clear(out);
     core_strbuf_append_cstr(out, u->cache);
@@ -225,13 +247,12 @@ static void last_line(const CoreStrBuf *err, CoreStrBuf *line)
     core_strbuf_append(line, s + b, e - b);
 }
 
-/* command i with {file} the input's path, its standard input `in` (NULL: none); its output into
- * c->out; false and *error why not */
-static bool run_one(const Z51CommandRunner *u, const char *const *words, const char *file,
-                    const char *in, Captured *cap, char **error)
+/* a command (its words), its standard input `in` (NULL: none); its output into c->out; false
+ * and *error why not */
+static bool run_one(const Z51CommandRunner *u, char *const *words, const char *in,
+                    Captured *cap, char **error)
 {
     const char *argv[64];
-    char *made[64];
     CoreStrBuf program, line;
     CoreError err;
     int n = 0;
@@ -239,19 +260,9 @@ static bool run_one(const Z51CommandRunner *u, const char *const *words, const c
     core_strbuf_init(&program);
     core_strbuf_init(&line);
     find_program(u, words[0], &program);
-    argv[n] = core_strbuf_cstr(&program), made[n++] = NULL;
-    for (int k = 1; words[k] && n < 63; k++) {   /* {file}: the input's path */
-        CoreStrBuf w;
-        core_strbuf_init(&w);
-        for (const char *q = words[k]; *q;) {
-            if (!strncmp(q, "{file}", 6)) {
-                core_strbuf_append_cstr(&w, file), q += 6;
-            } else {
-                core_strbuf_append_char(&w, *q++);
-            }
-        }
-        made[n] = core_strbuf_detach(&w);
-        argv[n] = made[n], n++;
+    argv[n++] = core_strbuf_cstr(&program);
+    for (int k = 1; words[k] && n < 63; k++) {
+        argv[n++] = words[k];
     }
     argv[n] = NULL;
     PlatProcessDesc desc;
@@ -276,57 +287,85 @@ static bool run_one(const Z51CommandRunner *u, const char *const *words, const c
     }
     ok = true;
 done:
-    for (int k = 1; k < n; k++) {
-        core_free(made[k]);
-    }
     core_strbuf_fini(&program);
     core_strbuf_fini(&line);
     return ok;
 }
 
-static bool names_file(const char *const *words)
+/* c's words with their inputs' whole paths, the inputs noted (the runner's too: a build's
+ * dependencies) */
+static void resolve(Z51CommandRunner *u, const Z51Command *c, Resolved *res)
 {
-    for (int k = 1; words[k]; k++) {
-        if (strstr(words[k], "{file}")) {
-            return true;
+    CoreStrBuf path;
+    core_strbuf_init(&path);
+    core_array_init(&res->inputs, sizeof(Input));
+    for (int i = 0; i < c->ncommands; i++) {
+        int n = 0;
+        while (c->argv[i][n]) {
+            n++;
         }
+        res->words[i] = core_alloc(sizeof(char *) * (size_t)(n + 1));
+        for (int k = 0; k < n; k++) {
+            bool is_dir = false;
+            bool found = k > 0 && find_input(u, c, c->argv[i][k], &path, &is_dir);
+            res->words[i][k] = core_str_dup(found ? core_strbuf_cstr(&path) : c->argv[i][k]);
+            if (found) {
+                Input *in = core_array_push(&res->inputs);
+                in->path = core_str_dup(core_strbuf_cstr(&path));
+                in->is_dir = is_dir;
+                bool known = false;
+                for (size_t j = 0; j < u->inputs.count; j++) {
+                    known |= !strcmp(*CORE_ARRAY_AT(&u->inputs, char *, j), in->path);
+                }
+                if (!known) {
+                    *(char **)core_array_push(&u->inputs) = core_str_dup(in->path);
+                }
+            }
+        }
+        res->words[i][n] = NULL;
     }
-    return false;
+    core_strbuf_fini(&path);
+}
+
+static void resolved_fini(const Z51Command *c, Resolved *res)
+{
+    for (int i = 0; i < c->ncommands; i++) {
+        for (int k = 0; res->words[i][k]; k++) {
+            core_free(res->words[i][k]);
+        }
+        core_free(res->words[i]);
+    }
+    for (size_t i = 0; i < res->inputs.count; i++) {
+        core_free(CORE_ARRAY_AT(&res->inputs, Input, i)->path);
+    }
+    core_array_fini(&res->inputs);
 }
 
 char *z51_runner_run(void *user, const Z51Command *c, size_t *length, char **error)
 {
     Z51CommandRunner *u = user;
-    CoreStrBuf input, cached, chain;
-    bool is_dir = false;
+    CoreStrBuf cached, chain;
+    Resolved res;
     char *result = NULL;
-    core_strbuf_init(&input);
+    if (c->ncommands > Z51_MAX_COMMANDS) {
+        *error = message("more than %d commands in a row", Z51_MAX_COMMANDS);
+        return NULL;
+    }
     core_strbuf_init(&cached);
     core_strbuf_init(&chain);
-    if (!find_input(u, c, &input, &is_dir)) {
-        *error = message("cannot read %s", c->input);
-        goto done;
+    resolve(u, c, &res);
+    if (c->found && res.inputs.count > 0) {
+        *c->found = core_str_dup(CORE_ARRAY_AT(&res.inputs, Input, 0)->path);
     }
-    bool known = false;
-    for (size_t i = 0; i < u->inputs.count; i++) {
-        known |= !strcmp(*CORE_ARRAY_AT(&u->inputs, char *, i), core_strbuf_cstr(&input));
-    }
-    if (!known) {
-        *(char **)core_array_push(&u->inputs) = core_str_dup(core_strbuf_cstr(&input));
-    }
-    if (is_dir && !names_file(c->argv[0])) {
-        *error = message("%s is a folder: a command takes it as {file}", c->input);
-        goto done;
-    }
-    cache_path(u, c, core_strbuf_cstr(&input), is_dir, &cached);
+    cache_path(u, c, &res, &cached);
     size_t size;
     if (plat_file_read_all(core_strbuf_cstr(&cached), &result, &size, NULL) == CORE_STATUS_OK) {
-        *length = size;   /* (built before with this input) */
+        *length = size;   /* (made before from these inputs) */
         goto done;
     }
     result = NULL;
-    if (u->cached_only) {
-        *error = message("%s: its commands' output is made by a build", c->input);
+    if (u->refuse) {
+        *error = message("%s: %s", c->argv[0][0], u->refuse);
         goto done;
     }
     plat_dir_create_all(u->cache, NULL);
@@ -344,12 +383,10 @@ char *z51_runner_run(void *user, const Z51Command *c, size_t *length, char **err
                 break;
             }
             in = core_strbuf_cstr(&chain);
-        } else if (!names_file(c->argv[0])) {
-            in = core_strbuf_cstr(&input);
         }
         core_strbuf_clear(&cap.out);
         core_strbuf_clear(&cap.err);
-        if (!run_one(u, c->argv[i], core_strbuf_cstr(&input), in, &cap, error)) {
+        if (!run_one(u, res.words[i], in, &cap, error)) {
             break;
         }
         if (i == c->ncommands - 1) {
@@ -363,7 +400,7 @@ char *z51_runner_run(void *user, const Z51Command *c, size_t *length, char **err
     core_strbuf_fini(&cap.out);
     core_strbuf_fini(&cap.err);
 done:
-    core_strbuf_fini(&input);
+    resolved_fini(c, &res);
     core_strbuf_fini(&cached);
     core_strbuf_fini(&chain);
     return result;

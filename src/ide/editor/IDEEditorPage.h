@@ -216,10 +216,14 @@ private:
     /* The analysis up to date, or NULL; `at` as it asks: its line and
      * that line's tokens (kept in `tokens`). */
     const IDEDocumentAnalysis *ask(UITextPos at, CoreArray *tokens, IDEAssistPoint *point);
+    bool describePoint(const IDEDocumentAnalysis *a, const IDEAssistPoint &point, int begin,
+                       int end, UITooltipContent *out);
 
     /* UICodeAssist */
     virtual void complete(UITextPos at, UICompletions *out);
     virtual bool describe(UITextPos at, UITooltipContent *out);
+    virtual bool describeInserted(int line, CoreStr text, const UIToken *tokens, int count,
+                                  int column, UITooltipContent *out);
     virtual bool signature(UITextPos at, UITooltipContent *out, int *open);
     virtual void goToDeclaration(UITextPos at);
     virtual bool hasDeclaration(UITextPos at);

@@ -1,0 +1,810 @@
+# SNES's hardware (D-138): its memory, the PPU's registers and memory, the 5A22's
+# registers, DMA and HDMA, the pads, the APU's ports, the cartridge's header, as programs use
+# them; checked against ride-snes (src/emu/snes, src/emu/w65816). Register names as
+# SNESdev's. The format: ide/help/IDEHelpBook.h.
+book SNES hardware
+shelf SNES
+place 80
+platforms snes
+languages 65816asm c
+ignorecase
+text
+    SNES's (and the Super Famicom's) hardware, for programs that talk to it straight:
+
+    - the CPU's memory: 128 KB of work RAM, the registers, the cartridge;
+    - the PPU: its registers 2100h-213Fh, its memory (VRAM, CGRAM, OAM), the eight modes,
+      the sprites, the windows and color math;
+    - the 5A22's registers (4200h-421Fh): interrupts, the multiplier and divider, the pads;
+    - DMA and HDMA (4300h-437Fh);
+    - the APU's ports (2140h-2143h) and the cartridge's header.
+
+    Each topic is named as SNESdev names the register, its address beside it. The CPU is a
+    65816 ([[Emulation mode|65816 instructions]]).
+
+# ---------------------------------------------------------------------------------------
+section Memory and timing
+
+topic Memory map (SNES)
+also memory map, CPU memory map
+text
+    What the CPU sees, in banks 00h-3Fh and again in 80h-BFh:
+
+        0000h-1FFFh  the work RAM's first 8 KB (7E0000h-7E1FFFh)
+        2100h-213Fh  the PPU's registers ([[INIDISP]] to [[STAT78]])
+        2140h-2143h  the APU's ports ([[APUIO0]]), again to 217Fh
+        2180h-2183h  the work RAM's port ([[WMDATA]])
+        4016h-4017h  the pads, read a bit at a time ([[JOYSER0]])
+        4200h-421Fh  the 5A22's registers ([[NMITIMEN]] to [[JOY1]])
+        4300h-437Fh  the DMA channels ([[DMAPn]])
+        8000h-FFFFh  the cartridge's ROM ([[LoROM and HiROM]])
+
+    Banks 40h-7Dh and C0h-FFh are the cartridge's, all of them; 7Eh-7Fh the work RAM's 128
+    KB. The vectors are at 00FFE0h-00FFFFh ([[Interrupts|65816 interrupts]]).
+
+    Each access takes 8 master cycles (2.68 MHz), 6 (3.58 MHz) for 2100h-3FFFh and
+    4200h-5FFFh, 12 (1.79 MHz) for 4000h-41FFh; the ROM in banks 80h-FFh 6 with
+    [[MEMSEL]]. The CPU's internal cycles take 6.
+see LoROM and HiROM, Models
+
+topic Models
+detail SNES
+also NTSC, PAL
+text
+    The machines RIDE51 runs (snes.machine):
+
+        model        master clock    lines  frames
+        SNES (NTSC)  21.477272 MHz   262    60.10
+        SNES (PAL)   21.281370 MHz   312    50.01
+
+    A line is 1364 master cycles: 340 dots of 4. The picture is lines 1-224 (1-239 with
+    [[SETINI]]'s overscan), 256 pixels wide (512 in modes 5 and 6); the vertical blank
+    follows to the frame's end.
+see Vertical blank, SETINI
+
+topic Vertical blank
+detail SNES
+also vblank
+text
+    After the picture's last line the PPU draws nothing until the frame ends: from line 225
+    (240 with overscan) [[RDNMI]]'s bit 7 is set and, with [[NMITIMEN]]'s bit 7, the NMI
+    comes. VRAM and OAM can be written only then or in forced blank ([[INIDISP]]); CGRAM
+    also in the horizontal blank. 37 lines on NTSC: DMA writes about 6 KB in them.
+example
+    nmi:    rep #$30
+            pha
+            phx
+            sep #$20
+            lda $4210       ; RDNMI: acknowledge
+            ; ... DMA to OAM, VRAM's changes, the scroll
+            rep #$30
+            plx
+            pla
+            rti
+see RDNMI, NMITIMEN, DMA
+
+topic Interrupts
+detail SNES
+text
+    SNES's interrupts, through the native vectors ([[Interrupts|65816 interrupts]]):
+
+    - NMI: the vertical blank's start, when [[NMITIMEN]]'s bit 7 is set. Reading
+      [[RDNMI]] acknowledges it.
+    - IRQ: the H/V timer ([[HTIME]], [[VTIME]], enabled in NMITIMEN), and some
+      cartridges' chips. Reading [[TIMEUP]] acknowledges it.
+    - RESET: at power on and the reset button; the CPU starts in emulation mode at the
+      vector in 00FFFCh.
+see Vertical blank, NMITIMEN
+
+topic LoROM and HiROM
+also LoROM, HiROM, ExHiROM
+text
+    How the cartridge's ROM is laid in the banks:
+
+    - LoROM: 32 KB a bank at 8000h-FFFFh of banks 00h-7Dh (and 80h-FFh). The SRAM at
+      0000h-7FFFh of banks 70h-7Dh.
+    - HiROM: 64 KB a bank in 40h-7Dh (and C0h-FFh), its upper halves also at 8000h-FFFFh
+      of banks 00h-3Fh. The SRAM at 6000h-7FFFh of banks 20h-3Fh.
+    - ExHiROM: HiROM past 4 MB, the first 4 MB in C0h-FFh and the rest in 40h-7Dh.
+
+    Either way the first bank's last bytes hold the [[Cartridge header]] and the vectors.
+    ride-snes finds the map by the header ([[Cartridge header]]'s map mode).
+see Cartridge header, Memory map (SNES)
+
+topic Cartridge header
+also .sfc, .smc, internal header
+text
+    The ROM's header, at 00FFC0h as the CPU sees it (the file's 7FC0h in LoROM, FFC0h in
+    HiROM):
+
+        FFC0h  the title: 21 characters, padded with spaces
+        FFD5h  the map mode: 20h LoROM, 21h HiROM, 25h ExHiROM; +10h FastROM
+        FFD6h  the chips: 00h ROM, 01h with RAM, 02h with a battery; more for coprocessors
+        FFD7h  the ROM's size: 2^n KB
+        FFD8h  the SRAM's size: 2^n KB (0: none)
+        FFD9h  the region: 00h Japan, 01h America, 02h Europe, ...
+        FFDAh  the developer (33h: an extended header before FFC0h)
+        FFDBh  the version
+        FFDCh  the checksum's complement (two bytes)
+        FFDEh  the checksum: the ROM's bytes added, 16 bits
+        FFE0h  the vectors ([[Interrupts|65816 interrupts]])
+
+    A .smc may start with a copier's 512-byte header: ride-snes skips it.
+see LoROM and HiROM
+
+# ---------------------------------------------------------------------------------------
+section PPU registers
+
+topic INIDISP
+also $2100, 2100h, 0x2100
+text
+    The screen. Write only.
+
+        bit 7    forced blank: nothing is drawn, VRAM, OAM and CGRAM may be written
+        bits 3-0 the brightness: 0 black to 15 full
+
+    A program sets bit 7 while it prepares the screen, then writes 0Fh.
+example
+    lda #$0F
+    sta $2100       ; the screen on, full brightness
+see Vertical blank, TM
+
+topic OBSEL
+also $2101, 2101h, 0x2101
+text
+    The sprites' sizes and tiles. Write only.
+
+        bits 7-5 small and large sizes: 0 8/16, 1 8/32, 2 8/64, 3 16/32, 4 16/64, 5 32/64
+        bits 4-3 the gap to the second table of tiles (tiles 256-511): (n + 1) x 4K words
+        bits 2-0 the first table's address in VRAM, in 8K words
+
+    Each sprite chooses small or large in OAM's high table ([[OAM]]).
+see OAM, Sprites
+
+topic OAMADD
+also $2102, 2102h, 0x2102, $2103, 2103h, OAMADDL, OAMADDH
+text
+    OAM's address, in words (2102h low, 2103h bit 0 the ninth bit); written, the next
+    [[OAMDATA]] goes there. 2103h's bit 7: the sprite at the address has the first
+    priority. Write only. It is set back to its value at each vertical blank.
+see OAMDATA, OAM
+
+topic OAMDATA
+also $2104, 2104h, 0x2104
+text
+    Writes OAM's next byte. The low table's bytes are written in pairs: the first is kept
+    until the second. Usually filled by DMA from a copy in the work RAM ([[DMA]]).
+see OAMADD, OAM, DMA
+
+topic BGMODE
+also $2105, 2105h, 0x2105
+text
+    The backgrounds' mode. Write only.
+
+        bits 7-4 BG4 to BG1 with tiles of 16 x 16 (0: 8 x 8)
+        bit 3    mode 1: BG3 in front of everything
+        bits 2-0 the mode, 0-7 ([[Background modes]])
+example
+    lda #$01
+    sta $2105       ; mode 1, tiles of 8 x 8
+see Background modes
+
+topic MOSAIC
+also $2106, 2106h, 0x2106
+text
+    Bits 7-4 the size of the blocks (0: 1 x 1, 15: 16 x 16); bits 3-0 which backgrounds
+    (bit 0 BG1). Write only.
+see BGMODE
+
+topic BG1SC
+also $2107, 2107h, 0x2107, BG2SC, $2108, 2108h, BG3SC, $2109, 2109h, BG4SC, $210A, 210Ah
+text
+    A background's map (2107h BG1, 2108h BG2, 2109h BG3, 210Ah BG4). Write only.
+
+        bits 7-2 its address in VRAM, in 1K words
+        bits 1-0 its size in screens of 32 x 32: 0 one, 1 two across, 2 two down, 3 four
+example
+    lda #>$7800     ; the map at word 7800h
+    sta $2107
+see Tilemaps, BG12NBA
+
+topic BG12NBA
+also $210B, 210Bh, 0x210B, BG34NBA, $210C, 210Ch
+text
+    The backgrounds' tiles' addresses in VRAM, in 4K words: 210Bh bits 3-0 BG1, 7-4 BG2;
+    210Ch BG3 and BG4. Write only.
+see BG1SC, Tiles
+
+topic BG1HOFS
+also $210D, 210Dh, 0x210D, BG1VOFS, $210E, 210Eh, BG2HOFS, BG2VOFS, BG3HOFS, BG3VOFS, BG4HOFS, BG4VOFS, M7HOFS, M7VOFS
+text
+    The backgrounds' scroll: 210Dh BG1's horizontal, 210Eh its vertical, then BG2's
+    (210Fh, 2110h), BG3's (2111h, 2112h) and BG4's (2113h, 2114h). Each is written twice,
+    the low byte then the high: 10 bits (13 in mode 7). Write only.
+
+    A vertical scroll of 0 shows the map's row 0 on the picture's line 1: most programs
+    scroll by -1 (FFh, 03h).
+example
+    lda scroll_x
+    sta $210D
+    lda scroll_x+1
+    sta $210D
+see BG1SC
+
+topic VMAIN
+also $2115, 2115h, 0x2115
+text
+    How [[VMADD]] moves on. Write only.
+
+        bit 7    after the high byte's write or read (2119h, 213Ah; 0: the low byte's)
+        bits 3-2 the address's bits remapped (for bitmaps: 0 none)
+        bits 1-0 the step: 1, 32 (a map's column), 128, 128
+example
+    lda #$80
+    sta $2115       ; words, one after another
+see VMADD, VMDATA
+
+topic VMADD
+also $2116, 2116h, 0x2116, $2117, 2117h, VMADDL, VMADDH
+text
+    VRAM's address, in words (2116h low, 2117h high). Write only.
+example
+    ldx #$7800      ; X 16-bit
+    stx $2116
+see VMAIN, VMDATA, VRAM
+
+topic VMDATA
+also $2118, 2118h, 0x2118, $2119, 2119h, VMDATAL, VMDATAH
+text
+    Writes the word at [[VMADD]]: 2118h its low byte, 2119h its high; the address moves on
+    after one of them ([[VMAIN]]). Only in the vertical blank or forced blank. Usually
+    filled by DMA ([[DMA]]).
+see VMAIN, VMADD, VRAM
+
+topic M7SEL
+also $211A, 211Ah, 0x211A
+text
+    Mode 7's settings. Write only.
+
+        bits 7-6 outside the map: 0 it repeats, 2 transparent, 3 tile 0
+        bit 1    flipped vertically
+        bit 0    flipped horizontally
+see Mode 7, M7A
+
+topic M7A
+also $211B, 211Bh, 0x211B, M7B, $211C, 211Ch, M7C, $211D, 211Dh, M7D, $211E, 211Eh, M7X, $211F, 211Fh, M7Y, $2120, 2120h
+text
+    Mode 7's matrix (211Bh-211Eh: A, B, C, D, signed 8.8 fixed point) and its center
+    (211Fh X, 2120h Y: 13 bits). Each is written twice, the low byte then the high. Write
+    only.
+
+    A screen's point (x, y) shows the map's point
+    (A (x - X) + B (y - Y) + X, C (x - X) + D (y - Y) + Y), after the scroll. A, B, C, D
+    = cos, sin, -sin, cos rotate; 1/s scales.
+
+    M7A and M7B also multiply: [[MPY]].
+see Mode 7, MPY
+
+topic CGADD
+also $2121, 2121h, 0x2121
+text
+    CGRAM's address: the color [[CGDATA]] writes next. Write only.
+see CGDATA, CGRAM
+
+topic CGDATA
+also $2122, 2122h, 0x2122
+text
+    Writes the color at [[CGADD]]: twice, the low byte then the high. A color is 15 bits,
+    0BBBBBGGGGGRRRRR. Then the address moves on.
+example
+    stz $2121       ; color 0: the background's
+    lda #$1F
+    sta $2122
+    stz $2122       ; red
+see CGADD, CGRAM
+
+topic W12SEL
+also $2123, 2123h, 0x2123, W34SEL, $2124, 2124h, WOBJSEL, $2125, 2125h
+text
+    Which windows each layer uses: two bits a window, enable and invert. 2123h: BG1 (bits
+    0-3) and BG2; 2124h: BG3 and BG4; 2125h: the sprites and the color window. Write only.
+see Windows, WH0
+
+topic WH0
+also $2126, 2126h, 0x2126, WH1, $2127, 2127h, WH2, $2128, 2128h, WH3, $2129, 2129h
+text
+    The windows' edges: 2126h window 1's left pixel, 2127h its right, 2128h and 2129h
+    window 2's. Write only. HDMA changes them by the line, for shapes.
+see Windows, HDMA
+
+topic WBGLOG
+also $212A, 212Ah, 0x212A, WOBJLOG, $212B, 212Bh
+text
+    How the two windows mix, two bits a layer: 0 OR, 1 AND, 2 XOR, 3 XNOR. 212Ah: BG1 to
+    BG4; 212Bh: the sprites and the color window. Write only.
+see Windows
+
+topic TM
+also $212C, 212Ch, 0x212C
+text
+    The main screen's layers: bit 4 the sprites, bits 3-0 BG4 to BG1. Write only.
+example
+    lda #%00010001
+    sta $212C       ; BG1 and the sprites
+see TS, Color math
+
+topic TS
+also $212D, 212Dh, 0x212D
+text
+    The sub screen's layers, as [[TM]]'s: what color math adds to the main screen.
+see TM, Color math
+
+topic TMW
+also $212E, 212Eh, 0x212E, TSW, $212F, 212Fh
+text
+    Which layers the windows hide: 212Eh on the main screen, 212Fh on the sub screen; bits as
+    [[TM]]'s. Write only.
+see Windows, TM
+
+topic CGWSEL
+also $2130, 2130h, 0x2130
+text
+    Color math's settings. Write only.
+
+        bits 7-6 the main screen black: 0 never, 1 outside the color window, 2 inside, 3
+                 always
+        bits 5-4 color math off: the same choices
+        bit 1    add the sub screen (0: the fixed color, [[COLDATA]])
+        bit 0    direct color: 8-bit tiles' bytes are their colors
+see Color math, CGADSUB
+
+topic CGADSUB
+also $2131, 2131h, 0x2131
+text
+    Color math's operation. Write only.
+
+        bit 7    subtract (0: add)
+        bit 6    half the result
+        bit 5    on the backdrop
+        bit 4    on the sprites (of palettes 4-7)
+        bits 3-0 on BG4 to BG1
+see Color math, CGWSEL
+
+topic COLDATA
+also $2132, 2132h, 0x2132
+text
+    The fixed color: bits 7-5 which of blue, green, red take bits 4-0. Write only.
+example
+    lda #%11100000  ; all three: 0
+    sta $2132
+see Color math
+
+topic SETINI
+also $2133, 2133h, 0x2133
+text
+    The screen's settings. Write only.
+
+        bit 6    mode 7's EXTBG: BG2 the map's top bit as a priority
+        bit 3    pseudo hi-res: the sub screen between the main screen's pixels
+        bit 2    overscan: 239 lines (0: 224)
+        bit 1    the sprites interlaced
+        bit 0    interlace
+see Models, Mode 7
+
+topic MPY
+also $2134, 2134h, 0x2134, MPYL, MPYM, MPYH, $2135, 2135h, $2136, 2136h
+text
+    The product of [[M7A]] (signed 16 bits) and M7B's last byte written (signed): 24 bits,
+    2134h low to 2136h high. Read only, at once; not while mode 7 draws.
+see M7A, WRMPYA
+
+topic SLHV
+also $2137, 2137h, 0x2137
+text
+    Read: latches the dot and the line counters into [[OPHCT]] and [[OPVCT]].
+see OPHCT
+
+topic OPHCT
+also $213C, 213Ch, 0x213C, OPVCT, $213D, 213Dh
+text
+    The dot (213Ch) and line (213Dh) where the counters were latched ([[SLHV]]): each read
+    twice, the low byte then bit 8. [[STAT78]] read resets which comes next.
+see SLHV, STAT78
+
+topic STAT77
+also $213E, 213Eh, 0x213E
+text
+    The PPU 1's status: bit 7 too many sprites' tiles on a line (34), bit 6 too many sprites
+    (32); bits 3-0 its version. Read only.
+see Sprites
+
+topic STAT78
+also $213F, 213Fh, 0x213F
+text
+    The PPU 2's status: bit 7 the interlaced field, bit 6 the counters latched, bit 4 PAL;
+    bits 3-0 its version. Read only.
+see OPHCT
+
+topic RDVRAM
+also $2139, 2139h, 0x2139, $213A, 213Ah, RDVRAML, RDVRAMH, RDOAM, $2138, 2138h, RDCGRAM, $213B, 213Bh
+text
+    Reads the PPU's memory: 2139h and 213Ah VRAM's word at [[VMADD]], 2138h OAM's byte,
+    213Bh CGRAM's color (twice). Read only.
+see VMADD, OAMADD, CGADD
+
+# ---------------------------------------------------------------------------------------
+section PPU memory
+
+topic VRAM
+text
+    The PPU's 64 KB, addressed in words (0000h-7FFFh): the tiles of the backgrounds and the
+    sprites, and the backgrounds' maps, where [[BG12NBA]], [[BG1SC]] and [[OBSEL]] say.
+    Written through [[VMDATA]], usually by DMA, in the vertical blank or forced blank.
+see Tiles, Tilemaps, VMADD
+
+topic Tiles
+also characters, bitplanes
+text
+    A tile is 8 x 8 pixels in 2, 4 or 8 bits a pixel ([[Background modes]]). Its bits are in
+    planes: a 2-bit tile is 8 words, one a row, the low byte plane 0 and the high plane 1
+    (bit 7 the left pixel); a 4-bit tile two such, planes 0-1 then 2-3 (16 words); an
+    8-bit tile four (32 words). Sprites are 4-bit.
+
+    Pixel value 0 is transparent; the others pick a color of the tile's palette.
+see VRAM, CGRAM
+
+topic Tilemaps
+also map, tilemap, nametable
+text
+    A background's map: 32 x 32 words a screen, one a tile, row by row:
+
+        bit 15     flipped vertically
+        bit 14     flipped horizontally
+        bit 13     priority: in front of the sprites of lower priorities
+        bits 12-10 the palette
+        bits 9-0   the tile
+
+    A palette is 4 colors in 2-bit modes (mode 0: each background its own 32), 16 in 4-bit
+    ones (colors 0-127), the whole CGRAM in 8-bit ones.
+see BG1SC, Tiles, CGRAM
+
+topic CGRAM
+also palette, palettes, colors
+text
+    The PPU's 256 colors, of 15 bits: 0BBBBBGGGGGRRRRR. Color 0 is the backdrop, under
+    everything; colors 128-255 the sprites' eight palettes of 16. Written through
+    [[CGDATA]], in a blank.
+see CGDATA, Tilemaps
+
+topic OAM
+detail SNES
+also sprites table
+text
+    The 128 sprites' 544 bytes: four bytes each, then two bits each.
+
+        byte 0     X (its bits 0-7)
+        byte 1     Y: the line above the sprite's first
+        byte 2     the tile (bits 0-7)
+        byte 3     bit 7 flipped vertically, bit 6 horizontally, bits 5-4 the priority,
+                   bits 3-1 the palette (128 + 16 x it), bit 0 the second table of tiles
+
+    In the last 32 bytes each sprite has two bits, sprite 0 the lowest: bit 0 X's ninth bit
+    (a sprite partly left of the screen), bit 1 the large size ([[OBSEL]]). Y = 240 hides
+    a sprite of up to 16 lines.
+see Sprites, OAMDATA, OBSEL
+
+topic Sprites
+also objects, OBJ
+text
+    128 sprites of 4-bit tiles, in two sizes the program picks from [[OBSEL]]'s pairs; a
+    large 16 x 16 sprite is tiles t, t + 1, t + 16 and t + 17. Up to 32 on a line and 34 of
+    their 8-pixel slivers: the rest are not drawn ([[STAT77]]).
+
+    Sprites are written to OAM in the vertical blank, usually by DMA from a copy.
+see OAM, OBSEL, TM
+
+# ---------------------------------------------------------------------------------------
+section Backgrounds and effects
+
+topic Background modes
+also modes
+text
+    [[BGMODE]]'s modes: how many backgrounds, with how many bits a pixel.
+
+        mode  BG1     BG2     BG3     BG4
+        0     2       2       2       2
+        1     4       4       2       -
+        2     4       4       -       -       a scroll per column
+        3     8       4       -       -
+        4     8       2       -       -       a scroll per column
+        5     4       2       -       -       512 pixels wide
+        6     4       -       -       -       512 wide, a scroll per column
+        7     8       -       -       -       rotated and scaled ([[Mode 7]])
+
+    Mode 1 is the usual: two 16-color layers and one of 4 colors.
+see BGMODE, Tiles
+
+topic Mode 7
+text
+    One background of 128 x 128 tiles, rotated and scaled by [[M7A]]'s matrix. Its map and
+    tiles are mixed in VRAM's first 16K words: the low bytes the map (a byte a tile), the
+    high bytes the 256 tiles (64 bytes each, a byte a pixel). HDMA changing the matrix by the line makes
+    perspective.
+see M7A, M7SEL, HDMA
+
+topic Windows
+text
+    Two windows, each a span of pixels from a left to a right edge ([[WH0]]), can hide the
+    layers ([[TMW]]) or limit color math ([[CGWSEL]]), mixed by [[WBGLOG]]. HDMA changing
+    the edges by the line draws circles and other shapes.
+see W12SEL, WH0, TMW
+
+topic Color math
+also transparency
+text
+    The main screen's pixels may add or subtract the sub screen's ([[TS]]) or a fixed color
+    ([[COLDATA]]), halved or not: transparency, shadows, fades. [[CGWSEL]] says with what,
+    [[CGADSUB]] how and on which layers.
+example
+    lda #$02
+    sta $2130       ; with the sub screen
+    lda #%01000001
+    sta $2131       ; on BG1, halved: half transparent
+see CGWSEL, CGADSUB, TS
+
+# ---------------------------------------------------------------------------------------
+section CPU registers
+
+topic NMITIMEN
+also $4200, 4200h, 0x4200
+text
+    The interrupts and the pads' auto-read. Write only.
+
+        bit 7    the NMI at the vertical blank
+        bits 5-4 the IRQ: 1 at a dot ([[HTIME]]), 2 at a line ([[VTIME]]), 3 at both
+        bit 0    the pads read by themselves at the vertical blank ([[JOY1]])
+example
+    lda #$81
+    sta $4200       ; NMI and the pads
+see RDNMI, Interrupts, JOY1
+
+topic WRIO
+also $4201, 4201h, 0x4201
+text
+    The I/O port's outputs (the pads' second data lines, the light guns); bit 7 at 0
+    latches the counters as [[SLHV]] does. Keep FFh. Write only.
+see RDIO
+
+topic WRMPYA
+also $4202, 4202h, 0x4202, WRMPYB, $4203, 4203h
+text
+    Multiplies: 4202h a byte, 4203h another; writing 4203h starts it. The 16-bit product
+    is in [[RDMPY]] 8 CPU cycles later. Unsigned. Write only.
+example
+    lda #12
+    sta $4202
+    lda #10
+    sta $4203
+    nop             ; 8 cycles
+    nop
+    nop
+    nop
+    ldx $4216       ; 120
+see RDMPY, WRDIV, MPY
+
+topic WRDIV
+also $4204, 4204h, 0x4204, WRDIVL, WRDIVH, $4205, 4205h, WRDIVB, $4206, 4206h
+text
+    Divides: 4204h and 4205h the 16-bit dividend, 4206h the 8-bit divisor; writing 4206h
+    starts it. The quotient is in [[RDDIV]], the remainder in [[RDMPY]], 16 CPU cycles
+    later. Unsigned. Write only.
+see RDDIV, RDMPY
+
+topic HTIME
+also $4207, 4207h, 0x4207, HTIMEL, HTIMEH, $4208, 4208h
+text
+    The dot (0-339, 9 bits) of the H IRQ ([[NMITIMEN]]). Write only.
+see VTIME, TIMEUP
+
+topic VTIME
+also $4209, 4209h, 0x4209, VTIMEL, VTIMEH, $420A, 420Ah
+text
+    The line (9 bits) of the V IRQ ([[NMITIMEN]]): at its start, or at [[HTIME]]'s dot when
+    both are on. Write only.
+see HTIME, TIMEUP
+
+topic MDMAEN
+also $420B, 420Bh, 0x420B
+text
+    Starts DMA: bit n channel n. The CPU waits until every channel set is done, the lowest
+    first. Write only.
+see DMA, DMAPn
+
+topic HDMAEN
+also $420C, 420Ch, 0x420C
+text
+    The channels doing HDMA from the next frame: bit n channel n. Write only.
+see HDMA, DMAPn
+
+topic MEMSEL
+also $420D, 420Dh, 0x420D
+text
+    Bit 0: the ROM in banks 80h-FFh at 6 master cycles (FastROM, 3.58 MHz; 0: 8). Only for
+    cartridges whose ROM is fast ([[Cartridge header]]'s map mode +10h), and for code run
+    from those banks (JML to bank 80h). Write only.
+see Memory map (SNES)
+
+topic RDNMI
+also $4210, 4210h, 0x4210
+text
+    Bit 7: the vertical blank began (the NMI's flag); reading clears it, as an NMI handler
+    must. Bits 3-0 the CPU's version. Read only.
+see NMITIMEN, Vertical blank
+
+topic TIMEUP
+also $4211, 4211h, 0x4211
+text
+    Bit 7: the H/V timer's IRQ came; reading clears it, as the IRQ handler must. Read only.
+see HTIME, VTIME
+
+topic HVBJOY
+also $4212, 4212h, 0x4212
+text
+    Bit 7 in the vertical blank, bit 6 in the horizontal blank, bit 0 the pads' auto-read
+    still running. Read only.
+example
+    wait:   lda $4212
+            lsr a           ; bit 0 to C
+            bcs wait        ; until the pads are read
+see JOY1, Vertical blank
+
+topic RDIO
+also $4213, 4213h, 0x4213
+text
+    The I/O port's inputs ([[WRIO]]). Read only.
+see WRIO
+
+topic RDDIV
+also $4214, 4214h, 0x4214, RDDIVL, RDDIVH, $4215, 4215h
+text
+    The quotient of [[WRDIV]]'s division, 16 bits. Read only.
+see WRDIV, RDMPY
+
+topic RDMPY
+also $4216, 4216h, 0x4216, RDMPYL, RDMPYH, $4217, 4217h
+text
+    The product of [[WRMPYA]]'s multiplication, or the remainder of [[WRDIV]]'s division:
+    16 bits. Read only.
+see WRMPYA, WRDIV
+
+# ---------------------------------------------------------------------------------------
+section DMA and HDMA
+
+topic DMA
+text
+    A channel copies bytes between the A bus (the CPU's memory: ROM, work RAM) and the B
+    bus (2100h-21FFh: the PPU's ports, the work RAM's), one each 8 master cycles while the
+    CPU waits: about 165 bytes a line's time. The way to fill VRAM, CGRAM and OAM.
+
+    Set a channel's registers ([[DMAPn]]), then start it in [[MDMAEN]].
+example
+    ; tiles to VRAM 0000h; A 8-bit, X 16-bit
+    lda #$80
+    sta $2115       ; VMAIN
+    ldx #$0000
+    stx $2116       ; VMADD
+    lda #$01
+    sta $4300       ; to two registers: 2118h, 2119h
+    lda #$18
+    sta $4301       ; B: VMDATA
+    ldx #.loword(tiles)
+    stx $4302
+    lda #^tiles
+    sta $4304       ; A: the tiles
+    ldx #tiles_size
+    stx $4305       ; the bytes
+    lda #$01
+    sta $420B       ; channel 0
+see DMAPn, MDMAEN, HDMA
+
+topic HDMA
+text
+    A channel doing HDMA writes a few bytes to the B bus at each line's horizontal blank,
+    from a table: scroll, colors, windows or mode 7's matrix changing down the screen.
+
+    The table: a byte (bits 6-0 the lines, bit 7 a byte group each line), then the bytes to
+    write; 0 ends it. Started for each frame by [[HDMAEN]]; [[DMAPn]]'s bit 6 takes the
+    data from addresses in the table (indirect).
+see DMA, HDMAEN, DMAPn
+
+topic DMAPn
+also $4300, 4300h, 0x4300, DMAP0, BBADn, $4301, 4301h, BBAD0, A1TnL, $4302, 4302h, A1Bn, $4304, 4304h, DASnL, $4305, 4305h
+text
+    Each channel n (0-7) has 16 registers at 43n0h:
+
+        43n0h  DMAPn: bit 7 from B to A (0: A to B), bit 6 HDMA indirect, bits 4-3 the A
+               address: 0 up, 2 down, 1 fixed; bits 2-0 the B registers: 0 one, 1 two
+               (p, p+1), 2 one written twice, 3 p, p, p+1, p+1, 4 four
+        43n1h  BBADn: the B register, 21xxh's low byte
+        43n2h  A1TnL, A1TnH: the A address (HDMA: the table's)
+        43n4h  A1Bn: its bank
+        43n5h  DASnL, DASnH: DMA the bytes (0: 65536); HDMA indirect the address
+        43n7h  DASBn: HDMA indirect's bank
+        43n8h  A2AnL, A2AnH: HDMA's place in the table
+        43nAh  NTRLn: HDMA's line counter
+see DMA, HDMA
+
+# ---------------------------------------------------------------------------------------
+section Work RAM
+
+topic WMDATA
+also $2180, 2180h, 0x2180
+text
+    The work RAM's byte at [[WMADD]], which then moves on: a B bus port, so DMA can fill
+    the work RAM from ROM. Read and write.
+see WMADD, DMA
+
+topic WMADD
+also $2181, 2181h, 0x2181, WMADDL, WMADDM, WMADDH, $2182, 2182h, $2183, 2183h
+text
+    [[WMDATA]]'s address in the 128 KB, 17 bits: 2181h low, 2182h, 2183h bit 0. Write
+    only.
+see WMDATA
+
+# ---------------------------------------------------------------------------------------
+section Pads
+
+topic JOY1
+also $4218, 4218h, 0x4218, JOY1L, JOY1H, $4219, 4219h, JOY2, $421A, 421Ah, JOY3, JOY4
+text
+    The pads' buttons, read by the auto-read ([[NMITIMEN]]'s bit 0) at each vertical blank,
+    once [[HVBJOY]]'s bit 0 is clear: 4218h-4219h pad 1, 421Ah-421Bh pad 2 (421Ch-421Fh
+    a multitap's). A bit 1 is a button held:
+
+        bit 15  B       bit 11  Up      bit 7   A
+        bit 14  Y       bit 10  Down    bit 6   X
+        bit 13  Select  bit 9   Left    bit 5   L
+        bit 12  Start   bit 8   Right   bit 4   R
+
+    Read only.
+example
+    lda $4219       ; A 8-bit: B, Y, Select, Start, Up, Down, Left, Right
+    and #$01
+    bne right
+see HVBJOY, JOYSER0
+
+topic JOYSER0
+also $4016, 4016h, 0x4016, JOYSER1, $4017, 4017h, JOYOUT
+text
+    The pads read by the program, a bit at a time, as NES's: 4016h written, bit 0 the
+    latch (1 then 0); then each read of 4016h (pad 1) or 4017h (pad 2) gives the next
+    button in bit 0, B first, in [[JOY1]]'s order from bit 15. The auto-read does it for
+    most programs.
+see JOY1
+
+# ---------------------------------------------------------------------------------------
+section APU
+
+topic APUIO0
+also $2140, 2140h, 0x2140, APUIO1, $2141, 2141h, APUIO2, $2142, 2142h, APUIO3, $2143, 2143h
+text
+    The four ports to the APU: what the CPU writes, the SPC700 reads at its F4h-F7h; what
+    the SPC700 writes there, the CPU reads.
+
+    The APU has its own CPU, the SPC700, with 64 KB of RAM and the DSP (8 voices of
+    compressed samples, 32 kHz). At reset its IPL waits for a program through the ports
+    ([[IPL transfer]]); a game's sound driver then takes the ports over.
+see IPL transfer
+
+topic IPL transfer
+also SPC700, upload
+text
+    How the CPU loads the SPC700's RAM through the IPL, the APU's boot code:
+
+    1. Wait until [[APUIO0]] reads AAh and APUIO1 BBh.
+    2. Write the target address to APUIO2-APUIO3, a nonzero byte to APUIO1, then CCh to
+       APUIO0; wait until APUIO0 reads CCh.
+    3. For each byte: write it to APUIO1, its index (0, 1, ...: the low byte) to APUIO0,
+       and wait until APUIO0 reads the index.
+    4. Write the address to start at to APUIO2-APUIO3, 0 to APUIO1 (nonzero: another
+       block follows, to that address), and the last index + 2 to APUIO0.
+see APUIO0

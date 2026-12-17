@@ -30,7 +30,7 @@ static UITextSelection makeSelection(UITextPos anchor, UITextPos cursor)
 }
 
 UITextEditor::UITextEditor(UITextBuffer &buffer, UITextHistory &history)
-    : _buffer(buffer), _history(history), _primary(0), _tabWidth(DEFAULT_TAB_WIDTH),
+    : _buffer(buffer), _history(history), _rows(NULL), _primary(0), _tabWidth(DEFAULT_TAB_WIDTH),
       _indentWidth(DEFAULT_TAB_WIDTH)
 {
     core_array_init(&_selections, sizeof(UITextSelection));
@@ -314,28 +314,64 @@ void UITextEditor::move(Move how, bool extend)
         bool collapse = !extend && s.anchor != s.cursor &&
                         (how == MOVE_CHAR_BACK || how == MOVE_CHAR_FORWARD);
         UITextPos to = collapse ? (how == MOVE_CHAR_BACK ? selBegin(s) : selEnd(s))
-                                : target(s.cursor, how);
+                                : shown(s.cursor, target(s.cursor, how));
         s = makeSelection(extend ? s.anchor : to, to);
     }
     clearGoals();
     normalize();
 }
 
+int UITextEditor::lineBy(int line, int lines) const
+{
+    int count = _buffer.lineCount(), row;
+    if (_rows == NULL) {
+        line += lines;
+        return line < 0 ? -1 : line >= count ? count : line;
+    }
+    row = _rows->rowOfLine(line) + lines;
+    if (row < 0) {
+        return -1;
+    }
+    row = row < _rows->rowCount() ? _rows->ownRow(row, lines > 0) : row;   /* past inserted */
+    return row >= _rows->rowCount() ? count : _rows->lineOfRow(row);
+}
+
+/* A move into hidden lines goes on past them: forward to the next shown line's start (past
+ * inserted rows), back to the end of the shown line before them. */
+UITextPos UITextEditor::shown(UITextPos from, UITextPos to) const
+{
+    int row, line;
+    if (_rows == NULL) {
+        return to;
+    }
+    row = _rows->rowOfLine(to.line);
+    line = _rows->lineOfRow(row);
+    if (line == to.line) {
+        return to;
+    }
+    if (from < to && row + 1 < _rows->rowCount() &&
+        (row = _rows->ownRow(row + 1, true)) < _rows->rowCount()) {
+        return uiTextPos(_rows->lineOfRow(row), 0);
+    }
+    return uiTextPos(line, (int)_buffer.lineLength(line));
+}
+
 void UITextEditor::moveLines(int lines, bool extend)
 {
-    int last = _buffer.lineCount() - 1, i;
+    int count = _buffer.lineCount(), i;
+    int last = _rows ? _rows->lineOfRow(_rows->rowCount() - 1) : count - 1;
 
     for (i = 0; i < selectionCount(); ++i) {
         UITextSelection &s = at(i);
-        int              line = s.cursor.line + lines;
+        int              line = lineBy(s.cursor.line, lines);
         UITextPos        to;
         if (goal(i) < 0) {
             goal(i) = column(s.cursor);
         }
-        /* Past the first or the last line, to the start or the end. */
-        to = line < 0      ? uiTextPos(0, 0)
-           : line > last   ? _buffer.end()
-                           : atColumn(line, goal(i));
+        /* Past the first or the last row, to the start or the end of its line. */
+        to = line < 0       ? uiTextPos(0, 0)
+           : line >= count  ? uiTextPos(last, (int)_buffer.lineLength(last))
+                            : atColumn(line, goal(i));
         s = makeSelection(extend ? s.anchor : to, to);
     }
     normalize();
@@ -989,7 +1025,7 @@ bool UITextEditor::addCaretsBy(int direction)
     core_array_init(&added, sizeof(UITextPos));
     for (i = 0; i < n; ++i) {
         UITextPos c = selection(i).cursor;
-        int       line = c.line + (direction < 0 ? -1 : 1);
+        int       line = lineBy(c.line, direction < 0 ? -1 : 1);
         int       column = goal(i) >= 0 ? goal(i) : this->column(c);
         if (line >= 0 && line < _buffer.lineCount()) {
             UITextPos p = atColumn(line, column);

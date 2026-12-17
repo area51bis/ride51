@@ -1,0 +1,20 @@
+// tiles — the SG-1000's tiles in mode 2 (the TMS9918's): each of a tile's 8 lines has its own
+// two colors, one for its 1s and one for its 0s. One tile, its left half 1s and its right half
+// 0s, fills the screen under the text: a rainbow on each side. (Mode 2's cells start as a
+// bitmap's, each third's 0-255: a tile also shows where its number's cell is not covered.)
+
+import "sg/tiles"
+import "text"
+
+const TILE = 128                        // after the text's font
+const PATTERN: byte[8] = [0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0]
+/// a byte a line: the 1s' color in the high nibble, the 0s' in the low one
+const COLORS: byte[8] = [0x8F, 0x9E, 0xAD, 0xBC, 0x35, 0x27, 0x74, 0x52]
+
+fn main() {
+    tms_set_tiles(TILE, &PATTERN[0], &COLORS[0], 1)
+    set_cursor_pos(0, 0)
+    print("TWO COLORS A LINE\0")
+    tms_fill_tiles(0, 2, 32, 22, TILE)
+    loop { halt() }
+}

@@ -47,7 +47,7 @@ static const RdpField FIELDS[] = {
 
 static const RdpSpace SPACES[] = {
     { "memory", 0, 16, 0, 0 }, { "io", 0, 16, 0, 0 }, { "ram", 0, 13, 0, 0 },
-    { "vram", 0, 14, 0, 0 },   { "cram", 0, 5, 0, 0 }, { "vdp", 0, 4, 0, 0 },
+    { "vram", 0, 14, 0, 0 },   { "cram", 0, 6, 0, 0 }, { "vdp", 0, 4, 0, 0 },
     { "psg", 0, 4, 0, 0 },     { "sram", 0, 15, 0, 0 }, { "rom", 0, 22, 0, 0, 14 },
 };
 
@@ -60,12 +60,6 @@ static const RdpDescription DESCRIPTION = {
     z80_debug_views, (unsigned)CORE_ARRAY_COUNT(z80_debug_views),
     z80_debug_pointers, (unsigned)CORE_ARRAY_COUNT(z80_debug_pointers),
 };
-
-static const RdpDescription *describe(void *user)
-{
-    (void)user;
-    return &DESCRIPTION;
-}
 
 /* ---- Registers -------------------------------------------------------------- */
 
@@ -123,11 +117,13 @@ static uint32_t sram_size(const SmsMachine *m)
 /* Each space's size. */
 static uint32_t space_size(const SmsMachine *m, unsigned space)
 {
-    static const uint32_t SIZE[] = { 0x10000u, 0x10000u, SMS_RAM_SIZE, 0x4000u,
-                                     TMS_CRAM_SIZE, 0u, 2u * PSG_REGS, 0u, 0u };
+    static const uint32_t SIZE[] = { 0x10000u, 0x10000u, 0u, 0x4000u,
+                                     0u, 0u, 2u * PSG_REGS, 0u, 0u };
     switch (space) {
     case SMS_SPACE_VDP:  return tms_register_count(&m->vdp);
+    case SMS_SPACE_CRAM: return tms_cram_bytes(&m->vdp);
     case SMS_SPACE_SRAM: return sram_size(m);
+    case SMS_SPACE_RAM:  return m->ram_mask + 1u;
     case SMS_SPACE_ROM:  return rom_size(m);
     default:             return space < CORE_ARRAY_COUNT(SIZE) ? SIZE[space] : 0u;
     }
@@ -145,7 +141,7 @@ static uint8_t read_byte(SmsMachine *m, const RdpAddress *at, uint32_t i)
     case SMS_SPACE_IO:   return sms_machine_peek_port(m, (uint16_t)a);
     case SMS_SPACE_RAM:  return m->ram[a];
     case SMS_SPACE_VRAM: return m->vdp.vram[a];
-    case SMS_SPACE_CRAM: return (uint8_t)m->vdp.cram[a];
+    case SMS_SPACE_CRAM: return tms_cram_byte(&m->vdp, a);
     case SMS_SPACE_VDP:  return m->vdp.reg[a];
     case SMS_SPACE_PSG:  return (uint8_t)(sn_reg(&m->psg, a >> 1) >> ((a & 1u) * 8u));
     case SMS_SPACE_SRAM: return sms_cart_ram(&m->media[SMS_CARTRIDGE])[a];
@@ -195,7 +191,7 @@ static bool write_memory(void *user, const RdpAddress *at, const uint8_t *data, 
         case SMS_SPACE_IO:   sms_machine_out(m, (uint16_t)a, data[i]); break;
         case SMS_SPACE_RAM:  m->ram[a] = data[i]; break;
         case SMS_SPACE_VRAM: tms_poke_vram(&m->vdp, a, data[i], now); break;
-        case SMS_SPACE_CRAM: tms_poke_cram(&m->vdp, a, data[i], now); break;
+        case SMS_SPACE_CRAM: tms_poke_cram_byte(&m->vdp, a, data[i], now); break;
         case SMS_SPACE_VDP:  tms_set_register(&m->vdp, a, data[i], now); break;
         case SMS_SPACE_PSG:  write_psg(m, a, data[i], now); break;
         case SMS_SPACE_SRAM: sms_cart_ram(&m->media[SMS_CARTRIDGE])[a] = data[i]; break;
@@ -206,19 +202,46 @@ static bool write_memory(void *user, const RdpAddress *at, const uint8_t *data, 
     return true;
 }
 
-/* Between what the CPU sees and the RAM, while it is on: C000h-FFFFh its bytes twice. */
-static bool memory_to_ram(const void *machine, uint32_t a, uint32_t *out)
+#define CV_RAM_START  0x6000u
+#define CV_CART_START 0x8000u
+
+/* Between what the CPU sees and the RAM, while it is on: C000h-FFFFh its bytes mirrored (a
+ * ColecoVision's 6000h-7FFFh, unless the Super Game Module's RAM is over it). */
+static bool memory_to_ram(const void *machine, unsigned space, uint32_t a, uint32_t *out)
 {
+    (void)space;
     const SmsMachine *m = (const SmsMachine *)machine;
-    *out = a & (SMS_RAM_SIZE - 1u);
+    *out = a & m->ram_mask;
+    if (m->coleco) {
+        return !m->sgm_upper && a >= CV_RAM_START && a < CV_CART_START;
+    }
     return !(m->memory_control & SMS_MC_RAM) && a >= RAM_START;
 }
 
-/* The cartridge's ROM, while it is shown: the banks its mapper shows. */
-static bool memory_to_rom(const void *machine, uint32_t a, uint32_t *out)
+/* A ColecoVision's cartridge's ROM at 8000h-FFFFh (the MegaCart's last bank, then its
+ * chosen one; another's first 32 KB). */
+static long coleco_rom_offset(const SmsMachine *m, uint32_t a)
 {
-    const SmsCart *c = cart_shown((const SmsMachine *)machine);
-    long offset = c != NULL ? sms_cart_rom_offset(c, (uint16_t)a) : -1;
+    const SmsCart *c = sms_machine_medium(m, SMS_CARTRIDGE);
+    unsigned bank = (a >> BANK_SHIFT) - 2u;
+    if (c == NULL || a < CV_CART_START) {
+        return -1;
+    }
+    if (c->mapper == SMS_MAPPER_MEGACART) {
+        bank = bank == 0 ? c->bank_mask : m->cv_bank;
+    }
+    return (long)((bank & c->bank_mask) * SMS_BANK_SIZE + (a & (SMS_BANK_SIZE - 1u)));
+}
+
+/* The cartridge's ROM, while it is shown: the banks its mapper shows (not where a Game
+ * Gear's BIOS is over it). */
+static bool memory_to_rom(const void *machine, unsigned space, uint32_t a, uint32_t *out)
+{
+    (void)space;
+    const SmsMachine *m = (const SmsMachine *)machine;
+    const SmsCart *c = a >= m->bios_shown && !m->coleco ? cart_shown(m) : NULL;
+    long offset = m->coleco ? coleco_rom_offset(m, a)
+                  : c != NULL ? sms_cart_rom_offset(c, (uint16_t)a) : -1;
     *out = (uint32_t)offset;
     return offset >= 0;
 }
@@ -236,14 +259,14 @@ static bool translate(void *user, const RdpAddress *from, unsigned space, RdpAdd
 
 /* ---- The machine for the common part --------------------------------------------- */
 
-static uint8_t op_peek(void *machine, uint16_t address)
+static uint8_t op_peek(void *machine, uint32_t address)
 {
-    return sms_machine_peek((const SmsMachine *)machine, address);
+    return sms_machine_peek((const SmsMachine *)machine, (uint16_t)address);
 }
 
-static void op_set_breakpoint(void *machine, uint16_t address, bool on)
+static void op_set_breakpoint(void *machine, uint32_t address, bool on)
 {
-    sms_machine_set_breakpoint((SmsMachine *)machine, address, on);
+    sms_machine_set_breakpoint((SmsMachine *)machine, (uint16_t)address, on);
 }
 
 static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
@@ -251,27 +274,29 @@ static void op_set_watches(void *machine, const EmuWatch *list, unsigned count)
     sms_machine_set_watches((SmsMachine *)machine, list, count);
 }
 
-static RdpStop op_execute(void *machine, bool one, RdpStopInfo *info)
+static EmuStop op_run(void *machine, EmuTime until)
 {
-    SmsMachine *m = (SmsMachine *)machine;
-    EmuTime span = one ? 1u : m->model->cpu_hz / 1000u;
-    unsigned watch;
-    switch (sms_machine_run(m, sms_machine_now(m) + span)) {
-    case SMS_STOP_BREAK:
-        return RDP_STOP_BREAK;
-    case SMS_STOP_WATCH:
-        if (!sms_machine_watch_hit(m, &watch)) {
-            return RDP_STOP_NONE;
-        }
-        info->breakpoint = (int)watch;
-        return RDP_STOP_BREAK;
-    default:
-        return RDP_STOP_NONE;
-    }
+    return sms_machine_run((SmsMachine *)machine, until);
+}
+
+static EmuTime op_now(const void *machine)
+{
+    return sms_machine_now((const SmsMachine *)machine);
+}
+
+static EmuTime op_per_second(const void *machine)
+{
+    return ((const SmsMachine *)machine)->model->cpu_hz;
+}
+
+static bool op_watch_hit(const void *machine, unsigned *watch)
+{
+    return sms_machine_watch_hit((const SmsMachine *)machine, watch);
 }
 
 static const Z80DebugOps OPS = {
-    { op_peek, op_set_breakpoint, op_set_watches, op_execute }, NULL
+    { op_peek, op_set_breakpoint, op_set_watches, op_run, op_now, op_per_second, op_watch_hit,
+    NULL }, NULL
 };
 
 /* ---- Object ------------------------------------------------------------------- */
@@ -284,8 +309,8 @@ SmsDebug *sms_debug_create(SmsMachine *m)
     z80_debug_init(&d->z80, &m->z, &OPS, m);
     d->z80.base.banks.space = SMS_SPACE_RAM;
     d->z80.base.banks.count = 1;
-    d->z80.base.banks.size = SMS_RAM_SIZE;
-    t->describe = describe;
+    d->z80.base.banks.size = m->ram_mask + 1u;
+    d->z80.base.description = &DESCRIPTION;
     t->read_registers = read_registers;
     t->write_register = write_register;
     t->read_memory = read_memory;

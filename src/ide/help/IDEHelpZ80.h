@@ -3,11 +3,11 @@
  * the processor's own tables (z80isa: every opcode decoded, as the debugger and the assemblers
  * read them), so the help and the processor never disagree.
  *
- * Each topic of a book with `forms z80` named as an instruction gets its forms: one row each,
- * written as Zilog's manual writes them (the operation and registers in capitals, what stands
- * for something in small letters), its bytes, its T-states (not taken / taken, or once /
- * repeating) and the flags it changes (S Z H P/V N C; '-' those it leaves; a letter only says
- * "changed"):
+ * Each topic of a book with `forms z80` named as an instruction gets its forms (IDEHelpForms):
+ * one row each, written as Zilog's manual writes them (the operation and registers in
+ * capitals, what stands for something in small letters), its bytes, its T-states (not taken
+ * / taken, or once / repeating) and the flags it changes (S Z H P/V N C; '-' those it leaves;
+ * a letter only says "changed"):
  *
  *   LD r,r'        1   4      ------
  *   JR cc,e        2   7/12   ------

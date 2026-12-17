@@ -1,0 +1,124 @@
+// ride-atari's settings, commands and menus (D-135); what each does is apps/ride-atari/app's.
+{
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "800xl",
+            "restarts": true, "ide": false,
+            "labels": { "800xl": "&800XL", "130xe": "&130XE", "65xe": "&65XE",
+                        "xegs": "&XE Game System", "800": "800", "400": "&400" }
+        },
+        {
+            "id": "video", "label": "&Video standard", "default": "pal", "restarts": true,
+            "values": [ [ "pal", "&PAL" ], [ "ntsc", "&NTSC" ] ]
+        },
+        {
+            "id": "basic", "label": "&BASIC", "default": true, "restarts": true, "ide": false,
+            "help": "The XL/XE's BASIC on as the machine starts; off: Option held then"
+        },
+        {
+            "id": "fast-load", "label": "&Fast load", "ideDefault": true,
+            "help": "The OS's SIO calls for the disk drives and the program recorder done at once, or on the serial bus and the tape as on the machine"
+        },
+        {
+            "id": "drive", "label": "&Drive", "option": false,
+            "values": [ [ "d1", "D&1" ], [ "d2", "D&2" ], [ "d3", "D&3" ], [ "d4", "D&4" ] ]
+        },
+        {
+            "id": "port1", "label": "Port &1", "default": "joystick",
+            "values": [ [ "joystick", "&Joystick" ], [ "paddles", "&Paddles" ] ]
+        },
+        {
+            "id": "port2", "label": "Port &2", "default": "joystick",
+            "values": [ [ "joystick", "&Joystick" ], [ "paddles", "&Paddles" ] ]
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [ [ "Programs, disks, tapes, cartridges and ZIP archives",
+                               "*.xex;*.com;*.obx;*.atr;*.cas;*.car;*.rom;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "disk.new": {
+            "label": "&New...",
+            "file": { "mode": "save", "title": "New disk", "name": "disk.atr",
+                      "filters": [ [ "Disks", "*.atr" ] ] }
+        },
+        "disk.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert disk", "zip": true,
+                "filters": [ [ "Disks and ZIP archives", "*.atr;*.zip" ], [ "All files", "*" ] ]
+            }
+        },
+        "disk.eject": "&Eject",
+        "disk.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save disk as", "name": "disk.atr",
+                      "filters": [ [ "Disks", "*.atr" ] ] }
+        },
+        "disk.writeProtect": "&Write protect",
+        "tape.new": {
+            "label": "&New...",
+            "file": { "mode": "save", "title": "New tape", "name": "tape.cas",
+                      "filters": [ [ "Tapes", "*.cas" ] ] }
+        },
+        "tape.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert tape", "zip": true,
+                "filters": [ [ "Tapes and ZIP archives", "*.cas;*.zip" ], [ "All files", "*" ] ]
+            }
+        },
+        "tape.play": "&Play",
+        "tape.record": "Re&cord",
+        "tape.rewind": "&Rewind",
+        "tape.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save tape as", "name": "tape.cas",
+                      "filters": [ [ "Tapes", "*.cas" ] ] }
+        },
+        "tape.eject": "&Eject",
+        "cartridge.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert cartridge", "zip": true,
+                "filters": [ [ "Cartridges and ZIP archives", "*.car;*.rom;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save cartridge as", "name": "cartridge.car",
+                      "filters": [ [ "Cartridges", "*.car" ] ] }
+        },
+        "cartridge.eject": "&Eject"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-", "@machine",
+                       "-", "@video", "-", "@basic", "-", "@fast-load", "-", "@port1", "@port2" ]
+        },
+        {
+            "label": "&Disk",
+            "items": [ "@drive", "-", "disk.new", "disk.insert", "disk.eject", "disk.saveAs", "-",
+                       "disk.writeProtect" ]
+        },
+        {
+            "label": "&Tape",
+            "items": [ "tape.new", "tape.insert", "-", "tape.play", "tape.record", "tape.rewind",
+                       "-", "tape.saveAs", "tape.eject" ]
+        },
+        {
+            "label": "&Cartridge",
+            "items": [ "cartridge.insert", "-", "cartridge.saveAs", "cartridge.eject" ]
+        },
+        "options",
+        "view"
+    ]
+}

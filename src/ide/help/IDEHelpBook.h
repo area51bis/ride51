@@ -47,7 +47,8 @@
  *   ignorecase             (a book's) its names are found whatever their case (LDIR, ldir)
  *   forms z80              (a book's) each topic named as an instruction of that processor
  *                          shows its forms, made from the processor's own tables (z80, x86,
- *                          6502: IDEHelpZ80, IDEHelpX86, IDEHelp6502)
+ *                          6502, 65816, 68000, sm83: IDEHelpZ80, IDEHelpX86, IDEHelp6502,
+ *                          IDEHelp65816, IDEHelp68000, IDEHelpSm83)
  *
  * Books made by the IDE (the Z51 library's, from its /// comments: IDEHelpZ51) fill one
  * through the same calls; their topics may also say the file and line that declare them, and

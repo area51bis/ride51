@@ -3,8 +3,8 @@
  * D-058).
  *
  * The machine has one adapter, chosen in its configuration: the CGA
- * (pc_cga), or the EGA, the VGA or the SVGA, an S3 Trio64 (models of
- * pc_vga). The front ends and
+ * (pc_cga), the MDA or the Hercules card (pc_mda), or the EGA, the VGA or
+ * the SVGA, an S3 Trio64 (models of pc_vga). The front ends and
  * the HLE layers ask for the picture, the text and the screen's memory
  * through these functions, which go to the adapter the machine has.
  */
@@ -22,13 +22,43 @@ typedef enum PcVideoAdapter {
     PC_VIDEO_EGA,
     PC_VIDEO_CGA,
     PC_VIDEO_SVGA,         /* an S3 Trio64 with 4 MB and the VBE BIOS */
+    PC_VIDEO_MDA,          /* IBM's Monochrome Display Adapter */
+    PC_VIDEO_HERCULES,     /* the Hercules Graphics Card */
     PC_VIDEO_ADAPTER_COUNT
 } PcVideoAdapter;
 
 /* The adapter's name as options and menus give it ("vga", "ega", "cga",
- * "svga"), and back (false if unknown). */
+ * "svga", "mda", "hercules"), and back (false if unknown). */
 const char *pc_video_adapter_name(PcVideoAdapter adapter);
 bool        pc_video_adapter_parse(const char *name, PcVideoAdapter *adapter);
+
+/* The card an adapter is: the VGA's core (the EGA, the VGA, the SVGA),
+ * the CGA, or the MDA's (the MDA, the Hercules). */
+typedef enum PcVideoCard { PC_VIDEO_CARD_VGA, PC_VIDEO_CARD_CGA, PC_VIDEO_CARD_MDA } PcVideoCard;
+
+CORE_INLINE PcVideoCard pc_video_card(PcVideoAdapter adapter)
+{
+    switch (adapter) {
+    case PC_VIDEO_CGA:      return PC_VIDEO_CARD_CGA;
+    case PC_VIDEO_MDA:
+    case PC_VIDEO_HERCULES: return PC_VIDEO_CARD_MDA;
+    default:                return PC_VIDEO_CARD_VGA;
+    }
+}
+
+/* The monitor on the CGA (D-126): its RGBI one, or a composite one on
+ * the old card's signal or on the new card's (the other cards have one
+ * kind of monitor each). */
+typedef enum PcVideoMonitor {
+    PC_VIDEO_MONITOR_RGB,        /* the default */
+    PC_VIDEO_MONITOR_COMPOSITE,
+    PC_VIDEO_MONITOR_COMPOSITE_NEW,
+    PC_VIDEO_MONITOR_COUNT
+} PcVideoMonitor;
+
+/* "rgb", "composite", "composite-new", and back. */
+const char *pc_video_monitor_name(PcVideoMonitor monitor);
+bool        pc_video_monitor_parse(const char *name, PcVideoMonitor *monitor);
 
 /* The text on screen, as the registers describe it. */
 typedef struct PcVideoText {

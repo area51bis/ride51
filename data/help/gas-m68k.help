@@ -1,0 +1,256 @@
+# GNU as's directives for the 68000 (binutils 2.41, the one RIDE51 installs with m68k-elf),
+# as a Mega Drive project assembles: the C preprocessor first, then GNU as with
+# --register-prefix-optional. The format: ide/help/IDEHelpBook.h.
+book GNU as directives
+shelf 68000 assembly
+place 34
+languages 68kasm
+tools m68k-elf
+ignorecase
+text
+    The directives of GNU as, binutils' assembler, as m68k-elf-gcc runs it on a project's
+    .s files (SGDK assembles its own this way):
+
+    - The C preprocessor goes first: [[#define]], [[#include]], #if, and comments /* */
+      and //. A line from '|' on is a comment too.
+    - Then GNU as, in Motorola's syntax: [[lea|instructions]] as the 68000's, registers
+      without '%' (d0, a7, sp), numbers in C's way: 0x1F hexadecimal, 0b101 binary, 017
+      octal, 'A' a character. A '$' is no number's: $1F is a name.
+    - A label ends with ':'. One made of a digit, 1: to 9:, may be repeated: 1b is the last
+      one before, 1f the next one after.
+    - Directives start with '.'; .text, .data and .bss choose the [[.section|section]], which
+      the linker's script (md.ld) places: the code and constants in the ROM, the variables
+      in the work RAM.
+    - A name is seen in another module when it is [[.globl|global]]; a name not defined is
+      left to the linker.
+
+section Sections
+
+topic .section
+also .text, .data, .bss
+syntax
+    .section name
+    .text
+    .data
+    .bss
+text
+    What follows goes into that section: .text the code, .data the variables with values
+    (the start copies them from the ROM), .bss the variables cleared at the start. md.ld
+    puts .text.boot (the vectors and the header) first, at address 0.
+example
+            .section .text.boot     | the vectors, at 0
+            .bss
+    counter:
+            .space  2
+see .globl, .align
+
+topic .globl
+also .global
+syntax
+    .globl name
+text
+    Makes a name seen by the other modules and the linker: a C function's or variable's
+    name, written as C writes it (GCC adds no '_').
+example
+    .globl  _start
+see .extern, .section
+
+topic .extern
+syntax
+    .extern name
+text
+    Says a name is in another module. GNU as does so with any name not defined, so it only
+    documents it.
+see .globl
+
+topic .align
+also .balign, .even
+syntax
+    .align n
+    .balign n
+    .even
+text
+    Moves on to an address that is a multiple of n bytes (for the 68000, .align n is
+    .balign's n bytes), padding with zeros; .even to an even address. Words and longs, and
+    instructions, must be at even addresses.
+example
+    .ascii  "HELLO"
+    .even
+see .section, .space
+
+section Data
+
+topic dc.b
+also dc, .byte, dc.w, .word, .short, dc.l, .long, .int
+syntax
+    dc.b  value, ...
+    dc.w  value, ...
+    dc.l  value, ...
+text
+    Bytes, words or longs (big-endian, words at even addresses): numbers, labels, or
+    expressions of them. .byte, .word (.short) and .long (.int) are the same.
+example
+    palette:
+        dc.w    0x0000, 0x0eee, 0x000e, 0x00e0
+see .ascii, .space, .fill
+
+topic .ascii
+also .asciz, .string
+syntax
+    .ascii "text"
+    .asciz "text"
+text
+    The text's bytes; .asciz (.string) adds a 0. Escapes as C's: \n, \t, \\, \", \0.
+example
+    .ascii  "SEGA MEGA DRIVE "
+see dc.b, .even
+
+topic .space
+also ds, .skip, ds.b, ds.w, ds.l
+syntax
+    .space bytes, value
+    ds.b count
+    ds.w count
+    ds.l count
+text
+    Bytes of the value (0 when left out); ds.b, ds.w and ds.l count bytes, words and longs.
+    In .bss, room for variables.
+example
+            .bss
+    buffer:
+            ds.w    40*28
+see .fill, .section
+
+topic .fill
+syntax
+    .fill count, size, value
+text
+    count times the value, each `size` bytes (1, 2 or 4).
+example
+    .fill   43, 1, ' '
+see .space, .rept
+
+topic .incbin
+syntax
+    .incbin "file"
+    .incbin "file", skip, count
+text
+    The file's bytes, as they are: tiles, a palette, a song. The path is from the folder
+    of the source, or the folders of -I.
+example
+    tiles:
+            .incbin "res/tiles.bin"
+    tiles_end:
+see .include, dc.b
+
+section Names
+
+topic .equ
+also .set, =
+syntax
+    .equ name, value
+    .set name, value
+    name = value
+text
+    Gives a name to a number. .equ's may not change; .set and '=' may. With the
+    preprocessor, [[#define]] is the other way.
+example
+    .equ    VDP_CONTROL, 0xc00004
+see #define
+
+topic #define
+syntax
+    #define NAME value
+    #define NAME(a, b) text
+text
+    The C preprocessor's: the name is replaced by its text wherever it is, before GNU as
+    reads the file. A file of #defines may be shared with the C sources.
+example
+    #define VDP_DATA 0xc00000
+    move.w  d0,VDP_DATA
+see #include, .equ
+
+topic #include
+syntax
+    #include "file.h"
+text
+    The C preprocessor's: the file's text, here. The path is from the folder of the source,
+    then from the folders of -I (the project's includes).
+see .include, #define
+
+topic .include
+syntax
+    .include "file"
+text
+    GNU as's: the file's lines assembled here (no preprocessor runs on them).
+see #include, .incbin
+
+section Macros and repetition
+
+topic .macro
+also .endm
+syntax
+    .macro name arg1, arg2=default
+        ... \arg1 ...
+    .endm
+text
+    A macro: its lines in place of its name, each \arg replaced by what is written for it.
+    \@ is a number that changes with each use, for a label of its own.
+example
+    .macro  vdp_reg reg, value
+        move.w  #0x8000 | (\reg << 8) | \value, 0xc00004
+    .endm
+        vdp_reg 1, 0x44
+see .rept, .if
+
+topic .rept
+also .endr
+syntax
+    .rept count
+        ...
+    .endr
+text
+    The lines repeated count times.
+example
+    .rept   28
+    dc.l    exception
+    .endr
+see .irp, .macro
+
+topic .irp
+syntax
+    .irp name, value1, value2, ...
+        ... \name ...
+    .endr
+text
+    The lines repeated, once for each value, \name replaced by it.
+see .rept
+
+topic .if
+also .else, .elseif, .endif, .ifdef, .ifndef
+syntax
+    .if expression
+        ...
+    .else
+        ...
+    .endif
+text
+    Assembles the lines when the expression is not 0; .ifdef and .ifndef when a name is
+    defined or not.
+see .macro, #define
+
+section Listing and errors
+
+topic .error
+also .warning, .print
+syntax
+    .error "text"
+text
+    Stops with an error (.warning: a warning; .print: shows the text).
+see .if
+
+topic .end
+syntax
+    .end
+text
+    Ends the file: what follows is not assembled.

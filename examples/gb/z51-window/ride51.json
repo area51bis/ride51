@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-window",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "gb": {
+      "platform": "gb",
+      "settings": {}
+    }
+  }
+}

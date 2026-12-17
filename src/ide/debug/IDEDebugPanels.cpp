@@ -480,28 +480,6 @@ uint64_t ideWidthMask(unsigned width)
     return width >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << width) - 1u;
 }
 
-uint64_t ideRegisterBits(const RdpValue *values, unsigned reg, unsigned bit, unsigned width)
-{
-    return (rdp_value_u64(&values[reg]) >> bit) & ideWidthMask(width);
-}
-
-int ideDefaultView(const RdpDescription *d, const RdpValue *values, unsigned count)
-{
-    for (unsigned i = 0; d != NULL && i < d->view_count; i++) {
-        const RdpView &v = d->views[i];
-        if (v.flag == RDP_ALWAYS) {
-            return (int)i;
-        }
-        if (v.flag < d->flag_count) {
-            const RdpFlag &f = d->flags[v.flag];
-            if (f.reg < count && ideRegisterBits(values, f.reg, f.bit, f.width) == v.value) {
-                return (int)i;
-            }
-        }
-    }
-    return 0;
-}
-
 int ideSpaceNamed(const RdpDescription *d, const char *name)
 {
     for (unsigned i = 0; d != NULL && i < d->space_count; i++) {

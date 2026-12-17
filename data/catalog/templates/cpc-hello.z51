@@ -1,4 +1,4 @@
-// A Z51 program for the Amstrad CPC (14-z51-language.md, D-085): it starts in mode 1
+// A Z51 program for Amstrad CPC (14-z51-language.md, D-085): it starts in mode 1
 // (cpc.mode), the firmware's colors; halt() waits for the next frame.
 
 import "cpc/screen"

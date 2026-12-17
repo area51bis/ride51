@@ -1,6 +1,10 @@
 // cc65 (D-097; the format: docs/05 §8): cl65 compiles each C source (cc65, then ca65) and
 // assembles each assembler source (ca65's syntax) into an object, then links them with the
-// target's library and configuration (ld65, nes.cfg: an iNES file of NROM). With debugging
+// target's library and configuration (ld65, nes.cfg: an iNES file of NROM; c64.cfg: a PRG
+// file loaded at 0801h, its BASIC line's SYS starting the code; atari.cfg: a XEX program
+// from 2000h, run through RUNAD). The SNES's has no C (cc65
+// writes the 6502's code): ca65 assembles the 65816 and ld65 links by the project's own map
+// (snes.cfg: a LoROM cartridge, a new project's from the template). With debugging
 // information (-g) ld65 writes its debug file: the names, the C lines and the assembler lines.
 {
     "format": 1,
@@ -65,6 +69,59 @@
                   "command": "${bin}/cl65${exe} -t nes -o ${output}",
                   "options": ["link"], "inputs": "${object}",
                   "after": ["$libraries.link"], "verb": "Linking" }
+            ]
+        },
+        {
+            "platform": "c64",
+            "output": "${build}/${name}.prg",
+            "newProject": { "main": "src/main.c", "template": "c64-hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t c64 -c --create-dep ${depfile} -o ${object}",
+                  "options": ["c"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "compile", "sources": "*.s", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t c64 -c --create-dep ${depfile} -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                { "kind": "link", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t c64 -o ${output}",
+                  "options": ["link"], "inputs": "${object}",
+                  "after": ["$libraries.link"], "verb": "Linking" }
+            ]
+        },
+        {
+            "platform": "atari",
+            "output": "${build}/${name}.xex",
+            "newProject": { "main": "src/main.c", "template": "atari-hello.c" },
+            "steps": [
+                { "kind": "compile", "sources": "*.c", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t atari -c --create-dep ${depfile} -o ${object}",
+                  "options": ["c"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Compiling" },
+                { "kind": "compile", "sources": "*.s", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t atari -c --create-dep ${depfile} -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                { "kind": "link", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t atari -o ${output}",
+                  "options": ["link"], "inputs": "${object}",
+                  "after": ["$libraries.link"], "verb": "Linking" }
+            ]
+        },
+        {
+            "platform": "snes",
+            "output": "${build}/${name}.sfc",
+            "newProject": { "main": "src/main.s", "template": "snes-ca65.s",
+                            "files": { "snes.cfg": "snes-lorom.cfg" } },
+            "steps": [
+                { "kind": "compile", "sources": "*.s", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t none --cpu 65816 -c --create-dep ${depfile} -o ${object}",
+                  "options": ["assembler"], "inputs": "${source}", "dependencies": "make",
+                  "verb": "Assembling" },
+                { "kind": "link", "tool": "cc65",
+                  "command": "${bin}/cl65${exe} -t none -C snes.cfg -o ${output}",
+                  "options": ["link"], "inputs": "${object}", "verb": "Linking" }
             ]
         }
     ]

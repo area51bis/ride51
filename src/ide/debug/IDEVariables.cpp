@@ -30,7 +30,8 @@ bool ideRelocate(RdpAddress *a, const IDERelocation *rows, unsigned count, int64
     return false;
 }
 
-IDEVariables::IDEVariables() : _membersOf(-1), _lastScope(-1), _language(IDE_LANGUAGE_Z51)
+IDEVariables::IDEVariables() : _membersOf(-1), _lastScope(-1), _language(IDE_LANGUAGE_Z51),
+                               _big(false)
 {
     core_arena_init(&_texts, 0);
     core_array_init(&_types, sizeof(IDEType));
@@ -67,6 +68,7 @@ void IDEVariables::clear()
     _membersOf = -1;
     _lastScope = -1;
     _language = IDE_LANGUAGE_Z51;
+    _big = false;
 }
 
 /* ---- Reading ------------------------------------------------------------------------ */
@@ -289,13 +291,28 @@ bool IDEVariables::inRegister(const IDEVariable &v, const RdpAddress &at)
                                              : at.offset >= v.liveLow && at.offset < v.liveHigh;
 }
 
-static uint64_t littleEndian(const uint8_t *bytes, unsigned size)
+uint64_t ideBytesNumber(const uint8_t *bytes, unsigned n, bool big)
 {
     uint64_t v = 0;
-    for (unsigned i = size > 8 ? 8 : size; i > 0; i--) {
-        v = v << 8 | bytes[i - 1];
+    n = n > 8 ? 8 : n;
+    for (unsigned i = 0; i < n; i++) {
+        v = v << 8 | bytes[big ? i : n - 1 - i];
     }
     return v;
+}
+
+void ideNumberBytes(uint64_t v, unsigned n, bool big, uint8_t *bytes)
+{
+    for (unsigned i = 0; i < n; i++) {
+        bytes[big ? n - 1 - i : i] = i < 8 ? (uint8_t)(v >> (8 * i)) : 0;
+    }
+}
+
+void ideLittleBytes(const uint8_t *bytes, unsigned n, bool big, uint8_t *out)
+{
+    for (unsigned i = 0; i < n; i++) {
+        out[i] = bytes[big ? n - 1 - i : i];
+    }
 }
 
 bool IDEVariables::fieldBytes(const IDEField &f, const uint8_t *bytes, size_t size,
@@ -309,14 +326,12 @@ bool IDEVariables::fieldBytes(const IDEField &f, const uint8_t *bytes, size_t si
         memcpy(out, bytes + f.offset, n);
         return true;
     }
-    uint64_t v = littleEndian(bytes + f.offset, n) >> f.bitOffset;
+    uint64_t v = ideBytesNumber(bytes + f.offset, n, _big) >> f.bitOffset;
     v &= f.bitSize >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << f.bitSize) - 1);
     if (type(f.type).isSigned && f.bitSize < 64 && (v >> (f.bitSize - 1) & 1)) {
         v |= ~(uint64_t)0 << f.bitSize;   /* a signed bit field's sign */
     }
-    for (unsigned i = 0; i < n; i++) {
-        out[i] = (uint8_t)(v >> (8 * i));
-    }
+    ideNumberBytes(v, n, _big, out);
     return true;
 }
 
@@ -541,11 +556,8 @@ void IDEVariables::editText(int index, const uint8_t *bytes, size_t size, IDEVal
         format(index, bytes, size, EDIT_CHARS, out, as);
         return;
     }
-    uint64_t   raw = 0;
+    uint64_t   raw = ideBytesNumber(bytes, t.size, _big);
     CoreStrBuf b;
-    for (unsigned k = t.size; k > 0; k--) {
-        raw = raw << 8 | bytes[k - 1];
-    }
     if (as == IDE_FORMAT_DEFAULT && t.kind == IDE_TYPE_POINTER) {
         as = IDE_FORMAT_HEX;
     }
@@ -577,7 +589,7 @@ void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int 
         core_strbuf_append_cstr(out, depth > MAX_DEPTH ? "{...}" : "?");
         return;
     }
-    uint64_t raw = t.size <= 8 ? littleEndian(bytes, t.size) : 0;
+    uint64_t raw = t.size <= 8 ? ideBytesNumber(bytes, t.size, _big) : 0;
     int64_t  number = t.isSigned ? signExtend(raw, t.size) : (int64_t)raw;
     if (as != IDE_FORMAT_DEFAULT && numeric(t.kind) && t.size > 0 && t.size <= 8) {
         ideFormatBits(raw, t.size * 8, t.isSigned, as, out);
@@ -593,9 +605,12 @@ void IDEVariables::formatInto(int index, const uint8_t *bytes, size_t size, int 
         appendChar((unsigned)(raw & 0xFF), '\'', out);
         core_strbuf_append_char(out, '\'');
         break;
-    case IDE_TYPE_FLOAT:
-        ideFormatFloat(bytes, t.size, out);
+    case IDE_TYPE_FLOAT: {
+        uint8_t little[16];
+        ideLittleBytes(bytes, t.size < sizeof little ? t.size : sizeof little, _big, little);
+        ideFormatFloat(little, t.size, out);
         break;
+    }
     case IDE_TYPE_VOID:
         core_strbuf_append_cstr(out, "void");
         break;

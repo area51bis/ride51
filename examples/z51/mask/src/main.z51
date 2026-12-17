@@ -4,8 +4,9 @@
 // clears the picture under its edge.
 // Each machine's modules are imported behind #if.
 // The ship is in each machine's and mode's own bytes (behind #if): the Spectrum's and the MSX's
-// one bit a pixel (its colors the cells' attributes, the MSX's lines of 8), the CPC's pens (body,
-// cockpit, outline).
+// one bit a pixel (its colors the cells' attributes, the MSX's lines of 8; the C64's bitmap,
+// C64_SCREEN 3, its cells' two colors; the Atari's, ATARI_SCREEN 2, its one color), the CPC's
+// pens (body, cockpit, outline).
 
 #if ZX
 import "zx/screen"
@@ -13,6 +14,14 @@ import "zx/screen"
 import "cpc/screen"
 #elif MSX
 import "msx/screen"
+#elif SG_1000
+import "sg/screen"
+#elif COLECOVISION
+import "coleco/screen"
+#elif C64
+import "c64/screen"
+#elif ATARI
+import "atari/screen"
 #endif
 import "screen"
 import "text"
@@ -75,7 +84,7 @@ const SHIP: byte[SHIP_W * 2 * 16] = [
     0x33, 0x00, 0xCC, 0x88, 0x33, 0x11, 0xCC, 0x00,
     0x11, 0x00, 0xCC, 0x00, 0x33, 0x00, 0x88, 0x00]
 #else
-const SHIP_W = 2                        // 8 pixels a byte (the Spectrum, the CPC's mode 2)
+const SHIP_W = 2                        // 8 pixels a byte (Spectrum, CPC mode 2, C64, Atari)
 const SHIP: byte[SHIP_W * 2 * 16] = [
     0x07, 0x00, 0xE0, 0x00, 0x07, 0x01, 0xE0, 0x80,
     0x0F, 0x01, 0xF0, 0x80, 0x0F, 0x03, 0xF0, 0xC0,
@@ -115,7 +124,17 @@ fn picture() {
     cpc_set_pen(1)
 #endif
     set_cursor_pos(0, 0)
+#if MASTER_SYSTEM || GAME_GEAR || SG_1000
+    print("Pad 1: move\0")
+#elif COLECOVISION
+    print("Stick: move\0")
+#elif C64
+    print("Joystick 2: move\0")
+#elif ATARI
+    print("Joystick 1: move\0")
+#else
     print("OPQA: move\0")
+#endif
 }
 
 /// the ship drawn at (x, y), what was there kept
@@ -131,10 +150,18 @@ fn main() {
     cpc_set_pen_color(2, CPC_BLUE)
     cpc_set_pen_color(3, CPC_BRIGHT_RED)
     cpc_set_border(CPC_BLACK)
-#elif MSX
-    msx_set_ink(MSX_CYAN)
-    msx_set_paper(MSX_BLACK)
-    msx_set_border(MSX_BLACK)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_CYAN)
+    tms_set_paper(TMS_BLACK)
+    tms_set_border(TMS_BLACK)
+#elif C64
+    c64_set_color(C64_CYAN)
+    c64_set_background(C64_BLACK)
+    c64_set_border(C64_BLACK)
+#elif ATARI
+    atari_set_color(ATARI_CYAN)
+    atari_set_background(ATARI_BLACK)
+    atari_set_border(ATARI_BLACK)
 #else
     zx_set_attr(ZxAttr { ink: ZX_CYAN, paper: ZX_BLACK, bright: true })
     zx_set_border(ZX_BLACK)

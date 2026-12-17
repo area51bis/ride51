@@ -1,0 +1,187 @@
+/// apu.z51 — the SNES's sound: its APU's DSP (eight voices, 0-7, each playing a sample of BRR at
+/// a pitch with its volume; the noise, the echo, the envelopes) driven by the start-up's driver
+/// on the SPC700; tunes (notes.z51's) played on voices 0-2.
+///
+/// When the program uses this module the start-up sends the driver to the SPC700 (through its IPL
+/// ROM, a few milliseconds): its RAM has the driver at 02FCh-03xxh, the samples' directory at
+/// 0200h (a sample n's start and loop at 0200h + 4n) and sample 63, a square wave; every voice
+/// plays it, keyed on and silent (its pitch 0), at the gain's 7Fh (no envelope), the echo's writes off, the
+/// volume of all 7Fh. The CPU talks to the driver through the APU's ports (2140h-2142h), a DSP
+/// register or a byte of its RAM at a time (snes_apu_write_dsp, snes_apu_copy_ram: the rest of
+/// the RAM, from 0400h, is the program's, for samples and the echo's buffer).
+///
+/// The functions write what the voices are to get; snes_apu_update() gives the DSP what changed
+/// and moves the tunes on. It is called once a frame: from the program's interrupt fn, or after
+/// halt() in its loop; at 60 frames a second (an NTSC SNES) the tunes skip one in six, so they
+/// keep the tempo of 50. The DSP's own clock makes pitches the same on every SNES. The driver
+/// takes one value at a time: these functions are called from one place only (the interrupt fn
+/// or the program).
+
+import "notes"
+import "snes/screen"
+
+/// the voices
+const SNES_APU_VOICES = 8
+/// the DSP's registers: a voice's at 10h x voice + these
+const SNES_DSP_VOL_L = 0x00
+const SNES_DSP_VOL_R = 0x01
+const SNES_DSP_PITCH_L = 0x02
+const SNES_DSP_PITCH_H = 0x03
+const SNES_DSP_SRCN = 0x04
+const SNES_DSP_ADSR1 = 0x05
+const SNES_DSP_ADSR2 = 0x06
+const SNES_DSP_GAIN = 0x07
+const SNES_DSP_ENVX = 0x08
+const SNES_DSP_OUTX = 0x09
+/// the DSP's registers of all voices
+const SNES_DSP_MVOL_L = 0x0C
+const SNES_DSP_MVOL_R = 0x1C
+const SNES_DSP_EVOL_L = 0x2C
+const SNES_DSP_EVOL_R = 0x3C
+const SNES_DSP_KON = 0x4C
+const SNES_DSP_KOF = 0x5C
+const SNES_DSP_FLG = 0x6C
+const SNES_DSP_ENDX = 0x7C
+const SNES_DSP_EFB = 0x0D
+const SNES_DSP_PMON = 0x2D
+const SNES_DSP_NON = 0x3D
+const SNES_DSP_EON = 0x4D
+const SNES_DSP_DIR = 0x5D
+const SNES_DSP_ESA = 0x6D
+const SNES_DSP_EDL = 0x7D
+/// the echo's filter's 8 coefficients: at 10h x n + this
+const SNES_DSP_FIR = 0x0F
+/// the start-up's sample (a square wave of 32 samples: a pitch of 4.096 x Hz)
+const SNES_APU_SQUARE = 63
+
+/// the DSP's pitch of each note of the octave C1-B1 with the square wave (4096 x 32 / 32000
+/// x Hz); an octave up is twice, under 4000h
+const _PERIOD: word[12] = [134, 142, 150, 159, 169, 179, 189, 201, 213, 225, 239, 253]
+#define _FREQUENCIES
+/// a pitch is doubled while under this (the DSP's has 14 bits)
+const _FREQUENCY_LIMIT = 0x2000
+
+/// tunes move on every frame at 50 a second, five in six at 60
+const _EVERY_FRAME = false
+
+inline fn _is_tune_frame(): bool {
+    return _is_tune_frame_at(snes_get_frame_rate() == 50)
+}
+
+/// the driver's count: the value port 0 last had (the start-up's, then each one sent)
+var snes_apu_count: byte
+/// each voice as the DSP gets it at the next snes_apu_update: its pitch, its volume (0-15); what
+/// the DSP last got of them
+var _pitch: word[8]
+var _level: byte[8]
+var _sent_pitch: word[8]
+var _sent_level: byte[8]
+
+#include "tunes.inc"
+
+/// a DSP register (SNES_DSP_...: a voice's at 10h x voice + SNES_DSP_VOL_L...) written with v
+fn snes_apu_write_dsp(reg: byte, v: byte) {
+    _send(reg & 0x7F, v)
+}
+
+/// n bytes from src to the SPC700's RAM at `to` (a sample, its directory's entries: from 0400h;
+/// 0000h-03FFh the driver's)
+fn snes_apu_copy_ram(to: word, src: *byte, n: word) {
+    _send(0x80, lo(to))
+    _send(0x81, hi(to))
+    while n != 0 {
+        _send(0x82, src[0])
+        src += 1
+        n -= 1
+    }
+}
+
+/// a voice's pitch: the DSP's (14 bits: 1000h plays the sample at 32000 Hz; 4.096 x Hz with the
+/// square wave)
+fn snes_apu_set_pitch(ch: byte, pitch: word) {
+    _pitch[ch] = pitch
+}
+
+/// a voice's pitch at a note (notes.z51: 60 the middle C; from 24) with the square wave
+fn snes_apu_set_note(ch: byte, note: byte) {
+    _pitch[ch] = _note_period(note)
+}
+
+/// a voice's volume: 0 (silent) to 15, both sides
+fn snes_apu_set_volume(ch: byte, v: byte) {
+    if ch < 3 { _volume[ch] = v }
+    _level[ch] = v
+}
+
+/// a voice's sample: its number in the directory (SNES_APU_SQUARE the start-up's), played from
+/// its start (keyed on)
+fn snes_apu_set_sample(ch: byte, n: byte) {
+    _send((ch << 4) | SNES_DSP_SRCN, n)
+    _send(SNES_DSP_KON, 1 << ch)
+}
+
+/// a tune on a voice (0-2), from its first note
+fn snes_apu_play(ch: byte, tune: *byte) {
+    _play(ch, tune)
+}
+
+/// whether the voice's tune is still playing
+fn snes_apu_is_playing(ch: byte): bool {
+    return ch < 3 && _on[ch]
+}
+
+/// the voice silent, its tune stopped
+fn snes_apu_stop(ch: byte) {
+    if ch < 3 {
+        _stop(ch)
+    } else {
+        _level[ch] = 0
+    }
+}
+
+/// every voice silent, every tune stopped
+fn snes_apu_stop_all() {
+    for ch in 0..7 { snes_apu_stop(ch) }
+}
+
+/// a frame: each tune a frame on (a fiftieth of a second), what changed of the voices to the DSP.
+/// Once a frame
+fn snes_apu_update() {
+    _step_tunes()
+    for ch in 0..7 {
+        var reg: byte = ch << 4
+        var p: word = _pitch[ch]
+        if lo(p) != lo(_sent_pitch[ch]) { _send(reg | SNES_DSP_PITCH_L, lo(p)) }
+        if hi(p) != hi(_sent_pitch[ch]) { _send(reg | SNES_DSP_PITCH_H, hi(p)) }
+        _sent_pitch[ch] = p
+        var v: byte = _level[ch]
+        if v != _sent_level[ch] {
+            _sent_level[ch] = v
+            _send(reg | SNES_DSP_VOL_L, v << 3)
+            _send(reg | SNES_DSP_VOL_R, v << 3)
+        }
+    }
+}
+
+/// (tunes.inc's) a voice's pitch, its volume
+inline fn _set_tone(ch: byte, pitch: word) {
+    _pitch[ch] = pitch
+}
+
+inline fn _set_level(ch: byte, v: byte) {
+    _level[ch] = v
+}
+
+/// (every voice is keyed on)
+inline fn _tone_on(ch: byte) {
+}
+
+/// a value to the driver: port 1 `what` (a DSP register, or 80h-82h: the RAM), port 2 v, then
+/// the count on port 0, once the driver has echoed the last one
+fn _send(what: byte, v: byte) {
+    while mem[0x2140] != snes_apu_count { }
+    mem[0x2141] = what
+    mem[0x2142] = v
+    snes_apu_count += 1
+    mem[0x2140] = snes_apu_count
+}

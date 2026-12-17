@@ -26,8 +26,9 @@ static const char *const PROCS[] = { "proc", NULL };                         /* 
 static const char *const STRUCTS[] = { "struc", "struct", ".struct", ".union", NULL };
 
 static const char *const NO_WORDS[] = { NULL };
-static const char *const CA65_OPEN[] = { ".proc", ".scope", NULL };
-static const char *const CA65_CLOSE[] = { ".endproc", ".endscope", NULL };
+/* ca65's and MADS's (.proc ... .endp, .local ... .endl) */
+static const char *const CA65_OPEN[] = { ".proc", ".scope", ".local", NULL };
+static const char *const CA65_CLOSE[] = { ".endproc", ".endscope", ".endp", ".endl", NULL };
 
 const IDEAsmScopes IDE_ASM_DOT_LOCALS = { '.', NO_WORDS, NO_WORDS };
 const IDEAsmScopes IDE_ASM_6502 = { '@', CA65_OPEN, CA65_CLOSE };
@@ -293,7 +294,7 @@ IDEAsmAnalysis::File *IDEAsmAnalysis::load(const char *path)
     PlatFileInfo info;
     File        *f = NULL;
     char        *data = NULL;
-    size_t       size = 0, start = 0;
+    size_t       size = 0;
     CoreArray    lines;
     if (plat_file_info(path, &info, NULL) != CORE_STATUS_OK || info.is_dir) {
         return NULL;
@@ -315,16 +316,7 @@ IDEAsmAnalysis::File *IDEAsmAnalysis::load(const char *path)
     }
     f->mtime = info.mtime_ns;
     core_array_init(&lines, sizeof(CoreStr));
-    for (size_t i = 0; i <= size; i++) {
-        if (i == size || data[i] == '\n') {
-            size_t  end = i > start && data[i - 1] == '\r' ? i - 1 : i;
-            CoreStr line = core_str_make(data + start, end - start);
-            if (i < size || end > start) {
-                core_array_append(&lines, &line);
-            }
-            start = i + 1;
-        }
-    }
+    IDEHeaders::splitLines(data, size, &lines);
     f->index.clear();
     f->index.setPath(path);
     f->includes.clear();
@@ -402,11 +394,28 @@ void IDEAsmAnalysis::localsAt(int line, CoreArray *out) const
 void IDEAsmAnalysis::definitionsElsewhere(CoreStr name, const char *file, IDEHeaders *headers,
                                           CoreArray *out) const
 {
-    (void)name, (void)file, (void)headers, (void)out;
+    CoreArray indexes;   /* const IDEFileIndex * */
+    core_array_init(&indexes, sizeof(const IDEFileIndex *));
+    projectIndexes(file, headers, false, &indexes);
+    for (size_t i = 0; i < indexes.count; i++) {
+        const IDEFileIndex *ix = *CORE_ARRAY_AT(&indexes, const IDEFileIndex *, i);
+        int                 first, n = ix->named(name, &first);
+        for (int k = 0; k < n; k++) {
+            IDESymbolRef r;
+            r.index = ix;
+            r.def = ix->byName(first + k);
+            if (!r->scope[0]) {
+                core_array_append(out, &r);
+            }
+        }
+    }
+    core_array_fini(&indexes);
 }
 
 void IDEAsmAnalysis::projectIndexes(const char *file, IDEHeaders *headers, bool withFile,
                                     CoreArray *out) const
 {
-    (void)file, (void)headers, (void)withFile, (void)out;
+    if (headers != NULL && file != NULL && file[0] != '\0') {
+        headers->sourceIndexes(file, *this, withFile, out);
+    }
 }

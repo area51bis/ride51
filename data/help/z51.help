@@ -5,7 +5,7 @@ shelf Z51
 place 10
 languages z51
 text
-    The words of Z51, RIDE51's language for the Z80 (the ZX Spectrum and the Amstrad CPC),
+    The words of Z51, RIDE51's language for the Z80 (ZX Spectrum and Amstrad CPC),
     compiled by z51c.
 
     The library's modules have a book of their own: [[text]], [[screen]], [[keys]]...
@@ -138,17 +138,18 @@ see var
 topic embed
 syntax
     const NAME: byte[n] = embed "file"
-    const NAME: byte[] = embed "file" | "command" | ...
+    const NAME: byte[] = embed output "command" | "command" ...
 text
-    A file's bytes as an array's values, optionally made by external commands. The file is
+    A file's bytes as an array's values, or what external commands write. The file is
     looked for beside the source.
 
-    With commands, what they make of the file: each reads the last one's output (the first,
-    the file, or names it as {file}); {machine} is the machine, {NAME} a #define's value. A
-    command is looked for in the project's tools/, RIDE51's, then the PATH.
+    A command's word that names a file or a folder (beside the source, in the include
+    folders, then the project's) is given as its whole path; the build depends on it. Each
+    next command reads the last one's output. {machine} is the machine, {NAME} a #define's
+    value. A command is looked for in the project's tools/, RIDE51's, then the PATH.
 example
     const FONT: byte[768] = embed "font.bin"
-    const PIC: byte[] = embed "ship.png" | "myconv --mask {file}"
+    const PIC: byte[] = embed output "myconv --mask ship.png"
 see const, #include
 
 topic import
@@ -714,10 +715,13 @@ see di, halt
 topic copy
 syntax
     copy(to, from, count)
+    copy(a, b)
 text
-    Copies count bytes, from from to to.
+    Copies count bytes, from from to to. With two values, copies b into a:
+    two arrays or structs of the same type, or pointers to them; the count
+    is their size. = does not copy arrays or structs.
 example
-    copy(&saved, &boss, sizeof(Enemy))
+    copy(saved, boss)
 see fill, clear
 
 topic fill
@@ -894,8 +898,10 @@ text
 
     These defines say which machine the program is built for:
 
-    - ZX or CPC;
-    - the machine's name in capitals: ZX48, CPC6128...
+    - its family: ZX, CPC, MSX, MASTER_SYSTEM, GAME_GEAR, SG_1000, COLECOVISION
+      or NES;
+    - the machine's name in capitals: ZX48, CPC6128...;
+    - its CPU: CPU_Z80 or CPU_6502.
 example
     #if CPC
     const TOP = 200
@@ -942,17 +948,17 @@ see #if
 topic #include
 syntax
     #include "file"
-    #include "file" | "command" | ...
+    #include output "command" | "command" ...
 text
-    Puts a file's text in place, optionally made by external commands, every time it is
-    included (16 levels at most).
+    Puts a file's text in place every time it is included (16 levels at most), or what
+    external commands write.
 
-    With commands, their output is read as Z51 source: imgconv makes a folder's images
-    sprites so. They are run as [[embed]]'s.
+    A command's output is read as Z51 source: imgconv makes a folder's images sprites so.
+    They are run as [[embed]]'s.
 
     [[import]] is the way to share code.
 example
-    #include "res/sprites" | "imgconv {machine} {file}"
+    #include output "imgconv {machine} res/sprites"
 see import, embed
 
 topic #error
@@ -975,8 +981,9 @@ syntax
 text
     Turns the named diagnostics off, on the next line only. The names:
 
-        uninit       widen        short-list   local-init   missing-case
-        never-runs   imm-slower   imm-unread   contended    redefine
+        uninit       widen        short-list   local-init   literal-copy
+        missing-case never-runs   imm-slower   imm-unread   contended
+        redefine
 
     - An unknown name is an error.
     - An #allow that turns nothing off is a warning.

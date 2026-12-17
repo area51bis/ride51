@@ -1,0 +1,14 @@
+/// graphics.z51 — the ColecoVision's pixels (the TMS9918's: tms_, as the MSX's, msx/graphics.z51):
+/// in mode 2 points, lines, rectangles and circles, graphics of any size at any pixel with XOR, OR
+/// or a mask, rectangles of the screen kept and put back; in mode 3 points, lines, rectangles and
+/// circles of blocks (4 x 4 pixels). Modes 0 and 1 have no graphics.
+import "coleco/screen"
+#include "_modes.inc"
+#if !defined(COLECO_SCREEN_2) && !defined(COLECO_SCREEN_3)
+#error "modes 0 and 1 have no graphics (COLECO_SCREEN)"
+#endif
+
+/// (tms_graphics.inc's: the VDP's data port)
+const _VDP_DATA = COLECO_VDP_DATA
+
+#include "tms_graphics.inc"

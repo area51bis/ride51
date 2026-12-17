@@ -46,7 +46,7 @@ IDESeverity IDEDiagnosticParser::severityOf(CoreStr word)
 
 /* ---- Parser -------------------------------------------------------------- */
 
-IDEDiagnosticParser::IDEDiagnosticParser() : _format(NULL), _noteTarget(-1)
+IDEDiagnosticParser::IDEDiagnosticParser() : _format(NULL), _noteTarget(-1), _firstOfTool(0)
 {
     core_array_init(&_rules, sizeof(CoreRegex *));
     core_array_init(&_diagnostics, sizeof(IDEDiagnostic *));
@@ -80,6 +80,7 @@ void IDEDiagnosticParser::clear()
     core_array_clear(&_diagnostics);
     memset(_counts, 0, sizeof _counts);
     _noteTarget = -1;
+    _firstOfTool = 0;
 }
 
 bool IDEDiagnosticParser::setFormat(const char *id, const char *workingDir, CoreError *err)
@@ -88,6 +89,7 @@ bool IDEDiagnosticParser::setFormat(const char *id, const char *workingDir, Core
     int                        i;
 
     _noteTarget = -1;
+    _firstOfTool = count();
     _workingDir.set(workingDir);
     if (format == _format && format) {
         return true;
@@ -147,15 +149,7 @@ int IDEDiagnosticParser::add(const IDEDiagnosticRule &rule, CoreStr line,
         return _noteTarget;
     }
     d = new IDEDiagnostic();
-    if (file.len > 0) {
-        CoreStrBuf path;
-        core_strbuf_init(&path);
-        core_strbuf_append_cstr(&path, _workingDir.cStr());
-        core_path_append(&path, file);   /* an absolute name replaces the directory */
-        core_path_normalize(&path);
-        d->file.set(core_strbuf_cstr(&path));
-        core_strbuf_fini(&path);
-    }
+    setFile(d, file);
     d->line = number(group(line, m, rule.line));
     d->column = number(group(line, m, rule.column));
     d->severity = severity;
@@ -178,6 +172,40 @@ int IDEDiagnosticParser::add(const IDEDiagnosticRule &rule, CoreStr line,
     return _noteTarget;
 }
 
+/* `file` (as the tool named it) as `d`'s file; nothing if empty. */
+void IDEDiagnosticParser::setFile(IDEDiagnostic *d, CoreStr file) const
+{
+    CoreStrBuf path;
+    if (file.len == 0) {
+        return;
+    }
+    core_strbuf_init(&path);
+    core_strbuf_append_cstr(&path, _workingDir.cStr());
+    core_path_append(&path, file);   /* an absolute name replaces the directory */
+    core_path_normalize(&path);
+    d->file.set(core_strbuf_cstr(&path));
+    core_strbuf_fini(&path);
+}
+
+/* Gives the place `line` names to the diagnostics of the tool before it that have none;
+ * returns the last of them, or -1 if none. */
+int IDEDiagnosticParser::place(const IDEDiagnosticRule &rule, CoreStr line,
+                               const CoreRegexMatch &m)
+{
+    int last = -1;
+    for (int i = count() - 1; i >= _firstOfTool; i--) {
+        IDEDiagnostic *d = *CORE_ARRAY_AT(&_diagnostics, IDEDiagnostic *, (size_t)i);
+        if (!d->file.empty()) {
+            break;
+        }
+        setFile(d, group(line, m, rule.file));
+        d->line = number(group(line, m, rule.line));
+        d->column = number(group(line, m, rule.column));
+        last = last < 0 ? i : last;
+    }
+    return last;
+}
+
 IDESeverity IDEDiagnosticParser::parseLine(CoreStr line, int outputLine, int *diagnostic)
 {
     CoreRegexMatch m;
@@ -194,6 +222,16 @@ IDESeverity IDEDiagnosticParser::parseLine(CoreStr line, int outputLine, int *di
 
         if (!core_regex_search(re, line.ptr, line.len, 0, &m)) {
             continue;
+        }
+        if (rule.kind == IDE_RULE_PLACE) {
+            index = place(rule, line, m);
+            if (index < 0) {
+                continue;
+            }
+            if (diagnostic) {
+                *diagnostic = index;
+            }
+            return at(index).severity;
         }
         severity = rule.word ? severityOf(group(line, m, rule.word)) : rule.severity;
         if (severity == IDE_SEVERITY_NONE) {

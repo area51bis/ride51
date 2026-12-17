@@ -1,0 +1,15 @@
+{
+  "format": 2,
+  "name": "z88dk-keys",
+  "settings": {
+    "toolchain": "z88dk"
+  },
+  "targets": {
+    "sg1000": {
+      "platform": "sg1000",
+      "settings": {
+        "sg1000.machine": "sc3000"
+      }
+    }
+  }
+}

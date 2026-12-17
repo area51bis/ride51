@@ -117,7 +117,8 @@ static void vmsg(Z51 *r, int kind, Z51SourcePos at, int col, const char *fmt, va
     }
     r->msgs = z51_grow(r->msgs, &r->capmsgs, r->nmsgs + 1, sizeof *r->msgs);
     Z51Message *m = &r->msgs[r->nmsgs++];
-    m->file = at.file >= 0 && at.file < r->nfiles ? r->files[at.file].path : "";
+    m->file_id = at.file >= 0 && at.file < r->nfiles ? at.file : -1;
+    m->file = m->file_id >= 0 ? r->files[at.file].path : "";
     m->line = at.line, m->col = col;
     m->warning = warning;
     m->info = kind == MSG_INFO;
@@ -173,6 +174,7 @@ static const struct {
     [Z51_D_UNINIT] = { "uninit", true },
     [Z51_D_SHORT_LIST] = { "short-list", false },
     [Z51_D_LOCAL_INIT] = { "local-init", false },
+    [Z51_D_LITERAL_COPY] = { "literal-copy", false },
     [Z51_D_WIDEN] = { "widen", false },
     [Z51_D_MISSING_CASE] = { "missing-case", false },
     [Z51_D_NEVER_RUNS] = { "never-runs", false },
@@ -282,21 +284,35 @@ void z51_allows_unused(Z51 *r)
 
 /* ---- Registers in signatures ---- */
 
-const char *const z51_reg_names[] = { "",  "a",  "b",  "c",  "d",  "e",     "h",
-                                      "l", "hl", "de", "bc", "ix", "carry", "zero" };
+const char *const z51_reg_names[] = { "",   "a",  "b",  "c",  "d",     "e",    "h", "l",
+                                      "hl", "de", "bc", "ix", "carry", "zero", "x", "y",
+                                      "ax", "axy" };
 
 int z51_reg_mask(int r)
 {
-    static const int m[] = { 0, 1, 2, 4, 8, 16, 32, 64, 32 | 64, 8 | 16, 2 | 4, 128, 0, 0 };
+    static const int m[] = { 0,     1,   2, 4, 8,   16,  32, 64, 32 | 64, 8 | 16, 2 | 4,
+                             128,   0,   0, 256, 512, 1 | 256, 1 | 256 | 512 };
     return m[r];
 }
 
 bool z51_reg_is_byte(int r)
 {
-    return r >= Z51_R_A && r <= Z51_R_L;
+    return (r >= Z51_R_A && r <= Z51_R_L) || r == Z51_R_X || r == Z51_R_Y;
 }
 
 bool z51_reg_is_word(int r)
 {
-    return r >= Z51_R_HL && r <= Z51_R_IX;
+    return (r >= Z51_R_HL && r <= Z51_R_IX) || r == Z51_R_AX;
+}
+
+int z51_log2_exact(int32_t v)
+{
+    if (v <= 0 || (v & (v - 1))) {
+        return -1;
+    }
+    int k = 0;
+    while (v > 1) {
+        v >>= 1, k++;
+    }
+    return k;
 }

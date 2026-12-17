@@ -1,4 +1,4 @@
-# z88dk's classic library for the ZX Spectrum, the Amstrad CPC and the Master System;
+# z88dk's classic library for ZX Spectrum, Amstrad CPC and Master System;
 # declarations from its headers and sources.
 # The format: ide/help/IDEHelpBook.h.
 book z88dk's C library
@@ -7,15 +7,15 @@ place 32
 languages c cpp
 tools z88dk
 text
-    What z88dk's classic library adds to the C library for the ZX Spectrum, the Amstrad CPC
-    and the Master System. RIDE51's z88dk projects use it by default.
+    What z88dk's classic library adds to the C library for ZX Spectrum, Amstrad CPC
+    and Master System. RIDE51's z88dk projects use it by default.
 
         input.h, games.h       the keyboard and the joysticks
         graphics.h             simple graphics
         sound.h                the beeper
-        arch/zx/spectrum.h     the ZX Spectrum's own
-        arch/cpc/cpc.h         the Amstrad CPC's own
-        sms.h                  the Master System's own
+        arch/zx/spectrum.h     ZX Spectrum's own
+        arch/cpc/cpc.h         Amstrad CPC's own
+        sms.h                  Master System's own
 
 # ---------------------------------------------------------------------------------------
 section Keyboard and joysticks
@@ -364,7 +364,7 @@ topic bit_beep
 syntax
     void bit_beep(int duration, int period);
 text
-    A tone on the beeper (the Spectrum's speaker): its length in periods and its period
+    A tone on the beeper (Spectrum's speaker): its length in periods and its period
     (larger: lower). Interrupts are off meanwhile.
 param duration
     how many periods
@@ -830,7 +830,7 @@ topic load_palette_gamegear
 syntax
     void load_palette_gamegear(unsigned int *data, int index, int count);
 text
-    The Game Gear's palettes: as [[load_palette]], each color a word, 0000BBBBGGGGRRRR.
+    Game Gear's palettes: as [[load_palette]], each color a word, 0000BBBBGGGGRRRR.
 where
     <arch/sms/sms.h> (#include <sms.h>): z88dk's classic library
 see load_palette

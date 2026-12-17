@@ -9,7 +9,9 @@
  * when there is no Cancel button.
  *
  * Button labels are English source strings ("&OK", "&Yes"…), the keys of
- * the future translation catalogs (03 §9).
+ * the future translation catalogs (03 §9); a box may give its own, each
+ * button's in their order ("&Trust project" for Yes), as a question whose
+ * answers are actions names them (IntelliJ's "Trust and Open Project?").
  */
 #ifndef UI_WIDGETS_MESSAGE_BOX_H
 #define UI_WIDGETS_MESSAGE_BOX_H
@@ -33,12 +35,14 @@ class UIMessageBox : public UIDialog {
 public:
     enum { MAX_TEXT_CHARS = 56, MAX_BUTTONS = 4 };
 
-    /* `buttons`: UIMessageButtons bits; none means OK. */
-    UIMessageBox(const char *title, const char *text, unsigned buttons);
+    /* `buttons`: UIMessageButtons bits; none means OK. `labels`: the buttons' own, in their
+     * order (NULL, or a NULL label: the standard one). */
+    UIMessageBox(const char *title, const char *text, unsigned buttons,
+                 const char *const *labels = NULL);
 
     /* Shows a message box centred over `over` and returns the answer. */
     static UICommandId show(UIWidget *over, const char *title, const char *text,
-                            unsigned buttons);
+                            unsigned buttons, const char *const *labels = NULL);
 
     UIStaticText *textWidget() const { return _text; }
     int           buttonCount() const { return _buttonCount; }

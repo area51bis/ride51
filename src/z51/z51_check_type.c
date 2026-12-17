@@ -3,29 +3,30 @@
  */
 #include "z51/z51_internal.h"
 
-/* the assembler's own words, which a name of the program may not be there */
+#include "z80isa/z80isa.h"
+
+#include <string.h>
+
+/* the assembler's own words, which a name of the program may not be there: z80isa's registers
+ * (their other names too) and conditions */
 bool z51_reserved_by_asm(const char *s)
 {
-    static const char *w[] = { "a",   "b",  "c",  "d",  "e",  "f",  "h",  "l",   "i",   "r",
-                               "af",  "bc", "de", "hl", "sp", "ix", "iy", "ixh", "ixl", "iyh",
-                               "iyl", "xh", "xl", "yh", "yl", "hx", "lx", "hy",  "ly",  "nz",
-                               "z",   "nc", "po", "pe", "p",  "m",  NULL };
-    for (int i = 0; w[i]; i++) {
-        if (z51_eq_nocase(s, w[i])) {
-            return true;
-        }
-    }
-    return false;
+    size_t n = strlen(s);
+    return z80isa_reg_by_name(s, n) >= 0 || z80isa_cond_by_name(s, n) >= 0;
 }
 
-/* a global's label: its name; @name when the assembler would read it as a register; a private
- * one with its unit (two files may have the same _name) */
+/* a global's label: its name; @name when the assembler would read it as a register or as its
+ * expressions' LOW or HIGH (LOW+1 is LOW(+1)); a private one with its unit (two files may have
+ * the same _name) */
 const char *z51_global_label(Z51 *r, const Z51Sym *s)
 {
     if (s->priv) {
         return z51_strf(r, "%s@%d", s->name, s->unit);
     }
-    return z51_reserved_by_asm(s->name) ? z51_strf(r, "@%s", s->name) : s->name;
+    return z51_reserved_by_asm(s->name) || z51_eq_nocase(s->name, "low") ||
+                   z51_eq_nocase(s->name, "high")
+               ? z51_strf(r, "@%s", s->name)
+               : s->name;
 }
 
 /* ================================================================ checking: types */

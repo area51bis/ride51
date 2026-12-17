@@ -169,6 +169,7 @@ void z51_imm_weigh(Z51 *r, int file)
     for (int i = 0; i < r->npaths; i++) {
         z51_add_path(plain, r->paths[i]);
     }
+    plain->nlibrary = r->nlibrary;
     for (int i = 0; i < r->ndefs; i++) { /* the command line's */
         const Z51Define *d = &r->defs[i];
         if (d->unit < 0) {

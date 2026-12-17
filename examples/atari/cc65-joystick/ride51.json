@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "cc65-joystick",
+  "settings": {
+    "toolchain": "cc65"
+  },
+  "targets": {
+    "atari": {
+      "platform": "atari",
+      "settings": {}
+    }
+  }
+}

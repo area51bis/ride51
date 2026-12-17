@@ -5,14 +5,41 @@ Part of the [Z51 manual](README.md).
 ## Source text
 
 One statement per line, no `;` (a `;` joins two statements on one line).
-A line that ends with an operator, a `,` or an open `(`, `[` or `{` goes
-on in the next one.
+A line break ends a statement only where the statement could end;
+anywhere else it is a blank, so braces, parameters, arguments and the
+parts of a declaration go on any line:
+
+```
+fn add(a: byte, b: byte): byte
+{
+    if a == 0
+    {
+        return b
+    }
+    else
+    {
+        return a + b
+    }
+}
+```
+
+Where a statement could end, a line break ends it: an operator, a `(`
+or a `[` at the start of the next line begins another statement (`*p = 1`,
+`(q)[0] = 2`), and `return` alone on its line returns nothing. A long
+expression is split after an operator. `import` and the `#` directives
+are lines of their own.
 
 ```
 // a comment
 /* a block comment /* they nest */ */
 /// a doc comment: shown by the editor for the declaration under it
 ```
+
+A doc comment may show an image under its text with a line of its own,
+as Doxygen's: `/// \image ship.png`. The PNG is looked for as a
+command's input is: beside the source file, in the include folders, then
+in the project's folder (`res/ship.png`); a path with spaces goes in quotes. `x,y,w,h` after it shows only
+that part, a sprite in a sheet: `/// \image sheet.png 16,0,16,16`.
 
 Numbers: `42`, `0x2A`, `$2A`, `2Ah`, `0b101010`, `101010b`, `1_000`; a
 character `'A'` is its code. A number starts with a digit (`0FFh`, not
@@ -66,12 +93,16 @@ var _seen: byte               // '_': private to its file
 
 const LIVES = 3               // no type: the type of where it is used
 const SCREEN: *byte = 0x4000
+const WAVE: byte[33] = { i => ((i >> 1) & 1) * 255 } align 64   // its data aligned
 ```
 
 - `var x = 0` makes a **byte**; a number that does not fit in a byte
   (`var x = 300`, `var x = -1`) is an error that asks for the type
   (`var x: word = 300`).
 - **Globals** are in the program's image: 0 unless given a value.
+- `align n` (a power of two) starts a global's data at a multiple of n.
+  The compiler fills the gap before it with the functions and data that
+  fit, so little memory is lost.
 - **Locals** (a `var` inside a function) hold no value until written.
   Reading one before it is written, on any path through the function, is
   an **error** (`uninit`). Locals are not on the stack: each has a fixed
@@ -98,8 +129,8 @@ const FONT: byte[768] = embed "font.bin"
   (`short-list`): a global's rest is 0.
 - `{ v }` gives every element the value `v`; `{ i => ... }` gives element
   `i` the value the compiler computes for it.
-- `embed "file"` puts a file's bytes there; `embed "file" | "command"`
-  what a command makes of it (below).
+- `embed "file"` puts a file's bytes there; `embed output "command"`
+  what a command writes (below).
 - `len(a)` is an array's count, `sizeof(T)` a type's size in bytes.
 - There are no bounds checks.
 - A local array or struct with a value is written on every call: a
@@ -108,24 +139,27 @@ const FONT: byte[768] = embed "font.bin"
 ### Files through commands
 
 ```
-const PIC: byte[] = embed "ship.png" | "myconv --mask {file}"
-const TAB: byte[] = embed "data.txt" | "sort" | "pack {machine}"
-#include "levels.def" | "levelgen {LEVELS}"        // its output read as Z51
+const PIC: byte[] = embed output "myconv --mask ship.png"
+const TAB: byte[] = embed output "pack data.txt" | "sort"
+const SIN: byte[] = embed output "gen-sin 256"
+#include output "levelgen levels.def {LEVELS}"   // its output read as Z51
 ```
 
-- The file is looked for in the naming file's folder, the include
-  folders, then the project's.
-- The command reads the file on its standard input, unless it names it
-  as `{file}` (a folder can only be given so); its standard output is
-  what is embedded or included. Several commands are chained with `|`,
-  each reading the last one's output.
+- A word of a command that names a file or a folder is its input: it
+  is looked for in the naming file's folder, the include folders, then
+  the project's, and the command gets its whole path. The build depends
+  on it, and the output is made again when it changes.
+- The command's standard output is what is embedded or included.
+  Several commands are chained with `|`, each reading the last one's
+  output; the first reads nothing.
 - In a command, `{machine}` is the machine (`zx48`, `cpc6128`…) and
   `{NAME}` a `#define`'s value (1 for one without). Words are split at
   spaces; `'a b'` is one word.
 - The command is looked for in the project's `tools/`, then RIDE51's
   `tools/`, then the `PATH`, written without `.exe`. It runs in the
   project's folder.
-- A command that fails is an error with its last line of errors.
+- A command that fails is an error with its last line of errors; an
+  error in an `#include`'s output is given at that `#include`.
 - The outputs are kept in `.ride51/commands`, by the commands, the
   file's content and the commands' programs found in a `tools/` (their
   size and time): a command runs again only when one of them changes.
@@ -176,6 +210,12 @@ write.
 from `p`, `p->f` a field through a pointer (`.` on a pointer is an
 error), `null` no address. `p + n` moves `n` elements, not bytes.
 
+A pointer takes 2 bytes. On the SNES, `--pointers far` makes it 3: the
+address and its bank, so a bank's code can point at any bank's data and
+pass it to bank 0's functions (`FAR_POINTERS` is defined). A pointer to a
+function stays 2 bytes; `p + n` does not cross a bank; `(word)p` is the
+address without the bank.
+
 A pointer to a function is written in parentheses:
 
 ```
@@ -190,7 +230,7 @@ functions that print take a count or stop at that 0.
 
 - Escapes: `\n`, `\t`, `\0`, `\"`, `\'`, `\\`, `\xNN`.
 - Strings with the same bytes are one copy in memory (they are read-only).
-- The Spectrum's own characters: `©` and `£` are its codes.
+- Spectrum characters: `©` and `£` are its codes.
 - Constants inside a string: `"\{INK, 2}HELLO"` puts the bytes of
   `INK` and `2` there (a word takes two, the low byte first); names of
   constants, numbers and characters, separated by commas.

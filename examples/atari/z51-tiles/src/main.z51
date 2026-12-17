@@ -1,0 +1,24 @@
+// tiles — the Atari's tiles (ATARI_SCREEN 1: ANTIC's mode 4): characters of 4 x 8 pixels twice
+// as wide, each pixel one of 4 pens. A wall of bricks, its middle in another color (a cell's bit
+// 7 shows pen 3 as COLPF3), the top row made text.
+
+import "atari/screen"
+import "atari/chars"
+import "atari/text"
+
+/// a brick: 4 pixels a byte, 2 bits each: 11 the brick (pen 3), 01 the mortar (pen 1)
+const BRICK: byte[8] = [0xFD, 0xFD, 0xFD, 0x55, 0xDF, 0xDF, 0xDF, 0x55]
+
+fn main() {
+    atari_set_chars(1, &BRICK[0], 1)
+    atari_set_pen_color(1, ATARI_GREY)
+    atari_set_pen_color(2, ATARI_WHITE)
+    atari_set_pen_color(3, ATARI_RED)
+    atari_set_playfield_color(3, ATARI_BLUE)     // pen 3 in the cells with bit 7
+    atari_fill_chars(0, 1, 40, 23, 1)
+    atari_fill_chars(8, 8, 24, 8, 1 | 0x80)
+    atari_set_row_mode(0, ATARI_ROW_TEXT)
+    atari_set_cursor_pos(1, 0)
+    atari_print("A ROW OF TEXT OVER A WALL OF TILES\0")
+    loop { halt() }
+}

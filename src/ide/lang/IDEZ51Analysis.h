@@ -23,6 +23,14 @@
  * where it is seen). Inactive code: the lines the compiler's preprocessor
  * leaves out (z51_line_inactive), with the build's defines.
  *
+ * Inline expansions (inserts(), D-121): the text each #include and embed of
+ * the document puts in, as the compiler read it (a command's output
+ * included); an embed's when it is text. A message in a file an #include
+ * put in (itself or through another's) is a problem of that #include
+ * ("part.inc:2: ...") and of its line in the text it opens; a name it
+ * declares is declared at that #include, at its line in that text
+ * (IDEDefinition::inserted), as a command's output's.
+ *
  * Problems (problems()): the errors and warnings the compiler finds
  * reading and checking the program (syntax, names, types), each on the
  * name (or the character) at its column, the whole line for a message
@@ -45,7 +53,8 @@
  * annotation (some 35 us a line), on the UI thread; the margin is empty
  * while the program does not compile; between annotations a line edited
  * or moved loses its note (each analysis compares the lines' text); its T-states are without
- * contention; messages about other files (an imported module's) are not
+ * contention; messages about other files (an imported module's; those of
+ * a file the document's #include put in show at it, D-121) are not
  * shown in the document; asm { } blocks are not analysed as Z80 assembly.
  * Ownership: owns its indexes. Thread-safety: UI thread only.
  */
@@ -80,6 +89,7 @@ public:
     virtual void localsAt(int line, CoreArray *out) const;
     virtual const UICodeEditor::LineNotes *lineNotes() const { return &_costs; }
     virtual const UICodeEditor::LineProblems *problems() const { return &_problems; }
+    virtual const UICodeEditor::LineInserts *inserts() const { return &_inserts; }
 
 private:
     /* Each line's T-states, as notes of the editor's gutter. */
@@ -127,6 +137,31 @@ private:
         CoreArray _entries; /* ProblemEntry */
         int       first(int line) const;
     };
+    /* What the document's #include and embed put in (D-121): a copy of each text, with its
+     * line's, by line; an embed's only when it is text (no control bytes but blanks). The
+     * problems in those texts' lines, as Problems keeps the document's. */
+    class Inserts : public UICodeEditor::LineInserts {
+    public:
+        Inserts();
+        ~Inserts();
+        /* The texts, and the problems of reading and checking. */
+        void clear();
+        /* Those of reading and checking, or (`compiled`) those only compiling found. */
+        void clearProblems(bool compiled);
+        /* Called by line. */
+        void add(int line, CoreStr lineText, CoreStr text, bool source);
+        /* A message at 1-based `col` of line `index` of `line`'s text (none: the whole line). */
+        void addProblem(int line, int index, int col, UIProblemSeverity severity,
+                        const char *text, bool compiled);
+        virtual bool lineInsert(int line, CoreStr lineText, CoreStr *text, bool *source) const;
+        virtual int  insertProblemCount(int line, int index) const;
+        virtual UICodeEditor::Problem insertProblem(int line, int index, int i) const;
+
+    private:
+        CoreArray _entries;  /* InsertEntry */
+        CoreArray _problems; /* InsertProblem, by line, index and begin */
+        int find(int line) const;
+    };
     struct Function {
         int def;        /* in the document's index */
         int from, to;   /* its body's lines, from 0 */
@@ -138,8 +173,12 @@ private:
     CoreArray           _inactive;    /* bool, by line: left out by the preprocessor */
     Costs               _costs;
     Problems            _problems;
+    Inserts             _inserts;
 
     void clear();
+    void findInserts(const struct Z51 *r, int doc, const CoreStr *lines, int count);
+    /* The messages of `r` in the document `path`, and those in the files its #include put in
+     * at those #include and in their texts (`compiled`: only those compiling adds). */
     void addProblems(const struct Z51 *r, const CoreStr *lines, int count, const char *path,
                      bool compiled);
     IDEZ51Analysis(const IDEZ51Analysis &);

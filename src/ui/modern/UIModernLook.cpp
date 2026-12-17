@@ -766,6 +766,27 @@ void UIModernLook::paintProgressBar(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
+/* A thin rounded track, the accent up to a round thumb; the focus ring around the thumb. */
+void UIModernLook::paintSlider(UIPaintContext &ctx, const UIRect &r,
+                               const UISliderView &view) const
+{
+    UIPixelPainter &p = pixels(ctx);
+    const UITheme &t = *ctx.theme;
+    enum { THICK = 4 };
+    int slot = sliderThumbWidth(), d = CORE_MIN(_line, r.h);
+    int x = r.x + (r.w - slot) * CORE_CLAMP(view.permille, 0, 1000) / 1000 + (slot - d) / 2;
+    UIRect track(r.x + slot / 2, r.y + (r.h - THICK) / 2, CORE_MAX(r.w - slot, 0), THICK);
+    UIRect thumb(x, r.y + (r.h - d) / 2, d, d);
+    UIColor on = t.color(view.state.enabled ? UI_ROLE_ACCENT : UI_ROLE_LABEL_DISABLED);
+    p.fillRounded(track, THICK / 2, t.color(UI_ROLE_PROGRESS_BG));
+    p.fillRounded(UIRect(track.x, track.y, x + d / 2 - track.x, THICK), THICK / 2, on);
+    p.fillRounded(thumb, d / 2, on);
+    if (view.state.focused && view.state.enabled) {
+        p.strokeRounded(inset(thumb, -_ring - 1, -_ring - 1), d / 2 + _ring + 1, CORE_MAX(_ring, 1),
+                        t.color(UI_ROLE_FOCUS_RING));
+    }
+}
+
 /* The field box spans the arrow too (painted next, over it). */
 void UIModernLook::paintComboField(UIPaintContext &ctx, const UIRect &r,
                                    const UIComboView &view) const
@@ -982,16 +1003,29 @@ void UIModernLook::paintProblemWave(UIPixelPainter &p, const UIRect &r, const UI
 /* The numbers right-aligned, with room for a glyph at each side. */
 /* The marks' column (two characters wide), the numbers, a character's
  * room before the text. */
-enum { GUTTER_MARK_CHARS = 2, GUTTER_DOT = 12 };
+/* GUTTER_GAP: pixels between the fold markers and the text. */
+enum { GUTTER_MARK_CHARS = 2, GUTTER_DOT = 12, GUTTER_GAP = 6 };
 
 /* The '?' in a conditional breakpoint's dot. */
 static const uint16_t QUESTION_ROWS[] = { 0x7000, 0x8800, 0x0800, 0x3000, 0x2000, 0x0000,
                                           0x2000 };
 static const UIMask   QUESTION = { 5, 7, QUESTION_ROWS };
+/* Fold markers, IntelliJ's chevrons: down on a block that folds, right on a folded one. */
+static const uint16_t FOLD_OPEN_ROWS[] = { 0x8200, 0x4400, 0x2800, 0x1000 };
+static const UIMask   FOLD_OPEN = { 7, 4, FOLD_OPEN_ROWS };
+static const uint16_t FOLD_FOLDED_ROWS[] = { 0x8000, 0x4000, 0x2000, 0x1000, 0x2000, 0x4000,
+                                             0x8000 };
+static const UIMask   FOLD_FOLDED = { 4, 7, FOLD_FOLDED_ROWS };
 
 int UIModernLook::gutterWidth(int digits, int noteChars) const
 {
-    return (GUTTER_MARK_CHARS + digits + 1 + (noteChars > 0 ? noteChars + 1 : 0)) * _glyphW;
+    return (GUTTER_MARK_CHARS + digits + 1 + (noteChars > 0 ? noteChars + 1 : 0)) * _glyphW +
+           GUTTER_GAP;
+}
+
+int UIModernLook::gutterFoldWidth() const
+{
+    return _glyphW + GUTTER_GAP;
 }
 
 int UIModernLook::gutterMarkWidth() const
@@ -1009,17 +1043,18 @@ void UIModernLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
     UIColor fg = t.color(view.current ? UI_ROLE_GUTTER_CURRENT : UI_ROLE_GUTTER_FG);
     UIColor bg = t.color(UI_ROLE_GUTTER_BG);
     UIRect line(r.x, r.y, r.w, _line);
+    int right = r.right() - GUTTER_GAP;   /* the fold markers' column's end */
     int notes = view.noteChars > 0 ? view.noteChars + 1 : 0;
-    int x = r.right() - (2 + notes) * _glyphW, n = view.number;
+    int x = right - (2 + notes) * _glyphW, n = view.number;
     int d = CORE_MIN((int)GUTTER_DOT, _line - 4);
 
     p.fillRect(r, bg);
     if (notes > 0) {   /* the notes' column in its colors, a note right-aligned (ASCII) */
         UIColor nbg = t.color(UI_ROLE_GUTTER_NOTE_BG);
-        p.fillRect(UIRect(r.right() - (1 + notes) * _glyphW, r.y, notes * _glyphW, r.h), nbg);
+        p.fillRect(UIRect(right - (1 + notes) * _glyphW, r.y, notes * _glyphW, r.h), nbg);
         if (view.note != NULL) {
             int w = CORE_MIN((int)strlen(view.note), view.noteChars);
-            p.drawText(r.right() - (1 + w) * _glyphW, textY(line), view.note, (size_t)w,
+            p.drawText(right - (1 + w) * _glyphW, textY(line), view.note, (size_t)w,
                        t.color(UI_ROLE_GUTTER_NOTE_FG), nbg);
         }
     }
@@ -1041,6 +1076,11 @@ void UIModernLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
     if (view.marks & UI_GUTTER_EXECUTION) {
         p.drawGlyphOver(r.x + (GUTTER_MARK_CHARS * _glyphW - _glyphW) / 2, textY(line), 0x25BA,
                         t.color(UI_ROLE_GUTTER_EXECUTION));
+    }
+    if (view.fold != UI_GUTTER_FOLD_NONE) {   /* centered in the last column */
+        const UIMask &m = view.fold == UI_GUTTER_FOLD_FOLDED ? FOLD_FOLDED : FOLD_OPEN;
+        p.drawMask(right - _glyphW + (_glyphW - m.width) / 2, r.y + (_line - m.height) / 2,
+                   m, fg);
     }
 }
 
@@ -1165,13 +1205,22 @@ void UIModernLook::paintTabControl(UIPaintContext &ctx, const UIRect &r,
 enum { TIP_PAD_X = 12, TIP_PAD_Y = 8, TIP_PLAIN_PAD_Y = 3, TIP_GAP = 6, TIP_RADIUS = 6 };
 
 /* The parts that have lines, in order. */
-static int tipParts(const UITooltipLines &lines, const UIWrappedText **parts, int *rows)
+/* The tooltip's image in pixels (1 x 1 units). */
+static UISize tipImage(const UITooltipView &view)
+{
+    return view.image ? view.image->size(1, 1) : UISize(0, 0);
+}
+
+/* The parts shown (the text's also for the image alone, which goes under it) and their rows
+ * of text. */
+static int tipParts(const UITooltipView &view, const UITooltipLines &lines,
+                    const UIWrappedText **parts, int *rows)
 {
     const UIWrappedText *all[3] = { &lines.code, &lines.text, &lines.footer };
     int                  i, n = 0;
     *rows = 0;
     for (i = 0; i < 3; i++) {
-        if (all[i]->lineCount() > 0) {
+        if (all[i]->lineCount() > 0 || (i == 1 && view.image)) {
             parts[n++] = all[i];
             *rows += all[i]->lineCount();
         }
@@ -1181,17 +1230,19 @@ static int tipParts(const UITooltipLines &lines, const UIWrappedText **parts, in
 
 static bool tipIsPlain(const UITooltipView &view, int rows)
 {
-    return view.codeLen == 0 && view.footerLen == 0 && rows <= 1;
+    return view.codeLen == 0 && view.footerLen == 0 && rows <= 1 && !view.image;
 }
 
 UISize UIModernLook::tooltipSize(const UITooltipView &view) const
 {
     UITooltipLines       lines(view, TOOLTIP_CHARS);
     const UIWrappedText *parts[3];
-    int                  rows, n = tipParts(lines, parts, &rows);
+    int                  rows, n = tipParts(view, lines, parts, &rows);
     int                  padY = tipIsPlain(view, rows) ? TIP_PLAIN_PAD_Y : TIP_PAD_Y;
-    return UISize(lines.widest() * _glyphW + 2 * TIP_PAD_X,
-                  CORE_MAX(rows, 1) * _line + 2 * padY + CORE_MAX(n - 1, 0) * (2 * TIP_GAP + 1));
+    UISize               image = tipImage(view);
+    return UISize(CORE_MAX(lines.widest() * _glyphW, image.w) + 2 * TIP_PAD_X,
+                  (rows > 0 || image.h == 0 ? CORE_MAX(rows, 1) * _line : 0) + image.h +
+                      2 * padY + CORE_MAX(n - 1, 0) * (2 * TIP_GAP + 1));
 }
 
 /* A line of code: each character in its role's color, the emphasized
@@ -1213,6 +1264,21 @@ static void drawCodeLine(UIPixelPainter &p, const UITheme &t, int x, int y,
     }
 }
 
+UISize UIModernLook::imageSize(const UITooltipImage &image) const
+{
+    return image.size(1, 1);
+}
+
+void UIModernLook::paintImage(UIPaintContext &ctx, const UIRect &r,
+                              const UITooltipImage &image) const
+{
+    UIColor bg = ctx.theme->color(UI_ROLE_DIALOG_BG);
+    if (!image.empty()) {
+        UISize s = imageSize(image);
+        pixels(ctx).drawImage(UIRect(r.x, r.y, s.w, s.h), image.on(bg));
+    }
+}
+
 void UIModernLook::paintTooltip(UIPaintContext &ctx, const UIRect &r,
                                 const UITooltipView &view) const
 {
@@ -1221,7 +1287,8 @@ void UIModernLook::paintTooltip(UIPaintContext &ctx, const UIRect &r,
     UITooltipLines       lines(view, TOOLTIP_CHARS);
     const UIWrappedText *parts[3];
     UIColor              fg = t.color(UI_ROLE_TOOLTIP_FG);
-    int                  rows, n = tipParts(lines, parts, &rows), k, i;
+    int                  rows, n = tipParts(view, lines, parts, &rows), k, i;
+    UISize               image = tipImage(view);
     int                  y = r.y + (tipIsPlain(view, rows) ? TIP_PLAIN_PAD_Y : TIP_PAD_Y);
     int                  x = r.x + TIP_PAD_X, maxChars = CORE_MAX(r.w - 2 * TIP_PAD_X, 0) / _glyphW;
 
@@ -1245,6 +1312,11 @@ void UIModernLook::paintTooltip(UIPaintContext &ctx, const UIRect &r,
             } else {
                 p.drawTextOver(x, ty, text + line.offset, line.len, color, maxChars);
             }
+        }
+        if (part == &lines.text && image.h > 0) {   /* the image under the text */
+            p.drawImage(UIRect(x, y, image.w, image.h),
+                        view.image->on(t.color(UI_ROLE_TOOLTIP_BG)));
+            y += image.h;
         }
     }
 }

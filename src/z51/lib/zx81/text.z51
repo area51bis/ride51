@@ -1,0 +1,121 @@
+/// text.z51 — text on the ZX81's screen, at the cursor in the cells (print, numbers): 32 x 24.
+/// The characters are the ROM's 64: a text's ASCII is printed as them (zx81_char_of): small
+/// letters as capitals, ` as £ (the Spectrum's 96), the characters the ZX81 has not as ?. With
+/// zx81_set_inverse they are printed white on black. The cursor (zx81_set_cursor_pos) is where
+/// the next character goes: the ROM's own print position (DF_CC). Past the last row the screen
+/// scrolls (zx81_scroll_up) or the text goes on at the top. A character as the ZX81 codes it
+/// (the block graphics, 0-10) goes into a cell with screen.z51's zx81_put_char.
+import "zx81/screen"
+import "strings"
+
+/// the cells: columns and rows
+const ZX81_COLUMNS = 32
+const ZX81_ROWS = 24
+
+/// the ROM's characters: 64 of 8 bytes, codes 0-63
+const ZX81_ROM_FONT: *byte = 0x1E00
+
+/// ASCII 32-127 as the ZX81's codes
+const _ASCII: byte[96] = [
+    0x00, 0x0F, 0x0B, 0x0F, 0x0D, 0x0F, 0x0F, 0x0F, 0x10, 0x11, 0x17, 0x15, 0x1A, 0x16, 0x1B, 0x18,
+    0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x0E, 0x19, 0x13, 0x14, 0x12, 0x0F,
+    0x0F, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34,
+    0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+    0x0C, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34,
+    0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F]
+
+var _cell: *byte @ 0x400E   // the cursor: DF_CC, the cell it is in (the .p's: the top left)
+var _scroll: bool
+var _inverse: byte          // 128 with zx81_set_inverse
+
+/// an ASCII character as the ZX81 codes it
+fn zx81_char_of(c: byte): byte {
+    c -= 32
+    if c >= 96 { return 0x0F }
+    return _ASCII[c]
+}
+
+/// the 8 bytes of a character in the ROM's font (from its top line)
+fn zx81_get_char_gfx(c: byte): *byte {
+    return ZX81_ROM_FONT + ((word)zx81_char_of(c) << 3)
+}
+
+/// the characters printed next white on black (true) or black on white (false, the default)
+fn zx81_set_inverse(on: bool) {
+    _inverse = 0
+    if on { _inverse = 0x80 }
+}
+
+/// where the next character goes: column x (0-31), row y (0-23) from the top left
+fn zx81_set_cursor_pos(x: byte, y: byte) {
+    _cell = zx81_get_cell_addr(x, y)
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with zx81_set_scroll); \n goes to the next row
+fn zx81_print_char(c: byte) {
+    if c == 13 {
+        while *_cell != 0x76 { _cell++ }
+    } else {
+        *_cell = zx81_char_of(c) | _inverse
+        _cell++
+        if *_cell != 0x76 { return }
+    }
+    _cell++                 // past the row's NEWLINE: the next row's first
+    if _is_bottom(_cell) {
+        if _scroll {
+            zx81_scroll_up()
+            _cell = zx81_get_cell_addr(0, 23)
+        } else {
+            _cell = zx81_get_cell_addr(0, 0)
+        }
+    }
+}
+
+/// whether p is past the display file's last row
+asm fn _is_bottom(p: *byte in HL): bool in carry {
+    ld de,@zx81.vars
+    or a
+    sbc hl,de
+    ccf
+    ret
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+fn zx81_set_scroll(on: bool) {
+    _scroll = on
+}
+
+#include "text_common.inc"
+
+/// (text_common.inc's: a character at the cursor)
+inline fn _print_char(c: byte) {
+    zx81_print_char(c)
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn zx81_print(s: *byte, n: byte = LEN_Z) {
+    _print(s, n)
+}
+
+/// a number in decimal
+inline fn zx81_print_num(n: word) {
+    _print_num(n)
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: zx81_print_digits(120, 5) is
+/// 00120
+inline fn zx81_print_digits(n: word, count: byte) {
+    _print_digits(n, count)
+}
+
+/// a byte in hexadecimal, two digits
+inline fn zx81_print_hex(b: byte) {
+    _print_hex(b)
+}
+
+/// a word in hexadecimal, four digits
+inline fn zx81_print_hex_word(w: word) {
+    _print_hex_word(w)
+}

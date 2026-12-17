@@ -1,0 +1,67 @@
+/// keys.z51 — the ZX81's keyboard, read by half-rows: several keys at once, no system variables
+/// (in SLOW mode the ROM reads it once a frame too: LAST_K). A key is its half-row's port (the
+/// high byte) and its bit (the low byte): zx81_is_key_down(ZX81_KEY_O). In FAST mode reading the
+/// keyboard starts the TV's frame sync, as the ROM's own reading does.
+
+const ZX81_KEY_SHIFT = 0xFE01
+const ZX81_KEY_Z = 0xFE02
+const ZX81_KEY_X = 0xFE04
+const ZX81_KEY_C = 0xFE08
+const ZX81_KEY_V = 0xFE10
+const ZX81_KEY_A = 0xFD01
+const ZX81_KEY_S = 0xFD02
+const ZX81_KEY_D = 0xFD04
+const ZX81_KEY_F = 0xFD08
+const ZX81_KEY_G = 0xFD10
+const ZX81_KEY_Q = 0xFB01
+const ZX81_KEY_W = 0xFB02
+const ZX81_KEY_E = 0xFB04
+const ZX81_KEY_R = 0xFB08
+const ZX81_KEY_T = 0xFB10
+const ZX81_KEY_1 = 0xF701
+const ZX81_KEY_2 = 0xF702
+const ZX81_KEY_3 = 0xF704
+const ZX81_KEY_4 = 0xF708
+const ZX81_KEY_5 = 0xF710
+const ZX81_KEY_0 = 0xEF01
+const ZX81_KEY_9 = 0xEF02
+const ZX81_KEY_8 = 0xEF04
+const ZX81_KEY_7 = 0xEF08
+const ZX81_KEY_6 = 0xEF10
+const ZX81_KEY_P = 0xDF01
+const ZX81_KEY_O = 0xDF02
+const ZX81_KEY_I = 0xDF04
+const ZX81_KEY_U = 0xDF08
+const ZX81_KEY_Y = 0xDF10
+const ZX81_KEY_NEWLINE = 0xBF01
+const ZX81_KEY_L = 0xBF02
+const ZX81_KEY_K = 0xBF04
+const ZX81_KEY_J = 0xBF08
+const ZX81_KEY_H = 0xBF10
+const ZX81_KEY_SPACE = 0x7F01
+const ZX81_KEY_DOT = 0x7F02
+const ZX81_KEY_M = 0x7F04
+const ZX81_KEY_N = 0x7F08
+const ZX81_KEY_B = 0x7F10
+
+#include "sinclair_keys.inc"
+
+/// a key down now
+inline fn zx81_is_key_down(k: word): bool {
+    return _is_key_down(k)
+}
+
+/// any key down now
+inline fn zx81_is_any_key_down(): bool {
+    return _is_any_key_down()
+}
+
+/// a key down now, 0 with none (the first found: for a program's "press a key for left")
+inline fn zx81_get_key_down(): word {
+    return _get_key_down()
+}
+
+/// waits for every key up, then for one down
+inline fn zx81_wait_key() {
+    _wait_key()
+}

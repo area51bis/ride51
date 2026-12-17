@@ -16,15 +16,30 @@
  *
  *   ORG  EQU  =  DEFL  DB DEFB BYTE DM DEFM  DZ  DC  DW DEFW WORD
  *   DS DEFS BLOCK  ALIGN  INCLUDE  INCBIN  IF IFDEF IFNDEF ELSE ENDIF
- *   ASSERT  DEVICE ZXSPECTRUM48 / ZXSPECTRUM128 [,ramtop] / NONE  PAGE  SLOT 3
- *   SAVESNA  SAVEBIN  END
+ *   ASSERT  DEVICE ZXSPECTRUM48 / ZXSPECTRUM128 [,ramtop] / AMSTRADCPC6128 /
+ *   SEGAMAPPER / MSXASCII16 / MSXMAPPER / NONE  PAGE  SLOT
+ *   SAVESNA  SAVEBIN  END  CPU Z80 / 6502
+ *
+ * CPU 6502 (or z51_asm_set_cpu) reads the instructions that follow as the 6502's (D-129), in
+ * ca65's syntax, which the debugger writes (m6502isa): `lda #$12`, `lda #<label`, `lda #>label`,
+ * `sta $0400,x`, `lda ($20),y`, `jmp (vector)`, `asl` or `asl a`; an address known under 100h is
+ * the zero page's, `a:` before it keeps it absolute and `z:` asks for the zero page. The rest
+ * (labels, expressions, directives) is the same on both CPUs.
  *
  * DEVICE ZXSPECTRUM48 leaves the memory as BASIC would after CLEAR ramtop
  * (5D5Bh by default): system variables, attributes, UDGs and the BASIC
  * stack, as SjASMPlus does, so a program can call the ROM and RET to BASIC.
  * DEVICE ZXSPECTRUM128 does the same with the 128K's banks: PAGE n puts bank
  * n at C000h (slot 3, the only one that changes; bank 0 first), and the 64K
- * view (z51_asm_memory) has bank 0 there, as the 128K starts.
+ * view (z51_asm_memory) has bank 0 there, as the 128K starts. DEVICE
+ * AMSTRADCPC6128 pages the 6128's extra banks 4-7 at 4000h (slot 1);
+ * DEVICE SEGAMAPPER a cartridge's 16 KB banks at 8000h (slot 2, the Sega
+ * mapper's; 0 and 1 are the ROM at 0000h and 4000h, bank 2 shown at the
+ * start), Z51's own for the Master System and the Game Gear; DEVICE
+ * MSXASCII16 an MSX MegaROM's (ASCII16) banks 2-63 at 4000h (slot 1; bank 0
+ * the 64K's own there), Z51's own for the MSX1's banks; DEVICE MSXMAPPER the
+ * MSX2's memory mapper's segments 4-7 at 4000h (slot 1; segment 2 the 64K's
+ * own there, shown at the start), Z51's own for the MSX2's.
  *
  * Passes until the labels stop moving, then a last one that writes the 64K
  * image. Files are read through a reader the caller gives (the assembler
@@ -37,6 +52,8 @@
 #define Z51_Z51_ASM_H
 
 #include "core/defs.h"
+
+#define Z51_BANK_COUNT 64   /* the most banks a device has (the Sega mapper's 1 MB) */
 
 CORE_EXTERN_C_BEGIN
 
@@ -55,7 +72,8 @@ typedef struct Z51AsmLine {
     int      line;
     uint16_t address;
     uint16_t length;
-    int      bank;             /* DEVICE ZXSPECTRUM128: the bank the bytes are in; -1 otherwise */
+    int      bank;             /* a device with banks: the bank the bytes are in; -1 otherwise */
+    uint8_t  widths;           /* the 65816's at the line's start: W65816ISA_M8 | W65816ISA_X8 */
 } Z51AsmLine;
 
 typedef enum Z51AsmOutputKind {
@@ -75,8 +93,19 @@ typedef struct Z51AsmOutput {
  * assembler frees, or NULL when it cannot. */
 typedef char *(*Z51AsmReader)(void *user, const char *path, size_t *length);
 
+typedef enum Z51AsmCpu {
+    Z51_ASM_Z80,               /* the default */
+    Z51_ASM_6502,
+    Z51_ASM_65816,             /* D-141 */
+    Z51_ASM_SPC700,            /* D-141: the SNES's sound CPU */
+    Z51_ASM_SM83               /* D-154: the Game Boy's */
+} Z51AsmCpu;
+
 Z51Asm *z51_asm_create(Z51AsmReader reader, void *user);
 void z51_asm_destroy(Z51Asm *a);
+
+/* The CPU each pass starts with (CPU changes it from there on). Before assembling. */
+void z51_asm_set_cpu(Z51Asm *a, Z51AsmCpu cpu);
 
 /* A symbol given from outside, before assembling (the compiler's names). */
 void z51_asm_define(Z51Asm *a, const char *name, int32_t value);
@@ -105,8 +134,10 @@ const Z51AsmLine *z51_asm_line_at(const Z51Asm *a, size_t i);
 
 /* The last DEVICE: 0 none, 48 or 128. */
 int z51_asm_device(const Z51Asm *a);
-/* A 128K bank's 16K (5 and 2 are the memory at 4000h and 8000h), and
- * whether the program wrote a byte of it. */
+/* A bank's 16K of the final pass's last device with banks (the 128K's 5 and 2 are the memory
+ * at 4000h and 8000h, the 6128's 1 at 4000h, the Sega mapper's 0 and 1 at 0000h and 4000h;
+ * one never written is zeros), and whether the program wrote a byte of it. NULL: a bank the
+ * device has not. */
 const uint8_t *z51_asm_bank(const Z51Asm *a, int bank);
 bool z51_asm_bank_used(const Z51Asm *a, int bank, uint16_t offset);
 

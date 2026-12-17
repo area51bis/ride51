@@ -1,0 +1,763 @@
+# Commodore 64's hardware (D-091, D-137): its memory and the processor port, the VIC-II,
+# the SID, the two CIAs, the KERNAL's entry points, PRG files and cartridges, as programs use
+# them; checked against ride-c64 (src/emu/c64, src/emu/cia, src/emu/sid). Register names as
+# "Mapping Commodore 64" gives them.
+# The format: ide/help/IDEHelpBook.h.
+book Commodore 64 hardware
+shelf Commodore 64
+place 75
+platforms c64
+languages 6502asm c
+ignorecase
+text
+    Commodore 64's hardware, for programs that talk to it straight:
+
+    - the memory: 64 KB of RAM, the ROMs and I/O the processor port and a cartridge map
+      over it;
+    - the VIC-II: the screen, the characters, bitmaps, sprites, the raster interrupt
+      (D000h-D02Eh);
+    - the SID: three voices and a filter (D400h-D41Ch);
+    - the two CIAs: the keyboard, the joysticks, timers, the clock, the serial bus
+      (DC00h-DC0Fh, DD00h-DD0Fh);
+    - the KERNAL's entry points, PRG files, cartridges.
+
+    Each register's topic is named as "Mapping Commodore 64" names it, its address
+    beside it.
+
+# ---------------------------------------------------------------------------------------
+section Memory and timing
+
+topic CPU memory map
+also memory map
+text
+    What the 6510 sees, BASIC and the KERNAL in (the processor port's 37h, no cartridge):
+
+        0000h-0001h  the [[Processor port]]
+        0002h-00FFh  page zero (FBh-FEh free for programs; the rest BASIC's and the
+                     KERNAL's)
+        0100h-01FFh  the stack
+        0200h-03FFh  the KERNAL's buffers and vectors ([[KERNAL vectors]])
+        0400h-07FFh  the screen (1000 bytes) and the sprite pointers (07F8h-07FFh)
+        0800h-9FFFh  BASIC's program and variables (a PRG loads at 0801h)
+        A000h-BFFFh  BASIC's ROM (the RAM below it is written)
+        C000h-CFFFh  RAM, 4 KB free
+        D000h-D3FFh  the VIC-II's registers, every 64 bytes
+        D400h-D7FFh  the SID's registers, every 32 bytes
+        D800h-DBFFh  the [[Color RAM]] (1000 nibbles)
+        DC00h-DCFFh  [[CIA 1]], every 16 bytes
+        DD00h-DDFFh  [[CIA 2]], every 16 bytes
+        DE00h-DFFFh  I/O 1 and I/O 2: a cartridge's, else nothing (open bus)
+        E000h-FFFFh  the KERNAL's ROM (the RAM below it is written)
+        FFFAh-FFFFh  the vectors: NMI, RESET, IRQ
+
+    Writes always go to the RAM under a ROM; reads see the ROM. Other maps: [[Memory
+    configurations]].
+see Memory configurations, Processor port
+
+topic Processor port
+also $0001, $01, 0001h, 0x0001, $0000, 0000h, 0x0000
+syntax
+    lda #$35
+    sta $01         ; RAM at A000h and E000h, I/O kept
+text
+    The 6510's own port, at 0000h (the direction: a 1 bit an output) and 0001h (the lines):
+
+        bit 0    LORAM: BASIC at A000h (with HIRAM)
+        bit 1    HIRAM: the KERNAL at E000h
+        bit 2    CHAREN: 0 the character ROM at D000h instead of I/O
+        bit 3    the tape's write line
+        bit 4    the tape's sense: 0 while a button is down (an input)
+        bit 5    the tape's motor: 0 on
+
+    The KERNAL leaves 2Fh in 0000h and 37h in 0001h. An input bit with no pull-up (bits 6
+    and 7, and bit 5 or 3 made inputs) keeps the last value written for a while, then fades.
+see Memory configurations, CPU memory map
+
+topic Memory configurations
+also LORAM, HIRAM, CHAREN, banking
+text
+    The PLA maps each area from the processor port's bits 2-0 (CHAREN, HIRAM, LORAM) and a
+    cartridge's /GAME and /EXROM. Without a cartridge:
+
+        bits  A000h  D000h      E000h
+        111   BASIC  I/O        KERNAL     37h: the KERNAL's own
+        110   RAM    I/O        KERNAL
+        101   RAM    I/O        RAM
+        100   RAM    RAM        RAM
+        011   BASIC  characters KERNAL
+        010   RAM    characters KERNAL
+        001   RAM    characters RAM
+        000   RAM    RAM        RAM
+
+    0000h-9FFFh and C000h-CFFFh are always RAM (but under a cartridge's ROML). With a
+    cartridge ([[Cartridges]]): an 8 KB one puts ROML at 8000h where BASIC is mapped (bits
+    x11); a 16 KB one puts ROMH at A000h where the KERNAL is (x1x), ROML at 8000h with both
+    bits; Ultimax puts ROML at 8000h, ROMH at E000h, I/O at D000h and nothing at 1000h-7FFFh
+    and A000h-CFFFh.
+
+    Switch the KERNAL out only with the interrupts off, or with vectors of your own at
+    FFFAh-FFFFh in the RAM below it.
+example
+    sei
+    lda #$35
+    sta $01         ; only I/O: 60 KB of RAM
+see Processor port, Cartridges
+
+topic Models
+also PAL, NTSC, C64C
+text
+    The machines RIDE51 runs (c64.machine):
+
+        model        CPU           lines  cycles  frames  VIC-II  SID   CIA
+        C64 (PAL)    0.985248 MHz   312    63     50.12   6569    6581  6526
+        C64 (NTSC)   1.022727 MHz   263    65     59.83   6567R8  6581  6526
+        C64C         as PAL                                       8580  8521
+
+    A line is 63 (PAL) or 65 (NTSC) CPU cycles of 8 pixels. The 8580 is quieter, its
+    filter cleaner, its combined waveforms louder; the 8521's timer interrupt comes a cycle
+    earlier than the 6526's.
+see Badlines, SIGVOL
+
+topic Interrupts
+also IRQ, NMI
+text
+    The IRQ comes from [[CIA 1]] (the KERNAL's 60 Hz timer) and from the VIC-II ([[VICIRQ]]:
+    the raster, sprite collisions); the NMI from [[CIA 2]] and the RESTORE key, a cartridge's
+    freeze button too.
+
+    The CPU's vectors are FFFAh (NMI), FFFCh (RESET) and FFFEh (IRQ and BRK). The KERNAL's
+    handlers save the registers and jump through RAM vectors a program may change
+    ([[KERNAL vectors]]): 0314h for the IRQ, 0318h for the NMI. Acknowledge the source
+    (read [[CIAICR]], write [[VICIRQ]]) or it comes again at once.
+example
+    sei
+    lda #<irq
+    sta $0314
+    lda #>irq
+    sta $0315
+    cli
+    ...
+    irq:    inc $d020
+            jmp $ea31       ; the KERNAL's: the keyboard, the clock, the return
+see KERNAL vectors, RASTER, CIAICR
+
+topic Badlines
+also bad line, badline
+text
+    On the first line of each character row (RASTER from 30h to F7h with its low 3 bits
+    equal to [[SCROLY]]'s YSCROLL, the screen on at line 30h) the VIC-II reads the row's 40
+    characters and colors: the CPU is stopped for 40 to 43 cycles. Each sprite shown on a
+    line takes 2 cycles more (and the 3 before it). A raster interrupt's timing must allow for
+    them.
+see SCROLY, RASTER, Models
+
+# ---------------------------------------------------------------------------------------
+section VIC-II
+
+topic VIC-II banks
+also VIC bank
+text
+    The VIC-II sees 16 KB of the RAM at a time, the bank [[CI2PRA]]'s bits 1-0 choose
+    (inverted):
+
+        11  0000h-3FFFh  (the KERNAL's: the screen at 0400h)
+        10  4000h-7FFFh
+        01  8000h-BFFFh
+        00  C000h-FFFFh
+
+    In banks 0000h and 8000h the character ROM shows at 1000h-1FFFh of the bank instead of
+    the RAM. The VIC-II never sees BASIC's or the KERNAL's ROM, nor a cartridge but in
+    Ultimax (its ROMH at 3000h-3FFFh of each bank). [[VMCSB]] places the screen and the
+    characters in the bank.
+example
+    lda $dd00
+    and #%11111100
+    ora #%00000010  ; bank 4000h-7FFFh
+    sta $dd00
+see VMCSB, CI2PRA
+
+topic Graphics modes
+also text mode, bitmap, multicolor, extended color
+text
+    [[SCROLY]]'s bits 6 (ECM) and 5 (BMM) and [[SCROLX]]'s bit 4 (MCM):
+
+        ECM BMM MCM
+        0   0   0    text: 40 x 25 characters of 8 x 8, each its color from the color RAM
+                     on [[BGCOL0]]
+        0   0   1    multicolor text: a character whose color has bit 3 set is 4 x 8 of
+                     double pixels: 00 BGCOL0, 01 BGCOL1, 10 BGCOL2, 11 its color (bits 2-0)
+        1   0   0    extended color: 64 characters, bits 7-6 of the screen code choosing
+                     BGCOL0-BGCOL3 as background
+        0   1   0    bitmap: 320 x 200, each 8 x 8 cell's two colors from the screen
+                     (high nibble the 1 bits', low the 0 bits')
+        0   1   1    multicolor bitmap: 160 x 200, 00 BGCOL0, 01 and 10 the screen's
+                     nibbles, 11 the color RAM's
+
+    The other mixes draw black. The bitmap is at [[VMCSB]]'s bit 3: 0000h or 2000h of the
+    bank; its cell n is 8 bytes from n x 8.
+see SCROLY, SCROLX, VMCSB, Color RAM
+
+topic SP0X
+also $D000, D000h, 0xD000, SP0Y, $D001, sprite positions
+text
+    Sprite positions: D000h + 2n its X (the low 8 bits; bit n of [[MSIGX]] the ninth), D001h
+    + 2n its Y (0-255), for sprites n = 0-7. The screen's top left corner is X 24, Y 50 (40
+    columns, 25 rows); a sprite's own top left is placed there.
+example
+    lda #172
+    sta $d000       ; sprite 0 at the screen's centre
+    lda #139
+    sta $d001
+see MSIGX, Sprites
+
+topic MSIGX
+also $D010, D010h, 0xD010
+text
+    Bit n is sprite n's X bit 8: X 256-511 (the right border starts at 344).
+see SP0X
+
+topic SCROLY
+also $D011, D011h, 0xD011
+text
+    The VIC-II's control register 1:
+
+        bit 7    [[RASTER]]'s bit 8
+        bit 6    extended color mode ([[Graphics modes]])
+        bit 5    bitmap mode
+        bit 4    the screen on (0: the border's color only, no badlines)
+        bit 3    25 rows (0: 24, a row less at the top and bottom)
+        bits 2-0 YSCROLL: the screen moved down 0-7 lines
+
+    The KERNAL leaves 1Bh.
+see RASTER, Graphics modes, Badlines
+
+topic RASTER
+also $D012, D012h, 0xD012, raster interrupt
+text
+    Read: the line the VIC-II draws (bit 8 in [[SCROLY]]'s bit 7), 0-311 (PAL) or 0-262
+    (NTSC). Written: the line of the raster interrupt (bit 8 there too), which [[IRQMASK]]'s
+    bit 0 lets through at that line's start.
+example
+    sei
+    lda #$7f
+    sta $dc0d       ; CIA 1's interrupts off
+    lda $dc0d
+    lda #100
+    sta $d012
+    lda $d011
+    and #$7f
+    sta $d011       ; line 100
+    lda #1
+    sta $d01a       ; the raster's interrupt on
+    cli
+see VICIRQ, IRQMASK, Interrupts
+
+topic SPENA
+also $D015, D015h, 0xD015
+text
+    Bit n shows sprite n.
+see Sprites
+
+topic SCROLX
+also $D016, D016h, 0xD016
+text
+    The VIC-II's control register 2:
+
+        bit 4    multicolor mode ([[Graphics modes]])
+        bit 3    40 columns (0: 38, a column less at each side)
+        bits 2-0 XSCROLL: the screen moved right 0-7 pixels
+
+    The KERNAL leaves C8h.
+see Graphics modes
+
+topic YXPAND
+also $D017, D017h, 0xD017
+text
+    Bit n makes sprite n twice as high (42 lines).
+see XXPAND, Sprites
+
+topic VMCSB
+also $D018, D018h, 0xD018
+text
+    Where the screen and the characters are in the [[VIC-II banks|bank]]:
+
+        bits 7-4  the screen: the bank + n x 400h (the sprite pointers its last 8 bytes)
+        bits 3-1  the characters: the bank + n x 800h (in a bitmap mode only bit 3: 0000h
+                  or 2000h)
+
+    The KERNAL leaves 15h: the screen at 0400h, the character ROM's uppercase set (17h:
+    lowercase and uppercase).
+example
+    lda #$18        ; the screen at 0400h, characters at 2000h
+    sta $d018
+see VIC-II banks, Graphics modes
+
+topic VICIRQ
+also $D019, D019h, 0xD019
+text
+    The VIC-II's interrupt flags: bit 0 the raster line, 1 a sprite met the background, 2 two
+    sprites met, 3 the light pen; bit 7 set while one of them is let through by
+    [[IRQMASK]] (the IRQ line held low). A 1 written to a flag clears it.
+example
+    lda #$ff
+    sta $d019       ; acknowledged
+see IRQMASK, Interrupts
+
+topic IRQMASK
+also $D01A, D01Ah, 0xD01A
+text
+    Bit n lets [[VICIRQ]]'s flag n make the IRQ: bit 0 the raster, 1 sprite-background, 2
+    sprite-sprite, 3 the light pen.
+see VICIRQ, RASTER
+
+topic SPBGPR
+also $D01B, D01Bh, 0xD01B
+text
+    Bit n puts sprite n behind the foreground (the characters' 1 pixels, multicolor's 10
+    and 11). Among sprites, sprite 0 is always in front.
+see Sprites
+
+topic SPMC
+also $D01C, D01Ch, 0xD01C
+text
+    Bit n makes sprite n multicolor: 12 double pixels a row, 00 transparent, 01 [[SPMC0]],
+    10 its own color, 11 SPMC1.
+see Sprites, SPMC0
+
+topic XXPAND
+also $D01D, D01Dh, 0xD01D
+text
+    Bit n makes sprite n twice as wide (48 pixels).
+see YXPAND, Sprites
+
+topic SPSPCL
+also $D01E, D01Eh, 0xD01E
+text
+    Bit n set: sprite n met another sprite (their pixels not transparent on the same
+    point). Cleared by the read.
+see SPBGCL, VICIRQ
+
+topic SPBGCL
+also $D01F, D01Fh, 0xD01F
+text
+    Bit n set: sprite n met the foreground. Cleared by the read.
+see SPSPCL, VICIRQ
+
+topic EXTCOL
+also $D020, D020h, 0xD020, border color
+text
+    The border's color (bits 3-0, [[Colors]]).
+example
+    inc $d020       ; a stripe: how long a routine takes
+see BGCOL0, Colors
+
+topic BGCOL0
+also $D021, D021h, 0xD021, background color
+text
+    The screen's background color (bits 3-0). BGCOL1-BGCOL3 (D022h-D024h): the other
+    colors of multicolor and extended color modes.
+see Graphics modes, Colors
+
+topic SPMC0
+also $D025, D025h, 0xD025, SPMC1, $D026
+text
+    The two colors every multicolor sprite shares: D025h its 01 pixels', D026h its 11
+    pixels'.
+see SPMC, SP0COL
+
+topic SP0COL
+also $D027, D027h, 0xD027, sprite colors
+text
+    D027h-D02Eh: sprites 0-7's own colors.
+see Sprites, Colors
+
+topic Sprites
+also sprite pointers, MOB
+text
+    Eight sprites of 24 x 21 pixels (12 x 21 double pixels in multicolor), 63 bytes each:
+    3 bytes a row, its leftmost pixel bit 7 of the first. The data starts at a multiple of
+    64 in the [[VIC-II banks|bank]]: sprite n's pointer, the screen's byte 3F8h + n, says
+    which (0-255).
+
+    A sprite needs [[SPENA]]'s bit, a position ([[SP0X]]) and a color ([[SP0COL]]);
+    [[YXPAND]], [[XXPAND]], [[SPMC]], [[SPBGPR]] change it.
+example
+    lda #$0d        ; the data at 0340h (13 x 64)
+    sta $07f8       ; sprite 0's pointer
+    lda #1
+    sta $d015
+see SP0X, SPENA
+
+topic Color RAM
+also $D800, D800h, 0xD800
+text
+    D800h-DBE7h: each screen position's color (bits 3-0; the high bits read as anything).
+    The VIC-II reads it with the screen's character; it is not moved by VMCSB.
+see Colors, Graphics modes
+
+topic Colors
+also palette
+text
+    The 16 colors:
+
+        0 black   4 purple   8 orange       12 grey
+        1 white   5 green    9 brown        13 light green
+        2 red     6 blue     10 light red   14 light blue
+        3 cyan    7 yellow   11 dark grey   15 light grey
+
+    The KERNAL starts with a light blue border (14), a blue background (6) and light blue
+    text.
+see EXTCOL, BGCOL0
+
+# ---------------------------------------------------------------------------------------
+section SID
+
+topic SID voices
+also $D400, D400h, 0xD400, FRELO1, FREHI1, PWLO1, PWHI1, VCREG1, ATDCY1, SUREL1, $D407, $D40E
+text
+    Three voices, voice n's registers from D400h + 7n:
+
+        +0, +1  the frequency, low and high byte: Hz x 16777216 / the CPU's clock
+                (PAL: 17.03 a hertz)
+        +2, +3  the pulse's width, 12 bits (800h: a square)
+        +4      the control: bit 0 the gate (1 attack, 0 release), 1 sync with the voice
+                before, 2 ring modulation with it, 3 test (held at 0), 4 triangle,
+                5 sawtooth, 6 pulse, 7 noise
+        +5      attack (bits 7-4), decay (bits 3-0)
+        +6      sustain's level (bits 7-4), release (bits 3-0)
+
+    The registers are write only. Times:
+
+        n    attack  decay, release      n    attack  decay, release
+        0    2 ms    6 ms                8    100 ms  300 ms
+        1    8 ms    24 ms               9    250 ms  750 ms
+        2    16 ms   48 ms               10   500 ms  1.5 s
+        3    24 ms   72 ms               11   800 ms  2.4 s
+        4    38 ms   114 ms              12   1 s     3 s
+        5    56 ms   168 ms              13   3 s     9 s
+        6    68 ms   204 ms              14   5 s     15 s
+        7    80 ms   240 ms              15   8 s     24 s
+example
+    lda #$0f
+    sta $d418       ; the volume
+    lda #$09
+    sta $d405       ; attack 2 ms, decay 750 ms
+    lda #$1d
+    sta $d401       ; about 440 Hz (PAL: 1D45h)
+    lda #$45
+    sta $d400
+    lda #$21
+    sta $d404       ; sawtooth, the gate on
+see SIGVOL, RANDOM
+
+topic CUTLO
+also $D415, D415h, 0xD415, CUTHI, $D416
+text
+    The filter's cutoff, 11 bits: D415h bits 2-0 the low ones, D416h the high 8.
+see RESON, SIGVOL
+
+topic RESON
+also $D417, D417h, 0xD417
+text
+    Bits 7-4 the filter's resonance; bits 0-2 voices 1-3 through the filter, bit 3 the
+    external input.
+see CUTLO, SIGVOL
+
+topic SIGVOL
+also $D418, D418h, 0xD418
+text
+    Bits 3-0 the volume; bit 4 the filter's low pass, 5 band pass, 6 high pass; bit 7 voice 3
+    silent (its oscillator still read by [[RANDOM]]). Writing the volume clicks on the 6581:
+    a way to play samples.
+see RESON, SID voices
+
+topic RANDOM
+also $D41B, D41Bh, 0xD41B, OSC3, ENV3, $D41C
+text
+    D41Bh: voice 3's oscillator, its high 8 bits (noise: random numbers); D41Ch: voice 3's
+    envelope. Both read only.
+example
+    lda #$ff
+    sta $d40e
+    sta $d40f       ; voice 3 at its fastest
+    lda #$80
+    sta $d412       ; noise
+    lda $d41b       ; a random byte
+see SID voices
+
+topic POTX
+also $D419, D419h, 0xD419, POTY, $D41A
+text
+    The paddles' positions (0-255) of the port CIA 1's port A bits 7-6 choose. ride-c64 has
+    no paddles yet: they read FFh.
+see CIAPRA
+
+# ---------------------------------------------------------------------------------------
+section CIAs
+
+topic CIA 1
+also 6526, $DC00-$DC0F
+text
+    DC00h-DC0Fh: the keyboard and the joysticks on its ports ([[CIAPRA]], [[CIAPRB]]),
+    two timers ([[CIA timers]]), a clock ([[Time of day]]), the tape's read line on /FLAG;
+    its interrupts make the IRQ. The KERNAL runs timer A at 60 Hz for its IRQ (the
+    keyboard, the jiffy clock).
+see CIA 2, CIAICR
+
+topic CIA 2
+also $DD00-$DD0F
+text
+    DD00h-DD0Fh as CIA 1's: its port A the VIC-II's bank and the serial bus ([[CI2PRA]]),
+    port B the user port; its interrupts make the NMI (RS-232's timing in the KERNAL).
+see CIA 1, CI2PRA
+
+topic CIAPRA
+also $DC00, DC00h, 0xDC00, joystick 2
+text
+    CIA 1's port A: written, the keyboard's columns to read (a 0 bit selects one,
+    [[Keyboard]]); read, joystick 2 on bits 4-0, a 0 when held: bit 0 up, 1 down, 2 left,
+    3 right, 4 fire. DC02h its direction (FFh: outputs).
+example
+    lda $dc00
+    and #%00010000
+    beq fire        ; joystick 2's fire held
+see CIAPRB, Keyboard
+
+topic CIAPRB
+also $DC01, DC01h, 0xDC01, joystick 1
+text
+    CIA 1's port B: the keyboard's rows of the columns CIAPRA selects, a 0 for a key down
+    ([[Keyboard]]); joystick 1 on bits 4-0 as joystick 2's on CIAPRA (it pulls the same lines
+    as keys: the KERNAL sees it as typing). DC03h its direction (00h: inputs).
+see CIAPRA, Keyboard
+
+topic Keyboard
+also keyboard matrix
+text
+    Write a column's 0 bit to [[CIAPRA]], read the rows from [[CIAPRB]] (0: down):
+
+        CIAPRA   PRB 0  1      2     3     4       5       6     7
+        bit 0    DEL    RETURN CRSR> F7    F1      F3      F5    CRSRv
+        bit 1    3      W      A     4     Z       S       E     LSHIFT
+        bit 2    5      R      D     6     C       F       T     X
+        bit 3    7      Y      G     8     B       H       U     V
+        bit 4    9      I      J     0     M       K       O     N
+        bit 5    +      P      L     -     .       :       @     ,
+        bit 6    £      *      ;     HOME  RSHIFT  =       ^     /
+        bit 7    1      <-     CTRL  2     SPACE   C=      Q     STOP
+
+    RESTORE is no key of the matrix: it makes the NMI.
+example
+    lda #%01111111
+    sta $dc00       ; column 7
+    lda $dc01
+    and #%00010000
+    beq space       ; SPACE down
+see CIAPRA, CIAPRB
+
+topic CIA timers
+also $DC04, $DC05, $DC06, $DC07, $DD04, $DD06, TIMALO, TIMAHI, TIMBLO, TIMBHI
+text
+    Each CIA has two 16-bit timers counting down: A at +4 and +5, B at +6 and +7 (low byte
+    first). Read, the count; written, the latch the count is loaded from when it underflows
+    or is forced ([[CIACRA]], [[CIACRB]]). An underflow sets [[CIAICR]]'s flag; timer B may
+    count A's underflows: 32 bits.
+
+    A period of L + 1 cycles: L = 985248 / Hz - 1 on PAL.
+see CIACRA, CIACRB, CIAICR
+
+topic Time of day
+also TOD, $DC08, $DC09, $DC0A, $DC0B
+text
+    A clock in BCD from the mains' 50 or 60 Hz: +8 tenths, +9 seconds, +A minutes, +B hours
+    (1-12, bit 7 PM). Reading the hours holds the others until the tenths are read;
+    writing the hours stops the clock until the tenths are written. With CIACRB's bit 7 set,
+    the writes set the alarm instead ([[CIAICR]]'s bit 2).
+see CIAICR, CIACRB
+
+topic CIAICR
+also $DC0D, DC0Dh, 0xDC0D, $DD0D, DD0Dh, 0xDD0D
+text
+    The interrupts' control. Read: the flags (bit 0 timer A, 1 timer B, 2 the clock's alarm,
+    3 the serial port, 4 /FLAG; bit 7 one of them is let through), cleared by the read and
+    the line let go. Written: bit 7 set sets the mask's bits written as 1, clear clears them.
+example
+    lda #$7f
+    sta $dc0d       ; every source off
+    lda $dc0d       ; and acknowledged
+see CIA timers, Interrupts
+
+topic CIACRA
+also $DC0E, DC0Eh, 0xDC0E, $DD0E
+text
+    Timer A's control:
+
+        bit 0    start (1) or stop
+        bit 1    its underflow on port B's bit 6
+        bit 2    there toggled (1) or a pulse
+        bit 3    one shot: stops at its underflow
+        bit 4    the latch loaded now (a strobe)
+        bit 5    counts CNT's rises (0: the clock's cycles)
+        bit 6    the serial port an output
+        bit 7    the clock's mains at 50 Hz (0: 60)
+see CIACRB, CIA timers
+
+topic CIACRB
+also $DC0F, DC0Fh, 0xDC0F, $DD0F
+text
+    Timer B's control: bits 0-4 as CIACRA's (on port B's bit 7); bits 6-5 what it counts:
+    00 cycles, 01 CNT's rises, 10 timer A's underflows, 11 A's underflows while CNT is high;
+    bit 7 the clock's writes set the alarm.
+see CIACRA, CIA timers
+
+topic CI2PRA
+also $DD00, DD00h, 0xDD00
+text
+    CIA 2's port A:
+
+        bits 1-0 the [[VIC-II banks|VIC-II's bank]], inverted (11: 0000h)
+        bit 2    RS-232's TXD (the user port)
+        bit 3    the serial bus's ATN out
+        bit 4    its CLOCK out
+        bit 5    its DATA out
+        bit 6    its CLOCK in
+        bit 7    its DATA in
+
+    DD02h its direction (the KERNAL's 3Fh). Change the bank with the other bits kept: the
+    disk drive watches them.
+see VIC-II banks, CIA 2
+
+# ---------------------------------------------------------------------------------------
+section KERNAL
+
+topic KERNAL vectors
+also $0314, 0314h, 0x0314, CINV, $0316, CBINV, $0318, NMINV
+text
+    The KERNAL's handlers jump through vectors in the RAM:
+
+        0314h  CINV   the IRQ (EA31h: the keyboard, the clock; EA81h: the registers back
+                      and RTI)
+        0316h  CBINV  BRK (FE66h)
+        0318h  NMINV  the NMI (FE47h: RESTORE, RS-232)
+
+    The CPU's own: FFFAh the NMI (FE43h), FFFCh RESET (FCE2h), FFFEh the IRQ and BRK
+    (FF48h).
+see Interrupts
+
+topic KERNAL jump table
+also KERNAL routines
+text
+    The KERNAL's routines by their fixed addresses (JSR):
+
+        FF81h  CINT     the screen editor started
+        FF84h  IOINIT   the CIAs, the SID started
+        FF8Ah  RESTOR   the vectors at 0314h-0333h set again
+        FF9Fh  SCNKEY   the keyboard read into the buffer
+        FFBAh  SETLFS   a file's numbers: A logical, X device, Y secondary
+        FFBDh  SETNAM   a file's name: A length, X and Y its address
+        FFC0h  OPEN     the file SETLFS and SETNAM say
+        FFC3h  CLOSE    file A
+        FFC6h  CHKIN    input from file X
+        FFC9h  CHKOUT   output to file X
+        FFCCh  CLRCHN   the keyboard and the screen again
+        FFCFh  [[CHRIN]]
+        FFD2h  [[CHROUT]]
+        FFD5h  LOAD     to X and Y (A 0; secondary 1: the file's own address)
+        FFD8h  SAVE     from the address at page zero's A to X and Y
+        FFDBh  SETTIM   the jiffy clock set from A, X, Y
+        FFDEh  RDTIM    the jiffy clock (60ths of a second) into A, X, Y
+        FFE1h  STOP     Z set if RUN/STOP is down
+        FFE4h  [[GETIN]]
+        FFF0h  [[PLOT]]
+
+    A carry set on return is an error (its number in A).
+see CHROUT, GETIN
+
+topic CHROUT
+also $FFD2, FFD2h, 0xFFD2, BSOUT
+syntax
+    lda #'A'
+    jsr $ffd2
+text
+    Writes the PETSCII character in A to the output (the screen at first): the cursor moves
+    on; control codes clear the screen (93h), move the cursor, change the color (05h white,
+    1Ch red, ...) or the case (0Eh lowercase, 8Eh uppercase). Keeps X and Y.
+example
+            ldx #0
+    next:   lda text,x
+            beq done
+            jsr $ffd2
+            inx
+            bne next
+    done:   rts
+see CHRIN, KERNAL jump table
+
+topic CHRIN
+also $FFCF, FFCFh, 0xFFCF, BASIN
+text
+    A character from the input into A; from the keyboard, a whole line is edited until
+    RETURN, then given a character a call (0Dh last).
+see GETIN, CHROUT
+
+topic GETIN
+also $FFE4, FFE4h, 0xFFE4
+text
+    The next key in the keyboard's buffer into A, or 0 if none (without waiting).
+example
+    wait:   jsr $ffe4
+            beq wait        ; until a key
+see CHRIN, Keyboard
+
+topic PLOT
+also $FFF0, FFF0h, 0xFFF0
+text
+    With the carry set, the cursor's row into X and its column into Y; with it clear, the
+    cursor moved to row X, column Y.
+example
+    ldx #12
+    ldy #14
+    clc
+    jsr $fff0       ; the cursor at row 12, column 14
+see CHROUT
+
+# ---------------------------------------------------------------------------------------
+section Programs and cartridges
+
+topic PRG files
+also .prg, PRG, BASIC stub
+text
+    A program file: its load address (2 bytes, low first), then the bytes put there. BASIC's
+    start at 0801h; a machine-code program usually begins with a BASIC line SYS-ing its code
+    (cc65's do: 10 SYS2061, the code at 080Dh), so LOAD and RUN start it.
+
+        0801h  0B 08  0A 00  9E  32 30 36 31  00     line 10: SYS 2061
+        080Bh  00 00                                  the program's end
+        080Dh  the code
+
+    ride-c64 opens one by loading it once the KERNAL waits for a key and typing RUN.
+see CPU memory map
+
+topic Cartridges
+also CBM80, ROML, ROMH, GAME, EXROM, $8000, I/O 1, I/O 2, $DE00, $DF00
+text
+    A cartridge pulls /EXROM and /GAME ([[Memory configurations]]):
+
+        /EXROM /GAME
+        high   high   none
+        low    high   8 KB: ROML at 8000h-9FFFh
+        low    low    16 KB: ROML at 8000h, ROMH at A000h-BFFFh
+        high   low    Ultimax: ROML at 8000h, ROMH at E000h, the rest of the RAM gone but
+                      0000h-0FFFh
+
+    The KERNAL starts an 8 or 16 KB cartridge whose bytes at 8004h are "CBM80" (C3h C2h CDh
+    38h 30h): it jumps through 8000h at reset and 8002h at the NMI. An Ultimax cartridge
+    gives the CPU's vectors itself. Cartridges with banks switch them through I/O 1
+    (DE00h-DEFFh) or I/O 2 (DF00h-DFFFh); RIDE51's .crt files say which kind.
+example
+            * = $8000
+            .word start     ; reset
+            .word start     ; NMI
+            .byte $c3, $c2, $cd, $38, $30
+    start:  sei
+            ...
+see Memory configurations

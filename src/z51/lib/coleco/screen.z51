@@ -1,0 +1,48 @@
+/// screen.z51 — the ColecoVision's screen: its TMS9928A's VRAM through the VDP's ports, clearing
+/// and scrolling it, the border, its screen modes. Text is text.z51's, points and shapes
+/// graphics.z51's, sprites sprites.z51's: all the TMS9918's (tms_, as the MSX's, D-125).
+///
+/// The program starts in mode 2 (COLECO_SCREEN: 0-3); with others (COLECO_SCREEN_n, or
+/// COLECO_SCREEN=any: every one) tms_set_screen_mode changes it. The modes and the VRAM as the
+/// MSX's SCREEN 0-3 (msx/screen.z51): 0 text of 40 x 24, 1 text of 32 x 24, 2 graphics II
+/// (256 x 192), 3 multicolor (64 x 48 blocks); white on dark blue at the start. The program does
+/// not use the BIOS's font: in modes 0 and 1 the characters are text.z51's, put in the VRAM the
+/// first time it prints. The VDP is reached through ports BEh and BFh with its interrupt held:
+/// the NMI, which DI cannot hold, is held by a count (tms_hold_interrupts).
+#include "_modes.inc"
+
+/// the VDP's ports (its data, its control and status)
+const COLECO_VDP_DATA = 0xBE
+const COLECO_VDP_CONTROL = 0xBF
+
+/// (vdp.inc's: the VDP's ports)
+const _VDP_DATA = COLECO_VDP_DATA
+const _VDP_CONTROL = COLECO_VDP_CONTROL
+
+/// the frames a second (the interrupts, halt()): 60, or 50 on a PAL ColecoVision. Measured: the
+/// time between two of the VDP's frames, its interrupt held (one frame of it taken late)
+asm fn coleco_get_frame_rate(): byte in A {
+    call _hold_interrupts
+    in a,(0xBF)         ; the frame's flag cleared
+wait:
+    in a,(0xBF)
+    rla
+    jr nc,wait
+    ld hl,0
+count:
+    inc hl              ; 33 T-states a turn: 1810 in an NTSC frame, 2149 in a PAL one
+    in a,(0xBF)
+    rla
+    jr nc,count
+    ld de,-1980
+    add hl,de
+    ld b,60
+    jr nc,done
+    ld b,50
+done:
+    call _release_interrupts
+    ld a,b
+    ret
+}
+
+#include "tms_screen.inc"

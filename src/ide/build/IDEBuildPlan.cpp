@@ -1,6 +1,7 @@
 #include "ide/build/IDEBuildPlan.h"
 
 #include "ide/build/IDELibraries.h"
+#include "ide/build/IDEProjectResources.h"
 #include "ide/build/IDEResources.h"
 
 #include "core/alloc.h"
@@ -73,6 +74,16 @@ static bool walkEntry(const char *name, bool isDir, void *user)
     return true;
 }
 
+void IDEBuildRequest::modulePath(UIString *out) const
+{
+    CoreStrBuf file;
+    core_strbuf_init(&file);
+    core_strbuf_append_cstr(&file, build.cStr());
+    core_path_append(&file, core_str_from_cstr(IDEProjectResources::MODULE));
+    out->set(core_strbuf_cstr(&file));
+    core_strbuf_fini(&file);
+}
+
 void IDEBuildRequest::forProject(const IDEProject &project, int configIndex, int target,
                                  const IDESettingsLayer *globals)
 {
@@ -107,21 +118,43 @@ void IDEBuildRequest::forProject(const IDEProject &project, int configIndex, int
     skip.add(path.cStr());
     project.absolute(project.dist().cStr(), &path);
     skip.add(path.cStr());
-    /* D-053: the program into the target's dist on every platform; MS-DOS's resources are
-     * copied beside it, the Spectrum's are read into the program (INCBIN), from the
-     * include path */
+    /* D-053, D-143: the program into the target's dist on every platform; the resources
+     * copied beside it, converted into Z51's module, or read into the program (INCBIN)
+     * from the include path */
     project.distDir(target, &dist);
-    resources.clear();
+    copyFrom.clear();
+    copyTo.clear();
     includes.clear();
+    {
+        const CoreJsonValue *toolchain = config.value("toolchain");
+        IDEProjectResources  found;
+        found.find(project, target,
+                   toolchain && toolchain->type == CORE_JSON_STRING ? toolchain->as.string.ptr
+                                                                    : "");
+        for (i = 0; i < found.count(); i++) {
+            if (found.at(i).action == IDE_RESOURCE_COPY) {
+                copyFrom.add(found.at(i).from.cStr());
+                copyTo.add(found.at(i).to.cStr());
+            }
+        }
+        resourceProblems.assign(found.problems());
+        module.set("");
+        if (found.hasModule()) {
+            core_strbuf_init(&text);
+            found.module(&text);
+            module.set(core_strbuf_cstr(&text));
+            core_strbuf_fini(&text);
+            includes.add(build.cStr());
+        }
+    }
     for (i = 0; i < project.resources().count(); i++) {
         UIString resource, folder;
         project.absolute(project.resources().at(i).cStr(), &resource);
         IDEResources::root(resource.cStr(), &folder);   /* where its pattern starts */
         PlatFileInfo info;
-        if (strcmp(project.targetPlatform(target), "msdos") == 0) {
-            resources.add(resource.cStr());
-        } else if (plat_file_info(folder.cStr(), &info, NULL) == CORE_STATUS_OK &&
-                   info.is_dir && includes.find(folder.cStr()) < 0) {
+        if (strcmp(project.targetPlatform(target), "msdos") != 0 &&
+            plat_file_info(folder.cStr(), &info, NULL) == CORE_STATUS_OK && info.is_dir &&
+            includes.find(folder.cStr()) < 0) {
             includes.add(folder.cStr());   /* one not made is no place to look in */
         }
     }
@@ -159,7 +192,10 @@ void IDEBuildRequest::forFile(const char *path, const char *platform,
     main.set(path);
     build = dir;
     dist.set("");
-    resources.clear();
+    copyFrom.clear();
+    copyTo.clear();
+    module.set("");
+    resourceProblems.clear();
     includes.clear();
     core_strbuf_init(&text);
     core_strbuf_append_cstr(&text, dir.cStr());
@@ -172,9 +208,14 @@ void IDEBuildRequest::forFile(const char *path, const char *platform,
 
 /* What a template of the plan may name. */
 struct IDEBuildPlan::Context {
+    Context() : request(NULL), location(NULL), toolchain(NULL), libraryCount(0) {}
+
     const IDEBuildRequest *request;
     const IDEToolLocation *location;   /* the step's tool */
+    const IDEToolchain    *toolchain;  /* its variables (${target}); NULL: none */
     UIString               source, stem, object, objectDir, depfile, item;
+    UIString               input;       /* a THEN step's: what the step before it wrote */
+    UIString               list;        /* a LINK step's file of its inputs */
     UIString               output, symbols, lines;
     UIString               sourceDir;   /* the directory of `source` */
     UIString               sourceName;  /* its file's name */
@@ -200,6 +241,8 @@ static bool lookup(CoreStr name, CoreStrBuf *out, void *user)
         { "sourceName", &c->sourceName },
         { "stem", &c->stem },
         { "object", &c->object },
+        { "input", &c->input },
+        { "list", &c->list },
         { "objectDir", &c->objectDir },
         { "depfile", &c->depfile },
         { "item", &c->item },
@@ -228,6 +271,13 @@ static bool lookup(CoreStr name, CoreStrBuf *out, void *user)
                 core_strbuf_append_cstr(out, VALUES[i].value->cStr());
             }
             return VALUES[i].value != NULL;
+        }
+    }
+    /* the profile's variables: ${target} */
+    for (const char *const *v = c->toolchain ? c->toolchain->variables : NULL; v && *v; v++) {
+        if (strncmp(*v, name.ptr, name.len) == 0 && (*v)[name.len] == '=') {
+            core_strbuf_append_cstr(out, *v + name.len + 1);
+            return true;
         }
     }
     /* a setting by its key: ${dos.format} */
@@ -340,9 +390,14 @@ bool IDEBuildPlan::checkSettings(Context &c)
     int s;
 
     core_strbuf_init(&why);
-    for (s = 0; s < 2 * count(); s++) {   /* each step's options, then those after its inputs */
-        const IDEToolchainStep   *step = at(s / 2).step;
-        const IDEToolchainOption *rows = s % 2 == 0 ? step->options : step->after, *row, *other;
+    for (s = 0; s < 3 * count(); s++) {   /* each step's options, those after its inputs and
+                                             its list's */
+        const IDEToolchainStep   *step = at(s / 3).step;
+        const IDEToolchainOption *rows = s % 3 == 0   ? step->options
+                                         : s % 3 == 1 ? step->after
+                                         : step->list ? step->list->after
+                                                      : NULL;
+        const IDEToolchainOption *row, *other;
         for (row = rows; row != NULL && row->setting; row++) {
             const CoreJsonValue *value = config.value(row->setting);
             bool taken = false, seen = false;
@@ -352,9 +407,11 @@ bool IDEBuildPlan::checkSettings(Context &c)
             if (!value || row->setting[0] == '$' || seen) {
                 continue;   /* not the platform's, a place, or seen with its first row */
             }
-            for (other = row; other->setting; other++) {   /* its rows, wherever they are */
+            for (other = row; other->setting; other++) {   /* its rows, wherever they are: one
+                                                             of any value takes them all,
+                                                             whatever its `when` */
                 taken |= strcmp(other->setting, row->setting) == 0 &&
-                         IDEToolchains::applies(*other, config);
+                         (other->value == NULL || IDEToolchains::applies(*other, config));
             }
             if (!taken) {
                 core_strbuf_clear(&why);
@@ -399,10 +456,9 @@ static bool toolchainEnvironment(const IDEToolchain &t, IDEBuildPlan::Context &c
 
 /* Finds the tool of every step, and the libraries it links; the first missing is
  * missingTool(). */
-bool IDEBuildPlan::locateTools(Context &c, const IDETools &tools)
+bool IDEBuildPlan::locateLibraries(Context &c, const IDETools &tools)
 {
     CoreError err;
-    int       s;
     for (int i = 0; i < c.libraryCount; i++) {
         const IDEToolInfo &tool = *c.libraries[i].library->tool;
         if (!tools.locate(tool, &c.libraryAt[i], &err)) {
@@ -412,6 +468,13 @@ bool IDEBuildPlan::locateTools(Context &c, const IDETools &tools)
             }
         }
     }
+    return _problems.count() == 0;
+}
+
+bool IDEBuildPlan::locateTools(Context &c, const IDETools &tools)
+{
+    CoreError err;
+    int       s;
     for (s = 0; s < count(); s++) {
         IDEPlannedStep &p = **CORE_ARRAY_AT(&_steps, IDEPlannedStep *, s);
         int index = (int)(p.step - _toolchain->steps);
@@ -436,6 +499,7 @@ IDEPlannedStep *IDEBuildPlan::addStep(Context &c, const IDEToolchainStep &step)
 {
     IDEPlannedStep *p = new IDEPlannedStep;
     p->step = &step;
+    p->readBy = NULL;
     p->tool = IDETools::find(step.tool);
     p->workingDir = c.request->dir;
     core_array_append(&_steps, &p);
@@ -567,8 +631,25 @@ bool IDEBuildPlan::commandOf(Context &c, IDEPlannedStep &p, const UIStringList *
         problem(err.message);
         return false;
     }
-    for (i = 0; i < (objects ? objects->count() : 1); i++) {
-        if (objects) {
+    /* the objects: in the list's file, its inputs then naming it once */
+    const IDEToolchainList *list = p.step->list;
+    p.listLines.clear();
+    if (list && list->head) {
+        p.listLines.add(list->head);
+    }
+    for (i = 0; list && objects && i < objects->count(); i++) {
+        c.object = objects->at(i);
+        if (!expandWords(list->line, c, &p.listLines, &err)) {
+            problem(err.message);
+            return false;
+        }
+    }
+    if (list && !optionArguments(list->after, c, &p.listLines, &err)) {
+        problem(err.message);
+        return false;
+    }
+    for (i = 0; i < (objects && !list ? objects->count() : 1); i++) {
+        if (objects && !list) {
             c.object = objects->at(i);
         }
         if (!expandWords(p.step->inputs, c, &p.arguments, &err)) {
@@ -673,12 +754,72 @@ bool IDEBuildPlan::programSource(const IDEBuildRequest &request, const IDEToolch
     return found;
 }
 
+/* Whether `name` is the file name of one of `sources`. */
+static bool hasNamed(const UIStringList &sources, CoreStr name)
+{
+    for (int i = 0; i < sources.count(); i++) {
+        CoreStr other = core_path_filename(core_str_from_cstr(sources.at(i).cStr()));
+        if (core_str_eq(other, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The sources of the libraries it links, after the project's `sources`: those the project
+ * has none of the same name of. */
+void IDEBuildPlan::librarySources(Context &c, UIStringList *sources)
+{
+    UIStringList own;
+    own.assign(*sources);
+    for (int i = 0; i < c.libraryCount; i++) {
+        for (const char *const *s = c.libraries[i].build->sources; s && *s; s++) {
+            UIString  path;
+            CoreError err;
+            c.location = &c.libraryAt[i];
+            if (!expand(*s, c, &path, &err)) {
+                problem(err.message);
+            } else if (!hasNamed(own, core_path_filename(core_str_from_cstr(path.cStr())))) {
+                sources->add(path.cStr());
+            }
+        }
+    }
+    c.location = NULL;
+}
+
+/* A COMPILE step for each of `sources` a step takes, each with the THEN steps that go on
+ * with it: first the chains that make what others read (readBy), then the rest. */
+void IDEBuildPlan::planSources(Context &c, const UIStringList &sources, const char *assembler)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < sources.count(); i++) {
+            const IDEToolchainStep *s = IDEToolchains::compileStep(
+                *_toolchain, sources.at(i).cStr(), assembler, &c.request->config);
+            if (s == NULL || (s->readBy != NULL) != (pass == 0)) {
+                continue;
+            }
+            for (const IDEToolchainStep *t = s; t != NULL;
+                 t = t + 1 < _toolchain->steps + _toolchain->stepCount &&
+                             t[1].kind == IDE_STEP_THEN
+                         ? t + 1
+                         : NULL) {
+                if (t == s || IDEToolchains::holds(t->when, &c.request->config)) {
+                    IDEPlannedStep *p = addStep(c, *t);
+                    p->source = sources.at(i);
+                    p->readBy = s->readBy;
+                }
+            }
+        }
+    }
+}
+
 bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
 {
     const char             *toolchainId = request.config.string("toolchain");
     const char             *assembler = request.config.string("assembler");
     const IDEToolchainStep *program, *link;
     UIStringList            objects;
+    UIStringList            made, madeFiles;   /* readBy's patterns, and what its chain made */
     CoreError               err;
     CoreStrBuf              text;
     Context                 c;
@@ -691,6 +832,7 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
     core_strbuf_init(&text);
     c.libraryCount = 0;
     _toolchain = IDEToolchains::find(request.config.platform(), toolchainId);
+    c.toolchain = _toolchain;
     if (!_toolchain) {
         core_strbuf_append_fmt(&text, "%s has no toolchain \"%s\"",
                                IDEToolchains::platformName(request.config.platform()),
@@ -700,7 +842,14 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
         _toolchain = NULL;
         return false;
     }
-    /* the steps, before any command: their settings and tools first */
+    /* the libraries it links (their sources are compiled too), then the steps, before any
+     * command: their settings and tools first */
+    c.libraryCount = IDELibraries::choose(request.config, c.libraries, IDE_LIBRARIES_MAX,
+                                          &_problems);
+    if (_problems.count() > 0 || !locateLibraries(c, tools)) {
+        core_strbuf_fini(&text);
+        return false;
+    }
     program = IDEToolchains::step(*_toolchain, IDE_STEP_PROGRAM, &request.config);
     link = IDEToolchains::step(*_toolchain, IDE_STEP_LINK, &request.config);
     if (program) {
@@ -709,14 +858,10 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
             addStep(c, *program)->source = source;
         }
     } else {
-        for (i = 0; i < request.sources.count(); i++) {
-            const IDEToolchainStep *s =
-                IDEToolchains::compileStep(*_toolchain, request.sources.at(i).cStr(), assembler,
-                                           &request.config);
-            if (s) {
-                addStep(c, *s)->source = request.sources.at(i);
-            }
-        }
+        UIStringList sources;
+        sources.assign(request.sources);
+        librarySources(c, &sources);
+        planSources(c, sources, assembler);
         if (count() == 0 && request.loose) {
             core_strbuf_append_fmt(&text, "%s does not build files like %s", _toolchain->name,
                                    request.label.cStr());
@@ -727,11 +872,19 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
             problem(core_strbuf_cstr(&text));
         } else if (link) {
             addStep(c, *link);
+            /* those that go on with the link (the program made of what it linked) */
+            for (const IDEToolchainStep *t = link + 1;
+                 t < _toolchain->steps + _toolchain->stepCount && t->kind == IDE_STEP_THEN; t++) {
+                if (IDEToolchains::holds(t->when, &request.config)) {
+                    addStep(c, *t);
+                }
+            }
         }
     }
     core_strbuf_fini(&text);
-    c.libraryCount = IDELibraries::choose(request.config, c.libraries, IDE_LIBRARIES_MAX,
-                                          &_problems);
+    for (i = 0; i < request.resourceProblems.count(); i++) {
+        problem(request.resourceProblems.at(i).cStr());
+    }
     if (_problems.count() > 0 || !checkSettings(c) || !locateTools(c, tools)) {
         return false;
     }
@@ -766,12 +919,47 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
     if (_toolchain->lines && strcmp(request.config.string("build.debugInfo"), "none") != 0) {
         expand(_toolchain->lines, c, &_lines, &err);
     }
+    bool linked = false;   /* past the link: the steps that go on with it */
     for (i = 0; i < count(); i++) {
         IDEPlannedStep &p = **CORE_ARRAY_AT(&_steps, IDEPlannedStep *, i);
+        bool            last = i + 1 == count();
+        if (linked) {   /* reads what the one before wrote; the last writes the program */
+            c.input = at(i - 1).output;
+            c.objectDir = request.objects;
+            c.stem = request.name;
+            if (last) {
+                p.output = _output;
+            } else if (!p.step->object || !expand(p.step->object, c, &p.output, &err)) {
+                problem(p.step->object ? err.message
+                                       : "a step that goes on with the link names its object");
+                return false;
+            }
+            p.inputs.clear();
+            p.inputs.add(c.input.cStr());
+            c.output = p.output;   /* ${output}: what it writes */
+            if (!commandOf(c, p, NULL)) {
+                return false;
+            }
+            continue;
+        }
         if (p.step->kind == IDE_STEP_LINK) {
             p.inputs.assign(objects);
             p.output = _output;
+            if (!last) {   /* steps go on with it: it writes its object */
+                if (!p.step->object || !expand(p.step->object, c, &p.output, &err)) {
+                    problem(p.step->object ? err.message
+                                           : "a link that steps go on with names its object");
+                    return false;
+                }
+                linked = true;
+                c.output = p.output;
+            }
             c.lines = _lines;
+            if (p.step->list && !expand(p.step->list->file, c, &p.list, &err)) {
+                problem(err.message);
+                return false;
+            }
+            c.list = p.list;
             if (!commandOf(c, p, &objects)) {
                 return false;
             }
@@ -784,11 +972,28 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
             c.sourceDir.set(parent.ptr, parent.len);
             c.sourceName.set(name.ptr, name.len);
         }
-        if (p.step->kind == IDE_STEP_COMPILE) {
+        if (p.step->kind == IDE_STEP_COMPILE || p.step->kind == IDE_STEP_THEN) {
+            bool goesOn = p.step->kind == IDE_STEP_THEN;   /* reads what the one before wrote */
+            c.input = goesOn ? at(i - 1).output : UIString();
             placeObject(c, p.source.cStr());
-            expand(_toolchain->object, c, &c.object, &err);
+            if (!expand(p.step->object ? p.step->object : _toolchain->object, c, &c.object,
+                        &err)) {
+                problem(err.message);
+                return false;
+            }
             p.output = c.object;
-            objects.add(c.object.cStr());
+            if (p.readBy != NULL) {
+                /* what others read, not linked: the chain's last file (planned first) */
+                if (!goesOn) {
+                    made.add(p.readBy);
+                    madeFiles.add("");
+                }
+                madeFiles.set(madeFiles.count() - 1, c.object.cStr());
+            } else if (goesOn) {
+                objects.set(objects.count() - 1, c.object.cStr());
+            } else {
+                objects.add(c.object.cStr());
+            }
         } else {
             c.objectDir = request.objects;
             c.stem = request.name;
@@ -800,7 +1005,7 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
         core_strbuf_fini(&text);
         p.depfile.set(p.step->dependencies == IDE_DEPENDENCIES_MAKE ? c.depfile.cStr() : "");
         p.inputs.clear();
-        p.inputs.add(p.source.cStr());
+        p.inputs.add((p.step->kind == IDE_STEP_THEN ? c.input : p.source).cStr());
         if (p.step->lines && strcmp(request.config.string("build.debugInfo"), "none") != 0 &&
             !expand(p.step->lines, c, &p.lines, &err)) {
             problem(err.message);
@@ -814,7 +1019,13 @@ bool IDEBuildPlan::make(const IDEBuildRequest &request, const IDETools &tools)
             }
             return false;
         }
+        for (int m = 0; m < made.count() && p.step->kind == IDE_STEP_COMPILE; m++) {
+            if (IDEToolchains::matches(made.at(m).cStr(), p.source.cStr())) {
+                p.inputs.add(madeFiles.at(m).cStr());   /* it reads what a chain made */
+            }
+        }
     }
+    c.output = _output;
     planRuntime(c, request);
     return true;
 }
@@ -849,6 +1060,7 @@ void IDEBuildPlan::includeDirs(const IDEToolchain &toolchain, const IDEToolLocat
 
     c.request = &request;
     c.location = &location;
+    c.toolchain = &toolchain;
     for (const char *const *p = toolchain.includes; p && *p; p++) {
         if (expand(*p, c, &dir, NULL)) {
             out->add(dir.cStr());
@@ -906,6 +1118,7 @@ void IDEBuildPlan::outputs(UIStringList *out) const
         addOutput(dir, p.output, out);
         addOutput(dir, p.depfile, out);
         addOutput(dir, p.lines, out);
+        addOutput(dir, p.list, out);
     }
     addOutput(_dir, _output, out);
     addOutput(_dir, _program, out);

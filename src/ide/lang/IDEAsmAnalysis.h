@@ -1,8 +1,8 @@
 /*
  * ide/lang/IDEAsmAnalysis.h - What the names of an assembler's file mean
  * (04 §3, D-047): x86 (NASM, JWasm and WASM's MASM syntax), Z80
- * (SjASMPlus, z88dk's z80asm) and 6502 (asm6f, ca65). The file's labels, constants, macros and
- * structures, and those of the files it includes, kept in indexes
+ * (SjASMPlus, z88dk's z80asm) and 6502 (asm6f, ca65, MADS). The file's labels, constants,
+ * macros and structures, and those of the files it includes, kept in indexes
  * (IDEFileIndex), so IDEAssist completes them (with the instructions,
  * registers and directives), documents them and finds their declarations
  * as for C; the editor colors them (nameKind).
@@ -28,7 +28,10 @@
  * Includes (includeSyntax: %include, include, INCLUDE name): the files
  * they name are read from disk (beside the file, then the build's include
  * directories, IDEHeaders::find), to any depth (at most MAX_DEPTH), each
- * read again only when it changed.
+ * read again only when it changed. The build's other sources in the same
+ * language (and what they include) are read so too, kept by IDEHeaders
+ * (sourceIndexes): Go to symbol finds their names, Go to declaration the
+ * labels, constants and macros they declare.
  *
  * Limits: no preprocessing or macro expansion (every branch of %if is
  * read); a local label is found by its own name (".loop"), not by its full
@@ -42,6 +45,7 @@
 #define IDE_LANG_ASM_ANALYSIS_H
 
 #include "ide/lang/IDEDocumentAnalysis.h"
+#include "ide/lang/IDEHeaders.h"
 #include "ui/UIStringList.h"
 
 /* What an assembler's language writes for its local labels and scopes. */
@@ -52,9 +56,9 @@ struct IDEAsmScopes {
 };
 
 extern const IDEAsmScopes IDE_ASM_DOT_LOCALS;   /* x86's, the Z80's: ".loop" */
-extern const IDEAsmScopes IDE_ASM_6502;         /* asm6f's and ca65's: "@loop", .proc */
+extern const IDEAsmScopes IDE_ASM_6502;         /* asm6f's, ca65's, MADS's: "@loop", .proc */
 
-class IDEAsmAnalysis : public IDEIndexedAnalysis {
+class IDEAsmAnalysis : public IDEIndexedAnalysis, public IDESourceReader {
 public:
     enum { MAX_DEPTH = 8 };
 
@@ -74,7 +78,13 @@ public:
     virtual int  functionAt(int line) const;
     virtual int  functionDef(int function) const;
     virtual void localsAt(int line, CoreArray *out) const;
-    /* Its own file only: the other sources of a build are C's (IDEHeaders reads them so). */
+    virtual const IDESpecLexer &sourceLexer() const { return _lexer; }
+    virtual void readSource(const CoreStr *lines, int count, IDEFileIndex *index,
+                            UIStringList *includes) const
+    {
+        read(lines, count, index, includes);
+    }
+    /* What the build's other sources in its language declare (not their local labels). */
     virtual void definitionsElsewhere(CoreStr name, const char *file, IDEHeaders *headers,
                                       CoreArray *out) const;
     virtual void projectIndexes(const char *file, IDEHeaders *headers, bool withFile,

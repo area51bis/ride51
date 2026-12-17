@@ -5,12 +5,13 @@ Part of `emuchips` (the chips machines share, 15 §6; D-011). C99 (D-017). Prefi
 The Texas Instruments video display processor of the MSX1 (16 §4,
 D-098), which the ColecoVision and SG-1000 use as it is, and the chips
 that extend it: Sega's, the Master System's 315-5124 and 315-5246 (17 §4,
-D-099), and Yamaha's V9938, the MSX2's (16 §12, D-100). Each chip a row of data (`tms_chips`); the machine wires its two
+D-099) and the Game Gear's 315-5378 (its CRAM 12 bits a color, two bytes an
+entry; 17 §9, D-115), and Yamaha's V9938, the MSX2's (16 §12, D-100). Each chip a row of data (`tms_chips`); the machine wires its two
 ports and its /INT (and the Sega chips' counters, the beam's place for a light gun).
 
 | File | Contents |
 |------|----------|
-| `tms9918_mode4.c` | The Sega chips' mode 4: the background (tiles of 4 bits, flips, palettes, priority; the scrolls, their holds, the left column's mask; 192, 224 and 240 lines), 64 sprites (eight a line, the ninth's flag, collisions, the shift, 8 × 16, the zoom: the 315-5124's of four); a line built a tile row at a time (eight pixels in a 64-bit word), turned by the scroll; CRAM indices, turned into colors as the line is copied, so a CRAM write lands at its pixel without building the line again |
+| `tms9918_mode4.c` | The Sega chips' mode 4: the background (tiles of 4 bits, flips, palettes, priority; the scrolls, their holds, the left column's mask; 192, 224 and 240 lines), 64 sprites (eight a line, the ninth's flag, collisions, the shift, 8 × 16, the zoom: the 315-5124's of four); a line built a tile row at a time (eight pixels in a 64-bit word), turned by the scroll; CRAM indices, turned into colors as the line is copied, so a CRAM write lands at its pixel without building the line again; made from a `TmsMode4` view (VRAM, the registers, the scrolls), so the Mega Drive's VDP makes its mode 4 lines with it |
 | `tms9918_v99.c` | The V9938's own: graphics 4-7 (their pages, the blink's and E/O's; 6 and 7's interleaved VRAM), sprites mode 2 (a color a line, CC, IC, EC, eight a line; collisions) |
 | `tms9918_cmd.c` | The V9938's command engine: R32-R46, its thirteen commands in graphics 4-7 with the logical operations, the CPU's transfers (R44, S7), S2's CE, TR and BD, S8-S9; one VRAM access a step in the chip's slots, run with the picture |
 | `tms9918_internal.h` | What the files share (a pattern byte's eight pixels in a 64-bit word, the tables' addresses, the interleaved addresses) |

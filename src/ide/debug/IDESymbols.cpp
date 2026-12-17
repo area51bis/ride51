@@ -1,10 +1,15 @@
 #include "ide/debug/IDESymbols.h"
 
 #include "ide/debug/IDEAsm6f.h"
+#include "ide/debug/IDEMads.h"
 #include "ide/debug/IDECc65.h"
 #include "ide/debug/IDECoff.h"
 #include "ide/debug/IDEDwarf.h"
+#include "ide/debug/IDEElf.h"
 #include "ide/debug/IDENasm.h"
+#include "ide/debug/IDERgbds.h"
+#include "ide/debug/IDEWla.h"
+#include "ide/debug/IDESdcc.h"
 #include "ide/debug/IDESld.h"
 #include "ide/debug/IDEZ88dk.h"
 
@@ -199,8 +204,6 @@ static void readZ51Type(IDEVariables &v, const CoreJsonValue *t, int base)
     }
 }
 
-enum { Z51_PAGE_BITS = 14 };   /* z51's banks: 16 KB, at C000h (the 128K), 4000h (the 6128) */
-
 /* z51's address of what is in bank `bank` (-1: none) as the target has it: in its banks
  * (D-110), when it has them; else the CPU's. */
 static RdpAddress z51Place(const IDEBankSpace &banks, int64_t address, int64_t bank)
@@ -276,14 +279,18 @@ static bool readZ51Debug(IDESymbols &s, const uint8_t *data, size_t size, UIStri
     int                 *fileIndex = NULL;
     size_t               i, nfiles;
     bool                 ok = true;
-    IDEBankSpace         banks = s.bankSpace("bank", Z51_PAGE_BITS);
+    IDEBankSpace         banks;
     core_arena_init(&arena, 0);
     root = core_json_parse(&arena, (const char *)data, size, NULL, &err);
-    if (root == NULL || root->type != CORE_JSON_OBJECT) {
+    /* (z51's banks: 16 KB at C000h on the 128K, 4000h on the 6128, 8000h on a Sega cartridge;
+     * the SNES's 32 KB) */
+    int64_t bankBits = root != NULL ? numberOf(root, "bank_bits") : -1;
+    if (root == NULL || root->type != CORE_JSON_OBJECT || bankBits < 1 || bankBits > 16) {
         why->set(root == NULL ? err.message : "not z51's debug information");
         core_arena_fini(&arena);
         return false;
     }
+    banks = s.codeBankSpace((unsigned)bankBits, flagOf(root, "banks_rom"));
     files = member(root, "files");
     nfiles = countOf(files);
     fileIndex = (int *)core_alloc_zero(sizeof(int) * (nfiles ? nfiles : 1));
@@ -302,13 +309,14 @@ static bool readZ51Debug(IDESymbols &s, const uint8_t *data, size_t size, UIStri
             int64_t              bank = numberOf(a->as.array.items[i], "bank");
             int64_t              far = numberOf(a->as.array.items[i], "far_low");
             int64_t              farEnd = numberOf(a->as.array.items[i], "far_high");
+            int64_t              farBank = numberOf(a->as.array.items[i], "far_bank");
             if (name != NULL && name->type == CORE_JSON_STRING && at >= 0) {
                 s.add(name->as.string.ptr, name->as.string.len, z51Place(banks, at, bank));
             }
             if (list == 0 && far >= 0 && farEnd > far && at >= 0) {   /* into its bank */
                 IDETrampoline t;
-                t.at = z51Place(banks, far, -1);
-                t.end = (uint64_t)farEnd;
+                t.at = z51Place(banks, far, farBank);
+                t.end = z51Place(banks, farEnd, farBank).offset;
                 t.to = z51Place(banks, at, bank);
                 s.addTrampoline(t);
             }
@@ -344,11 +352,19 @@ static const struct {
     { "cc65-debug", ideReadCc65Debug },
     { "coff-symbols", ideReadCoffSymbols },
     { "djgpp-dwarf", ideReadDjgppDwarf },
+    { "elf-dwarf", ideReadElfDwarf },
+    { "elf-symbols", ideReadElfSymbols },
+    { "mads-labels", ideReadMadsLabels },
+    { "mads-listing", ideReadMadsListing },
     { "nasm-listing", ideReadNasmListing },
     { "nasm-map", ideReadNasmMap },
+    { "rgbds-symbols", ideReadRgbdsSymbols },
+    { "sdcc-cdb", ideReadSdccCdb },
     { "sjasmplus-sld", ideReadSld },
     { "watcom-dwarf", ideReadWatcomDwarf },
     { "watcom-map", readWatcomMap },
+    { "wla-listing", ideReadWlaListing },
+    { "wla-symbols", ideReadWlaSymbols },
     { "z51-debug", readZ51Debug },
     { "z80asm-listing", ideReadZ80asmListing },
     { "z88dk-map", ideReadZ88dkMap },
@@ -370,7 +386,7 @@ IDEBankMap::~IDEBankMap()
 {
 }
 
-IDESymbols::IDESymbols() : _description(NULL), _banks(NULL), _bankedSpace(-1)
+IDESymbols::IDESymbols() : _description(NULL), _banks(NULL), _bankedSpace(-1), _caseless(false)
 {
     core_array_init(&_bankedPages, 1);
     core_array_init(&_symbols, sizeof(IDESymbol *));
@@ -411,7 +427,10 @@ void IDESymbols::nameSources(const UIStringList &objects, const UIStringList &so
         CoreStr name = core_path_filename(core_str_from_cstr(_files.at(f).cStr()));
         for (int k = 0; k < objects.count() && k < sources.count(); k++) {
             CoreStr object = core_path_filename(core_str_from_cstr(objects.at(k).cStr()));
-            if (name.len == object.len && core_str_eq_nocase(name, object)) {
+            CoreStr source = core_path_filename(core_str_from_cstr(sources.at(k).cStr()));
+            if ((name.len == object.len && core_str_eq_nocase(name, object)) ||
+                (name.len == source.len && core_str_eq_nocase(name, source) &&
+                 strcmp(_files.at(f).cStr(), source.ptr) == 0)) {
                 _files.set(f, sources.at(k).cStr());
                 break;
             }
@@ -453,6 +472,7 @@ void IDESymbols::clear()
     _mainSource.set("");
     _variables.clear();
     _bankedSpace = -1;
+    _caseless = false;
     core_array_clear(&_bankedPages);
 }
 
@@ -492,6 +512,25 @@ IDEBankSpace IDESymbols::bankSpace(const char *name, unsigned pageBits) const
         }
     }
     return b;
+}
+
+IDEBankSpace IDESymbols::codeBankSpace(unsigned pageBits, bool rom) const
+{
+    static const struct {
+        const char *platform, *ram, *rom;
+    } CODE_BANKS[] = {
+        { "zx", "bank", "bank" }, { "cpc", "bank", "bank" }, { "msx", "ram", "rom" },
+        { "sms", "rom", "rom" }, { "nes", "prg", "prg" }, { "snes", "rom", "rom" },
+        { "gb", "rom", "rom" },
+    };
+    for (size_t i = 0; _description != NULL && _description->platform != NULL &&
+                       i < CORE_ARRAY_COUNT(CODE_BANKS);
+         i++) {
+        if (strcmp(_description->platform, CODE_BANKS[i].platform) == 0) {
+            return bankSpace(rom ? CODE_BANKS[i].rom : CODE_BANKS[i].ram, pageBits);
+        }
+    }
+    return bankSpace("", pageBits);   /* none */
 }
 
 enum { MOST_PAGES = 4096 };   /* (a 64 MB cartridge in 16 KB pages) */
@@ -549,6 +588,7 @@ void IDESymbols::add(const char *name, size_t length, const RdpAddress &at)
     IDESymbol *s = new IDESymbol;
     s->name.set(name, length);
     s->at = at;
+    s->order = (uint32_t)_symbols.count;
     *(IDESymbol **)core_array_push(&_symbols) = s;
     noteSpace(at);
 }
@@ -595,9 +635,12 @@ static int compareAddresses(const RdpAddress &x, const RdpAddress &y)
     return x.offset < y.offset ? -1 : x.offset > y.offset;
 }
 
+/* By address; names at one address in the order they were given (qsort keeps no order). */
 static int byAddress(const void *a, const void *b)
 {
-    return compareAddresses((*(IDESymbol *const *)a)->at, (*(IDESymbol *const *)b)->at);
+    const IDESymbol *x = *(IDESymbol *const *)a, *y = *(IDESymbol *const *)b;
+    int              c = compareAddresses(x->at, y->at);
+    return c != 0 ? c : x->order < y->order ? -1 : x->order > y->order;
 }
 
 static int lineByAddress(const void *a, const void *b)
@@ -738,7 +781,9 @@ const IDESymbol *IDESymbols::find(const char *name) const
     size_t i;
     for (i = 0; i < _symbols.count; i++) {
         const IDESymbol *s = *CORE_ARRAY_AT(&_symbols, IDESymbol *, i);
-        if (strcmp(s->name.cStr(), name) == 0) {
+        if (_caseless ? core_str_eq_nocase(core_str_from_cstr(s->name.cStr()),
+                                           core_str_from_cstr(name))
+                      : strcmp(s->name.cStr(), name) == 0) {
             return s;
         }
     }
@@ -748,17 +793,23 @@ const IDESymbol *IDESymbols::find(const char *name) const
 const IDESymbol *IDESymbols::nearest(const RdpAddress &cpu, uint64_t *distance) const
 {
     const RdpAddress a = own(cpu);
-    size_t lo = 0, hi = _symbols.count;
+    size_t lo = 0, hi = _symbols.count, at = 0;
     const IDESymbol *best = NULL;
     while (lo < hi) {   /* the last one not after `a` */
         size_t mid = (lo + hi) / 2;
         const IDESymbol *s = *CORE_ARRAY_AT(&_symbols, IDESymbol *, mid);
         if (compareAddresses(s->at, a) <= 0) {
             best = s;
+            at = mid;
             lo = mid + 1;
         } else {
             hi = mid;
         }
+    }
+    /* of several names there, the first given (a global label, not its local ones) */
+    while (best != NULL && at > 0 &&
+           compareAddresses((*CORE_ARRAY_AT(&_symbols, IDESymbol *, at - 1))->at, best->at) == 0) {
+        best = *CORE_ARRAY_AT(&_symbols, IDESymbol *, --at);
     }
     if (best == NULL || best->at.space != a.space || best->at.segment != a.segment) {
         return NULL;

@@ -209,11 +209,3 @@ uint32_t cpc_color_rgb(unsigned color)
     const uint8_t *l = LEVELS[color % CPC_COLORS];
     return (uint32_t)GUN[l[0]] << 16 | (uint32_t)GUN[l[1]] << 8 | GUN[l[2]];
 }
-
-uint32_t cpc_color_green(unsigned color)
-{
-    const uint8_t *l = LEVELS[color % CPC_COLORS];
-    /* the luminance, 0.30 R + 0.59 G + 0.11 B, of levels 0-2 */
-    unsigned y = (30u * l[0] + 59u * l[1] + 11u * l[2]) * 255u / 200u;
-    return (uint32_t)y << 8;
-}

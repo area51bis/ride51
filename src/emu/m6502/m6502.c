@@ -29,8 +29,9 @@
 /* LXA's constant differs from chip to chip: the NMOS 6502's is the one
  * SingleStepTests measured, the 2A03's the one blargg's instr_test checks
  * on an NES (A = X = the operand; 18 §8). */
-const M6502Variant m6502_nmos = { "6502", true, 0xEE };
-const M6502Variant m6502_2a03 = { "2A03", false, 0xFF };
+const M6502Variant m6502_nmos = { "6502", true, 0xEE, false, false };
+const M6502Variant m6502_2a03 = { "2A03", false, 0xFF, false, false };
+const M6502Variant m6502_sally = { "6502C", true, 0xEE, true, true };
 
 /* ANE's constant: the bits of A that take part (SingleStepTests', both
  * variants). */
@@ -86,7 +87,13 @@ CORE_FORCE_INLINE uint8_t rd(M6502 *c, uint16_t address)
 
 CORE_FORCE_INLINE void wr(M6502 *c, uint16_t address, uint8_t value)
 {
-    uint8_t *page = c->write[address >> M6502_PAGE_SHIFT];
+    uint8_t *page;
+    if (CORE_UNLIKELY(c->t >= c->halt_at) && c->variant->halt_writes) {
+        c->halt_write = true;
+        halt(c, address);
+        c->halt_write = false;
+    }
+    page = c->write[address >> M6502_PAGE_SHIFT];
     if (CORE_LIKELY(page != NULL)) {
         page[address & M6502_PAGE_MASK] = value;
     } else {
@@ -563,6 +570,24 @@ static void branch(M6502 *c, bool taken, unsigned *tweak)
 static void update_int_at(M6502 *c)
 {
     c->int_at = c->nmi_at < c->irq_at ? c->nmi_at : c->irq_at;
+    c->int_at = c->so_at < c->int_at ? c->so_at : c->int_at;
+}
+
+/* SO's fall seen by a cycle after it: V set. */
+static CORE_NOINLINE void overflow_seen(M6502 *c)
+{
+    P |= FV;
+    c->so_at = M6502_NEVER;
+    update_int_at(c);
+}
+
+/* V as a branch tests it in its operand's cycle (`t`). */
+CORE_FORCE_INLINE uint8_t flag_v(M6502 *c)
+{
+    if (CORE_UNLIKELY(c->so_at < c->t)) {
+        overflow_seen(c);
+    }
+    return P & FV;
 }
 
 static void take_nmi(M6502 *c)
@@ -573,7 +598,8 @@ static void take_nmi(M6502 *c)
 
 /* An interrupt sequence's last five cycles: PC and P pushed (B as given),
  * I set, the vector read. An NMI that came by the fourth cycle takes over
- * a BRK's or an IRQ's sequence. */
+ * a BRK's or an IRQ's sequence; one that comes on the fifth (P's push) is lost on a
+ * variant that blocks it. */
 static void sequence(M6502 *c, uint16_t vector, uint8_t b)
 {
     uint16_t lo;
@@ -584,6 +610,8 @@ static void sequence(M6502 *c, uint16_t vector, uint8_t b)
     }
     if (vector != M6502_VECTOR_NMI && c->nmi_at <= c->t - 1u) {
         vector = M6502_VECTOR_NMI;
+        take_nmi(c);
+    } else if (vector != M6502_VECTOR_NMI && c->nmi_at == c->t && c->variant->blocks_nmi) {
         take_nmi(c);
     }
     push(c, (uint8_t)(P | FU | b));
@@ -846,8 +874,8 @@ static unsigned execute(M6502 *c, uint8_t op)
 
     BRANCH_CASE(0x10, !(P & FN))
     BRANCH_CASE(0x30, (P & FN) != 0)
-    BRANCH_CASE(0x50, !(P & FV))
-    BRANCH_CASE(0x70, (P & FV) != 0)
+    BRANCH_CASE(0x50, !flag_v(c))
+    BRANCH_CASE(0x70, flag_v(c) != 0)
     BRANCH_CASE(0x90, !(P & FC))
     BRANCH_CASE(0xB0, (P & FC) != 0)
     BRANCH_CASE(0xD0, !(P & FZ))
@@ -948,6 +976,9 @@ static void update_irq(M6502 *c)
 static CORE_NOINLINE bool interrupt_polled(M6502 *c)
 {
     unsigned i;
+    if (c->so_at <= c->poll) {
+        overflow_seen(c);
+    }
     if (c->nmi_at <= c->poll) {
         return true;
     }
@@ -1047,6 +1078,7 @@ void m6502_init(M6502 *c, const M6502Variant *variant, const M6502Bus *bus)
     c->irq_at = M6502_NEVER;
     c->irq_end = M6502_NEVER;
     c->int_at = M6502_NEVER;
+    c->so_at = M6502_NEVER;
     for (i = 0; i < M6502_IRQ_SOURCES; i++) {
         c->irq_source[i] = M6502_NEVER;
         c->irq_until[i] = M6502_NEVER;
@@ -1074,12 +1106,27 @@ void m6502_request_stop(M6502 *c)
     c->limit = 0;
 }
 
+void m6502_set_overflow(M6502 *c, uint32_t at)
+{
+    if (c->so_at <= c->t) {                 /* come by now: never lost */
+        P |= FV;
+    }
+    c->so_at = at;
+    update_int_at(c);
+}
+
 void m6502_nmi(M6502 *c, uint32_t at)
 {
     if (at < c->nmi_at) {
         c->nmi_at = at;
         update_int_at(c);
     }
+}
+
+void m6502_cancel_nmi(M6502 *c)
+{
+    c->nmi_at = M6502_NEVER;
+    update_int_at(c);
 }
 
 void m6502_set_irq_window(M6502 *c, unsigned source, uint32_t at, uint32_t until)
@@ -1119,6 +1166,7 @@ void m6502_rebase(M6502 *c, uint32_t cycles)
     c->irq_at = rebased(c->irq_at, cycles);
     c->irq_end = rebased(c->irq_end, cycles);
     c->int_at = rebased(c->int_at, cycles);
+    c->so_at = rebased(c->so_at, cycles);
     c->poll = rebased(c->poll, cycles);
     for (i = 0; i < M6502_IRQ_SOURCES; i++) {
         c->irq_source[i] = rebased(c->irq_source[i], cycles);

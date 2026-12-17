@@ -3,6 +3,8 @@
  */
 #include "core/inflate.h"
 
+#include "core/checksum.h"
+
 #include <string.h>
 
 /* ---- Bits ----------------------------------------------------------------- */
@@ -415,6 +417,76 @@ CoreStatus core_zlib_inflate(const uint8_t *in, size_t in_size, uint8_t *out, si
                                     (uint32_t)trailer[2] << 8 | trailer[3])) {
         return core_error_set(err, CORE_STATUS_PARSE_ERROR,
                               "the zlib stream's Adler-32 does not match its data");
+    }
+    return CORE_STATUS_OK;
+}
+
+/* ---- gzip (RFC 1952) ------------------------------------------------------- */
+
+#define GZIP_HEADER  10u
+#define GZIP_TRAILER 8u
+#define GZIP_FHCRC    0x02u
+#define GZIP_FEXTRA   0x04u
+#define GZIP_FNAME    0x08u
+#define GZIP_FCOMMENT 0x10u
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* The end of a NUL-terminated field from `at`, past its NUL; 0 if none. */
+static size_t past_string(const uint8_t *in, size_t at, size_t end)
+{
+    while (at < end && in[at] != 0) {
+        at++;
+    }
+    return at < end ? at + 1u : 0;
+}
+
+size_t core_gzip_size(const uint8_t *in, size_t in_size)
+{
+    if (in_size < GZIP_HEADER + GZIP_TRAILER) {
+        return 0;
+    }
+    return le32(in + in_size - 4u);
+}
+
+CoreStatus core_gzip_inflate(const uint8_t *in, size_t in_size, uint8_t *out, size_t capacity,
+                             size_t *out_size, CoreError *err)
+{
+    CoreStatus status;
+    size_t at = GZIP_HEADER, end = in_size - GZIP_TRAILER;
+    unsigned flags;
+    *out_size = 0;
+    if (in_size < GZIP_HEADER + GZIP_TRAILER || in[0] != 0x1Fu || in[1] != 0x8Bu ||
+        in[2] != 8u) {
+        return core_error_set(err, CORE_STATUS_PARSE_ERROR, "not a gzip stream of DEFLATE data");
+    }
+    flags = in[3];
+    if (flags & GZIP_FEXTRA) {
+        at = at + 2u <= end ? at + 2u + (in[at] | (size_t)in[at + 1u] << 8) : end + 1u;
+    }
+    if ((flags & GZIP_FNAME) && at <= end) {
+        at = past_string(in, at, end);
+    }
+    if ((flags & GZIP_FCOMMENT) && at != 0 && at <= end) {
+        at = past_string(in, at, end);
+    }
+    if (flags & GZIP_FHCRC) {
+        at += 2u;
+    }
+    if (at == 0 || at > end) {
+        return core_error_set(err, CORE_STATUS_PARSE_ERROR, "a gzip header past its data");
+    }
+    status = core_inflate(in + at, end - at, out, capacity, out_size, err);
+    if (status != CORE_STATUS_OK) {
+        return status;
+    }
+    if (core_crc32(0, out, *out_size) != le32(in + end) ||
+        (uint32_t)*out_size != le32(in + end + 4u)) {
+        return core_error_set(err, CORE_STATUS_PARSE_ERROR,
+                              "the gzip stream's CRC-32 or size does not match its data");
     }
     return CORE_STATUS_OK;
 }

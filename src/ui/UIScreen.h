@@ -96,7 +96,14 @@ public:
 
     void paint();
     void render(PlatWindow *window);   /* paint + present, if anything changed */
-    bool needsPaint() const { return !_damage.empty(); }
+    /* Something to paint, or a picture for the GPU to show (updatePicture). */
+    bool needsPaint() const { return !_damage.empty() || _surface->picturePending(); }
+
+    /* The window is drawn by the GPU (D-135): its pictures are (UIImage::gpu). */
+    void setGpu(bool gpu) { _gpu = gpu; }
+    bool gpu() const { return _gpu; }
+    /* New pixels of the GPU's picture where it already is (nothing painted). */
+    void updatePicture(const UIImage &image) { _surface->setPicture(image); }
 
     /* ---- Widget side --------------------------------------------------- */
 
@@ -193,6 +200,7 @@ private:
     UIClipboard    *_clipboard;
     UIString        _ownFolder;
     UIString       *_chooserFolder;
+    bool            _gpu;
     UIWidget       *_root;
     UIWidget       *_focus;
     UIWidget       *_hover;

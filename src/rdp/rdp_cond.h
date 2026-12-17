@@ -8,7 +8,9 @@
  * its high 32 bits, the offset in its low 32 bits (LOAD splits it).
  *   CONST  i64            push it
  *   REG    u8 reg, u8 bit, u8 width   push bits [bit, bit + width) of the register
- *   LOAD   u8 space, u8 size, u8 signed   pop an address, push the `size` bytes there
+ *   LOAD   u8 space, u8 size, u8 flags    pop an address, push the `size` bytes there
+ *          (flags: RDP_LOAD_SIGNED sign-extends, RDP_LOAD_BIG reads them big-endian:
+ *          the 68000's order)
  *   DUP, SWAP, DROP
  *   SEXT   u8 bits        sign-extend the top from `bits` bits
  *   ZEXT   u8 bits        keep its low `bits` bits
@@ -48,6 +50,9 @@ typedef enum RdpOp {
     RDP_OP_ULT, RDP_OP_ULE, RDP_OP_UGT, RDP_OP_UGE, RDP_OP_LAND, RDP_OP_LOR,
     RDP_OP_COUNT
 } RdpOp;
+
+/* LOAD's flags. */
+enum { RDP_LOAD_SIGNED = 1, RDP_LOAD_BIG = 2 };
 
 #define RDP_COND_STACK 32u
 

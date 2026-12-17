@@ -14,7 +14,7 @@ void UIPictureListener::pictureKeyRepeat(PlatScancode scancode)
 }
 
 UIPictureView::UIPictureView()
-    : _listener(NULL), _passCount(0), _pointerHidden(false), _buttons(0)
+    : _listener(NULL), _passCount(0), _pointerHidden(false), _gpuPainted(false), _buttons(0)
 {
     memset(_held, 0, sizeof _held);
     setFocusable(true);
@@ -43,8 +43,16 @@ bool UIPictureView::passes(const UIKeyEvent &e) const
 
 void UIPictureView::setImage(const UIImage &image)
 {
+    UIScreen *s = screen();
+    bool      same = _gpuPainted && s != NULL && s->gpu() && image.width == _image.width &&
+                image.height == _image.height && image.aspectW == _image.aspectW &&
+                image.aspectH == _image.aspectH && image.backdrop == _image.backdrop;
     _image = image;
-    invalidate();
+    if (same) {
+        s->updatePicture(image);   /* the GPU's alone: nothing of the window changes */
+    } else {
+        invalidate();
+    }
 }
 
 UISize UIPictureView::naturalSize() const
@@ -63,7 +71,15 @@ UISize UIPictureView::naturalSize() const
 
 void UIPictureView::paint(UIPaintContext &ctx)
 {
-    ctx.painter->drawImage(localRect(), _image);
+    UIScreen *s = screen();
+    UIImage   image = _image;
+    _gpuPainted = s != NULL && s->gpu() && !image.empty();
+    if (_gpuPainted) {
+        image.gpu = true;
+        image.placed = s->surface()->picturePlace();
+        s->updatePicture(image);
+    }
+    ctx.painter->drawImage(localRect(), image);
 }
 
 void UIPictureView::setHeld(PlatScancode sc, bool on)

@@ -61,7 +61,8 @@ struct UIApplication::TimerBinding {
 };
 
 UIApplication::UIApplication(const char *name, const char *title)
-    : _name(name), _title(title), _columns(80), _rows(25), _maximized(false), _window(NULL),
+    : _name(name), _title(title), _columns(80), _rows(25), _maximized(false), _gpu(false),
+      _shown(NULL), _window(NULL),
       _font(NULL),
       _pixelFont(NULL), _fontFace(NULL), _fontSize(UIPixelFont::DEFAULT_SIZE), _fontIndex(0),
       _scale(1),
@@ -83,6 +84,7 @@ UIApplication::UIApplication(const char *name, const char *title)
 UIApplication::~UIApplication()
 {
     stop();
+    core_free(_shown);
     core_array_fini(&_bindings);
     core_array_fini(&_extras);
     core_array_fini(&_timers);
@@ -173,6 +175,7 @@ bool UIApplication::start(bool headless, int argc, char **argv)
         desc.height = height;
         desc.resizable = true;
         desc.maximized = _placement.width > 0 ? _placement.maximized : _maximized;
+        desc.gpu = _gpu;
         _window = plat_window_create(&desc, &err);
         if (!_window) {
             core_log_error("ui", "cannot create the window: %s", err.message);
@@ -190,6 +193,7 @@ bool UIApplication::start(bool headless, int argc, char **argv)
     _screen->setClipboard(_clipboard);
     _screen->setLoop(_loop);
     _screen->setChooserFolder(&_chooserFolder);
+    _screen->setGpu(_window != NULL && plat_window_gpu(_window));
     _activeScreen = _screen;
     _root->dock()->setWindowHost(this);
     _root->dock()->setCommands(&_commands);
@@ -1417,9 +1421,12 @@ bool UIApplication::pixels(UIPixels *out) const
         return false;
     }
     fb = plat_window_framebuffer(_window);
-    out->data = fb.pixels;
+    core_free(_shown);
+    _shown = (uint32_t *)core_alloc((size_t)fb.width * (size_t)fb.height * sizeof *_shown);
+    plat_window_read(_window, _shown, fb.width);
+    out->data = _shown;
     out->width = fb.width;
     out->height = fb.height;
-    out->stride = fb.stride;
+    out->stride = fb.width;
     return true;
 }

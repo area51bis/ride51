@@ -319,7 +319,8 @@ static bool create_image(PlatWindow *w, int width, int height)
     width = CORE_MAX(width, 1);
     height = CORE_MAX(height, 1);
     destroy_image(w);
-    if (!(g_x11.shm_usable && create_shm_image(w, width, height)) &&
+    /* OpenGL reads the pixels itself: shared memory with the server is of no use */
+    if (!(g_x11.shm_usable && w->gl == NULL && create_shm_image(w, width, height)) &&
         !create_heap_image(w, width, height)) {
         return false;
     }
@@ -370,7 +371,7 @@ static void set_size_hints(PlatWindow *w, const PlatWindowDesc *desc)
 /* Announces WM_DELETE_WINDOW and, when XSync is available, the
  * _NET_WM_SYNC_REQUEST protocol with its counter. */
 /* WM_CLASS, which desktops use to group windows and find the program's icon:
- * the executable's name ("ride51", "zx51") and the same name capitalized. */
+ * the executable's name ("ride51", "ride-zx") and the same name capitalized. */
 static void set_class_hint(Window xwin)
 {
     CoreStrBuf path, name, cls;
@@ -502,6 +503,9 @@ void plat_window_placement(const PlatWindow *window, PlatWindowPlacement *out)
 PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err)
 {
     XSetWindowAttributes attrs;
+    Visual *visual = g_x11.visual;
+    int depth = g_x11.depth;
+    bool gpu = desc->gpu && x11_gl_visual(&visual, &depth);
     long event_mask = ExposureMask | StructureNotifyMask | FocusChangeMask | KeyPressMask |
                       KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
                       LeaveWindowMask | PropertyChangeMask;   /* property: clipboard INCR */
@@ -513,15 +517,26 @@ PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err)
     attrs.background_pixmap = None;   /* we paint everything; avoids flicker */
     attrs.bit_gravity = NorthWestGravity;   /* keep contents on resize; only new areas change */
     attrs.event_mask = event_mask;
+    attrs.colormap = gpu ? XCreateColormap(g_x11.dpy, RootWindow(g_x11.dpy, g_x11.screen),
+                                           visual, AllocNone)
+                         : None;
+    w->colormap = attrs.colormap;
     w->xwin = XCreateWindow(g_x11.dpy, RootWindow(g_x11.dpy, g_x11.screen), 0, 0,
                             (unsigned)CORE_MAX(desc->width, 1),
                             (unsigned)CORE_MAX(desc->height, 1), 0,
-                            g_x11.depth, InputOutput, g_x11.visual,
-                            CWBackPixmap | CWBitGravity | CWEventMask, &attrs);
+                            depth, InputOutput, visual,
+                            CWBackPixmap | CWBitGravity | CWEventMask | (gpu ? CWColormap : 0),
+                            &attrs);
     if (!w->xwin) {
+        if (w->colormap != None) {
+            XFreeColormap(g_x11.dpy, w->colormap);
+        }
         core_free(w);
         core_error_set(err, CORE_STATUS_PLATFORM_ERROR, "cannot create X window");
         return NULL;
+    }
+    if (gpu) {
+        x11_gl_create(w);   /* else drawn as any other (the visual is the same kind) */
     }
     if (!create_image(w, desc->width, desc->height)) {
         XDestroyWindow(g_x11.dpy, w->xwin);
@@ -573,6 +588,7 @@ void plat_window_destroy(PlatWindow *window)
     plat_window_capture(window, NULL);
     plat_event_queue_forget_window(&g_x11.queue, window);
     x11_clipboard_window_destroyed(window);
+    x11_gl_destroy(window);
     destroy_image(window);
     if (window->ic) {
         XDestroyIC(window->ic);
@@ -581,6 +597,9 @@ void plat_window_destroy(PlatWindow *window)
         XSyncDestroyCounter(g_x11.dpy, window->sync_counter);
     }
     XDestroyWindow(g_x11.dpy, window->xwin);
+    if (window->colormap != None) {
+        XFreeColormap(g_x11.dpy, window->colormap);
+    }
     XFlush(g_x11.dpy);
     core_free(window);
 }
@@ -679,6 +698,13 @@ void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count
 {
     size_t i;
 
+    if (window->gl != NULL) {
+        x11_gl_present(window, rects, count);
+        if (window->pending_width == window->width && window->pending_height == window->height) {
+            complete_sync(window);
+        }
+        return;
+    }
     if (!rects) {
         put_rect(window, 0, 0, window->width, window->height);
     } else {
@@ -695,6 +721,51 @@ void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count
     }
     if (window->pending_width == window->width && window->pending_height == window->height) {
         complete_sync(window);
+    }
+}
+
+void plat_window_read(PlatWindow *window, uint32_t *out, int stride)
+{
+    PlatFramebuffer fb = plat_window_framebuffer(window);
+    int             y;
+    if (window->gl != NULL) {
+        x11_gl_read(window, out, stride);
+        return;
+    }
+    for (y = 0; y < fb.height; y++) {
+        memcpy(out + (size_t)y * (size_t)stride, fb.pixels + (size_t)y * (size_t)fb.stride,
+               (size_t)fb.width * sizeof *out);
+    }
+}
+
+bool plat_window_gpu(const PlatWindow *window)
+{
+    return window->gl != NULL;
+}
+
+void plat_window_set_picture(PlatWindow *window, const PlatPicture *picture)
+{
+    if (window->gl != NULL) {
+        x11_gl_picture(window, picture);
+    }
+}
+
+bool plat_window_set_shader(PlatWindow *window, const char *fragment, CoreError *err)
+{
+    return window->gl == NULL || x11_gl_shader(window, fragment, err);
+}
+
+void plat_window_set_shader_value(PlatWindow *window, const char *name, float value)
+{
+    if (window->gl != NULL) {
+        gl_present_value(&window->gl->present, name, value);   /* no call to OpenGL */
+    }
+}
+
+void plat_window_set_tube(PlatWindow *window, uint32_t tint, float persistence)
+{
+    if (window->gl != NULL) {
+        gl_present_tube(&window->gl->present, tint, persistence);   /* no call to OpenGL */
     }
 }
 
@@ -1022,7 +1093,11 @@ static void translate_event(XEvent *xe)
         break;
     case Expose:
         /* Repaint from the last presented pixels; the app is not involved. */
-        if (w->pending_width == w->width && w->pending_height == w->height) {
+        if (w->gl != NULL) {
+            if (xe->xexpose.count == 0) {
+                x11_gl_redraw(w);   /* the whole: the back buffer is undefined */
+            }
+        } else if (w->pending_width == w->width && w->pending_height == w->height) {
             put_rect(w, xe->xexpose.x, xe->xexpose.y, xe->xexpose.width, xe->xexpose.height);
             if (xe->xexpose.count == 0) {
                 XFlush(g_x11.dpy);

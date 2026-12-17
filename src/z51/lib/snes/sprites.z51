@@ -1,0 +1,264 @@
+/// sprites.z51 — the SNES's hardware sprites: 128 of them over the screen (the lower number in
+/// front of the others), each 8 x 8 pixels (small) or 16 x 16 (large: snes_set_oam_sprite_size)
+/// of the sprites' tiles (0-511, tiles.z51's form; a large one's tiles n, n + 1, n + 16 and
+/// n + 17), in one of the 8 sprites' palettes (their color 0 shows what is behind), flipped, in
+/// front of the background or behind it as its attributes say. At most 32 on a line (and 34 of
+/// their tiles): the PPU leaves out the others there.
+///
+/// The sprites are a copy in the RAM, snes_oam, which the start-up's NMI gives the PPU each frame
+/// by DMA (the start-up hides them all: y F0h): what a function sets shows from the next frame.
+/// x (-256 to 255: a word) and y (0-255; past 223 hidden) are the sprite's top left corner.
+///
+/// The sprites made of them (D-102: images of pieces of 8 x 8 or 16 x 16, shown or hidden,
+/// snes_update_sprites once a frame) take the hardware sprites from 0 on.
+import "snes/screen"
+import "snes/tiles"
+
+/// a hardware sprite, as the PPU takes it: its x's low byte, its y, its tile's low byte, its
+/// attributes (the tile's bit 8 in bit 0, the palette in bits 1-3)
+struct SnesOamSprite {
+    x: byte
+    y: byte
+    tile: byte
+    attributes: byte
+}
+
+/// the PPU's table: the sprites, then 2 bits each (bit 0 x's bit 8, bit 1 large), 4 a byte
+struct SnesOam {
+    sprites: SnesOamSprite[128]
+    high: byte[32]
+}
+
+/// the hardware sprites, the NMI's to give the PPU
+var snes_oam: SnesOam
+
+const SNES_SPRITE_COUNT = 128
+/// a sprite's attributes: its palette (0-7) and these (priority 0, the start's, behind every
+/// background tile; 3 in front of them all)
+const SNES_SPRITE_PRIORITY_1 = 0x10
+const SNES_SPRITE_PRIORITY_2 = 0x20
+const SNES_SPRITE_PRIORITY_3 = 0x30
+const SNES_SPRITE_FLIP_X = 0x40
+const SNES_SPRITE_FLIP_Y = 0x80
+
+/// a hardware sprite's y that hides it (under the screen)
+const _HIDDEN = 0xF0
+
+/// n sprite tiles from `first` (0-511), 32 bytes each (tiles.z51's), from `data`
+fn snes_set_sprite_tiles(first: word, data: *byte, n: word) {
+    snes_copy_to_vram(SNES_VRAM_SPRITE_TILES + (first << 4), data, n << 5)
+}
+
+/// n sprite tiles from `first` (0-511) with two colors (0-15), from 8 bytes each
+fn snes_set_mono_sprite_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    snes_set_mono_vram(SNES_VRAM_SPRITE_TILES + (first << 4), data, n, ink, paper)
+}
+
+/// sprite s's x's bit 8 in the table's second part
+fn _set_x_high(s: byte, x: word) {
+    var shift: byte = (s & 3) << 1
+    var i: byte = s >> 2
+    snes_oam.high[i] = snes_oam.high[i] & ~(1 << shift) | (lo(x >> 8) & 1) << shift
+}
+
+/// sprite s (0-127) shown at (x, y) with sprite tile n (0-511) and attributes a (its palette
+/// 0-7, SNES_SPRITE_PRIORITY_, SNES_SPRITE_FLIP_X, SNES_SPRITE_FLIP_Y)
+fn snes_put_oam_sprite(s: byte, x: word, y: byte, n: word, a: byte = 0) {
+    snes_oam.sprites[s].x = lo(x)
+    snes_oam.sprites[s].y = y
+    snes_oam.sprites[s].tile = lo(n)
+    snes_oam.sprites[s].attributes = a & 0xF0 | (a & 7) << 1 | hi(n) & 1
+    _set_x_high(s, x)
+}
+
+/// sprite s moved to (x, y), its tile and attributes kept
+fn snes_move_oam_sprite(s: byte, x: word, y: byte) {
+    snes_oam.sprites[s].x = lo(x)
+    snes_oam.sprites[s].y = y
+    _set_x_high(s, x)
+}
+
+/// sprite s's tile (0-511)
+fn snes_set_oam_sprite_tile(s: byte, n: word) {
+    snes_oam.sprites[s].tile = lo(n)
+    snes_oam.sprites[s].attributes = snes_oam.sprites[s].attributes & 0xFE | hi(n) & 1
+}
+
+/// sprite s's attributes (snes_put_oam_sprite's)
+fn snes_set_oam_sprite_attributes(s: byte, a: byte) {
+    snes_oam.sprites[s].attributes = a & 0xF0 | (a & 7) << 1 | snes_oam.sprites[s].attributes & 1
+}
+
+/// sprite s large (16 x 16) or small (8 x 8, the start's)
+fn snes_set_oam_sprite_size(s: byte, large: bool) {
+    var bit: byte = 2 << ((s & 3) << 1)
+    var i: byte = s >> 2
+    snes_oam.high[i] &= ~bit
+    if large { snes_oam.high[i] |= bit }
+}
+
+/// sprite s hidden (snes_put_oam_sprite or snes_move_oam_sprite shows it again)
+fn snes_hide_oam_sprite(s: byte) {
+    snes_oam.sprites[s].y = _HIDDEN
+}
+
+/// every sprite hidden
+fn snes_hide_all_oam_sprites() {
+    for s in 0..<SNES_SPRITE_COUNT { snes_oam.sprites[s].y = _HIDDEN }
+}
+
+// ---- The sprites (D-102): images made of the hardware sprites
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+
+/// an image made of sprite tiles: `w` by `h` pieces of 8 x 8 (each pixel one of a sprites'
+/// palette's colors, 0 what is behind), its sprite tiles from `tile` on (by rows), their bytes
+/// at `data`, set there by snes_load_image; its pieces' attributes (their palette, priority,
+/// flips: a flipped image's pieces keep their places). With SNES_IMAGE_LARGE its pieces are
+/// 16 x 16 (one hardware sprite each, large): piece by piece (by rows) each takes tiles n,
+/// n + 1, n + 16 and n + 17 (its bytes those four's, in that order), the next n + 2, or n + 18
+/// past the tiles' row of 16 (from a `tile` whose bits 0 and 4 are clear: imgconv --piece 16)
+struct SnesImage {
+    w: byte
+    h: byte
+    tile: word
+    data: *byte
+    attributes: byte
+}
+
+/// a sprite: what the program set
+struct _Sprite {
+    shown: bool
+    image: *SnesImage
+    x: byte
+    y: byte
+}
+
+/// an image's attributes: its pieces 16 x 16
+const SNES_IMAGE_LARGE = 0x08
+
+var _spr: _Sprite[SPRITES]
+/// the sprite whose pieces come first (the turns: it moves on while the PPU leaves sprites out),
+/// whether the turns are taken, the hardware sprites the last update took
+var _first: byte
+var _turns: bool = true
+var _used: byte
+
+/// image img's tiles into the VRAM (snes_set_sprite_tiles's, from its `tile` on)
+fn snes_load_image(img: *SnesImage) {
+    var n: word = (word)(img->w * img->h)
+    if img->attributes & SNES_IMAGE_LARGE == 0 {
+        snes_set_sprite_tiles(img->tile, img->data, n)
+        return
+    }
+    var t: word = img->tile
+    var d: *byte = img->data
+    while n != 0 {
+        snes_set_sprite_tiles(t, d, 2)
+        snes_set_sprite_tiles(t + 16, d + 64, 2)
+        d += 128
+        t += 2
+        if lo(t) & 15 == 0 { t += 16 }
+        n -= 1
+    }
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn snes_set_sprite_image(s: byte, img: *SnesImage) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y); its pieces past the right edge or the bottom are not
+/// shown
+fn snes_set_sprite_pos(s: byte, x: byte, y: byte) {
+    _spr[s].x = x
+    _spr[s].y = y
+}
+
+/// sprite s shown (its image set, and loaded, first)
+fn snes_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn snes_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites always in their order: more than the PPU shows on a line, those after are left
+/// out there (the default: they take turns, a frame each)
+fn snes_set_sprites_no_turns() {
+    _turns = false
+    _first = 0
+}
+
+/// sprite p's pieces into the hardware sprites from k (x's bit 8 clear; large for an image of
+/// SNES_IMAGE_LARGE), those on the screen, while there are sprites; the one after them
+fn _pieces(p: *_Sprite, k: byte): byte {
+    var img: *SnesImage = p->image
+    var y: byte = p->y
+    var t: word = img->tile
+    var a: byte = img->attributes & 0xF0 | (img->attributes & 7) << 1
+    var size: byte = 8
+    var step: word = 1
+    var wrap: word = 0
+    var large: byte = 0
+    var edge: byte = 248
+    if img->attributes & SNES_IMAGE_LARGE != 0 {
+        size = 16
+        step = 2
+        wrap = 16
+        large = 2
+        edge = 240
+    }
+    for row in 0..<img->h {
+        if y >= SNES_SCREEN_H { return k }
+        var x: byte = p->x
+        var on: bool = true
+        for col in 0..<img->w {
+            if on {
+                snes_oam.sprites[k].x = x
+                snes_oam.sprites[k].y = y
+                snes_oam.sprites[k].tile = lo(t)
+                snes_oam.sprites[k].attributes = a | hi(t) & 1
+                var shift: byte = (k & 3) << 1
+                var i: byte = k >> 2
+                snes_oam.high[i] = snes_oam.high[i] & ~(3 << shift) | large << shift
+                k += 1
+                if k == SNES_SPRITE_COUNT { return k }
+                if x >= edge { on = false }
+                x += size
+            }
+            t += step
+            if lo(t) & 15 == 0 { t += wrap }
+        }
+        if y >= edge { return k }
+        y += size
+    }
+    return k
+}
+
+/// the sprites on the screen as the program left them: their pieces in the hardware sprites from
+/// 0, sprite 0's first (in front), the rest hidden; with turns, while the PPU left sprites out on
+/// a line (its flags as the NMI read them), the first sprite moves on a frame each. The hardware
+/// sprites are the sprites': snes_put_oam_sprite on one of them lasts until the next update.
+fn snes_update_sprites() {
+    if _turns && snes_ppu_status & 0xC0 != 0 {
+        _first += 1
+        if _first == SPRITES { _first = 0 }
+    }
+    var k: byte = 0
+    var s: byte = _first
+    for n in 0..<SPRITES {
+        if _spr[s].shown && k < SNES_SPRITE_COUNT { k = _pieces(&_spr[s], k) }
+        s += 1
+        if s == SPRITES { s = 0 }
+    }
+    var used: byte = k
+    while k < _used {
+        snes_oam.sprites[k].y = _HIDDEN
+        k += 1
+    }
+    _used = used
+}

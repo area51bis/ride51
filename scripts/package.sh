@@ -15,7 +15,8 @@
 #   2. each program's --version, and on Linux the newest glibc it needs;
 #   3. OUT/ride51-<version>/: the programs, data/ (the ROMs too, from the
 #      source's data/zx), examples/, manual/ and the files below;
-#   4. the archive (linux, macos: .tar.xz; windows: .zip) and its .sha256, their names
+#   4. the archive (linux: .tar.xz; macos: .tar.gz, which
+#      Archive Utility opens on every version; windows: .zip) and its .sha256, their names
 #      written to OUT/assets, one per line.
 # The tests are not run (D-074: they are passed while working).
 #
@@ -99,7 +100,7 @@ build_macos() {
     BIN=build/clang-release/bin
     EXE=""
     for program in "${PROGRAMS[@]}"; do strip "$(path_of "$program")"; done
-    ARCHIVE="$NAME-macos-$arch.tar.xz"
+    ARCHIVE="$NAME-macos-$arch.tar.gz"
 }
 
 case "$HOST" in
@@ -143,8 +144,10 @@ done
 # ---- 4. The archive ----------------------------------------------------------
 
 rm -f "$OUT/$ARCHIVE" "$OUT/$ARCHIVE.sha256"
-if [[ $HOST != windows ]]; then
+if [[ $HOST == linux ]]; then
     tar -C "$OUT" -cJf "$OUT/$ARCHIVE" "$NAME"
+elif [[ $HOST == macos ]]; then
+    tar -C "$OUT" -czf "$OUT/$ARCHIVE" "$NAME"
 else
     # Windows' own tar makes the zip (by its name): standard '/' paths.
     "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -c -f "$(cygpath -w "$OUT/$ARCHIVE")" \

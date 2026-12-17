@@ -12,6 +12,7 @@
  *   <program dir>/config/<app>/      user configuration of program <app>
  *   <program dir>/config/themes/     the user's themes, every program's (D-078)
  *   <program dir>/tools/             toolchains installed by the IDE
+ *   <program dir>/examples/          the shipped example projects
  *   <program dir>/recovery/          editor recovery files
  *
  * Project files never go here: they live in each project's directory.
@@ -36,6 +37,7 @@ CORE_EXTERN_C_BEGIN
     X(CONFIG,   "config",   true)  \
     X(USER_THEMES, "config/themes", false) \
     X(TOOLS,    "tools",    false) \
+    X(EXAMPLES, "examples", false) \
     X(RECOVERY, "recovery", false)
 
 typedef enum AppDir {
@@ -45,9 +47,15 @@ typedef enum AppDir {
     APP_DIR_COUNT
 } AppDir;
 
-/* Absolute path of directory `which`. `app_name` ("ride51", "zx51") names the
+/* Absolute path of directory `which`. `app_name` ("ride51", "ride-zx") names the
  * per-program subdirectory of APP_DIR_CONFIG and is ignored for the others. */
 CoreStatus app_dir(AppDir which, const char *app_name, CoreStrBuf *out, CoreError *err);
+
+/* Tests only: APP_DIR_CONFIG is `path` (an absolute directory, under the tests' own) instead,
+ * in this process alone (a program it starts keeps its own); NULL puts it back. So the
+ * programs' windows a test makes keep their settings there, never in the real ones. Call it
+ * before any other thread runs. */
+void app_dir_set_config(const char *path);
 
 /* Reads file `name` of directory `which` (one without a program's name) whole, NUL-terminated
  * (core_free it). The programs' own files (D-078): an error names the file. */

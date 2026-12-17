@@ -61,18 +61,27 @@ fn main() {
 
 **In RIDE51**: **File ▸ New project...**, the ZX Spectrum and the Z51
 toolchain, with a first source; that source is the program. **Run ▸ Run**
-(Shift+F10) builds it and runs it in zx51; **Run ▸ Debug** (Shift+F9)
+(Shift+F10) builds it and runs it in ride-zx; **Run ▸ Debug** (Shift+F9)
 runs it under the debugger, line by line. The editor marks errors and
 warnings as you type and shows each line's T-states in the margin
 (the margin's context menu, or Settings ▸ Editor). The examples in
 `examples/z51` are Z51 projects, each built for the Spectrum, the CPC and the MSX
-(`sprites` also for the Master System).
+(all but `lines` and `mask`, which draw on a bitmap, also for the Master System and
+the Game Gear; `clock` and `tune` also for the NES; all also for the C64, `lines`, `mask`,
+`colors` and `sprites` on its bitmap). Each machine also has short
+examples of its own hardware in `examples/<machine>/z51-*`: the Spectrum's
+beeper, the ZX81's characters, the CPC's palette, hardware scroll and
+interrupts, the MSX's AY envelope, the Master System's tiles and line
+interrupt, the Game Gear's colors, the SG-1000's tiles' lines, the
+ColecoVision's keypad, the NES's scroll and DMC, the SNES's HDMA, mode 7
+and mosaic, the C64's raster, SID and raster interrupts, and the Atari's
+tiles and display list interrupts.
 
 **From the command line**:
 
 ```
 z51c -o hello.tap hello.z51
-zx51 hello.tap
+ride-zx hello.tap
 ```
 
 `z51c` writes a snapshot (`.sna`, the default), a tape (`.tap`, with its

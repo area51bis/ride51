@@ -1,0 +1,363 @@
+/// screen.z51 — the Game Boy's screen: 160 x 144 pixels, the background's 20 x 18 cells of 8 x 8
+/// pixels seen through a map of 32 x 32 (the scroll moves the view, round its edges), each cell a
+/// tile of 4 colors (tiles.z51); the window over it (a map of its own from a corner, not
+/// scrolled); 40 sprites (sprites.z51). The colors are 4 shades of the palettes (gb_set_shades)
+/// or, on the Color, 8 palettes of 4 of its 32768 colors each for the background and 8 for the
+/// sprites (gb_set_palette, a cell's own: gb_set_attribute). The start-up shows the background
+/// (its tiles as tiles.z51 numbers them, the map at 9800h), the window's map at 9C00h. The shades
+/// and palettes are the program's: the boot ROM leaves the background's shades white and black
+/// (FCh), the sprites' unset, and on the Color every background palette white, the sprites'
+/// black; gb_set_grays sets them all white to black.
+///
+/// The VRAM: the tiles at 8000h-97FFh (384 of 16 bytes), the maps at 9800h and 9C00h (a byte a
+/// cell), on the Color a second bank (more tiles; the cells' attributes under the maps).
+///
+/// The VRAM (and the Color's palettes) can be written only while the PPU does not draw (its mode
+/// 0, 1 or 2): these functions wait for that before each byte, the VBlank's interrupt held
+/// meanwhile (taken after the byte when it comes: gb_vram_held). Screen off
+/// (gb_set_screen_visible(false)), no wait: load the tiles and the maps so, then show it.
+
+/// the PPU's registers
+const GB_LCDC = 0xFF40
+const GB_STAT = 0xFF41
+const GB_SCY = 0xFF42
+const GB_SCX = 0xFF43
+const GB_LY = 0xFF44
+const GB_LYC = 0xFF45
+const GB_DMA = 0xFF46
+const GB_BGP = 0xFF47
+const GB_OBP0 = 0xFF48
+const GB_OBP1 = 0xFF49
+const GB_WY = 0xFF4A
+const GB_WX = 0xFF4B
+/// the Color's: the VRAM's bank, the palettes' index and data
+const GB_VBK = 0xFF4F
+const GB_BCPS = 0xFF68
+const GB_BCPD = 0xFF69
+const GB_OCPS = 0xFF6A
+const GB_OCPD = 0xFF6B
+
+/// LCDC's bits
+const GB_LCDC_ON = 0x80
+const GB_LCDC_WINDOW_MAP = 0x40
+const GB_LCDC_WINDOW = 0x20
+const GB_LCDC_TILES_8000 = 0x10
+const GB_LCDC_MAP = 0x08
+const GB_LCDC_SPRITES_8X16 = 0x04
+const GB_LCDC_SPRITES = 0x02
+const GB_LCDC_BACKGROUND = 0x01
+
+/// the VRAM
+const GB_VRAM_TILES = 0x8000
+const GB_VRAM_MAP = 0x9800
+const GB_VRAM_WINDOW_MAP = 0x9C00
+
+/// the cells seen, the map's
+const GB_COLUMNS = 20
+const GB_ROWS = 18
+const GB_MAP_SIZE = 32
+/// the screen's pixels across and down
+const GB_SCREEN_W: byte = 160
+const GB_SCREEN_H: byte = 144
+/// the frames a second (59.73: the VBlank's interrupt, halt())
+const GB_FRAME_RATE = 60
+
+/// the shades (gb_set_shades)
+const GB_WHITE = 0
+const GB_LIGHT_GRAY = 1
+const GB_DARK_GRAY = 2
+const GB_BLACK = 3
+
+/// the palettes' first colors (gb_set_palette): the background's 8 of 4 colors, the sprites'
+const GB_PALETTE_BACKGROUND = 0
+const GB_PALETTE_SPRITES = 32
+
+/// the models (gb_get_model): the Game Boy (and the Super Game Boy), the Pocket (and the Super
+/// Game Boy 2), the Color (and the Advance)
+const GB_DMG = 0x01
+const GB_POCKET = 0xFF
+const GB_COLOR = 0x11
+
+/// the boot ROM's A, which says the model (the start-up keeps it)
+var gb_model: byte
+
+/// the model: GB_DMG, GB_POCKET or GB_COLOR
+inline fn gb_get_model(): byte {
+    return gb_model
+}
+
+/// whether it is a Color (or an Advance): its palettes, the attributes, the VRAM's second bank
+inline fn gb_is_color(): bool {
+    return gb_model == GB_COLOR
+}
+
+/// 1 while a byte is being written to the VRAM: the start-up's VBlank handler, coming then, only
+/// sets gb_vblank_late, and the writer runs it after the byte (the start-up clears both)
+var gb_vram_held: byte @ 0xFF88
+var gb_vblank_late: byte @ 0xFF89
+
+/// the VBlank's handler that came while held, now (from the functions below: A and F changed)
+asm fn _vblank_late() {
+    xor a
+    ldh (gb_vblank_late),a
+    di
+    push af
+    jp @vblank.now      ; (its RETI returns from here, the interrupts on again)
+}
+
+/// a byte of the VRAM written when the PPU lets it (A and F changed)
+asm fn gb_write_vram(a: word in HL, v: byte in E) {
+    ld a,1
+    ldh (gb_vram_held),a
+wait:
+    ldh a,(0xFF41)
+    and 2
+    jr nz,wait
+    ld (hl),e
+    xor a
+    ldh (gb_vram_held),a
+    ldh a,(gb_vblank_late)
+    or a
+    ret z
+    jp _vblank_late
+}
+
+/// a byte of the VRAM
+asm fn gb_read_vram(a: word in HL): byte in A {
+    ld a,1
+    ldh (gb_vram_held),a
+wait:
+    ldh a,(0xFF41)
+    and 2
+    jr nz,wait
+    ld e,(hl)
+    xor a
+    ldh (gb_vram_held),a
+    ldh a,(gb_vblank_late)
+    or a
+    call nz,_vblank_late
+    ld a,e
+    ret
+}
+
+/// n VRAM bytes from `a` all v
+asm fn gb_fill_vram(a: word in HL, v: byte in E, n: word in BC) {
+    ld a,b
+    or c
+    ret z
+fill:
+    ld a,1
+    ldh (gb_vram_held),a
+wait:
+    ldh a,(0xFF41)
+    and 2
+    jr nz,wait
+    ld (hl),e
+    inc hl
+    xor a
+    ldh (gb_vram_held),a
+    ldh a,(gb_vblank_late)
+    or a
+    call nz,_vblank_late
+    dec bc
+    ld a,b
+    or c
+    jr nz,fill
+    ret
+}
+
+/// n bytes from `src` to the VRAM at `a`
+asm fn gb_copy_to_vram(a: word in HL, src: *byte in DE, n: word in BC) {
+    ld a,b
+    or c
+    ret z
+copy:
+    ld a,1
+    ldh (gb_vram_held),a
+wait:
+    ldh a,(0xFF41)
+    and 2
+    jr nz,wait
+    ld a,(de)
+    ld (hl+),a
+    inc de
+    xor a
+    ldh (gb_vram_held),a
+    ldh a,(gb_vblank_late)
+    or a
+    call nz,_vblank_late
+    dec bc
+    ld a,b
+    or c
+    jr nz,copy
+    ret
+}
+
+/// n bytes of the VRAM at `a` to `dst`
+asm fn gb_copy_from_vram(a: word in HL, dst: *byte in DE, n: word in BC) {
+    ld a,b
+    or c
+    ret z
+copy:
+    ld a,1
+    ldh (gb_vram_held),a
+wait:
+    ldh a,(0xFF41)
+    and 2
+    jr nz,wait
+    ld a,(hl+)
+    ld (de),a
+    inc de
+    xor a
+    ldh (gb_vram_held),a
+    ldh a,(gb_vblank_late)
+    or a
+    call nz,_vblank_late
+    dec bc
+    ld a,b
+    or c
+    jr nz,copy
+    ret
+}
+
+/// the VRAM's bank on the Color (0 or 1: its tiles and the cells' attributes) the functions
+/// above write; 0 is the start's (the interrupt fn writes the one set)
+inline fn gb_set_vram_bank(b: byte) {
+    mem[GB_VBK] = b
+}
+
+/// the screen shown (the start's) or off (white, the VRAM free): turned off in the blank (the
+/// PPU allows it only then), on at once
+fn gb_set_screen_visible(on: bool) {
+    if on {
+        mem[GB_LCDC] |= GB_LCDC_ON
+        return
+    }
+    if mem[GB_LCDC] & GB_LCDC_ON == 0 { return }
+    while mem[GB_LY] < 144 {}
+    mem[GB_LCDC] ^= GB_LCDC_ON
+}
+
+/// whether the screen is shown
+inline fn gb_is_screen_visible(): bool {
+    return mem[GB_LCDC] & GB_LCDC_ON != 0
+}
+
+/// LCDC's bits `mask` set (on) or cleared (the window, the sprites, their size, the maps)
+fn gb_set_lcdc_bits(mask: byte, on: bool) {
+    if on {
+        mem[GB_LCDC] |= mask
+    } else {
+        mem[GB_LCDC] &= ~mask
+    }
+}
+
+/// the shades of the background's colors 0-3 (GB_WHITE...), each 2 bits from bit 0: 0xE4 is 0
+/// white to 3 black (the boot ROM leaves 0xFC)
+inline fn gb_set_shades(s: byte) {
+    mem[GB_BGP] = s
+}
+
+/// the shades of sprite palette 0 or 1's colors (0 is clear)
+inline fn gb_set_sprite_shades(p: byte, s: byte) {
+    mem[GB_OBP0 + (word)(p & 1)] = s
+}
+
+/// the Color's four grays, white first: the shades' colors (GB_WHITE...)
+const GB_GRAYS: word[4] = [0x7FFF, 0x56B5, 0x294A, 0x0000]
+
+/// the shades white, light gray, dark gray and black (0xE4) for the background and both sprite
+/// palettes, and on the Color the background's palette 0 and the sprites' 0 and 1 those grays
+fn gb_set_grays() {
+    gb_set_shades(0xE4)
+    gb_set_sprite_shades(0, 0xE4)
+    gb_set_sprite_shades(1, 0xE4)
+    gb_set_palette(GB_PALETTE_BACKGROUND, &GB_GRAYS[0], 4)
+    gb_set_palette(GB_PALETTE_SPRITES, &GB_GRAYS[0], 4)
+    gb_set_palette(GB_PALETTE_SPRITES + 4, &GB_GRAYS[0], 4)
+}
+
+/// a Color's color of red, green and blue (each 0-31)
+inline fn gb_get_rgb(r: byte, g: byte, b: byte): word {
+    return (word)r | (word)g << 5 | (word)b << 10
+}
+
+/// n colors of the Color's palettes from color `first` (0-31 the background's, 4 a palette;
+/// 32-63 the sprites'): gb_get_rgb's; nothing on the others. Each waits as the VRAM does.
+asm fn gb_set_palette(first: byte in A, colors: *word in DE, n: byte in B) {
+    inc b
+    dec b
+    ret z
+    ld c,0x68
+    bit 5,a
+    jr z,background
+    ld c,0x6A
+background:
+    and 31
+    add a,a
+    or 0x80             ; (BCPS's or OCPS's index, on by itself)
+    ldh (c),a
+    inc c
+    sla b               ; (2 bytes each)
+next:
+    ld a,1
+    ldh (gb_vram_held),a
+wait:
+    ldh a,(0xFF41)
+    and 2
+    jr nz,wait
+    ld a,(de)
+    ldh (c),a
+    inc de
+    xor a
+    ldh (gb_vram_held),a
+    ldh a,(gb_vblank_late)
+    or a
+    call nz,_vblank_late
+    dec b
+    jr nz,next
+    ret
+}
+
+// ---- the cells ----
+
+/// the map's row seen at the top (gb_scroll_up's), gb_get_name_addr's row 0
+var _top_row: byte
+
+/// the map's address of cell (x, y): x 0-31, y 0-31 from the row at the top
+fn gb_get_name_addr(x: byte, y: byte): word {
+    return GB_VRAM_MAP | (word)((y + _top_row) & 31) << 5 | (word)x
+}
+
+/// the window's map's address of cell (x, y) from its top left
+inline fn gb_get_window_name_addr(x: byte, y: byte): word {
+    return GB_VRAM_WINDOW_MAP | (word)y << 5 | (word)x
+}
+
+/// every cell of the map tile 0 (the tiles are kept)
+fn gb_clear_screen() {
+    gb_fill_vram(GB_VRAM_MAP, 0, 1024)
+}
+
+/// the cells up a row by the scroll: row 0 leaves at the top, row 18 comes in at the bottom,
+/// cleared
+fn gb_scroll_up() {
+    _top_row = (_top_row + 1) & 31
+    mem[GB_SCY] = _top_row * 8
+    gb_fill_vram(gb_get_name_addr(0, GB_ROWS - 1), 0, GB_MAP_SIZE)
+}
+
+/// the picture moved: the screen's top left at (x, y) of the map's 256 x 256 pixels (round its
+/// edges); the cells' rows from the map's first again
+fn gb_set_background_scroll(x: byte, y: byte) {
+    _top_row = 0
+    mem[GB_SCX] = x
+    mem[GB_SCY] = y
+}
+
+/// the window's top left on the screen at (x, y) (0-166, 0-143), shown or not
+fn gb_set_window(x: byte, y: byte, on: bool = true) {
+    mem[GB_WX] = x + 7
+    mem[GB_WY] = y
+    gb_set_lcdc_bits(GB_LCDC_WINDOW, on)
+}

@@ -1,6 +1,7 @@
 # The PC's hardware a DOS game programs straight (D-091): the video modes, the VGA, the
-# timer, the interrupt controller, the keyboard, the speaker, the Sound Blaster and the
-# OPL2; checked against dos51 (src/emu/pc). The format: ide/help/IDEHelpBook.h.
+# CGA's composite colors and snow, the MDA and the Hercules (D-126), the timer, the
+# interrupt controller, the keyboard, the speaker, the Sound Blaster and the OPL2; checked
+# against ride-dos (src/emu/pc). The format: ide/help/IDEHelpBook.h.
 book PC hardware
 shelf MS-DOS
 place 44
@@ -13,6 +14,7 @@ text
 
     - the video modes and how their memory is laid out;
     - the VGA: its palette, its retrace, its registers;
+    - the MDA and the Hercules;
     - the timer, the interrupt controller, the keyboard, the speaker;
     - the Sound Blaster and the OPL2.
 
@@ -31,7 +33,7 @@ syntax
     04h   320 × 200   4        B800h    CGA, EGA, VGA
     05h   320 × 200   4        B800h    CGA, EGA, VGA    cyan, red, white
     06h   640 × 200   2        B800h    CGA, EGA, VGA
-    07h   80 × 25     mono     B000h    VGA              text
+    07h   80 × 25     mono     B000h    MDA, Hercules, VGA  text
     0Dh   320 × 200   16       A000h    EGA, VGA         planes
     0Eh   640 × 200   16       A000h    EGA, VGA         planes
     0Fh   640 × 350   mono     A000h    VGA              planes 0 and 2
@@ -41,7 +43,9 @@ syntax
     13h   320 × 200   256      A000h    VGA              a byte a pixel
 text
     The modes that [[INT 10h]] AH=00h sets, and the cards that have each. The machine's
-    video is one of CGA, EGA, VGA or SVGA; an SVGA has every VGA mode, and the [[VESA]] ones.
+    video is one of CGA, EGA, VGA, SVGA, MDA or Hercules; an SVGA has every VGA mode, and the
+    [[VESA]] ones. The MDA and the Hercules have mode 07h only; the Hercules' graphics are set
+    by the program ([[Hercules graphics]]).
 
     The VGA's text modes have 400 scan lines (8 × 16 characters). INT 10h AH=12h BL=30h
     chooses 200 (AL=0, 8 × 8, as the CGA), 350 (AL=1, 8 × 14, as the EGA) or 400 (AL=2) for
@@ -159,8 +163,9 @@ text
 
     - 80 COL (bit 0): text in 80 columns.
     - GRAPHICS (bit 1): a graphics mode.
-    - NO BURST (bit 2): no color burst. In 320 × 200 it gives the cyan, red and white
-      palette (mode 05h).
+    - NO BURST (bit 2): no color burst: a composite monitor shows grey. In 320 × 200 it gives
+      the cyan, red and white palette (mode 05h). The BIOS's mode 06h sets it too
+      ([[CGA composite colors]]).
     - VIDEO (bit 3): the picture on.
     - 640 (bit 4): graphics of 640 × 200.
     - BLINK (bit 5): attributes blink; 0 gives 16 backgrounds in text.
@@ -170,7 +175,7 @@ example
             mov dx,3D8h
             mov al,09h        ; 80 columns, video on, blinking off
             out dx,al
-see Port 3D9h, CGA graphics, Text mode
+see Port 3D9h, CGA graphics, Text mode, CGA composite colors
 
 topic Port 3D9h
 also 3D9h, 0x3D9
@@ -184,8 +189,8 @@ text
         bit   7  6     5          4          3  2  1  0
               -  -  PALETTE    BRIGHT        COLOR
 
-    - COLOR (bits 0-3): in 320 × 200, color 0 (the background); in 640 × 200, the
-      foreground; in text, the border.
+    - COLOR (bits 0-3): in 320 × 200, color 0 (the background and the border); in 640 × 200,
+      the foreground (the border is black); in text, the border.
     - BRIGHT (bit 4): the palette's bright colors.
     - PALETTE (bit 5): 1 cyan, magenta, light grey; 0 green, red, brown.
 
@@ -243,6 +248,77 @@ example
             mov cx,8000
             rep stosw
 see Text mode, Port 3D8h, Port 3D4h
+
+topic CGA composite colors
+also artifact colors, composite
+syntax
+    pattern  color          pattern  color
+    0000     black          1000     brown
+    0001     dark green     1001     light green
+    0010     dark blue      1010     grey
+    0011     medium blue    1011     aqua
+    0100     red            1100     orange
+    0101     grey           1101     yellow
+    0110     magenta        1110     pink
+    0111     light blue     1111     white
+text
+    On a composite monitor or a TV, the CGA's colors come from its signal: four dots of 640
+    × 200 make one cycle of the color carrier, so each group of four pixels shows as one of
+    16 colors, by which of its dots are lit (the old card's; in white on black). The picture
+    is then 160 × 200 in 16 colors. 320 × 200 gives other colors the same way, a pair of
+    pixels at a time.
+
+    - The BIOS's mode 06h turns the color burst off (bit 2 of [[Port 3D8h]]): write 1Ah to
+      3D8h after INT 10h for colors.
+    - In 80-column text the card's sync is too short to carry the burst: the picture is grey
+      unless the border is brown (color 6, the burst's own phase) or the 6845's register 3
+      is 0.
+    - The new CGA (1985) adds more of R, G and B to the brightness: the same patterns, other
+      shades.
+
+    In ride-dos: Options ▸ Monitor (RGB, Composite, Composite (new CGA)); in RIDE51 the setting
+    Monitor.
+example
+            mov ax,0006h      ; 640 x 200
+            int 10h
+            mov dx,3D8h
+            mov al,1Ah        ; graphics, 640, video on: the burst on
+            out dx,al
+            mov dx,3D9h
+            mov al,0Fh        ; white
+            out dx,al
+            mov ax,0B800h
+            mov es,ax
+            xor di,di
+            mov al,44h        ; 0100 0100: two red pixels
+            mov cx,4000h
+            rep stosb
+see Port 3D8h, CGA graphics, CGA 160 × 100
+
+topic CGA snow
+also snow
+syntax
+    wait:   in al,dx          ; dx = 3DAh
+            test al,1
+            jz wait           ; until the beam leaves a line
+text
+    In 80-column text the CGA's memory is read for the picture all the time, and the CPU's
+    reads and writes take its place: while a character is drawn, an access puts the CPU's
+    byte on the screen instead, for that line. Many writes show as snow.
+
+    IBM's BIOS and careful programs write between lines, or in the vertical retrace (bit 3
+    of [[Port 3DAh]]), or turn the picture off while they fill it (bit 3 of [[Port 3D8h]]).
+    40-column text and graphics have no snow, nor do the EGA and VGA.
+example
+            mov dx,3DAh
+    line:   in al,dx
+            test al,1
+            jnz line          ; the beam on a line's retrace: wait for it to end
+    draw:   in al,dx
+            test al,1
+            jz draw           ; and for the next retrace
+            stosw             ; one character, unseen
+see Port 3DAh, Text mode
 
 topic CGA raster colors
 syntax
@@ -747,6 +823,133 @@ text
     Pixels are drawn through the graphics controller ([[Write modes]]) and the sequencer's
     map mask. The 16 colors go through the attribute controller's palette to the DAC.
 see Write modes, Port 3CEh, Mode 13h, EGA and VGA planes
+
+# ---------------------------------------------------------------------------------------
+section MDA and Hercules
+
+topic MDA text
+also MDA, B000h
+syntax
+    offset = (row * 80 + column) * 2      ; B000h, mode 07h
+text
+    IBM's Monochrome Display Adapter: 80 × 25 characters of 9 × 14 dots, 720 × 350, at B000h
+    (4K, seen again up to B7FFh). Two bytes a cell, as in [[Text mode]], but the attribute
+    gives brightness, not colors:
+
+        attribute   shows
+        00h         nothing (also 08h, 80h, 88h)
+        07h         normal
+        0Fh         bright
+        01h         underlined (09h bright)
+        70h         reverse: black on normal
+        87h         blinking (bit 7, with blinking on: bit 5 of [[Port 3B8h]])
+
+    Characters C0h-DFh (the lines) fill their ninth column; the others leave it blank. The
+    6845 is at 3B4h and 3B5h, as the CGA's at [[Port 3D4h]].
+example
+            mov ax,0B000h
+            mov es,ax
+            mov di,(12 * 80 + 40) * 2
+            mov ax,7041h      ; 'A' in reverse
+            stosw
+see Port 3B8h, Port 3BAh, Hercules graphics
+
+topic Port 3B8h
+also 3B8h, 0x3B8
+syntax
+    mov dx,3B8h
+    mov al,value
+    out dx,al
+text
+    The MDA's and the Hercules' mode control. It cannot be read.
+
+        bit    7     6    5      4     3      2     1         0
+             PAGE    -  BLINK    -   VIDEO    -  GRAPHICS  HIGH RES
+
+    - HIGH RES (bit 0): set it.
+    - GRAPHICS (bit 1, Hercules): [[Hercules graphics]], once [[Port 3BFh]] allows them.
+    - VIDEO (bit 3): the picture on.
+    - BLINK (bit 5): attributes blink; 0 gives a bright reverse with bit 7.
+    - PAGE (bit 7, Hercules): the page at B800h shown, once 3BFh allows it.
+example
+            mov dx,3B8h
+            mov al,8Ah        ; graphics, video on, page 1
+            out dx,al
+see Port 3BFh, Hercules graphics, MDA text
+
+topic Port 3BAh
+also 3BAh, 0x3BA
+syntax
+    mov dx,3BAh
+    in al,dx
+text
+    The MDA's and the Hercules' status.
+
+    - Bit 0: set during a line's retrace.
+    - Bit 7 (Hercules): 0 during the vertical retrace. On the MDA it does not change: a
+      program tells the Hercules by watching it change.
+example
+            mov dx,3BAh
+            in al,dx
+            mov ah,al
+            mov cx,8000h
+    look:   in al,dx
+            xor al,ah
+            test al,80h
+            jnz hercules      ; bit 7 changed: a Hercules
+            loop look
+see Port 3B8h, Hercules graphics
+
+topic Port 3BFh
+also 3BFh, 0x3BF
+syntax
+    mov dx,3BFh
+    mov al,value
+    out dx,al
+text
+    The Hercules' configuration switch. It cannot be read.
+
+    - Bit 0: graphics allowed (bit 1 of [[Port 3B8h]]).
+    - Bit 1: the second page, at B800h, in memory and allowed (bit 7 of 3B8h). Without it,
+      B800h is free for a CGA beside the card.
+example
+            mov dx,3BFh
+            mov al,3          ; graphics and both pages
+            out dx,al
+see Port 3B8h, Hercules graphics
+
+topic Hercules graphics
+syntax
+    offset = (y & 3) * 2000h + (y >> 2) * 90 + x / 8    ; B000h, or B800h (page 1)
+text
+    720 × 348, one bit a pixel (bit 7 the leftmost), 90 bytes a line, in four banks of 8K:
+    lines 0, 4, 8... in the first, 1, 5, 9... in the second, and so on. There is no BIOS
+    mode: the program allows graphics ([[Port 3BFh]]), turns the picture off, programs the
+    6845 and turns it on in graphics ([[Port 3B8h]]).
+
+        register  0    1    2    3    4    5    6    7    8    9
+        value     35h  2Dh  2Eh  07h  5Bh  02h  57h  57h  02h  03h
+example
+            mov dx,3BFh
+            mov al,1
+            out dx,al         ; graphics allowed
+            mov dx,3B8h
+            mov al,02h
+            out dx,al         ; graphics, the picture off
+            mov dx,3B4h
+            mov si,offset regs
+            xor bx,bx
+    next:   mov al,bl
+            mov ah,[si+bx]
+            out dx,ax         ; the 6845's registers 0-9
+            inc bx
+            cmp bx,10
+            jb next
+            mov dx,3B8h
+            mov al,0Ah
+            out dx,al         ; graphics, the picture on
+    regs    db 35h,2Dh,2Eh,07h,5Bh,02h,57h,57h,02h,03h
+see Port 3B8h, Port 3BFh, Port 3BAh, MDA text
 
 # ---------------------------------------------------------------------------------------
 section Timer, interrupts and keyboard

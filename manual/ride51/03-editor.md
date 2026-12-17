@@ -13,7 +13,7 @@ Undo brings back the text before. If you had changes there too, RIDE51 asks
 which to keep, and it asks before saving over a file changed outside.
 
 **Languages** with syntax coloring: C, C++, x86 assembly (NASM and MASM
-syntax), Z80 assembly (SjASMPlus, z88dk), 6502 assembly (asm6f, ca65),
+syntax), Z80 assembly (SjASMPlus, z88dk), 6502 assembly (asm6f, ca65, MADS),
 Z51, DOS batch, INI (and `CONFIG.SYS`), JSON. The language comes from the
 file's name; an assembler's file (`.asm`, `.inc`, `.s`) is in the
 assembly of the project's machine (of its active target). File ▸ File
@@ -41,6 +41,18 @@ File ▸ File properties.
   Ctrl+Shift+W goes back.
 - Matching brace highlighted; line numbers, whitespace, indent guides and
   a right margin, each optional.
+- **Code folding**: blocks (braces, comments of several lines, `#if` ...
+  `#endif`, an assembler's macros, conditionals, procedures and
+  structures) fold with a click on the marker left of the text, or with
+  Edit ▸ Folding (Ctrl++ and Ctrl+-; with Shift, every block). A folded
+  block shows `...`; the cursor skips it, and it opens when the cursor
+  goes into it.
+- **Inline expansions** (Z51): the marker beside an `#include` or a text
+  `embed` opens what it puts in (the file, or its commands' output) under
+  the line, on another background and read-only; the marker or Collapse
+  closes it. The errors in an included file are marked on its `#include`
+  and on their lines when it is open; Ctrl+click on a name the file
+  declares opens it at that name, marked until you move the cursor.
 
 ## Code assistance
 
@@ -53,7 +65,8 @@ structures, and those of the files included):
 - **Parameter info**: the signature of the function being called, the
   current parameter marked.
 - **Quick documentation**: resting the pointer on a name shows its
-  declaration and its comment.
+  declaration and its comment, with the comment's image under it (Z51:
+  `/// \image ship.png`; imgconv's sprites show theirs).
 - **Errors as you type** (Z51): the compiler's errors and warnings
   underlined, their message on the pointer.
 - **T-states** (Z51): each line's cycle count beside its number; the
@@ -67,8 +80,9 @@ structures, and those of the files included):
 - **Find in files** and **Replace in files**: in the project or a folder,
   the results in the Find panel.
 - **Go to declaration** (Ctrl+B, or Ctrl+click on a name): a function's
-  body, then its prototype. On an `#include`, an `import` or an
-  assembler's `include`, the file it brings in.
+  body, then its prototype; in assembly, a label of another source of the
+  project too. On an `#include`, an `import` or an assembler's `include`,
+  the file it brings in.
 - **Go to file**, **Recent files** (Ctrl+E: the files you were in, the
   last one first), **Go to symbol** (any declaration of the project) and
   **File structure** (the current file's), filtered by typing.
@@ -89,9 +103,10 @@ The **Help** panel is a reference at hand, as Borland C++'s help was:
   of z88dk's library, a keyword,
   type, built-in function or directive of Z51 (`while`, `fix`, `#if`),
   a name of the Z51 library (the one of the machine the program is for),
-  a Z80 instruction (its forms with their bytes, T-states and flags) or
-  an x86 one (its forms, opcodes and the 386's and 486's cycles), a
-  directive of SjASMPlus, z80asm, NASM or wasm (the assembler that builds
+  a Z80 instruction (its forms with their bytes, T-states and flags), an
+  x86 one (its forms, opcodes and the 386's and 486's cycles) or a 68000
+  one (its forms, modes, sizes, cycles and flags), a
+  directive of SjASMPlus, z80asm, NASM, wasm or GNU as (the assembler that builds
   the file), an interrupt of DOS or the BIOS (`int 21h`, `0x10`), or the
   hardware: a port, a system variable or a ROM routine of the Spectrum,
   the CPC or the PC (`0FEh`, `#7F00`, `0x3DA`, `5C78h`, `rst 10h`), or an operator (`<<=`, `!=`, `->`). With a tooltip
@@ -102,9 +117,10 @@ The **Help** panel is a reference at hand, as Borland C++'s help was:
 - **Help ▸ Index** (Shift+F1): every topic, found by typing part of its
   name.
 - **Help ▸ Contents**: the books by subject (Z51; Z80 assembly; 6502
-  assembly; C; x86 assembly; MS-DOS; ZX Spectrum; Amstrad CPC; MSX;
-  Master System; NES), each
-  with its sections and topics.
+  assembly; 65816 assembly; C; 68000 assembly; x86 assembly; MS-DOS; SM83
+  assembly; ZX Spectrum; ZX81 and ZX80; Amstrad CPC; MSX; Master System;
+  NES; Game Boy; Commodore 64; Atari 8-bit; SNES; Mega Drive), each with
+  its sections and topics.
 - A topic shows its syntax, what it does, its parameters, what it gives,
   where it exists, an example and other topics to see. **Tab** chooses a
   link, **Enter** or a click follows it, **Backspace** goes back; *Copy*

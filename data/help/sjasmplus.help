@@ -7,7 +7,7 @@ languages z80asm
 tools sjasmplus
 ignorecase
 text
-    The directives of SjASMPlus, the assembler of the ZX Spectrum and Amstrad CPC projects
+    The directives of SjASMPlus, the assembler of ZX Spectrum and Amstrad CPC projects
     that build with it.
 
     - Its instructions are the [[ld|Z80's]].
@@ -130,7 +130,7 @@ topic dc
 syntax
     dc "text", ...
 text
-    Texts whose last character has bit 7 set (as the Spectrum's ROM ends its words).
+    Texts whose last character has bit 7 set (as Spectrum's ROM ends its words).
 see db, dz
 
 topic dw

@@ -1,0 +1,22 @@
+// hdma — the SNES's HDMA: a channel writes the fixed color (COLDATA) every 8 lines of the frame,
+// and color math adds it to the backdrop: a blue gradient, made by the hardware every frame
+// with no work of the program's.
+
+import "snes/screen"
+import "text"
+
+var sky: byte[2 * 28 + 1]              // 28 entries of 8 lines and a value, then 0
+
+fn main() {
+    snes_set_palette_color(SNES_PALETTE_BACKGROUND + 15, 0x7FFF)   // the ink's color: white
+    for i in 0..<28 {
+        sky[2 * i] = 8
+        sky[2 * i + 1] = 0x80 | i      // blue, 0-27
+    }
+    snes_set_color_math(SNES_LAYER_BACKDROP, SNES_MATH_ADD)
+    snes_set_hdma(2, 0x32, SNES_HDMA_1, &sky[0])
+    snes_start_hdma(2)
+    set_cursor_pos(2, 2)
+    print("A GRADIENT BY HDMA\0")
+    loop { halt() }
+}

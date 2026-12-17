@@ -1,0 +1,266 @@
+/// sprites.z51 — the Atari's players and missiles: 4 players 8 pixels wide and 4 missiles 2 wide,
+/// each as tall as the screen, in its own color (a missile its player's), 0 what is behind;
+/// twice or four times as wide; in front of the playfield or behind it (atari_set_priority). A
+/// player's pixels are a byte a line, ANTIC reads them from its memory (one-line resolution: the
+/// players at DC00h-DFFFh, 256 bytes each, the missiles at DB00h, two bits each; screen.z51):
+/// a player is moved down by moving its bytes, across by its position.
+///
+/// A player's pixel is a color clock: two of the screen's pixels across. Positions are ANTIC's:
+/// x the color clock (the screen's left edge at 48, ATARI_PM_LEFT), the line (the screen's top at
+/// 32, ATARI_PM_TOP); written at once, so move them after halt() (the frame's interrupt comes at
+/// the vertical blank). The first player or missile function turns their DMA on.
+///
+/// The sprites made of them (D-102: images of players, shown or hidden, atari_update_sprites
+/// once a frame) take the players from 0 on.
+import "atari/screen"
+
+const ATARI_PLAYER_COUNT = 4
+/// the screen's top left corner, in the players' positions
+const ATARI_PM_LEFT = 48
+const ATARI_PM_TOP = 32
+/// the players' and missiles' memory
+const ATARI_MISSILES = 0xDB00
+const ATARI_PLAYERS = 0xDC00
+
+/// the widths (atari_set_player_width)
+const ATARI_WIDTH_NORMAL = 0
+const ATARI_WIDTH_DOUBLE = 1
+const ATARI_WIDTH_QUAD = 3
+
+/// whether their DMA is on
+var _pm: bool
+
+/// the players' and missiles' DMA on (one-line resolution) and GTIA taking them
+fn _pm_on() {
+    if _pm { return }
+    _pm = true
+    atari_set_dmactl(atari_dmactl | 0x1C)
+    mem[ATARI_GRACTL] = 3
+}
+
+/// player p's place across (ANTIC's: ATARI_PM_LEFT the screen's left edge; 0 hides it)
+fn atari_set_player_x(p: byte, x: byte) {
+    mem[ATARI_HPOSP0 + (word)p] = x
+}
+
+/// player p's (and missile p's) color
+fn atari_set_player_color(p: byte, c: byte) {
+    mem[ATARI_COLPM0 + (word)p] = c
+}
+
+/// player p's width (ATARI_WIDTH_)
+fn atari_set_player_width(p: byte, w: byte) {
+    mem[ATARI_SIZEP0 + (word)p] = w
+}
+
+/// player p's lines from `line` (ANTIC's: ATARI_PM_TOP the screen's top), h bytes from `data`
+fn atari_set_player_lines(p: byte, line: byte, data: *byte, h: byte) {
+    _pm_on()
+    var to: *byte = (*byte)ATARI_PLAYERS + ((word)p << 8) + (word)line
+    for i in 0..<h { to[i] = data[i] }
+}
+
+/// player p's 256 lines cleared
+fn atari_clear_player(p: byte) {
+    var to: *byte = (*byte)ATARI_PLAYERS + ((word)p << 8)
+    for i in 0..255 { to[i] = 0 }
+}
+
+/// player p at (x, line) (ANTIC's) with h lines from `data`, in color c: its column cleared first
+fn atari_put_player(p: byte, x: byte, line: byte, data: *byte, h: byte, c: byte) {
+    atari_clear_player(p)
+    atari_set_player_lines(p, line, data, h)
+    atari_set_player_x(p, x)
+    atari_set_player_color(p, c)
+}
+
+/// the bits of each missile in their bytes
+const _MISSILE: byte[4] = [0x03, 0x0C, 0x30, 0xC0]
+
+/// missile m's place across (ANTIC's)
+fn atari_set_missile_x(m: byte, x: byte) {
+    mem[ATARI_HPOSP0 + 4 + (word)m] = x
+}
+
+/// missile m shown on h lines from `line` (both its pixels), off on the others
+fn atari_set_missile_lines(m: byte, line: byte, h: byte) {
+    _pm_on()
+    var mask: byte = _MISSILE[m]
+    var to: *byte = (*byte)ATARI_MISSILES
+    for i in 0..255 {
+        var b: byte = to[i] & ~mask
+        if (byte)(i - line) < h { b |= mask }
+        to[i] = b
+    }
+}
+
+/// the missiles' widths (2 bits each, ATARI_WIDTH_'s: missile 0's bits 1-0)
+fn atari_set_missile_widths(w: byte) {
+    mem[ATARI_SIZEM] = w
+}
+
+/// who covers whom, and GTIA's modes (PRIOR: 1 the players over the playfield, the start's 0
+/// mixes their colors; 4 the playfield over them)
+fn atari_set_priority(v: byte) {
+    mem[ATARI_PRIOR] = v
+}
+
+/// the players player p met since atari_clear_collisions (a bit each)
+fn atari_get_player_collisions(p: byte): byte {
+    return mem[ATARI_P0PL + (word)p] & 0x0F
+}
+
+/// the playfield's colors player p met (bit n: COLPFn)
+fn atari_get_player_playfield_collisions(p: byte): byte {
+    return mem[ATARI_P0PF + (word)p] & 0x0F
+}
+
+/// the players missile m met
+fn atari_get_missile_collisions(m: byte): byte {
+    return mem[ATARI_M0PL + (word)m] & 0x0F
+}
+
+/// the playfield's colors missile m met
+fn atari_get_missile_playfield_collisions(m: byte): byte {
+    return mem[ATARI_M0PF + (word)m] & 0x0F
+}
+
+/// every collision forgotten (HITCLR)
+fn atari_clear_collisions() {
+    mem[ATARI_HITCLR] = 0
+}
+
+/// every player and missile hidden (their places 0)
+fn atari_hide_all_players() {
+    for i in 0..7 { mem[ATARI_HPOSP0 + (word)i] = 0 }
+}
+
+// ---- The sprites (D-102): images made of players
+
+#ifndef SPRITES
+#define SPRITES 8
+#endif
+
+/// an image made of players: `w` players side by side (8 pixels each, 16 of the screen's), `h`
+/// lines, their bytes at `data` (a line after another, w bytes each: the left player's first);
+/// in `color`
+struct AtariImage {
+    w: byte
+    h: byte
+    data: *byte
+    color: byte
+}
+
+/// a sprite: what the program set (x and y the screen's)
+struct _Sprite {
+    shown: bool
+    image: *AtariImage
+    x: word
+    y: byte
+}
+
+var _spr: _Sprite[SPRITES]
+/// the sprite whose pieces come first (the turns: it moves on while the players are too few),
+/// whether the turns are taken
+var _first: byte
+var _turns: bool = true
+
+/// what each player shows: its bytes' start in the image, its first line, its lines (none: 0)
+var _src: *byte[4]
+var _line: byte[4]
+var _lines: byte[4]
+/// players taken
+var _k: byte
+
+/// (the players need nothing loaded: an image is drawn from its bytes)
+inline fn atari_load_image(img: *AtariImage) {
+}
+
+/// sprite s (0 to SPRITES - 1) is `img` (a frame of an animation is another image)
+fn atari_set_sprite_image(s: byte, img: *AtariImage) {
+    _spr[s].image = img
+}
+
+/// sprite s's top left corner at (x, y) of the screen (0-319, 0-191); its pieces past the right
+/// edge are not shown
+fn atari_set_sprite_pos(s: byte, x: word, y: byte) {
+    _spr[s].x = x
+    _spr[s].y = y
+}
+
+/// sprite s shown (its image set first)
+fn atari_show_sprite(s: byte) {
+    _spr[s].shown = true
+}
+
+fn atari_hide_sprite(s: byte) {
+    _spr[s].shown = false
+}
+
+/// the sprites always in their order: more pieces than players, those after are left out (the
+/// default: they take turns, a frame each)
+fn atari_set_sprites_no_turns() {
+    _turns = false
+    _first = 0
+}
+
+/// player k shows `n` lines from `line`, its bytes from `src` every `stride`: the lines it showed
+/// cleared, the new ones written, unless they are the same
+fn _player(k: byte, src: *byte, stride: byte, line: byte, n: byte) {
+    if _src[k] == src && _line[k] == line && _lines[k] == n { return }
+    var to: *byte = (*byte)ATARI_PLAYERS + ((word)k << 8)
+    var at: byte = _line[k]
+    for i in 0..<_lines[k] { to[at + i] = 0 }
+    _src[k] = src
+    for i in 0..<n {
+        to[line + i] = src[0]
+        src += stride
+    }
+    _line[k] = line
+    _lines[k] = n
+}
+
+/// sprite p's pieces into the players from _k, those on the screen, while there are players;
+/// whether one was left out
+fn _pieces(p: *_Sprite): bool {
+    var img: *AtariImage = p->image
+    var line: byte = p->y + ATARI_PM_TOP
+    var n: byte = img->h
+    if (word)line + (word)n > 256 { n = 0 - line }
+    var x: word = p->x
+    for col in 0..<img->w {
+        if x >= ATARI_SCREEN_W { break }
+        if _k == ATARI_PLAYER_COUNT { return true }
+        _player(_k, img->data + (word)col, img->w, line, n)
+        mem[ATARI_HPOSP0 + (word)_k] = ATARI_PM_LEFT + lo(x >> 1)
+        mem[ATARI_COLPM0 + (word)_k] = img->color
+        _k += 1
+        x += 16
+    }
+    return false
+}
+
+/// the sprites on the screen as the program left them: their pieces in the players from 0,
+/// sprite 0's first, the rest hidden; with turns, while the players were too few, the first
+/// sprite moves on a frame each. The players are the sprites': atari_put_player on one of them
+/// lasts until the next update.
+fn atari_update_sprites() {
+    _pm_on()
+    _k = 0
+    var out: bool = false
+    var s: byte = _first
+    for n in 0..<SPRITES {
+        if _spr[s].shown && _pieces(&_spr[s]) { out = true }
+        s += 1
+        if s == SPRITES { s = 0 }
+    }
+    if _turns && out {
+        _first += 1
+        if _first == SPRITES { _first = 0 }
+    }
+    while _k < ATARI_PLAYER_COUNT {
+        _player(_k, _src[_k], 1, 0, 0)
+        mem[ATARI_HPOSP0 + (word)_k] = 0
+        _k += 1
+    }
+}

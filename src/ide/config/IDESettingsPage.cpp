@@ -9,6 +9,7 @@
 #include "ui/widgets/UITextButton.h"
 #include "ui/widgets/UITextInput.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,34 +24,36 @@ static const char LIST_SEPARATOR = ';';
 
 IDESettingsPageListener::~IDESettingsPageListener() {}
 
-/* The box around a row's control: tells the page when the focus enters
- * the row, so it can describe the setting. */
-class IDESettingsPage::Cell : public UIBox {
-public:
-    Cell(IDESettingsPage *page, int row) : UIBox(UI_HORIZONTAL), _page(page), _row(row) {}
-    virtual void onFocusWithinChanged(bool inside)
-    {
-        UIBox::onFocusWithinChanged(inside);
-        if (inside) {
-            _page->focused(_row);
-        } else {
-            _page->left();
-        }
-    }
+void IDESettingsPageListener::settingChanged(IDESettingsPage &page)
+{
+    CORE_UNUSED(page);
+}
 
-private:
-    IDESettingsPage *_page;
-    int              _row;
+/* A row's origin: as wide as the longest the column takes, whatever it says now, so the
+ * column does not change when a value is set ("set here") or the layer is another. */
+class IDESettingsPage::Origin : public UIStaticText {
+public:
+    Origin() : UIStaticText("") { setTextSize(ORIGIN_CHARS, 1); }
+    virtual UISize preferredSize() const
+    {
+        UISize size = UIStaticText::preferredSize();
+        if (look()) {
+            size.w = CORE_MAX(size.w, ORIGIN_CHARS * look()->charWidth());
+        }
+        return size;
+    }
 };
 
 struct IDESettingsPage::Row {
     const IDESettingInfo *info;
+    UIWidget             *label;
+    UIWidget             *cell;      /* the control's box */
     UIWidget             *control;   /* UIComboBox, UICheckBox or UITextInput */
     UIStaticText         *origin;
     UIButton             *reset;
     UIStringList          values;    /* a choice's */
 
-    Row() : info(NULL), control(NULL), origin(NULL), reset(NULL) {}
+    Row() : info(NULL), label(NULL), cell(NULL), control(NULL), origin(NULL), reset(NULL) {}
 };
 
 /* The strings of the list `value` that `items` does not have yet, appended. */
@@ -96,16 +99,10 @@ IDESettingsPage::~IDESettingsPage()
 static const char *choiceLabel(const IDESettingInfo &info, const char *platform,
                                const char *value)
 {
-    const IDESettingValue *v;
     const IDEToolchain    *toolchain;
     switch (info.choices) {
     case IDE_CHOICES_FIXED:
-        for (v = info.values; v->value; v++) {
-            if (strcmp(v->value, value) == 0) {
-                return v->label;
-            }
-        }
-        break;
+        return IDESettingsSchema::choiceLabel(info, platform, value);
     case IDE_CHOICES_TOOLCHAINS:
         toolchain = IDEToolchains::find(platform, value);
         return toolchain ? toolchain->name : value;
@@ -118,7 +115,7 @@ static const char *choiceLabel(const IDESettingInfo &info, const char *platform,
 void IDESettingsPage::addSetting(const IDESettingInfo &info)
 {
     Row   &r = _rows[_count];
-    Cell  *cell = new Cell(this, _count);
+    UIBox *cell = new UIBox(UI_HORIZONTAL);
     int    i;
 
     r.info = &info;
@@ -137,10 +134,11 @@ void IDESettingsPage::addSetting(const IDESettingInfo &info)
     }
     r.control->setTooltip(info.description);
     cell->add(r.control, 1);
-    r.origin = new UIStaticText("");
-    r.origin->setTextSize(ORIGIN_CHARS, 1);
+    r.origin = new Origin();
     r.reset = new UITextButton("Reset", CMD_RESET);
-    addRow(new UILabel(info.label, r.control), cell);
+    r.label = new UILabel(info.label, r.control);
+    r.cell = cell;
+    addRow(r.label, cell);
     add(r.origin, _count, 2);
     add(r.reset, _count, 3);
     _count++;
@@ -166,6 +164,11 @@ int IDESettingsPage::find(const char *key) const
 UIWidget *IDESettingsPage::control(int row) const
 {
     return _rows[row].control;
+}
+
+const UIString &IDESettingsPage::originTooltip(int row) const
+{
+    return _rows[row].origin->tooltip();
 }
 
 const UIString &IDESettingsPage::originText(int row) const
@@ -211,6 +214,22 @@ bool IDESettingsPage::layerValue(int row, const CoreJsonValue **value, CoreError
     const IDESettingInfo &info = *_rows[row].info;
     *value = _layer ? _layer->find(info.key) : NULL;
     return !*value || IDESettingsSchema::check(info, _platform.cStr(), **value, why);
+}
+
+/* The row's origin; "not valid"'s tooltip says why ("Not valid here: ..."). */
+void IDESettingsPage::setOrigin(int row, const char *origin)
+{
+    const CoreJsonValue *own;
+    CoreError            why;
+    char                 text[sizeof why.message + 32];
+    text[0] = 0;
+    if (origin == NOT_VALID) {
+        core_error_clear(&why);
+        layerValue(row, &own, &why);
+        snprintf(text, sizeof text, "Not valid here: %s", why.message);
+    }
+    _rows[row].origin->setText(origin);
+    _rows[row].origin->setTooltip(text);
 }
 
 void IDESettingsPage::show(int row)
@@ -261,7 +280,7 @@ void IDESettingsPage::show(int row)
         break;
     }
     }
-    r.origin->setText(origin);
+    setOrigin(row, origin);
     r.control->setEnabled(_layer != NULL && (r.info->type != IDE_SETTING_CHOICE ||
                                              r.values.count() > 0));
     r.reset->setEnabled(own != NULL);
@@ -408,8 +427,25 @@ void IDESettingsPage::changed(int row)
         break;
     }
     }
-    r.origin->setText(layerValue(row, &own, NULL) ? SET_HERE : NOT_VALID);
+    setOrigin(row, layerValue(row, &own, NULL) ? SET_HERE : NOT_VALID);
     r.reset->setEnabled(true);
+    if (_listener) {
+        _listener->settingChanged(*this);
+    }
+}
+
+void IDESettingsPage::showRow(int row, bool shown)
+{
+    Row &r = _rows[row];
+    r.label->setVisible(shown);
+    r.cell->setVisible(shown);
+    r.origin->setVisible(shown);
+    r.reset->setVisible(shown);
+}
+
+bool IDESettingsPage::rowShown(int row) const
+{
+    return _rows[row].cell->visible();
 }
 
 void IDESettingsPage::choose(int row, int index)
@@ -435,24 +471,9 @@ void IDESettingsPage::reset(int row)
     if (_layer) {
         _layer->remove(_rows[row].info->key);
         show(row);
-    }
-}
-
-void IDESettingsPage::focused(int row)
-{
-    const CoreJsonValue *own;
-    CoreError            why;
-    core_error_clear(&why);
-    if (_listener) {
-        _listener->settingFocused(*this, *_rows[row].info,
-                                  layerValue(row, &own, &why) ? "" : why.message);
-    }
-}
-
-void IDESettingsPage::left()
-{
-    if (_listener) {
-        _listener->settingLeft(*this);
+        if (_listener) {
+            _listener->settingChanged(*this);
+        }
     }
 }
 
@@ -468,17 +489,4 @@ bool IDESettingsPage::onNotify(const UINotification &n)
         return true;
     }
     return UIGrid::onNotify(n);
-}
-
-void IDESettingsPage::describe(const IDESettingInfo &info, const char *problem, UIString *out)
-{
-    CoreStrBuf text;
-    core_strbuf_init(&text);
-    if (problem[0]) {
-        core_strbuf_append_fmt(&text, "Not valid here: %s", problem);
-    } else {
-        core_strbuf_append_fmt(&text, "%s.", info.description);
-    }
-    out->set(core_strbuf_cstr(&text));
-    core_strbuf_fini(&text);
 }

@@ -465,6 +465,7 @@ IDEDefinition IDECAnalysis::blank(CoreStr name, UITokenKind kind, int line, int 
     d.parent = -1;
     d.function = -1;
     d.body = false;
+    d.inserted = 0;
     return d;
 }
 

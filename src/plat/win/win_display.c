@@ -4,6 +4,9 @@
  * - Framebuffer: a top-down 32-bit DIB section per window, whose pixels
  *   (0x00RRGGBB) are the application's; present copies rectangles of it to
  *   the window with BitBlt, and WM_PAINT repaints from it (exposure).
+ *   A window asked to be drawn by the GPU (PlatWindowDesc.gpu) is drawn by
+ *   OpenGL where the system has it (win_gl.c, D-135 phase 4): the DIB
+ *   section its texture, the picture under it; GDI otherwise.
  * - Keys come with their scan code (set 1), mapped to USB HID usages; the
  *   text comes in WM_CHAR, after TranslateMessage applied dead keys. The
  *   left Ctrl Windows sends before AltGr is not reported.
@@ -91,6 +94,7 @@ CoreStatus plat_display_open(CoreError *err)
     }
     memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc;
+    wc.style = CS_OWNDC;   /* a device context of its own: OpenGL's pixel format (win_gl.c) */
     wc.lpfnWndProc = window_proc;
     wc.hInstance = g_win.instance;
     wc.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
@@ -267,6 +271,9 @@ PlatWindow *plat_window_create(const PlatWindowDesc *desc, CoreError *err)
         core_free(w);
         return NULL;
     }
+    if (desc->gpu) {
+        win_gl_create(w);   /* else drawn by GDI */
+    }
     ShowWindow(w->hwnd, desc->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     return w;
 }
@@ -370,6 +377,7 @@ void plat_window_destroy(PlatWindow *window)
         g_win.clicks.window = NULL;
         g_win.clicks.clicks = 0;
     }
+    win_gl_destroy(window);
     SetWindowLongPtrW(window->hwnd, GWLP_USERDATA, 0);   /* no more messages reach it */
     DestroyWindow(window->hwnd);
     plat_event_queue_forget_window(&g_win.queue, window);
@@ -426,9 +434,14 @@ PlatFramebuffer plat_window_framebuffer(PlatWindow *window)
 
 void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count)
 {
-    HDC dc = GetDC(window->hwnd);
+    HDC dc;
     size_t i;
 
+    if (window->gl != NULL) {
+        win_gl_present(window, rects, count);
+        return;
+    }
+    dc = GetDC(window->hwnd);
     if (dc == NULL) {
         return;
     }
@@ -441,6 +454,51 @@ void plat_window_present(PlatWindow *window, const PlatRect *rects, size_t count
     }
     ReleaseDC(window->hwnd, dc);
     GdiFlush();   /* GDI has read the pixels before the application draws again */
+}
+
+void plat_window_read(PlatWindow *window, uint32_t *out, int stride)
+{
+    PlatFramebuffer fb = plat_window_framebuffer(window);
+    int             y;
+    if (window->gl != NULL) {
+        win_gl_read(window, out, stride);
+        return;
+    }
+    for (y = 0; y < fb.height; y++) {
+        memcpy(out + (size_t)y * (size_t)stride, fb.pixels + (size_t)y * (size_t)fb.stride,
+               (size_t)fb.width * sizeof *out);
+    }
+}
+
+bool plat_window_gpu(const PlatWindow *window)
+{
+    return window->gl != NULL;
+}
+
+void plat_window_set_picture(PlatWindow *window, const PlatPicture *picture)
+{
+    if (window->gl != NULL) {
+        win_gl_picture(window, picture);
+    }
+}
+
+bool plat_window_set_shader(PlatWindow *window, const char *fragment, CoreError *err)
+{
+    return window->gl == NULL || win_gl_shader(window, fragment, err);
+}
+
+void plat_window_set_shader_value(PlatWindow *window, const char *name, float value)
+{
+    if (window->gl != NULL) {
+        gl_present_value(&window->gl->present, name, value);   /* no call to OpenGL */
+    }
+}
+
+void plat_window_set_tube(PlatWindow *window, uint32_t tint, float persistence)
+{
+    if (window->gl != NULL) {
+        gl_present_tube(&window->gl->present, tint, persistence);   /* no call to OpenGL */
+    }
 }
 
 void plat_window_set_user(PlatWindow *window, void *user) { window->user = user; }
@@ -838,13 +896,19 @@ static void translate_size(PlatWindow *w, WPARAM kind, LPARAM lparam)
 }
 
 /* Repaints from the framebuffer; what it does not cover (a size the
- * application has not drawn yet) is black. */
+ * application has not drawn yet) is black. OpenGL draws the whole (the back
+ * buffer is undefined). */
 static void paint(PlatWindow *w)
 {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(w->hwnd, &ps);
     RECT r = ps.rcPaint;
     RECT outside;
+    if (w->gl != NULL) {
+        EndPaint(w->hwnd, &ps);
+        win_gl_redraw(w);
+        return;
+    }
     blit(w, dc, r.left, r.top, r.right - r.left, r.bottom - r.top);
     if (r.right > w->width) {
         outside = r;

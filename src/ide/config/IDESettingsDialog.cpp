@@ -16,7 +16,7 @@
 #define CMD_REMOVE "settings.keymap.remove"
 #define CMD_RESET  "settings.keymap.reset"
 
-enum { LIST_LINES = 11, DESCRIPTION_CHARS = 56 };
+enum { LIST_LINES = 11 };
 
 /* ---- The key asked for ---------------------------------------------------------- */
 
@@ -86,21 +86,18 @@ IDESettingsDialog::IDESettingsDialog(UICommandTable *table, IDEKeymap *keymap,
       _fontSizeBox(new UIComboBox()), _presets(new UIComboBox()),
       _list(new UIListBox()), _editor(editor),
       _editorPage(new IDESettingsPage(IDE_CATEGORY_EDITOR, "")),
-      _codeStyle(new IDECodeStylePage(this)), _description(new UIStaticText(""))
+      _codeStyle(new IDECodeStylePage())
 {
     UITabControl *pages = new UITabControl();
     pages->addTab("&Appearance", appearancePage(appearance, fonts));
     pages->addTab("&Keymap", keymapPage());
     pages->addTab("E&ditor", _editorPage);
     pages->addTab("Code &Style", _codeStyle);
-    _editorPage->setListener(this);
     IDEEditorLayers::resolve(NULL, NULL, NULL, IDE_EDITOR_IDE, &_defaults);
     _editorPage->setLayer(&_editor->settings(), true, &_defaults,
                           IDEEditorLayers::originNames());
     _codeStyle->setLayers(_editor, NULL);
-    _description->setTextSize(DESCRIPTION_CHARS, 2);
     add(pages, 1);
-    add(_description);
     addButton(new UIButton("OK", UI_COMMAND_OK))->setDefault(true);
     addButton(new UIButton("Cancel", UI_COMMAND_CANCEL));
 }
@@ -190,22 +187,6 @@ UIWidget *IDESettingsDialog::keymapPage()
     page->add(buttons);
     fillList();
     return page;
-}
-
-void IDESettingsDialog::settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
-                                       const char *problem)
-{
-    UIString text;
-    CORE_UNUSED(page);
-    IDESettingsPage::describe(info, problem, &text);
-    _description->setText(text.cStr());
-}
-
-/* Nothing described once the focus leaves the settings: the note again. */
-void IDESettingsDialog::settingLeft(IDESettingsPage &page)
-{
-    CORE_UNUSED(page);
-    _description->setText("");
 }
 
 UICommandId IDESettingsDialog::commandAt(int row) const

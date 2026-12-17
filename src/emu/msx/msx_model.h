@@ -7,7 +7,7 @@
  * TMS9918A at 60 Hz, the TMS9929A at 50); whether it has the MSX2's clock.
  *
  * C-BIOS's ROMs are shipped (data/msx), found by their files; a real
- * machine's are the user's (config/msx51/roms, 16 §8), found by their SHA-1
+ * machine's are the user's (config/ride-msx/roms, 16 §8), found by their SHA-1
  * whatever their names (openMSX's, which lists the dumps known good): each
  * its own file, or a part of a whole dump of the machine's ROMs.
  *
@@ -96,7 +96,7 @@ extern const MsxModel msx_model_cf2700_gb;
 /* The model's RAM, bytes (its RAM or mapper part's). */
 size_t msx_model_ram_size(const MsxModel *model);
 
-/* Whether the model's ROMs are the user's (config/msx51/roms), not shipped. */
+/* Whether the model's ROMs are the user's (config/ride-msx/roms), not shipped. */
 bool msx_model_user_roms(const MsxModel *model);
 
 /* The disk interface's ROM (msx_disk.h): the Philips NMS 1200's, the user's. */

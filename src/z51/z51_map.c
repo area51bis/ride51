@@ -19,6 +19,27 @@ static int32_t map_addr(const Z51 *r, const char *label)
     return z51_asm_symbol(r->as, label, &v) ? v : -1;
 }
 
+/* The instructions that call or jump to a label, each CPU's (Z51Cpu's order) */
+static const char *const TRANSFERS[][7] = {
+    { "\tcall ", "\tjp ", "\tjr ", "\tdjnz ", NULL },
+    { "\tjsr ", "\tjmp ", NULL },
+    { "\tjsr ", "\tjsl ", "\tjmp ", "\tjml ", "\tbra ", "\tbrl ", NULL },
+    { "\tcall ", "\tjp ", "\tjr ", NULL },
+};
+CORE_STATIC_ASSERT(CORE_ARRAY_COUNT(TRANSFERS) == Z51_CPU_COUNT, transfers_by_cpu);
+
+/* a line's call or jump: where its target starts (a condition before it still there); NULL */
+static const char *transfer_target(const Z51 *r, const char *line)
+{
+    for (const char *const *m = TRANSFERS[r->profile->cpu]; *m; m++) {
+        size_t n = strlen(*m);
+        if (!strncmp(line, *m, n)) {
+            return line + n;
+        }
+    }
+    return NULL;
+}
+
 /* what a function's code calls or jumps to outside itself: other functions, the runtime routines,
  * the calls into banks (read from the assembly between its label and its @end) */
 static void map_calls(const Z51 *r, const Z51Fn *f, CoreStrBuf *b)
@@ -39,14 +60,7 @@ static void map_calls(const Z51 *r, const Z51Fn *f, CoreStrBuf *b)
         } else if (in && n >= le && !strncmp(p, end, le)) {
             break;
         } else if (in) {
-            const char *t = NULL;
-            if (!strncmp(p, "\tcall ", 6)) {
-                t = p + 6;
-            } else if (!strncmp(p, "\tjp ", 4)) {
-                t = p + 4;
-            } else if (!strncmp(p, "\tjr ", 4)) {
-                t = p + 4;
-            }
+            const char *t = transfer_target(r, p);
             if (t) {
                 const char *comma = memchr(t, ',', n - (size_t)(t - p));
                 if (comma) {
@@ -199,40 +213,67 @@ char *z51_make_map(const Z51 *r)
 
 /* ---------------------------------------------------------------- the memory's summary */
 
-/* The bytes from `from` to `to`, the banks' window left out when it is between (D-087). */
-static long span(const Z51 *r, int32_t from, int32_t to)
+/* After the summary's first `k` bytes: a line for each bank the program has. */
+static size_t bank_summary(const Z51 *r, char *out, size_t cap, size_t k)
 {
-    long n = to - from;
-    if (z51_bank_hole(r) && from <= r->profile->banks->window &&
-        to >= r->profile->banks->window + 0x4000) {
-        n -= 0x4000;
+    for (int b = 0; b < Z51_BANK_COUNT && r->banks; b++) {
+        int32_t be;
+        char le[16];
+        snprintf(le, sizeof le, "@bank%d.end", b);
+        if (!z51_asm_symbol(r->as, le, &be) || k >= cap) {
+            continue;
+        }
+        Z51PieceTotals t;
+        z51_piece_totals(r, b, &t);
+        long used = be - r->profile->banks->window, size = r->profile->banks->size;
+        k += (size_t)snprintf(out + k, cap - k,
+                              "Bank %d, %ld of %ld bytes: code %ld, data %ld; %ld free\n", b,
+                              used, size, used - t.bytes[Z51_PIECE_DATA],
+                              (long)t.bytes[Z51_PIECE_DATA], size - used);
     }
-    return n;
+    return k < cap ? k : cap - 1;
+}
+
+/* What the memory left above the program is: the Z80's stack; a 6502's stack is page 1 */
+static const char *free_what(const Z51 *r)
+{
+    return r->profile->cpu == Z51_CPU_6502 ? "free" : "free for the stack";
+}
+
+/* the code in [from, to) and in the holes: the constants (data) among it left out */
+static long code_bytes(const Z51 *r, const Z51PieceTotals *t, int32_t from, int32_t to)
+{
+    return z51_span(r, from, to) + t->in_holes[Z51_PIECE_CODE] -
+           (t->bytes[Z51_PIECE_DATA] - t->in_holes[Z51_PIECE_DATA]);
 }
 
 /* With the code in the ROM: the ROM (the code with the start-up, the constants with those in
  * the vectors' holes, the variables' values) and the RAM. */
 static size_t rom_summary(const Z51 *r, char *out, size_t cap)
 {
-    static const char *const LABELS[] = { "@code.end", "@init", "@consts", "@start", "@rom.end",
-                                          "@data", "@data.end", "@common.end" };
-    int32_t v[8];
-    for (size_t i = 0; i < CORE_ARRAY_COUNT(LABELS); i++) {
-        if (!z51_asm_symbol(r->as, LABELS[i], &v[i])) {
+    enum { CODE_END, INIT, START, ROM_END, DATA, DATA_END, COMMON_END, LABELS };
+    static const char *const NAMES[LABELS] = { "@code.end", "@init",     "@start",     "@rom.end",
+                                               "@data",     "@data.end", "@common.end" };
+    int32_t v[LABELS];
+    for (size_t i = 0; i < LABELS; i++) {
+        if (!z51_asm_symbol(r->as, NAMES[i], &v[i])) {
             return 0;
         }
     }
-    long code = (v[0] - r->org) + (v[4] - v[3]), consts = (v[3] - v[2]) + r->im2_vars;
+    Z51PieceTotals t;
+    z51_piece_totals(r, -1, &t);
+    long code = code_bytes(r, &t, r->org, v[CODE_END]) + (v[ROM_END] - v[START]);
     int32_t top = z51_memory_top(r);
     int k = snprintf(out, cap,
-                     "ROM 0000h-%04Xh, %ld bytes: code %ld, constants %ld, values %ld; "
-                     "RAM %04Xh-%04Xh, %ld bytes: data %ld, locals %ld; %ld free for the stack "
-                     "(up to %04Xh)\n",
-                     (unsigned)(v[4] - 1), (long)v[4], code, consts, (long)(v[2] - v[1]),
-                     (unsigned)v[5], (unsigned)(v[7] - 1), (long)(v[7] - v[5]),
-                     (long)(v[6] - v[5]), (long)r->overlay, (long)(top - v[7]),
-                     (unsigned)(top - 1));
-    return k < 0 ? 0 : (size_t)k < cap ? (size_t)k : cap - 1;
+                     "ROM %04Xh-%04Xh, %ld bytes: code %ld, constants %ld, values %ld; "
+                     "RAM %04Xh-%04Xh, %ld bytes: data %ld, locals %ld; %ld %s (up to %04Xh)\n",
+                     (unsigned)r->profile->rom_start, (unsigned)(v[ROM_END] - 1),
+                     (long)(v[ROM_END] - r->profile->rom_start), code,
+                     (long)t.bytes[Z51_PIECE_DATA], (long)(v[START] - v[INIT]), (unsigned)v[DATA],
+                     (unsigned)(v[COMMON_END] - 1), (long)(v[COMMON_END] - v[DATA]),
+                     (long)(v[DATA_END] - v[DATA]), (long)r->overlay, (long)(top - v[COMMON_END]),
+                     free_what(r), (unsigned)(top - 1));
+    return k < 0 ? 0 : bank_summary(r, out, cap, (size_t)k < cap ? (size_t)k : cap - 1);
 }
 
 size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
@@ -244,40 +285,32 @@ size_t z51_memory_summary(const Z51 *r, char *out, size_t cap)
         return rom_summary(r, out, cap);
     }
     out[0] = 0;
-    int32_t end, data, data_end;
-    if (!z51_asm_symbol(r->as, "@common.end", &end) || !z51_asm_symbol(r->as, "@data", &data) ||
+    int32_t end, vars, data_end;
+    if (!z51_asm_symbol(r->as, "@common.end", &end) || !z51_asm_symbol(r->as, "@vars", &vars) ||
         !z51_asm_symbol(r->as, "@data.end", &data_end)) {
         return 0;
     }
     int32_t org = r->org, top = z51_memory_top(r), start = z51_start(r);
-    long all = span(r, org, end), code = span(r, r->im2_table >= 0 ? r->im2_jp : start, data),
-         vars = span(r, data, data_end) + r->im2_vars, locals = r->overlay, im2;
+    Z51PieceTotals t;
+    z51_piece_totals(r, -1, &t);
+    long all = z51_span(r, org, end),
+         code = code_bytes(r, &t, r->im2_table >= 0 ? r->im2_jp : start, vars),
+         data = t.bytes[Z51_PIECE_DATA] + z51_span(r, vars, data_end), locals = r->overlay, tail;
     if (r->im2_table >= 0) {
-        im2 = 257 + r->im2_lost; /* first: the table and the holes left round it */
+        tail = 257 + t.holes_empty; /* first: the table and the holes left round it */
     } else {
-        im2 = span(r, data_end, end) - (r->locals_in_hole ? 0 : locals); /* after the data */
+        bool apart = t.locals_in_hole || r->fast_locals;
+        tail = z51_span(r, data_end, end) - (apart ? 0 : locals); /* after the data */
     }
     size_t k =
         (size_t)snprintf(out, cap, "Memory %04Xh-%04Xh, %ld bytes: code %ld, data %ld, locals %ld",
-                         (unsigned)org, (unsigned)(end - 1), all, code, vars, locals);
-    if (im2 > 0 && k < cap) {
-        k += (size_t)snprintf(out + k, cap - k, ", %s %ld", z51_startup(r)->tail_name, im2);
+                         (unsigned)org, (unsigned)(end - 1), all, code, data, locals);
+    if (tail > 0 && k < cap) {
+        k += (size_t)snprintf(out + k, cap - k, ", %s %ld", z51_startup(r)->tail_name, tail);
     }
     if (k < cap) {
-        k += (size_t)snprintf(out + k, cap - k, "; %ld free for the stack (up to %04Xh)\n",
-                              (long)(top - end), (unsigned)(top - 1));
+        k += (size_t)snprintf(out + k, cap - k, "; %ld %s (up to %04Xh)\n", (long)(top - end),
+                              free_what(r), (unsigned)(top - 1));
     }
-    for (int b = 0; b < 8 && r->banks; b++) {
-        int32_t bd, be;
-        char ld[16], le[16];
-        snprintf(ld, sizeof ld, "@bank%d.data", b), snprintf(le, sizeof le, "@bank%d.end", b);
-        if (!z51_asm_symbol(r->as, ld, &bd) || !z51_asm_symbol(r->as, le, &be) || k >= cap) {
-            continue;
-        }
-        long window = r->profile->banks->window, used = be - window;
-        k += (size_t)snprintf(out + k, cap - k,
-                              "Bank %d, %ld of 16384 bytes: code %ld, data %ld; %ld free\n", b,
-                              used, (long)(bd - window), (long)(be - bd), 16384 - used);
-    }
-    return k < cap ? k : cap - 1;
+    return bank_summary(r, out, cap, k);
 }

@@ -7,7 +7,7 @@ languages 6502asm
 tools asm6f
 ignorecase
 text
-    The directives of asm6f, the assembler of the NES projects that build with it: one source
+    The directives of asm6f, the assembler of NES projects that build with it: one source
     (and what it includes) makes the whole .nes file, its [[iNES header]] too.
 
     - Its instructions are the [[lda|6502's]]; the undocumented ones too, some only after
@@ -468,7 +468,7 @@ syntax
     nes2vs
 text
     Makes the header NES 2.0's. (asm6f 1.6_f03 writes nothing more for it: the console type
-    stays the NES's, not the Vs. System's.)
+    stays NES's, not the Vs. System's.)
 
 section Expressions
 

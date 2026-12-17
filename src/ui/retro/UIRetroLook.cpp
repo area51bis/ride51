@@ -674,6 +674,23 @@ void UIRetroLook::paintScrollBar(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
+/* A scroll bar's track and a block for the thumb, brighter while focused. */
+void UIRetroLook::paintSlider(UIPaintContext &ctx, const UIRect &r,
+                              const UISliderView &view) const
+{
+    UICellPainter &p = cells(ctx);
+    const UITheme &t = *ctx.theme;
+    UIColor fg = t.color(UI_ROLE_SCROLLBAR_FG), bg = t.color(UI_ROLE_SCROLLBAR_BG);
+    UIColor thumb = t.color(!view.state.enabled ? UI_ROLE_LABEL_DISABLED
+                            : view.state.focused ? UI_ROLE_CLUSTER_FOCUSED_FG
+                                                 : UI_ROLE_SCROLLBAR_THUMB);
+    int at = (r.w - 1) * CORE_CLAMP(view.permille, 0, 1000) / 1000, i;
+    for (i = 0; i < r.w; i++) {
+        bool on = i == at;
+        p.put(r.x + i, r.y, on ? FULL_BLOCK : MEDIUM_SHADE, on ? thumb : fg, bg);
+    }
+}
+
 /* Colors of a list or tree row's text: the selection shows brighter
  * while the list has the focus. */
 static Ink listRowInk(const UITheme &t, bool selected, bool listFocused, bool enabled)
@@ -930,8 +947,7 @@ void UIRetroLook::paintTextLine(UIPaintContext &ctx, const UIRect &r,
     }
 }
 
-/* " 123 ": a blank at each side. */
-/* A cell of marks, the numbers, a blank cell before the text. */
+/* A cell of marks, the numbers, the fold markers' cell before the text. */
 int UIRetroLook::gutterWidth(int digits, int noteChars) const
 {
     return digits + 2 + (noteChars > 0 ? noteChars + 1 : 0);
@@ -942,8 +958,15 @@ int UIRetroLook::gutterMarkWidth() const
     return 1;
 }
 
+int UIRetroLook::gutterFoldWidth() const
+{
+    return 1;
+}
+
 /* One cell for the marks: a breakpoint's. The stop has no arrow (as Borland
- * C++'s): its line's colors show it, and the breakpoint stays seen. */
+ * C++'s): its line's colors show it, and the breakpoint stays seen. A fold
+ * marker is '▼' (a block that folds) or '►' (folded), as the modern look's
+ * chevrons. */
 void UIRetroLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
                                  const UIGutterRowView &view) const
 {
@@ -973,6 +996,10 @@ void UIRetroLook::paintGutterRow(UIPaintContext &ctx, const UIRect &r,
         UIRole   role = view.marks & UI_GUTTER_NO_SUSPEND ? UI_ROLE_GUTTER_NO_SUSPEND
                                                           : UI_ROLE_GUTTER_BREAKPOINT;
         p.put(r.x, r.y, mark, t.color(role), bg);   /* ○ ♦ ● */
+    }
+    if (view.fold != UI_GUTTER_FOLD_NONE) {
+        p.put(r.right() - 1, r.y, view.fold == UI_GUTTER_FOLD_FOLDED ? 0x25BA : 0x25BC,
+              t.color(UI_ROLE_GUTTER_FG), bg);
     }
 }
 
@@ -1054,14 +1081,22 @@ void UIRetroLook::paintTabControl(UIPaintContext &ctx, const UIRect &r,
 
 /* A tooltip: its parts (code, text, footer) one under the other, a line
  * of '─' between them, a cell of room at each side. */
-static int tipRows(const UITooltipLines &lines, int *parts)
+/* A tooltip's image in cells: as a VGA's 8 x 16 cells (the screen's own are scaled from them). */
+static UISize tipImage(const UITooltipView &view)
+{
+    return view.image ? view.image->size(8, 16) : UISize(0, 0);
+}
+
+/* The rows of the tooltip's parts, the image's with the text's; *parts how many are shown. */
+static int tipRows(const UITooltipView &view, const UITooltipLines &lines, int *parts)
 {
     const UIWrappedText *all[3] = { &lines.code, &lines.text, &lines.footer };
     int                  i, rows = 0;
     *parts = 0;
     for (i = 0; i < 3; i++) {
-        if (all[i]->lineCount() > 0) {
-            rows += all[i]->lineCount();
+        int n = all[i]->lineCount() + (i == 1 ? tipImage(view).h : 0);
+        if (n > 0) {
+            rows += n;
             ++*parts;
         }
     }
@@ -1071,8 +1106,25 @@ static int tipRows(const UITooltipLines &lines, int *parts)
 UISize UIRetroLook::tooltipSize(const UITooltipView &view) const
 {
     UITooltipLines lines(view, TOOLTIP_CHARS);
-    int            parts, rows = tipRows(lines, &parts);
-    return UISize(lines.widest() + 2, CORE_MAX(rows + CORE_MAX(parts - 1, 0), 1));
+    int            parts, rows = tipRows(view, lines, &parts);
+    return UISize(CORE_MAX(lines.widest(), tipImage(view).w) + 2,
+                  CORE_MAX(rows + CORE_MAX(parts - 1, 0), 1));
+}
+
+UISize UIRetroLook::imageSize(const UITooltipImage &image) const
+{
+    return image.size(8, 16);   /* as a tooltip's */
+}
+
+void UIRetroLook::paintImage(UIPaintContext &ctx, const UIRect &r,
+                             const UITooltipImage &image) const
+{
+    UIColor bg = ctx.theme->color(UI_ROLE_DIALOG_BG);
+    cells(ctx).fillChar(r, ' ', ctx.theme->color(UI_ROLE_DIALOG_FG), bg);
+    if (!image.empty()) {
+        UISize s = imageSize(image);
+        cells(ctx).drawImage(UIRect(r.x, r.y, s.w, s.h), image.on(bg));
+    }
 }
 
 void UIRetroLook::paintTooltip(UIPaintContext &ctx, const UIRect &r,
@@ -1085,12 +1137,13 @@ void UIRetroLook::paintTooltip(UIPaintContext &ctx, const UIRect &r,
     UITooltipLines       lines(view, TOOLTIP_CHARS);
     const UIWrappedText *all[3] = { &lines.code, &lines.text, &lines.footer };
     const char          *texts[3] = { view.code, view.text, view.footer };
+    UISize               image = tipImage(view);
     int                  y = r.y, k, i, x;
     bool                 first = true;
 
     p.fillChar(r, ' ', fg, bg);
     for (k = 0; k < 3; k++) {
-        if (all[k]->lineCount() == 0) {
+        if (all[k]->lineCount() == 0 && (k != 1 || image.h == 0)) {
             continue;
         }
         if (!first) {
@@ -1110,6 +1163,10 @@ void UIRetroLook::paintTooltip(UIPaintContext &ctx, const UIRect &r,
                 p.put(x, y, cp, lit ? em : fg, bg);
                 at += n;
             }
+        }
+        if (k == 1 && image.h > 0) {   /* the image under the text */
+            p.drawImage(UIRect(r.x + 1, y, image.w, image.h), view.image->on(bg));
+            y += image.h;
         }
     }
 }

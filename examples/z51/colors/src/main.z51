@@ -6,7 +6,14 @@
 // The Master System: 32 of its 64 colors, its two palettes of 16 (a tile shows either); twice a
 // second both take the other 32, and the bars (and the text, in the same palettes) change color
 // with no drawing.
-// The project builds it for the Spectrum, the MSX, the Master System and the CPC in each mode
+// The Game Gear: 32 of its 4096 colors the same way, its bars in two rows (16 of each palette).
+// The C64: its 16 colors, on its bitmap (C64_SCREEN 3: each cell its own paper); the border's
+// changes.
+// The Atari: the multicolor bitmap's 4 pens (ATARI_SCREEN 3), each one of 128 colors; twice a
+// second each takes another hue, and the bars (and the text, in pen 1) change color with no
+// drawing.
+// The project builds it for the Spectrum, the MSX, the Master System, the Game Gear and the CPC
+// in each mode
 // (Project ▸ Target):
 // the mode is the target's (Project settings ▸ Build ▸ Platform), CPC_MODE in the source.
 
@@ -16,10 +23,23 @@ import "zx/screen"
 import "cpc/screen"
 #elif MSX
 import "msx/screen"
+#elif SG_1000
+import "sg/screen"
+#elif COLECOVISION
+import "coleco/screen"
+#elif C64
+import "c64/screen"
+#elif ATARI
+import "atari/screen"
+import "atari/graphics"
 #elif MASTER_SYSTEM
 import "sms/screen"
 import "sms/text"
 import "sms/tiles"
+#elif GAME_GEAR
+import "gg/screen"
+import "gg/text"
+import "gg/tiles"
 #endif
 import "screen"
 import "text"
@@ -30,7 +50,9 @@ const BARS = 16                         // pens
 const BARS = 4
 #elif CPC
 const BARS = 2
-#elif MASTER_SYSTEM
+#elif ATARI
+const BARS = 4                          // the multicolor bitmap's pens
+#elif MASTER_SYSTEM || GAME_GEAR
 const BARS = 32                         // the background's palette, then the sprites'
 const NO_PIXELS: byte[8] = [0, 0, 0, 0, 0, 0, 0, 0]   // a tile all paper
 #else
@@ -39,7 +61,26 @@ const BARS = 16                         // 8 colors, normal and bright; the MSX'
 
 var shift: byte                         // the CPC's and Master System's palettes turned this far
 
-#if MASTER_SYSTEM
+#if GAME_GEAR
+/// the palettes: color p of 32 one of the 4096, all 32 apart and moved on by shift
+fn turn_palettes() {
+    for p in 0..<BARS {
+        gg_set_palette_color(p, ((word)p * 0x81 + (word)shift * 0x123) & 0xFFF)
+    }
+}
+
+/// bar i (a column of cells, from the third column): tile 1 + i of color i, the background's
+/// palette (0-15) in the top half, the sprites' (16-31) in the bottom one
+fn draw_bar(i: byte) {
+    var tile: word = 1 + (word)(i & 15)
+    var top: byte = 2
+    if i >= 16 {
+        tile |= GG_TILE_SPRITE_PALETTE
+        top = 2 + (ROWS - 2) / 2
+    }
+    gg_fill_tiles(2 + (i & 15), top, 1, (ROWS - 2) / 2, tile)
+}
+#elif MASTER_SYSTEM
 /// the palettes: color p of 32 the 64's 2p + shift (shift 0 or 1: the even ones or the odd ones)
 fn turn_palettes() {
     for p in 0..<BARS {
@@ -55,24 +96,34 @@ fn draw_bar(i: byte) {
     sms_fill_tiles(i, 2, 1, ROWS - 2, tile)
 }
 #else
-/// the color bar i is cleared in
+/// the color bar i is cleared in (the Atari's: drawn in)
 fn use_bar(i: byte) {
 #if CPC
     cpc_set_background_pen(i)
-#elif MSX
-    msx_set_ink(MSX_WHITE)
-    msx_set_paper(i)
+#elif ATARI
+    atari_set_pen(i)
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_ink(TMS_WHITE)
+    tms_set_paper(i)
+#elif C64
+    c64_set_color(C64_WHITE)
+    c64_set_background(i)
 #else
     zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: i & 7, bright: i >= 8 })
 #endif
 }
 #endif
 
-/// the CPC's pens each a color, turned on by `shift` (5 apart: no two pens the same)
+/// the CPC's pens each a color, turned on by `shift` (5 apart: no two pens the same); the
+/// Atari's each a hue, 4 apart, pen 0 the darkest
 fn turn_pens() {
 #if CPC
     for p in 0..<BARS {
         cpc_set_pen_color(p, (p * 5 + shift) % 27)
+    }
+#elif ATARI
+    for p in 0..<BARS {
+        atari_set_pen_color(p, atari_get_color(p * 4 + shift, 2 + p * 4))
     }
 #endif
 }
@@ -87,13 +138,24 @@ fn main() {
     set_cursor_pos(0, 0)
     print("32 of 64 colors at once\0")
     for i in 0..<BARS { draw_bar(i) }
+#elif GAME_GEAR
+    turn_palettes()
+    for i in 0..15 { gg_set_mono_tiles(1 + (word)i, &NO_PIXELS[0], 1, i, i) }
+    gg_set_ink(15)
+    gg_set_paper(0)
+    clear_screen()
+    set_cursor_pos(0, 0)
+    print("32 of 4096 colors\0")
+    for i in 0..<BARS { draw_bar(i) }
 #else
     turn_pens()
 #if CPC
     cpc_set_border(CPC_BLACK)
-#elif MSX
-    msx_set_border(MSX_BLACK)
-#else
+#elif MSX || SG_1000 || COLECOVISION
+    tms_set_border(TMS_BLACK)
+#elif C64
+    c64_set_border(C64_BLACK)
+#elif ZX
     zx_set_border(ZX_BLACK)
 #endif
     use_bar(0)
@@ -105,9 +167,13 @@ fn main() {
     print(": \0")
     print_num(BARS)
     print(" pens\0")
-#elif MSX
-    use_bar(MSX_BLACK)
+#elif MSX || SG_1000 || COLECOVISION
+    use_bar(TMS_BLACK)
     print("16 colors, 0 the border's\0")
+#elif C64
+    print("16 colors\0")
+#elif ATARI
+    print("4 pens\0")
 #else
     zx_set_attr(ZxAttr { ink: ZX_WHITE, paper: ZX_BLACK })
     print("8 colors, normal and bright\0")
@@ -116,7 +182,11 @@ fn main() {
     var left = (COLUMNS - w * BARS) / 2
     for i in 0..<BARS {
         use_bar(i)
+#if ATARI
+        atari_fill_rect((word)(left + i * w) * 8, 16, (word)w * 8, SCREEN_H - 16)   // (8 a column)
+#else
         clear_rect(left + i * w, 2, w, ROWS - 2)
+#endif
     }
 #endif
     var wait: byte = 0
@@ -127,12 +197,14 @@ fn main() {
             wait = 0
             shift++
             if shift == 27 { shift = 0 }
-#if CPC
+#if CPC || ATARI
             turn_pens()
-#elif MASTER_SYSTEM
+#elif MASTER_SYSTEM || GAME_GEAR
             turn_palettes()
-#elif MSX
-            msx_set_border(shift & 15)
+#elif MSX || SG_1000 || COLECOVISION
+            tms_set_border(shift & 15)
+#elif C64
+            c64_set_border(shift & 15)
 #else
             zx_set_border(shift & 7)
 #endif

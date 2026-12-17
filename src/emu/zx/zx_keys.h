@@ -50,6 +50,23 @@ ZxKey zx_key_find(const char *name);
  * character no key gives ('[', '~': the extended mode's). */
 bool zx_keys_of_char(char c, ZxKey *first, ZxKey *second);
 
+/* A symbol printed on a key, typed with SHIFT. */
+typedef struct ZxKeySymbol {
+    char  c;
+    ZxKey key;
+} ZxKeySymbol;
+
+/* The ZX81's and the ZX80's (D-146), each ended by { '\0' }: '"' is SHIFT
+ * + P on the ZX81, SHIFT + Y on the ZX80. */
+extern const ZxKeySymbol zx_keys_symbols81[];
+extern const ZxKeySymbol zx_keys_symbols80[];
+
+/* The same on a ZX81 or a ZX80 (D-146), whose keys are the Spectrum's in
+ * place: no lower case (a letter is its key, upper or lower), '.' the key
+ * where SYMBOL SHIFT is, `symbols` with SHIFT (CAPS SHIFT's place; ','
+ * SHIFT + '.'). */
+bool zx_keys_of_char81(const ZxKeySymbol *symbols, char c, ZxKey *first, ZxKey *second);
+
 CORE_EXTERN_C_END
 
 #endif /* EMU_ZX_ZX_KEYS_H */

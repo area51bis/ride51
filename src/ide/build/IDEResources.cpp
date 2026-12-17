@@ -119,6 +119,8 @@ void IDEResources::add(const char *from, const char *to)
 {
     _from.add(from);
     _to.add(to);
+    _root.add(_standsFor.cStr());
+    _walkedRoot.add(_walked.cStr());
 }
 
 /* The folder `from`, all it has, as dist's `to`. */
@@ -180,43 +182,81 @@ void IDEResources::walk(const char *dir, const char *to, const UIStringList &par
     }
 }
 
-bool IDEResources::expand(const char *dir, const UIStringList &entries, UIString *why)
+/* The entry `full`, its root `start` (the variant's, where `_walked` says; its files' bases
+ * under `_standsFor`). */
+void IDEResources::expandEntry(const char *full, const char *start)
 {
+    PlatFileInfo info;
+    size_t       rootLength = strlen(start);
+    if (rootLength == strlen(full)) {   /* no pattern: the file or the folder itself */
+        CoreStr  name = core_path_filename(core_str_from_cstr(_standsFor.cStr()));
+        UIString to(name.ptr, name.len);
+        if (plat_file_info(full, &info, NULL) == CORE_STATUS_OK) {
+            if (info.is_dir) {
+                addTree(full, to.cStr());
+            } else {
+                add(full, to.cStr());
+            }
+        }
+    } else if (plat_file_info(start, &info, NULL) == CORE_STATUS_OK && info.is_dir) {
+        UIStringList parts;
+        const char  *p = full + rootLength + 1;
+        while (*p) {
+            const char *slash = strchr(p, '/');
+            size_t      n = slash ? (size_t)(slash - p) : strlen(p);
+            parts.add(UIString(p, n).cStr());
+            p += slash ? n + 1 : n;
+        }
+        walk(start, "", parts, 0);
+    }
+}
+
+bool IDEResources::expand(const char *dir, const UIStringList &entries, UIString *why,
+                          const UIStringList *variants)
+{
+    int passes = 1 + (variants ? variants->count() : 0);
     _from.clear();
     _to.clear();
-    for (int e = 0; e < entries.count(); e++) {
-        CoreStrBuf full;
-        UIString   start;
-        core_strbuf_init(&full);
-        if (!core_path_is_absolute(core_str_from_cstr(entries.at(e).cStr()))) {
-            core_strbuf_append_cstr(&full, dir);
+    _root.clear();
+    _walkedRoot.clear();
+    for (int pass = 0; pass < passes; pass++) {
+        int found = _from.count();   /* those of the passes before */
+        for (int e = 0; e < entries.count(); e++) {
+            CoreStrBuf full, other;
+            UIString   start;
+            core_strbuf_init(&full);
+            core_strbuf_init(&other);
+            if (!core_path_is_absolute(core_str_from_cstr(entries.at(e).cStr()))) {
+                core_strbuf_append_cstr(&full, dir);
+            }
+            core_path_append(&full, core_str_from_cstr(entries.at(e).cStr()));
+            core_path_normalize(&full);
+            root(core_strbuf_cstr(&full), &start);
+            _standsFor = start;
+            core_strbuf_append_cstr(&other, start.cStr());
+            if (pass > 0) {   /* "res-snes" for "res", and what follows it */
+                core_strbuf_append_fmt(&other, "-%s", variants->at(pass - 1).cStr());
+            }
+            _walked.set(core_strbuf_cstr(&other));
+            core_strbuf_append_cstr(&other, full.data + start.length());
+            expandEntry(core_strbuf_cstr(&other), _walked.cStr());
+            core_strbuf_fini(&full);
+            core_strbuf_fini(&other);
         }
-        core_path_append(&full, core_str_from_cstr(entries.at(e).cStr()));
-        core_path_normalize(&full);
-        root(core_strbuf_cstr(&full), &start);
-        PlatFileInfo info;
-        if (start.length() == full.len) {   /* no pattern: the file or the folder itself */
-            CoreStr name = core_path_filename(core_strbuf_view(&full));
-            UIString to(name.ptr, name.len);
-            if (plat_file_info(full.data, &info, NULL) == CORE_STATUS_OK) {
-                if (info.is_dir) {
-                    addTree(full.data, to.cStr());
-                } else {
-                    add(full.data, to.cStr());
+        for (int v = found; v < _to.count(); v++) {   /* in the place of one before */
+            for (int i = 0; i < found; i++) {
+                if (strcmp(_to.at(i).cStr(), _to.at(v).cStr()) == 0) {
+                    _from.set(i, _from.at(v).cStr());
+                    _walkedRoot.set(i, _walkedRoot.at(v).cStr());
+                    _from.removeAt(v);
+                    _to.removeAt(v);
+                    _root.removeAt(v);
+                    _walkedRoot.removeAt(v);
+                    v--;
+                    break;
                 }
             }
-        } else if (plat_file_info(start.cStr(), &info, NULL) == CORE_STATUS_OK && info.is_dir) {
-            UIStringList parts;
-            const char  *p = full.data + start.length() + 1;
-            while (*p) {
-                const char *slash = strchr(p, '/');
-                size_t      n = slash ? (size_t)(slash - p) : strlen(p);
-                parts.add(UIString(p, n).cStr());
-                p += slash ? n + 1 : n;
-            }
-            walk(start.cStr(), "", parts, 0);
         }
-        core_strbuf_fini(&full);
     }
     for (int i = 0; i < _to.count(); i++) {   /* two files to one name */
         for (int k = i + 1; k < _to.count(); k++) {

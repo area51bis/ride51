@@ -96,8 +96,12 @@ public:
      * warnings Z51's compiler finds reading and checking it); NULL: none. Valid until the next
      * analyze(). */
     virtual const UICodeEditor::LineProblems *problems() const { return NULL; }
-    /* The definitions with a body named `name` in the other sources built with `file`
-     * (IDEHeaders::definitions), appended to `out` (IDESymbolRef). None by default. */
+    /* What the document's lines put in (D-121: Z51's #include and embed), opened in the editor
+     * on demand; NULL: none. Valid until the next analyze(). */
+    virtual const UICodeEditor::LineInserts *inserts() const { return NULL; }
+    /* The definitions named `name` in the other sources built with `file` (C's: those with a
+     * body, IDEHeaders::definitions; an assembler's: what is not a local label), appended to
+     * `out` (IDESymbolRef). None by default. */
     virtual void definitionsElsewhere(CoreStr name, const char *file, IDEHeaders *headers,
                                       CoreArray *out) const
     {

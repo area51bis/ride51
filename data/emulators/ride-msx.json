@@ -1,0 +1,138 @@
+// ride-msx's settings, commands and menus (D-135); what each does is apps/ride-msx/app's.
+{
+    "settings": [
+        {
+            "id": "machine", "label": "M&odel", "values": "models", "default": "cbios",
+            "restarts": true, "ide": false,
+            "labels": {
+                "cbios": "C-BIOS &MSX1", "cbios-eu": "C-BIOS MSX1 (&50 Hz)",
+                "cbios-br": "C-BIOS MSX1 (&Brazil)", "cbios-jp": "C-BIOS MSX1 (&Japan)",
+                "cbios-msx2": "C-BIOS MS&X2", "cbios-msx2-eu": "C-BIOS MSX2 (5&0 Hz)",
+                "cbios-msx2-br": "C-BIOS MSX2 (B&razil)", "cbios-msx2-jp": "C-BIOS MSX2 (Ja&pan)",
+                "vg8020": "Philips &VG 8020", "nms8245": "Philips &NMS 8245",
+                "svi728-es": "&Spectravideo SVI-728 (Spain)", "v20-fr": "&Canon V-20 (France)",
+                "cf2700-de": "Panasonic CF-2700 (&Germany)", "cf2700-gb": "Panasonic CF-2700 (&UK)"
+            }
+        },
+        {
+            "id": "joystick", "label": "&Joystick",
+            "help": "The arrows move joystick 1, Left Alt and Right Alt are its buttons A and B (else the keyboard's keys)"
+        },
+        {
+            "id": "mapper", "label": "&Mapper", "values": "mappers", "default": "auto",
+            "restarts": true, "help": "The cartridge's mapper: Automatic guesses it from the ROM",
+            "labels": { "auto": "&Automatic", "plain": "&Plain", "ascii8": "ASCII&8",
+                        "ascii16": "ASCII&16", "konami": "&Konami", "ascii16x": "ASCII16-&X",
+                        "konamiscc": "Konami &SCC" }
+        },
+        {
+            "id": "msx-music", "label": "&MSX-MUSIC", "restarts": true,
+            "help": "MSX-MUSIC in cartridge slot 2: C-BIOS's ROM and the YM2413"
+        },
+        {
+            "id": "fast-load", "label": "&Fast load", "ideDefault": true,
+            "help": "A tape's program loads at once (each block the ROM reads put in memory, the machine at full speed while it loads), or as on the machine, at the tape's speed"
+        },
+        {
+            "id": "drive", "label": "&Drive", "option": false,
+            "values": [ [ "a", "Drive &A" ], [ "b", "Drive &B" ] ]
+        }
+    ],
+    "commands": {
+        "file.open": {
+            "label": "&Open...",
+            "file": {
+                "mode": "open", "title": "Open", "zip": true,
+                "filters": [ [ "Cartridges, tapes, disks and ZIP archives",
+                               "*.rom;*.mx1;*.mx2;*.cas;*.tsx;*.tzx;*.dsk;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.insert1": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert cartridge", "zip": true,
+                "filters": [ [ "Cartridges and ZIP archives", "*.rom;*.mx1;*.mx2;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.eject1": "&Eject",
+        "cartridge.insert2": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert cartridge", "zip": true,
+                "filters": [ [ "Cartridges and ZIP archives", "*.rom;*.mx1;*.mx2;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "cartridge.eject2": "&Eject",
+        "tape.new": {
+            "label": "&New...",
+            "file": { "mode": "save", "title": "New tape", "name": "tape.cas",
+                      "filters": [ [ "Tapes", "*.cas" ] ] }
+        },
+        "tape.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert tape", "zip": true,
+                "filters": [ [ "Tapes and ZIP archives", "*.cas;*.tsx;*.tzx;*.zip" ],
+                             [ "All files", "*" ] ]
+            }
+        },
+        "tape.rewind": "&Rewind",
+        "tape.browse": "&Browse...",
+        "tape.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save tape as", "name": "tape.cas",
+                      "filters": [ [ "Tapes", "*.cas" ] ] }
+        },
+        "tape.eject": "&Eject",
+        "disk.interface": "Disk &interface",
+        "disk.insert": {
+            "label": "&Insert...",
+            "file": {
+                "mode": "open", "title": "Insert disk", "zip": true,
+                "filters": [ [ "Disks and ZIP archives", "*.dsk;*.zip" ], [ "All files", "*" ] ]
+            }
+        },
+        "disk.eject": "&Eject",
+        "disk.saveAs": {
+            "label": "&Save as...",
+            "file": { "mode": "save", "title": "Save disk as", "name": "disk.dsk",
+                      "filters": [ [ "Disks", "*.dsk" ] ] }
+        },
+        "disk.writeProtect": "&Write protect"
+    },
+    "menus": [
+        { "label": "&File", "items": [ "file.open", "-", "app.exit" ] },
+        {
+            "label": "&Machine",
+            "items": [ "machine.capture", "machine.pause", "-", "machine.reset", "-",
+                       "@machine", "@joystick" ]
+        },
+        {
+            "label": "&Cartridge",
+            "items": [
+                { "label": "Slot &1", "items": [ "cartridge.insert1", "cartridge.eject1" ] },
+                {
+                    "label": "Slot &2",
+                    "items": [ "cartridge.insert2", "cartridge.eject2", "-", "@msx-music" ]
+                },
+                "-",
+                "@mapper"
+            ]
+        },
+        {
+            "label": "&Tape",
+            "items": [ "tape.new", "tape.insert", "tape.rewind", "tape.browse", "tape.saveAs",
+                       "tape.eject", "-", "@fast-load" ]
+        },
+        {
+            "label": "&Disk",
+            "items": [ "disk.interface", "-", "@drive", "-", "disk.insert", "disk.eject",
+                       "disk.saveAs", "-", "disk.writeProtect" ]
+        },
+        "options",
+        "view"
+    ]
+}

@@ -1,0 +1,107 @@
+/// text.z51 — text on the Game Gear's screen, at the cursor in the cells (print, numbers).
+/// The characters are tiles 32-127, made the first time one is printed from a font (RIDE51's
+/// 8 x 8 one, or gg_set_font's: 96 characters of 8 bytes, from the space) in the colors set
+/// (gg_set_ink, gg_set_paper: each makes the 96 tiles again, at the next character); the paper
+/// is also tile 0's at once, the cells cleared (gg_clear_screen, clear_screen). Tall and big
+/// characters (gg_print_tall, gg_print_big) are tiles from GG_BIG_TEXT_TILES (128-255), each
+/// character's made the first time it is printed so and kept (2 tiles a tall one, 4 a big one;
+/// when they are all taken they are taken again from the first), made again in new colors as the
+/// others are. The cursor
+/// (gg_set_cursor_pos) is where the next character goes; GG_COLUMNS x GG_ROWS cells
+/// (screen.z51's).
+import "gg/screen"
+import "gg/tiles"
+import "strings"
+
+#include "mode4.inc"
+
+/// (tile_text.inc's: the tiles and the cells)
+inline fn _set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    gg_set_mono_tiles(first, data, n, ink, paper)
+}
+
+inline fn _put_tile(x: byte, y: byte, tile: word) {
+    gg_put_tile(x, y, tile)
+}
+
+inline fn _scroll_up() {
+    gg_scroll_up()
+}
+
+#include "tile_text.inc"
+
+/// the tall and big characters' tiles
+const GG_BIG_TEXT_TILES = _BIG_TEXT_TILES
+
+/// another font: 96 characters of 8 bytes, from the space (32)
+inline fn gg_set_font(f: *byte) {
+    _set_font(f)
+}
+
+/// the characters' color (the background palette's, 0-15)
+inline fn gg_set_ink(c: byte) {
+    _set_ink(c)
+}
+
+/// the color behind them, and tile 0's (the cleared cells')
+inline fn gg_set_paper(c: byte) {
+    _set_paper(c)
+}
+
+/// the 8 bytes of a character in the font (from its top line)
+inline fn gg_get_char_gfx(c: byte): *byte {
+    return _get_char_gfx(c)
+}
+
+/// where the next character goes: column x (0-19), row y (0-17) from the LCD's top left
+inline fn gg_set_cursor_pos(x: byte, y: byte) {
+    _set_cursor_pos(x, y)
+}
+
+/// a character at the cursor, which moves on: the next row after the last column, the top
+/// after the last row (or a scroll, with gg_set_scroll); \n goes to the next row
+inline fn gg_print_char(c: byte) {
+    _print_char(c)
+}
+
+/// past the last row, the screen goes up a row (true) or the text goes on at the top (false, the
+/// default)
+inline fn gg_set_scroll(on: bool) {
+    _set_scroll(on)
+}
+
+/// a text at the cursor: n characters, or (LEN_Z, the default) up to its 0
+inline fn gg_print(s: *byte, n: byte = LEN_Z) {
+    _print(s, n)
+}
+
+/// a number in decimal
+inline fn gg_print_num(n: word) {
+    _print_num(n)
+}
+
+/// the last `count` digits of a number (1-5), with 0s in front: gg_print_digits(120, 5) is 00120
+inline fn gg_print_digits(n: word, count: byte) {
+    _print_digits(n, count)
+}
+
+/// a byte in hexadecimal, two digits
+inline fn gg_print_hex(b: byte) {
+    _print_hex(b)
+}
+
+/// a word in hexadecimal, four digits
+inline fn gg_print_hex_word(w: word) {
+    _print_hex_word(w)
+}
+
+/// a text twice as tall, at the cell (x, y): it takes rows y and y + 1
+inline fn gg_print_tall(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_tall(x, y, s, n)
+}
+
+/// a text twice as wide and twice as tall, at the cell (x, y): each character takes 2 x 2 cells
+inline fn gg_print_big(x: byte, y: byte, s: *byte, n: byte = LEN_Z) {
+    _print_big(x, y, s, n)
+}
+

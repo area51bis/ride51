@@ -91,7 +91,7 @@ inline fn msx_ay_update() {
 }
 
 /// registers 0-12 to the chip, and 13 after msx_ay_set_envelope (the mixer's bits 6-7: 10), the
-/// interrupts held (as screen.z51's msx_hold_interrupts, kept on the stack: msx_ay_update may run
+/// interrupts held (as screen.z51's tms_hold_interrupts, kept on the stack: msx_ay_update may run
 /// in the interrupt fn)
 asm fn _out() {
     ld a,i

@@ -5,7 +5,9 @@
  *
  * The IDE's own settings are its table; a tool's or a toolchain's own
  * (`tool.<id>.*`, Open Watcom's `dos.extender`) are defined by its file of
- * the catalog (IDECatalog, D-097), after the IDE's.
+ * the catalog (IDECatalog, D-097), after the IDE's; an emulator's
+ * (`zx.roms`, `dos.ram`) are its description's (IDEEmulators, D-135),
+ * last.
  *
  * A setting has a key ("build.optimize"), a type, a default (JSON text),
  * a label and a description for the Project settings dialog, the
@@ -14,18 +16,21 @@
  * (`toolchain`, `assembler`: the default is then the platform's first). Keys are
  * namespaced: common ones that every toolchain translates (`build.*`),
  * the platform's (`cpu`, `dos.*`), the extra flags of one tool
- * (`tool.<id>.*`) and the run's (`run.*` and the emulator's machine, the
+ * (`tool.<id>.*`) and the run's (`run.*`, dos.cpu and the emulators', the
  * Run category: the only ones a run configuration takes). The editor's
  * (`editor.*`) are of the Editor category (how the editor shows and
  * edits: the IDE's only) or of Code Style (the files' own style: the
  * IDE's, a language's, a project's); a build never takes them, the
- * editor never takes the others (isEditorCategory()).
+ * editor never takes the others (useOf()). A resource's
+ * (`resource.*`, `image.*`, D-143) are its Properties' only, never a
+ * build's or an editor's layers'.
  *
  * check() tells whether a JSON value is valid for a setting (its type, a
  * choice among its values for the platform, a whole number within its
  * range) and why not.
  *
- * Limits: the catalog's settings are read when the IDE starts.
+ * Limits: the catalog's settings are read when the IDE starts, the
+ * emulators' the first time the schema is asked for them.
  * Thread-safety: the table and the catalog are constant.
  */
 #ifndef IDE_CONFIG_SETTINGS_SCHEMA_H
@@ -54,8 +59,9 @@ enum IDESettingChoices {
 
 /* A value of a fixed choice and how the dialog shows it. */
 struct IDESettingValue {
-    const char *value;   /* "speed" */
-    const char *label;   /* "Speed" */
+    const char *value;      /* "speed" */
+    const char *label;      /* "Speed" */
+    const char *platforms;   /* only those platforms' ("sms gg"); NULL: every one's */
 };
 
 /* The pages settings are edited on: those of the Project and Platform
@@ -69,11 +75,21 @@ enum IDESettingCategory {
     IDE_CATEGORY_RUN,         /* run.* */
     IDE_CATEGORY_EDITOR,      /* editor.*: how the editor shows and edits (Settings ▸ Editor) */
     IDE_CATEGORY_CODE_STYLE,  /* editor.*: the files' own style (Code Style) */
+    IDE_CATEGORY_RESOURCE,    /* resource.*, image.*: a resource's properties (D-143) */
     IDE_CATEGORY_COUNT
 };
 
 /* The categories of a build's and a run's settings: those before the editor's. */
 enum { IDE_BUILD_CATEGORY_COUNT = IDE_CATEGORY_EDITOR };
+
+/* What a category's settings are for: a build's (and a run's) layers, the editor's or a
+ * resource's Properties; a layer of one never gives the others'. */
+enum IDESettingUse {
+    IDE_USE_BUILD,
+    IDE_USE_EDITOR,
+    IDE_USE_RESOURCE,
+    IDE_USE_COUNT
+};
 
 struct IDESettingInfo {
     const char            *key;
@@ -104,16 +120,19 @@ public:
     static const char           *typeName(IDESettingType type);
     /* Whether `info` applies to projects of `platform`. */
     static bool                  appliesTo(const IDESettingInfo &info, const char *platform);
-    /* Whether `key` may be given by a run configuration: the Run category's (run.*, and the
-     * machine the emulator gives the program: dos.cpu, dos.ram, dos.mhz, dos.video,
-     * dos.sound). */
+    /* Whether `key` may be given by a run configuration: the Run category's (run.*, dos.cpu
+     * and the emulators' own settings). */
     static bool                  isRunKey(const char *key);
-    /* Whether `category` is the editor's (Editor, Code Style), not a build's. */
-    static bool                  isEditorCategory(IDESettingCategory category);
+    /* What `category`'s settings are for. */
+    static IDESettingUse         useOf(IDESettingCategory category);
     /* Whether `type` is a list: a layer's list adds to the layers' below
      * (as Visual Studio's %(PreprocessorDefinitions)), it does not replace it. */
     static bool                  isList(IDESettingType type);
     /* The values `info` may take on `platform` (a choice), appended. */
+    /* The words a fixed choice's value `value` shows as on `platform` (the value itself when
+     * it has none). */
+    static const char *choiceLabel(const IDESettingInfo &info, const char *platform,
+                                   const char *value);
     static void choiceValues(const IDESettingInfo &info, const char *platform,
                              UIStringList *out);
     /* Whether `value` is valid for `info` on `platform`; why not in `why`. */

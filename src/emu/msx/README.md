@@ -44,4 +44,4 @@ Limitations:
   pattern).
 - No SCC+ or FM-PAC, no printer; ASCII16-X's flash
   is not written (a game's saves there are lost).
-- Joysticks: msx51 maps keys to joystick 1 only (--joystick).
+- Joysticks: ride-msx maps keys to joystick 1 only (--joystick).

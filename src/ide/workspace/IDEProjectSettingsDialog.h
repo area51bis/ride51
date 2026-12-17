@@ -16,16 +16,19 @@
  *     Rename..., Remove; below, how the program runs (run.*: the
  *     arguments, the screen, the machine the emulator gives it), over the
  *     active build configuration and target;
+ *   - Resources (D-156): "Target: [All targets | SNES | pal: SNES | ...]"
+ *     (IDEResourceTargetList); below, a page each kind of resource
+ *     (Images, Palettes, Binary files: IDEResourcePages), its properties
+ *     every resource of it takes unless the resource says otherwise;
  *   - Code Style: the project's code style (IDECodeStylePage), of every
  *     language or of one, over the IDE's (Settings ▸ Code Style).
  *
- *   ┌General┬Build┬Run┬Code Style┐
+ *   ┌General┬Build┬Run┬Resources┬Code Style┐
  *   │ Configuration: [debug (active)          v]  New...  Rename...  Remove
  *   │ Target:        [zx48: ZX Spectrum (active) v]  New...  Rename...  Remove
  *   │ ┌Build┬Platform┬Tool options┐
  *   │ │ Optimization      [None (best for debu v]  project        Reset
  *   │ ...
- *   What the setting chosen does, or why its value is not valid
  *                                                         [ OK ] [Cancel]
  *
  * The pages are those of a platform's settings: the Build tab's of the
@@ -50,10 +53,11 @@
 #include "ide/config/IDEPlatformGlobals.h"
 #include "ide/config/IDESettingsPage.h"
 #include "ide/workspace/IDEProject.h"
+#include "ide/workspace/IDEResourcePages.h"
+#include "ide/workspace/IDEResourceTargetList.h"
 #include "ui/widgets/UIComboBox.h"
 #include "ui/widgets/UIDialog.h"
 #include "ui/widgets/UIGrid.h"
-#include "ui/widgets/UIStaticText.h"
 #include "ui/widgets/UITabControl.h"
 #include "ui/widgets/UITextInput.h"
 
@@ -67,9 +71,9 @@ struct IDENewEntry {
     IDENewEntry() : from(-1) {}
 };
 
-class IDEProjectSettingsDialog : public UIDialog, private IDESettingsPageListener {
+class IDEProjectSettingsDialog : public UIDialog {
 public:
-    enum Tab { TAB_GENERAL, TAB_BUILD, TAB_RUN, TAB_CODE_STYLE, TAB_COUNT };
+    enum Tab { TAB_GENERAL, TAB_BUILD, TAB_RUN, TAB_RESOURCES, TAB_CODE_STYLE, TAB_COUNT };
 
     /* Edits a copy of `project`, whose active entries are `active` (by IDEProjectList),
      * over the platforms' `globals` (NULL: none) and the IDE's editor settings `editor`
@@ -82,7 +86,7 @@ public:
     /* The active entries' names, by IDEProjectList, after renames and removals. */
     const UIString *activeNames() const { return _active; }
 
-    /* Shows tab `tab` (its notes below). */
+    /* Shows tab `tab`. */
     void             showTab(Tab tab);
     /* For tests and the IDE. */
     UITabControl    *tabs() const { return _tabs; }
@@ -90,12 +94,16 @@ public:
     /* The page of `category` shown: of the platform its tab shows. */
     IDESettingsPage *page(IDESettingCategory category) const;
     IDECodeStylePage *codeStylePage() const { return _codeStyle; }
+    /* Resources: the Target list and kind `kind`'s pages. */
+    IDEResourceTargetList *resourceTargets() const { return _resourceTargets; }
+    IDEResourcePages *resourcePages(IDEResourceKind kind) const { return _kindPages[kind]; }
+    /* Chooses, as the user would, item `index` of Resources' Target list. */
+    void selectResources(int index);
     UITextInput     *nameField() const { return _name; }
     UITextInput     *mainField() const { return _main; }
     UITextInput     *sourcesField() const { return _sources; }
     UITextInput     *resourcesField() const { return _resources; }
     UITextInput     *distField() const { return _dist; }
-    const UIString  &description() const { return _description->text(); }
     /* Chooses, as the user would, entry `index` of `list` (-1: All configurations, All
      * targets). */
     void             select(IDEProjectList list, int index);
@@ -120,11 +128,12 @@ private:
     IDEProject              _project;
     IDEPlatformGlobals     *_globals;
     const IDEEditorLayers  *_editor;
-    IDEResolvedConfig       _inherited[TAB_CODE_STYLE];   /* by Tab: what each tab's layer is
+    enum { LAYERED_TABS = TAB_RUN + 1 };   /* the tabs of the build's layers */
+    IDEResolvedConfig       _inherited[LAYERED_TABS];   /* by Tab: what each tab's layer is
                                                            * over (the build's tabs) */
     UIString                _active[IDE_LIST_COUNT];
-    UIString                _originNames[TAB_CODE_STYLE][IDE_ORIGIN_COUNT];
-    const char             *_origins[TAB_CODE_STYLE][IDE_ORIGIN_COUNT];
+    UIString                _originNames[LAYERED_TABS][IDE_ORIGIN_COUNT];
+    const char             *_origins[LAYERED_TABS][IDE_ORIGIN_COUNT];
     UIComboBox             *_selectors[IDE_LIST_COUNT];
     UIWidget               *_rename[IDE_LIST_COUNT], *_remove[IDE_LIST_COUNT];
     UITabControl           *_tabs;
@@ -132,13 +141,16 @@ private:
     IDESettingsPage       **_pages;       /* by platform, then category */
     int                     _shown[IDE_BUILD_CATEGORY_COUNT];   /* the platform each shows */
     IDECodeStylePage       *_codeStyle;
+    IDEResourceTargetList  *_resourceTargets;
+    IDEResourcePages       *_kindPages[IDE_RESOURCE_KIND_COUNT];
     UITextInput            *_name, *_main, *_sources, *_resources, *_dist;
-    UIStaticText           *_description;
 
     IDESettingsPage *&pageOf(int platform, int category) const;
     UIWidget *makeGeneral();
     UIWidget *makeBuild();
     UIWidget *makeRun();
+    UIWidget *makeResources();
+    void      showResources();
     UIWidget *categoryHolder(IDESettingCategory category);
     void      addSelector(UIGrid *grid, IDEProjectList list);
     void      fillSelectors();
@@ -147,10 +159,6 @@ private:
     int       activeIndex(IDEProjectList list) const;
     int       platformIndex(const char *platform) const;
     void      generalChanged(const UIWidget *field);
-
-    virtual void settingFocused(IDESettingsPage &page, const IDESettingInfo &info,
-                                const char *problem);
-    virtual void settingLeft(IDESettingsPage &page);
 };
 
 #endif /* IDE_WORKSPACE_PROJECT_SETTINGS_DIALOG_H */

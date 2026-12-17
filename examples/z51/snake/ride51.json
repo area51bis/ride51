@@ -22,6 +22,24 @@
     "sms": {
       "platform": "sms",
       "settings": {}
+    },
+    "gg": {
+      "platform": "gg",
+      "settings": {}
+    },
+    "sc3000": {
+      "platform": "sg1000",
+      "settings": {
+        "sg1000.machine": "sc3000"
+      }
+    },
+    "c64": {
+      "platform": "c64",
+      "settings": {}
+    },
+    "atari": {
+      "platform": "atari",
+      "settings": {}
     }
   }
 }

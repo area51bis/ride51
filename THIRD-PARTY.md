@@ -6,7 +6,7 @@ which it does so.
 
 ## ZX Spectrum ROMs (Amstrad)
 
-The source and the binary packages ship these ROM images in `data/zx/`, for zx51 to
+The source and the binary packages ship these ROM images in `data/zx/`, for ride-zx to
 emulate the machines they come from. They are not RIDE51's and are not
 under the MIT licence: they keep their copyright, and their copyright
 messages are unaltered.
@@ -84,12 +84,12 @@ with their copyright messages and this notice.
 Not shipped, because no permission to distribute them is known: the
 Pentagon 128's ROM, TR-DOS (Technology Research) and the Inves
 Spectrum+'s ROM (Investrónica). Whoever wants those machines puts their
-ROMs in `data/zx/` (or gives zx51 `--rom-dir`), under their owners' terms.
+ROMs in `data/zx/` (or gives ride-zx `--rom-dir`), under their owners' terms.
 
 ## Amstrad CPC ROMs (Amstrad, Locomotive Software)
 
 The source and the binary packages ship these ROM images in `data/cpc/`,
-for cpc51 to emulate the machines they come from. They are not RIDE51's
+for ride-cpc to emulate the machines they come from. They are not RIDE51's
 and are not under the MIT licence: they keep their copyright, and their
 copyright messages are unaltered.
 
@@ -125,7 +125,7 @@ notice.
 ## C-BIOS (the MSX's BIOS)
 
 The source and the binary packages ship C-BIOS 0.29a's MSX1 and MSX2
-ROMs in `data/msx/`, for msx51 to boot cartridges without a real
+ROMs in `data/msx/`, for ride-msx to boot cartridges without a real
 machine's BIOS (16 §8, D-098, D-100), and its MSX-MUSIC ROM (D-105). From https://cbios.sourceforge.net/ (cbios-0.29a.zip),
 unaltered.
 
@@ -142,7 +142,7 @@ unaltered.
 | `cbios_main_msx2_jp.rom` | The MSX2 BIOS, Japanese |
 | `cbios_sub.rom` | The MSX2 sub-ROM |
 | `cbios_logo_msx2.rom` | The MSX2 boot logo |
-| `cbios_music.rom` | MSX-MUSIC's ROM (msx51's MSX-MUSIC cartridge) |
+| `cbios_music.rom` | MSX-MUSIC's ROM (ride-msx's MSX-MUSIC cartridge) |
 
 Its licence (2-clause BSD), from C-BIOS's `doc/cbios.txt`:
 
@@ -175,6 +175,34 @@ Its licence (2-clause BSD), from C-BIOS's `doc/cbios.txt`:
 > THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 > (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 > THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## AltirraOS and Altirra BASIC (the Atari 8-bit computers' firmware)
+
+The source and the binary packages ship Avery Lee's replacements for
+Atari's OS and BASIC in `data/atari/`, for ride-atari to start without a
+real machine's ROMs (22 §7, D-148). Taken from atari800's `src/roms`
+(https://github.com/atari800/atari800), where they are arrays in C,
+written out as the bytes they hold, unaltered.
+
+| File | What |
+|------|------|
+| `altirraos_xl.rom` | AltirraOS 3.11 for the XL/XE and the XEGS, 16 KB |
+| `altirraos_800.rom` | AltirraOS 3.11 for the 400/800, 10 KB |
+| `altirra_basic.rom` | Altirra BASIC 1.59 (its notice says 1.58), 8 KB |
+
+Their notice, from those files:
+
+> Altirra - Atari 800/800XL emulator
+> Kernel ROM replacement, version 3.11
+> Copyright (C) 2008-2018 Avery Lee
+>
+> Altirra BASIC, version 1.58
+> Copyright (C) 2008-2022 Avery Lee
+>
+> Copying and distribution of this file, with or without modification,
+> are permitted in any medium without royalty provided the copyright
+> notice and this notice are preserved.  This file is offered as-is,
+> without any warranty.
 
 ## TriCNES (the NES PPU's exact path)
 
@@ -211,4 +239,5 @@ manager (Tools ▸ Platforms and tools...) downloads them when the user asks,
 from their authors or from RIDE51's own builds of their official sources
 (`ride51-tools`), and installs them in `tools/` beside the IDE. Each keeps
 its own licence, which the dialog shows before installing: Open Watcom,
-DJGPP, Allegro, JGMOD, MikMod, NASM, SjASMPlus and z88dk among them.
+DJGPP, Allegro, JGMOD, MikMod, NASM, SjASMPlus, z88dk, asm6f, cc65,
+MADS, PVSnesLib, GCC for the 68000, SGDK, RGBDS and GBDK-2020.

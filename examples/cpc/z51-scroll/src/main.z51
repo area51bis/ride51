@@ -1,0 +1,21 @@
+// scroll — the CPC's hardware scroll: the CRTC starts the screen 2 bytes further every two
+// frames, so the whole picture moves left a character at a time, what leaves a row coming in on
+// the row above (the screen's bytes are one run); nothing is drawn again.
+
+import "cpc/screen"
+import "text"
+
+fn main() {
+    cpc_clear_screen()                  // (the 48 bytes after each 2 KB's 2000 too: they show)
+    for y in 2..<25 by 4 {
+        set_cursor_pos(y, y)
+        print("MOVED BY THE CRTC\0")
+    }
+    var offset: word = 0
+    loop {
+        halt()
+        halt()
+        offset = (offset + 2) & 2047
+        cpc_set_screen_offset(offset)
+    }
+}

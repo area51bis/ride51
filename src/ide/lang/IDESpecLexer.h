@@ -21,6 +21,14 @@
  * the other language's comments and strings), the text is lexed by that
  * language's lexer: Z51's asm { } and asm fn bodies are Z80 assembly.
  *
+ * Folding (UITextFolder, D-119): the blocks the spec says fold: its
+ * brackets (`foldBrackets`, outside comments and strings), its block
+ * comments over several lines, and the directives that open and close
+ * blocks (`foldWords`: "#if" and "#endif", an assembler's MACRO and ENDM),
+ * a closing word closing the last opening word of its group. A closing
+ * word after a label alone (an assembler's "main ENDP") is placed at the
+ * label: its statement starts the line.
+ *
  * States: 0 plain; 1 inside a block comment; 2 a preprocessor line
  * continued with '\'; 3 + quote index a string continued with '\';
  * STATE_EMBEDDED + the other lexer's state inside an embedded block.
@@ -30,6 +38,7 @@
 #ifndef IDE_LANG_SPEC_LEXER_H
 #define IDE_LANG_SPEC_LEXER_H
 
+#include "ui/text/UICodeFolds.h"
 #include "ui/text/UITextLexer.h"
 
 /* A sorted table of words and the kind they are. */
@@ -37,6 +46,15 @@ struct IDEKeywords {
     const char *const *words;
     size_t             count;
     UITokenKind        kind;
+};
+
+/* A directive that opens or closes a block that folds: an opening and a closing of the same
+ * `group` make one ("#if", "#endif"). A preprocessor directive is written without blanks
+ * after its first character; a language that ignores case, in lower case. */
+struct IDEFoldWord {
+    const char *word;
+    int         group;
+    bool        open;
 };
 
 struct IDELexerSpec {
@@ -69,15 +87,26 @@ struct IDELexerSpec {
      * the registry's, not the spec's). */
     const char        *embedWord;
     const UITextLexer *(*embedded)();
+    /* Folding (optional): brackets in pairs, the opening first ("{}[]"), and the directives
+     * that open and close blocks (ended by a NULL word). */
+    const char        *foldBrackets;
+    const IDEFoldWord *foldWords;
+    /* A character that makes a comment of a line it starts, in its first column (GNU as's
+     * '*' for the 68000), or 0. */
+    char               columnComment;
 };
 
-class IDESpecLexer : public UITextLexer {
+class IDESpecLexer : public UITextLexer, public UITextFolder {
 public:
     /* Checks (debug builds) that every table is sorted, and in lower case
      * when the language ignores case: binary search needs it. */
     explicit IDESpecLexer(const IDELexerSpec &spec);
 
     virtual int lexLine(CoreStr line, int state, CoreArray *tokens) const;
+    virtual void foldMarks(CoreStr line, int state, int end, const UIToken *tokens, int count,
+                           CoreArray *marks) const;
+    /* Whether the spec has blocks that fold. */
+    bool         folds() const;
 
     const IDELexerSpec &spec() const { return _spec; }
     /* The kind of `word` in the spec's tables (TEXT when none). */
@@ -111,6 +140,8 @@ private:
     void        addString(Line &lx, size_t start, size_t end, char quote) const;
     UITokenKind nameKind(const Line &lx, size_t start, size_t end) const;
     size_t      memberAt(CoreStr line, size_t at) const;
+    /* The mark of `token` when it is a directive of foldWords (false: none). */
+    bool        foldWord(CoreStr line, const UIToken &token, UIFoldMark *mark) const;
 };
 
 #endif /* IDE_LANG_SPEC_LEXER_H */

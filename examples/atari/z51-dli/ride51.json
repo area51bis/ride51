@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "z51-dli",
+  "settings": {
+    "toolchain": "z51"
+  },
+  "targets": {
+    "atari": {
+      "platform": "atari",
+      "settings": {}
+    }
+  }
+}

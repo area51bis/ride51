@@ -1,0 +1,229 @@
+/// chars.z51 — the C64's characters and the cells showing them. A character is 8 x 8 pixels, 8
+/// bytes (its top line first, bit 7 the pixel on the left): a 1 the cell's color, a 0 the
+/// background's; in multicolor text a cell whose color is 8-15 shows it as 4 x 8 double pixels
+/// (00 the background, 01 and 10 background colors 1 and 2, 11 the cell's color 0-7). The 256
+/// characters are at C800h (screen.z51), cleared at the start; the character ROM's can be copied
+/// there (c64_copy_rom_chars). The VIC-II reads them as it draws: they can be written any time.
+///
+/// On a bitmap (screen.z51's C64_SCREEN 3 and 4) a cell shows no character: what is put in a
+/// cell is the character's 8 bytes drawn into the bitmap, the cell's 1s in the color set and its
+/// 0s in the paper (c64_set_background); a cell's color is its 1s'. On the multicolor bitmap a
+/// character is two cells wide (20 columns, x 0-19): its 1s pen 1 (the color set), its 0s pen 0
+/// (the background), the cells pens 2 and 3's colors set (c64_set_pen_color).
+import "c64/screen"
+#include "_modes.inc"
+
+/// n characters from `first` (0-255), 8 bytes each from `data`
+fn c64_set_chars(first: byte, data: *byte, n: word) {
+    var p: *byte = (*byte)C64_CHARS + ((word)first << 3)
+    var bytes: word = n << 3
+    for i in 0..<bytes { p[i] = data[i] }
+}
+
+/// the 256 characters of the character ROM's set (false: the uppercase and graphics one, the
+/// C64's at power-on; true: the lowercase and uppercase one), by screen codes: code 1 is A
+asm fn c64_copy_rom_chars(lower: bool in A) {
+    ldx #0xD0
+    cmp #0
+    beq upper
+    ldx #0xD8
+upper:
+    stx @ptr+1
+    lda #0
+    sta @ptr
+    sta @r0
+    lda #0xC8
+    sta @r0+1
+    php
+    sei
+    lda #0x33
+    sta 0x01
+    ldx #8
+    ldy #0
+copy:
+    lda (@ptr),y
+    sta (@r0),y
+    iny
+    bne copy
+    inc @ptr+1
+    inc @r0+1
+    dex
+    bne copy
+    lda #0x35
+    sta 0x01
+    plp
+    rts
+}
+
+/// the cell's place from the screen's start (C64_SCREEN's, C64_COLOR_RAM's)
+inline fn c64_get_cell_offset(x: byte, y: byte): word {
+    return C64_ROW_OFFSETS[y] + (word)x
+}
+
+#if defined(_C64_MULTI)
+/// a nibble of a character's line as 4 pixels of pen 1 (01 each)
+const _PEN1: byte[16] = [0x00, 0x01, 0x04, 0x05, 0x10, 0x11, 0x14, 0x15, 0x40, 0x41, 0x44, 0x45,
+                         0x50, 0x51, 0x54, 0x55]
+#endif
+
+/// the i-th character's cells from a row's first (two a character on the multicolor bitmap)
+inline fn _nth(i: byte): word {
+#if defined(_C64_MULTI)
+    if c64_is_multicolor_bitmap() { return (word)i << 1 }
+#endif
+    return (word)i
+}
+
+/// the place (c64_get_cell_offset's) of the character at column x, row y
+inline fn _char_offset(x: byte, y: byte): word {
+#if defined(_C64_MULTI)
+    if c64_is_multicolor_bitmap() { return c64_get_cell_offset(x << 1, y) }
+#endif
+    return c64_get_cell_offset(x, y)
+}
+
+#if !defined(_C64_TEXT_ONLY)
+/// the character at `at` (its offset) on a bitmap: character c's 8 bytes, the colors set (the
+/// multicolor bitmap's: its two cells, each nibble of a line pen 1's or 0's)
+fn _draw_char(at: word, c: byte) {
+    var g: *byte = (*byte)C64_CHARS + ((word)c << 3)
+    var p: *byte = (*byte)C64_BITMAP + (at << 3)
+#if defined(_C64_MULTI)
+    if c64_is_multicolor_bitmap() {
+        for i in 0..7 {
+            var b = g[i]
+            p[i] = _PEN1[b >> 4]
+            p[i + 8] = _PEN1[b & 15]
+        }
+        var colors = c64_get_cell_colors()
+        mem[C64_SCREEN + at] = colors
+        mem[C64_SCREEN + at + 1] = colors
+        mem[C64_COLOR_RAM + at] = c64_pen_color3
+        mem[C64_COLOR_RAM + at + 1] = c64_pen_color3
+        return
+    }
+#endif
+    for i in 0..7 { p[i] = g[i] }
+    mem[C64_SCREEN + at] = c64_get_cell_colors()
+}
+#endif
+
+/// the character at column x, row y shows character c, in the color set (c64_set_color)
+fn c64_put_char(x: byte, y: byte, c: byte) {
+    var at: word = _char_offset(x, y)
+#if !defined(_C64_TEXT_ONLY)
+    if c64_is_bitmap() {
+        _draw_char(at, c)
+        return
+    }
+#endif
+#if !defined(_C64_BITMAP_ONLY)
+    mem[C64_SCREEN + at] = c
+    mem[C64_COLOR_RAM + at] = c64_color
+#endif
+}
+
+#if !defined(_C64_BITMAP_ONLY)
+/// the character the cell (x, y) shows (the text modes': a bitmap has none)
+fn c64_get_char(x: byte, y: byte): byte {
+    return mem[C64_SCREEN + c64_get_cell_offset(x, y)]
+}
+#endif
+
+/// the character at `at`'s color (its 1s' on a bitmap: pen 1's on the multicolor one, its two
+/// cells'), what it shows kept
+fn _set_color_at(at: word, c: byte) {
+#if !defined(_C64_TEXT_ONLY)
+    if c64_is_bitmap() {
+        mem[C64_SCREEN + at] = mem[C64_SCREEN + at] & 0x0F | c << 4
+#if defined(_C64_MULTI)
+        if c64_is_multicolor_bitmap() {
+            mem[C64_SCREEN + at + 1] = mem[C64_SCREEN + at + 1] & 0x0F | c << 4
+        }
+#endif
+        return
+    }
+#endif
+#if !defined(_C64_BITMAP_ONLY)
+    mem[C64_COLOR_RAM + at] = c
+#endif
+}
+
+/// the cell (x, y)'s color, its character kept
+fn c64_set_cell_color(x: byte, y: byte, c: byte) {
+    _set_color_at(_char_offset(x, y), c)
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `chars`, a row after another, in the color set
+fn c64_put_chars(x: byte, y: byte, w: byte, h: byte, chars: *byte) {
+    var at: word = _char_offset(x, y)
+#if !defined(_C64_TEXT_ONLY)
+    if c64_is_bitmap() {
+        while h != 0 {
+            for i in 0..<w { _draw_char(at + _nth(i), chars[i]) }
+            chars += w
+            at += C64_COLUMNS
+            h -= 1
+        }
+        return
+    }
+#endif
+#if !defined(_C64_BITMAP_ONLY)
+    while h != 0 {
+        var s: *byte = (*byte)C64_SCREEN + at
+        var c: *byte = (*byte)C64_COLOR_RAM + at
+        for i in 0..<w {
+            s[i] = chars[i]
+            c[i] = c64_color
+        }
+        chars += w
+        at += C64_COLUMNS
+        h -= 1
+    }
+#endif
+}
+
+/// a rectangle of cells from (x, y), w x h, all character c in the color set
+fn c64_fill_chars(x: byte, y: byte, w: byte, h: byte, c: byte) {
+    var at: word = _char_offset(x, y)
+#if !defined(_C64_TEXT_ONLY)
+    if c64_is_bitmap() {
+        while h != 0 {
+            for i in 0..<w { _draw_char(at + _nth(i), c) }
+            at += C64_COLUMNS
+            h -= 1
+        }
+        return
+    }
+#endif
+#if !defined(_C64_BITMAP_ONLY)
+    while h != 0 {
+        var s: *byte = (*byte)C64_SCREEN + at
+        var k: *byte = (*byte)C64_COLOR_RAM + at
+        for i in 0..<w {
+            s[i] = c
+            k[i] = c64_color
+        }
+        at += C64_COLUMNS
+        h -= 1
+    }
+#endif
+}
+
+/// a rectangle of cells from (x, y), w x h, in color c, their characters kept
+fn c64_fill_cell_colors(x: byte, y: byte, w: byte, h: byte, c: byte) {
+    var at: word = _char_offset(x, y)
+    while h != 0 {
+        for i in 0..<w { _set_color_at(at + _nth(i), c) }
+        at += C64_COLUMNS
+        h -= 1
+    }
+}
+
+/// a column of n cells from (x, y) down shows `chars` in the color set (the cells that come in
+/// when the screen scrolls sideways)
+fn c64_put_char_column(x: byte, y: byte, chars: *byte, n: byte) {
+    for i in 0..<n {
+        c64_put_char(x, y + i, chars[i])
+    }
+}

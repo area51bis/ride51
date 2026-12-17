@@ -7,25 +7,52 @@
 ///
 /// The sources:
 /// - read_keys: the player's keys (set_input_keys; player 1's at the start O P Q A, SPACE, M);
-/// - read_cursor: the cursor keys and a button (the Spectrum's 5 8 7 6 and 0; the CPC's and
-///   COPY; the MSX's and SPACE);
+/// - read_cursor: the cursor keys and a button (the Spectrum's and the ZX81's 5 8 7 6 and 0; the
+///   CPC's and COPY; the MSX's and SPACE);
 /// - read_kempston, read_sinclair_1, read_sinclair_2: the Spectrum's joysticks (Sinclair 1 on
 ///   6-0, 2 on 1-5);
-/// - read_joystick_1, read_joystick_2: the CPC's and the MSX's;
-/// - read_pad_1, read_pad_2: the Master System's.
+/// - read_joystick_1, read_joystick_2: the CPC's, the MSX's, the ColecoVision's (its
+///   controllers' sticks and buttons), the C64's and the Atari's (one button);
+/// - read_pad_1, read_pad_2: the Master System's, the SG-1000's, the NES's and the SNES's;
+///   read_pad_1: the Game Gear's and the Game Boy's.
 ///
-/// At the start player 1 reads the keys (the Master System's pad 1), player 2 Sinclair 2 (the
-/// CPC's and the MSX's joystick 2, the Master System's pad 2).
+/// At the start player 1 reads the keys (the Master System's and the SG-1000's pad 1, the
+/// ColecoVision's controller 1, the C64's joystick 2), player 2 Sinclair 2 (the CPC's and the
+/// MSX's joystick 2, the Master System's and the SG-1000's pad 2, the ColecoVision's controller
+/// 2, the C64's joystick 1, the ZX81's cursor keys; none on the Game Gear and the Game Boy); on
+/// the Atari players 1 and 2 its joysticks 1 and 2. The C64 and the Atari have no read_cursor
+/// (their cursor keys are others with SHIFT or CONTROL); the Atari's read_keys sees one key at a
+/// time (its POKEY's).
 #if ZX
 import "zx/keys"
 #elif CPC
 import "cpc/keys"
 #elif MSX
 import "msx/keys"
+#elif SG_1000
+import "sg/pads"
+#elif COLECOVISION
+import "coleco/controllers"
 #elif MASTER_SYSTEM
 import "sms/pads"
+#elif GAME_GEAR
+import "gg/pads"
+#elif NES
+import "nes/pads"
+#elif SNES
+import "snes/pads"
+#elif GAME_BOY
+import "gb/pads"
+#elif C64
+import "c64/joysticks"
+import "c64/keys"
+#elif ZX81
+import "zx81/keys"
+#elif ATARI
+import "atari/joysticks"
+import "atari/keys"
 #endif
-#if !MASTER_SYSTEM
+#if !MASTER_SYSTEM && !GAME_GEAR && !SG_1000 && !COLECOVISION && !NES && !SNES && !GAME_BOY
 import "keys"
 #endif
 
@@ -62,6 +89,90 @@ fn read_pad_1(p: byte): byte {
 /// the Master System's pad 2
 fn read_pad_2(p: byte): byte {
     return sms_get_pad(2)
+}
+
+#elif SG_1000
+
+var _source: InputSource[2] = [read_pad_1, read_pad_2]
+
+/// the SG-1000's pad 1 (its bits are the INPUT_ ones; the SC-3000's too)
+fn read_pad_1(p: byte): byte {
+    return sg_get_pad(1)
+}
+
+/// the SG-1000's pad 2
+fn read_pad_2(p: byte): byte {
+    return sg_get_pad(2)
+}
+
+#elif COLECOVISION
+
+var _source: InputSource[2] = [read_joystick_1, read_joystick_2]
+
+/// the ColecoVision's controller 1: its stick and its buttons (its bits are the INPUT_ ones; the
+/// left button INPUT_BUTTON_1)
+fn read_joystick_1(p: byte): byte {
+    return coleco_get_controller(1)
+}
+
+/// the ColecoVision's controller 2
+fn read_joystick_2(p: byte): byte {
+    return coleco_get_controller(2)
+}
+
+#elif NES
+
+var _source: InputSource[2] = [read_pad_1, read_pad_2]
+
+/// the NES's controller 1: its cross, A (INPUT_BUTTON_1) and B (INPUT_BUTTON_2)
+fn read_pad_1(p: byte): byte {
+    return nes_get_pad(1) & 0x3F
+}
+
+/// the NES's controller 2
+fn read_pad_2(p: byte): byte {
+    return nes_get_pad(2) & 0x3F
+}
+
+#elif SNES
+
+var _source: InputSource[2] = [read_pad_1, read_pad_2]
+
+/// the cross's bits (the pad's high byte's low 4: right, left, down, up) as INPUT_'s
+const _CROSS: byte[16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15]
+
+/// a pad's cross, A (INPUT_BUTTON_1) and B (INPUT_BUTTON_2)
+fn _read_pad(w: word): byte {
+    return _CROSS[hi(w) & 15] | lo(w) >> 3 & 0x10 | hi(w) >> 2 & 0x20
+}
+
+/// the SNES's controller 1: its cross, A (INPUT_BUTTON_1) and B (INPUT_BUTTON_2)
+fn read_pad_1(p: byte): byte {
+    return _read_pad(snes_get_pad(1))
+}
+
+/// the SNES's controller 2
+fn read_pad_2(p: byte): byte {
+    return _read_pad(snes_get_pad(2))
+}
+
+#elif GAME_GEAR || GAME_BOY
+
+var _source: InputSource[2] = [read_pad_1, _no_input]
+
+/// the Game Gear's pad, the Game Boy's (their bits are the INPUT_ ones; the Game Boy's A
+/// INPUT_BUTTON_1)
+fn read_pad_1(p: byte): byte {
+#if GAME_GEAR
+    return gg_get_pad()
+#else
+    return gb_get_pad() & 0x3F
+#endif
+}
+
+/// (player 2's: the Game Gear and the Game Boy have one pad)
+fn _no_input(p: byte): byte {
+    return 0
 }
 
 #else
@@ -128,6 +239,40 @@ fn read_sinclair_2(p: byte): byte {
     return _read_list(&_SINCLAIR_2[0])
 }
 
+#elif ZX81
+
+var _source: InputSource[2] = [read_keys, read_cursor]
+
+const _CURSOR: word[6] = [ZX81_KEY_5, ZX81_KEY_8, ZX81_KEY_7, ZX81_KEY_6, ZX81_KEY_0, 0]
+
+#elif C64
+
+var _source: InputSource[2] = [read_joystick_2, read_joystick_1]
+
+/// the C64's joystick in port 1 (its bits are the INPUT_ ones; its fire INPUT_BUTTON_1)
+fn read_joystick_1(p: byte): byte {
+    return c64_get_joystick(1)
+}
+
+/// the C64's joystick in port 2 (most games')
+fn read_joystick_2(p: byte): byte {
+    return c64_get_joystick(2)
+}
+
+#elif ATARI
+
+var _source: InputSource[2] = [read_joystick_1, read_joystick_2]
+
+/// the Atari's joystick 1 (its bits are the INPUT_ ones; its trigger INPUT_BUTTON_1)
+fn read_joystick_1(p: byte): byte {
+    return atari_get_joystick(1)
+}
+
+/// the Atari's joystick 2
+fn read_joystick_2(p: byte): byte {
+    return atari_get_joystick(2)
+}
+
 #else
 
 var _source: InputSource[2] = [read_keys, read_joystick_2]
@@ -165,10 +310,12 @@ fn read_joystick_2(p: byte): byte {
 
 #endif
 
-/// the cursor keys and a button (the Spectrum's 5 8 7 6 and 0; the CPC's and COPY; the MSX's
-/// and SPACE)
+#if !C64 && !ATARI
+/// the cursor keys and a button (the Spectrum's and the ZX81's 5 8 7 6 and 0; the CPC's and
+/// COPY; the MSX's and SPACE)
 fn read_cursor(p: byte): byte {
     return _read_list(&_CURSOR[0])
 }
+#endif
 
 #endif

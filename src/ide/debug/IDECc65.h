@@ -24,7 +24,7 @@
  * Addresses: a segment the CPU runs from the PRG ROM (from 8000h, in the .nes file) is in the
  * target's PRG ROM space ("prg", D-110: its offset in the file past the 16-byte header and a
  * trainer, a segment there seen at 7000h; IDENesFile.h), so code of two banks at one address
- * is told apart; the others are the CPU's (space 0).
+ * is told apart; the others are the CPU's (space 0: 24 bits for the 65816's).
  * Thread-safety: none (on the UI thread).
  */
 #ifndef IDE_DEBUG_CC65_H

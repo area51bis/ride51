@@ -1,0 +1,24 @@
+/// joysticks.z51 — the C64's two joysticks, on CIA 1's ports (port 2's on A, port 1's on B: most
+/// games take port 2's). c64_get_joystick gives a joystick's directions and fire button down now
+/// as bits: `if c64_get_joystick(2) & C64_JOY_LEFT != 0 { ... }`. Joystick 1 shares its lines
+/// with the keyboard's rows: while it is moved, keys.z51 sees keys down.
+
+/// a joystick's bits (INPUT_'s)
+const C64_JOY_UP = 0x01
+const C64_JOY_DOWN = 0x02
+const C64_JOY_LEFT = 0x04
+const C64_JOY_RIGHT = 0x08
+const C64_JOY_FIRE = 0x10
+
+/// joystick 1 or 2's bits down now (C64_JOY_ bits; 0 with none): its port, 0 each line held,
+/// inverted (port A selects no keyboard column, so no key reads as joystick 1)
+asm fn c64_get_joystick(n: byte in A): byte in A {
+    ldx #0xFF
+    stx 0xDC00
+    and #1
+    tax
+    lda 0xDC00,x
+    eor #0xFF
+    and #0x1F
+    rts
+}

@@ -8,7 +8,10 @@
  *                program an ELF image of DWARF 2 sections, found by the
  *                "TIS" trailer that ends the file;
  *   DJGPP        GCC's -g, sections of the program's COFF image
- *                (IDECoff.h), DWARF 2 as DJGPP's GCC writes it.
+ *                (IDECoff.h), DWARF 2 as DJGPP's GCC writes it;
+ *   m68k-elf     GCC's -gdwarf-3 (and GNU as's), sections of the program's
+ *                ELF image (IDEElf.h), big-endian (IDEVariables'
+ *                setBigEndian).
  * From it:
  *   .debug_line   source lines (Open Watcom: with its own opcode for the
  *                 segment of the addresses);
@@ -19,6 +22,8 @@
  *                 frame register), where the frame is ready (where
  *                 the function's line rows first name a line other than
  *                 its first, DW_AT_start_scope without one);
+ *   frame base    (GCC for the 68000) DW_OP_call_frame_cfa: the CFA over
+ *                 the function's body, from .debug_frame (A6 + 8);
  *   .debug_loc    (GCC) the frame base, a location list: the one over the
  *                 function's body is taken (EBP + 8; GCC's main, which
  *                 realigns its stack, the pointer saved at EBP - 16, so
@@ -27,9 +32,12 @@
  *                 the rules of the return address and EBP, made rows of
  *                 IDEUnwind where the CFA is ESP or EBP plus an offset,
  *                 or computed with EBP's frame chain kept (main's body).
- * Registers are DWARF's numbers for the i386 (eax..edi, eip, eflags,
- * st0..st7), and Open Watcom's after them (al..dh, ax..sp, the segment
- * registers); Open Watcom's pointers say near, far or huge by
+ * Registers are DWARF's numbers of the processor (the ELF image's machine; a
+ * table of each: its names, its frame and stack registers' columns, its
+ * segment registers): for the i386 (eax..edi, eip, eflags, st0..st7) and
+ * Open Watcom's after them (al..dh, ax..sp, the segment registers); for the
+ * 68000 d0..d7, a0..a7 (A6 the frame register, A7 the stack pointer).
+ * Open Watcom's pointers say near, far or huge by
  * DW_AT_address_class; 32-bit near pointers are offsets in DS (CS for
  * functions).
  *
@@ -56,5 +64,8 @@
  * (with why) when it has no DWARF or it is broken. */
 bool ideReadWatcomDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIString *why);
 bool ideReadDjgppDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIString *why);
+/* GCC's for the 68000 ("elf-dwarf"): the sections of the program's ELF image (IDEElf.h),
+ * big-endian, DWARF 2 or 3 (-gdwarf-3). */
+bool ideReadElfDwarf(IDESymbols &s, const uint8_t *data, size_t size, UIString *why);
 
 #endif /* IDE_DEBUG_DWARF_H */

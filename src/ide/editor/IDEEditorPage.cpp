@@ -4,6 +4,7 @@
 #include "ide/editor/IDETextFile.h"
 #include "plat/fs.h"
 #include "ui/UIScreen.h"
+#include "ui/text/UINameMatch.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -84,9 +85,11 @@ void IDEEditorPage::setLanguage(const IDELanguageService &language, bool chosen)
     _language = &language;
     _languageChosen = _languageChosen || chosen;
     _editor->setLexer(language.lexer());
+    _editor->setFolder(language.folder());
     _editor->setNames(NULL);
     _editor->setLineNotes(NULL);
     _editor->setProblems(NULL);
+    _editor->setInserts(NULL);
     delete _analysis;
     _analysis = language.createAnalysis();
     _editor->setAssist(_analysis ? this : NULL);
@@ -143,6 +146,7 @@ void IDEEditorPage::applySettings()
     _editor->setRightMargin(c.flag("editor.rightMarginGuide") ? c.number("editor.rightMargin")
                                                                : 0);
     _editor->setHighlightMatchedBrace(c.flag("editor.matchedBrace"));
+    _editor->setShowFoldingOutline(c.flag("editor.foldingOutline"));
     strip = c.string("editor.stripTrailingSpaces");
     for (i = 0; i < CORE_ARRAY_COUNT(STRIPS); i++) {
         if (strcmp(STRIPS[i].value, strip) == 0) {
@@ -190,6 +194,7 @@ void IDEEditorPage::analyzeNow()
     core_array_fini(&text);
     _editor->setNames(_analysis);
     _editor->setProblems(_analysis->problems());
+    _editor->setInserts(_analysis->inserts());
     if (_analysisListener != NULL) {
         _analysisListener->analyzed(this);
     }
@@ -268,33 +273,63 @@ bool IDEEditorPage::signature(UITextPos at, UITooltipContent *out, int *open)
     return found;
 }
 
-/* The analysis's description of the name at `at`; the word documentation's (the help's books:
- * D-090) of a word it knows nothing of, or its text where the analysis has none (a library's
- * function declared without a comment). */
+/* The analysis's description of the name at `point` (its bytes [begin, end) of its text); the
+ * word documentation's (the help's books: D-090) of a word it knows nothing of, or its text
+ * where the analysis has none (a library's function declared without a comment). */
+bool IDEEditorPage::describePoint(const IDEDocumentAnalysis *a, const IDEAssistPoint &point,
+                                  int begin, int end, UITooltipContent *out)
+{
+    bool found = a != NULL && a->describeAt(point, out);
+    if ((!found || out->text.empty()) && _words != NULL && begin < end) {
+        if (!found) {
+            out->clear();
+        }
+        found = _words->describeWord(this,
+                                     core_str_make(point.text.ptr + begin, (size_t)(end - begin)),
+                                     begin > 0 ? point.text.ptr[begin - 1] : 0, out) ||
+                found;
+    }
+    return found;
+}
+
 bool IDEEditorPage::describe(UITextPos at, UITooltipContent *out)
 {
     CoreArray                  tokens;
     IDEAssistPoint             point;
     const IDEDocumentAnalysis *a;
-    bool                       found = false;
-    int                        begin, end;
+    bool                       found;
+    int                        begin = 0, end = 0;
 
     core_array_init(&tokens, sizeof(UIToken));
     a = ask(at, &tokens, &point);
-    if (a) {
-        found = a->describeAt(point, out);
+    if (!_editor->nameAt(at, &begin, &end)) {
+        begin = end = 0;
     }
+    point.text = _editor->buffer().line(at.line);
+    found = describePoint(a, point, begin, end, out);
     core_array_fini(&tokens);
-    if ((!found || out->text.empty()) && _words != NULL && _editor->nameAt(at, &begin, &end)) {
-        CoreStr line = _editor->buffer().line(at.line);
-        if (!found) {
-            out->clear();
-        }
-        found = _words->describeWord(this, core_str_make(line.ptr + begin, (size_t)(end - begin)),
-                                     begin > 0 ? line.ptr[begin - 1] : 0, out) ||
-                found;
-    }
     return found;
+}
+
+/* As describe(), for a name of the text an #include puts in after `line` (D-121). */
+bool IDEEditorPage::describeInserted(int line, CoreStr text, const UIToken *tokens, int count,
+                                     int column, UITooltipContent *out)
+{
+    CoreArray                  own;
+    IDEAssistPoint             point;
+    const IDEDocumentAnalysis *a;
+    int                        end = column;
+
+    core_array_init(&own, sizeof(UIToken));
+    a = ask(uiTextPos(line, column), &own, &point);
+    core_array_fini(&own);
+    point.text = text;
+    point.tokens = tokens;
+    point.tokenCount = count;
+    while (end < (int)text.len && UINameMatch::isNameByte(text.ptr[end])) {
+        end++;
+    }
+    return describePoint(a, point, column, end, out);
 }
 
 void IDEEditorPage::declarationsAt(UITextPos at, CoreArray *out)

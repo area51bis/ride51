@@ -22,6 +22,10 @@
  * Sources: SMS Power's SN76489 page (Maxim's measurements: the shift
  * registers, the taps, the periods 0 and 1, the volume table).
  *
+ * The Game Gear's stereo (its port 06h, sn_set_stereo): each channel to
+ * the left (bits 7-4, the noise's the top), the right (bits 3-0), both or
+ * neither; FFh at power on, the other machines' every channel to both.
+ *
  * Each output frame (48000 a second) is the mean of the chip's steps in
  * it, rendered in spans between the outputs' changes; it renders up to now
  * before each write and at each flush, and makes nothing while the sound
@@ -59,18 +63,20 @@ typedef struct Sn76489 {
     uint8_t     out[SN_CHANNELS];     /* the outputs, 0 or 1 (the noise's: the register's bit 0) */
     uint8_t     noise_phase;     /* the noise's counter's flip-flop: shifts as it rises */
     uint16_t    lfsr;
+    uint8_t     stereo;          /* the channels each side hears (sn_set_stereo) */
     /* output */
     uint64_t    step;            /* steps done */
     uint64_t    frame;           /* the output frame being summed */
-    int64_t     sum;
+    int64_t     sum[2];          /* left, right */
     uint32_t    summed;
     bool        muted;           /* runs, heard not (sn_set_muted) */
-    EmuHighPass filter;
+    EmuHighPass filter[2];
 } Sn76489;
 
-/* `clock_hz` is the chip's clock (the CPU's on the Master System), `master_hz` the machine's. */
-void sn_init(Sn76489 *sn, SnVariant variant, EmuSound *sound, uint32_t clock_hz,
-             uint64_t master_hz);
+/* The chip's clock is the machine's (`master_hz`) / `divider`: 1 on the Master System (the
+ * CPU's), 15 on the Mega Drive. */
+void sn_init(Sn76489 *sn, SnVariant variant, EmuSound *sound, uint64_t master_hz,
+             unsigned divider);
 
 /* Power on at `now`: every volume 15 (silent), the periods and the noise 0. */
 void sn_reset(Sn76489 *sn, EmuTime now);
@@ -78,6 +84,10 @@ void sn_reset(Sn76489 *sn, EmuTime now);
 /* The chip's output cut off or let through from master time `when` (now): the Japanese
  * Master System's audio control (port F2h). */
 void sn_set_muted(Sn76489 *sn, EmuTime when, bool muted);
+
+/* The Game Gear's stereo register (06h) written at master time `when` (now): bits 7-4 the
+ * channels heard on the left (bit 4 tone 0, bit 7 the noise), bits 3-0 on the right. */
+void sn_set_stereo(Sn76489 *sn, EmuTime when, uint8_t value);
 
 /* The port written at master time `when` (now). */
 void sn_write(Sn76489 *sn, EmuTime when, uint8_t value);

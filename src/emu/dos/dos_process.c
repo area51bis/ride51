@@ -392,7 +392,7 @@ static void make_root(Dos *d)
     dos_poke16(d, at + n, 0);   /* no program path after it */
     dos_mem_set_owner(d, env, psp);
     dos_mem_set_owner(d, psp, psp);
-    dos_mem_set_name(d, psp, "DOS51");
+    dos_mem_set_name(d, psp, "RIDE_DOS");
     d->root_psp = psp;
     d->psp = psp;
     make_psp(d, psp, psp, (uint16_t)(psp + 0x10), env);

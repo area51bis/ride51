@@ -1,0 +1,65 @@
+/// tiles.z51 — the NES's tiles and the cells showing them. A tile is 8 x 8 pixels of 4 colors,
+/// 16 bytes: 8 of the bit 0 of its lines' pixels (bit 7 the pixel on the left), then 8 of their
+/// bit 1. Tiles 0-255 are the background's, 256-511 the sprites'. A cell shows tile 0-255 in the
+/// palette of its 2 x 2 cells (nes_set_attribute, screen.z51's). Written as screen.z51 tells
+/// (D-131): through the NMI's queue, or at once while the screen is blank.
+import "nes/screen"
+
+/// n tiles from tile `first` (0-511), 16 bytes each from `data`
+fn nes_set_tiles(first: word, data: *byte, n: word) {
+    nes_copy_to_vram(first << 4, data, n << 4)
+}
+
+/// a tile's 16 bytes, nes_set_mono_tiles'
+var _tile: byte[16]
+
+/// n tiles from tile `first` (0-511) with two colors (0-3), from 8 bytes each (a bit a pixel, 1
+/// ink): a font, a picture of one color
+fn nes_set_mono_tiles(first: word, data: *byte, n: word, ink: byte, paper: byte) {
+    var i0: byte = -(ink & 1)
+    var i1: byte = -(ink >> 1 & 1)
+    var p0: byte = -(paper & 1)
+    var p1: byte = -(paper >> 1 & 1)
+    var a: word = first << 4
+    while n != 0 {
+        for k in 0..7 {
+            var b: byte = data[k]
+            _tile[k] = b & i0 | ~b & p0
+            _tile[k + 8] = b & i1 | ~b & p1
+        }
+        nes_copy_to_vram(a, &_tile[0], 16)
+        a += 16
+        data += 8
+        n -= 1
+    }
+}
+
+/// the cell (x, y) shows a tile
+fn nes_put_tile(x: byte, y: byte, tile: byte) {
+    nes_write_vram(nes_get_name_addr(x, y), tile)
+}
+
+/// a rectangle of cells from (x, y), w x h, shows `tiles`, a row after another
+fn nes_put_tiles(x: byte, y: byte, w: byte, h: byte, tiles: *byte) {
+    while h != 0 {
+        nes_copy_to_vram(nes_get_name_addr(x, y), tiles, (word)w)
+        tiles += w
+        y += 1
+        h -= 1
+    }
+}
+
+/// a rectangle of cells from (x, y), w x h, all one tile
+fn nes_fill_tiles(x: byte, y: byte, w: byte, h: byte, tile: byte) {
+    while h != 0 {
+        nes_fill_vram(nes_get_name_addr(x, y), tile, (word)w)
+        y += 1
+        h -= 1
+    }
+}
+
+/// a column of n cells from (x, y) down shows `tiles` (the cells that come in when the picture
+/// scrolls sideways); down to the nametable's last row, not round it
+fn nes_put_tile_column(x: byte, y: byte, tiles: *byte, n: byte) {
+    nes_copy_to_vram(nes_get_name_addr(x, y), tiles, (word)n, true)
+}

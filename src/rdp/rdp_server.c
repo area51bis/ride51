@@ -100,6 +100,7 @@ static void describe(RdpServer *s)
         rdp_put_u8(&s->out, d->flags[i].reg);
         rdp_put_u8(&s->out, d->flags[i].bit);
         rdp_put_u8(&s->out, d->flags[i].width);
+        rdp_put_u8(&s->out, d->flags[i].views);
     }
     rdp_put_u8(&s->out, d->space_count);
     for (i = 0; i < d->space_count; i++) {
@@ -123,6 +124,7 @@ static void describe(RdpServer *s)
         rdp_put_string(&s->out, d->views[i].name);
         rdp_put_u8(&s->out, d->views[i].flag);
         rdp_put_u8(&s->out, d->views[i].value);
+        rdp_put_u8(&s->out, d->views[i].cpu);
     }
     rdp_put_u8(&s->out, d->pointer_count);
     for (i = 0; i < d->pointer_count; i++) {
@@ -297,8 +299,10 @@ static bool go(RdpServer *s, RdpReader *r)
     unsigned i;
     goal.kind = (RdpGoalKind)rdp_get_u8(r);
     goal.range_count = rdp_get_u16(r);
+    goal.cpu = rdp_get_u8(r);
     goal.ranges = s->ranges;
-    if (goal.kind > RDP_GO_STEP_RANGE_OVER || goal.range_count > MAX_RANGES) {
+    if (goal.kind > RDP_GO_STEP_RANGE_OVER || goal.range_count > MAX_RANGES ||
+        goal.cpu >= rdp_cpu_count(s->t.describe(s->t.user))) {
         return false;
     }
     for (i = 0; i < goal.range_count; i++) {

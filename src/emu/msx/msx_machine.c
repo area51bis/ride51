@@ -543,7 +543,7 @@ static void sched_sooner(void *user, EmuTime when)
 
 /* Typing's times, in frames: a key held 4 (the BIOS scans the keyboard every third
  * interrupt: SCNCNT), up 4, 4 before the same key again, 8 after RETURN. Measured: test_msx
- * msx51/test_cartridge. */
+ * ride-msx/test_cartridge. */
 #define TYPE_HOLD    4u
 #define TYPE_RELEASE 4u
 #define TYPE_REPEAT  4u
@@ -841,9 +841,9 @@ static void rebase(MsxMachine *m)
     m->z.t = 0;
 }
 
-MsxStop msx_machine_run(MsxMachine *m, EmuTime until)
+EmuStop msx_machine_run(MsxMachine *m, EmuTime until)
 {
-    MsxStop stop = MSX_STOP_TIME;
+    EmuStop stop = EMU_STOP_TIME;
     emu_watches_rearm(&m->watch);
     while (msx_machine_now(m) < until) {
         EmuTime now, end;
@@ -858,9 +858,7 @@ MsxStop msx_machine_run(MsxMachine *m, EmuTime until)
         why = z80_run(&m->z, (uint32_t)(end - m->slice_start));
         sync_vdp(m);
         if (why != Z80_STOP_LIMIT) {
-            stop = why == Z80_STOP_MARK ? MSX_STOP_BREAK
-                   : m->watch.hit       ? MSX_STOP_WATCH
-                                        : MSX_STOP_REQUEST;
+            stop = emu_stop_of(why == Z80_STOP_MARK, m->watch.hit);
             break;
         }
         rebase(m);
@@ -869,7 +867,7 @@ MsxStop msx_machine_run(MsxMachine *m, EmuTime until)
     return stop;
 }
 
-MsxStop msx_machine_run_frame(MsxMachine *m)
+EmuStop msx_machine_run_frame(MsxMachine *m)
 {
     return msx_machine_run(m, msx_machine_now(m) + msx_machine_frame_tstates(m));
 }
@@ -1052,7 +1050,7 @@ CoreStatus msx_machine_insert_tape(MsxMachine *m, const uint8_t *data, size_t si
         status = tape_open(&tape, cas ? tzx : data, cas ? tzx_size : size, MSX_CPU_HZ, error);
     }
     core_free(tzx);
-    if (status == CORE_STATUS_OK && !tape.is_tzx) {
+    if (status == CORE_STATUS_OK && tape.format != TAPE_TZX) {
         tape_close(&tape);
         status = core_error_set(error, CORE_STATUS_PARSE_ERROR,
                                 "a Spectrum's TAP file, not an MSX tape");

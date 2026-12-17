@@ -1,0 +1,130 @@
+/// keys.z51 — the SC-3000's keyboard read directly (its SK-1100's; the SG-1000 has none): a
+/// matrix of 7 rows of 12 keys, a row chosen on the 8255's port C (DEh, bits 0-2) and read on its
+/// port A (DCh, keys 0-7) and port B (DDh, keys 8-11), 0 each key down. Several keys at once. A
+/// key is its row (high byte; 8 more for port B's) and its bit (low byte). SG_KEY_ENTER is the CR
+/// key, as the Spectrum's ENTER; SG_KEY_ENG is ENG/KANA, SG_KEY_INS INS/DEL, SG_KEY_HOME HOME/CLR.
+/// The RESET key is no key: it is the NMI (sg_is_pause_pressed, pads.z51). The start-up sets the
+/// 8255 (92h: A and B in, C out); row 7 is the pads' (pads.z51).
+#if !SC3000
+#error "the SG-1000 has no keyboard (the SC-3000's: --machine sc3000)"
+#endif
+
+/// the keys
+const SG_KEY_0 = 0x0A01
+const SG_KEY_1 = 0x0001
+const SG_KEY_2 = 0x0101
+const SG_KEY_3 = 0x0201
+const SG_KEY_4 = 0x0301
+const SG_KEY_5 = 0x0401
+const SG_KEY_6 = 0x0501
+const SG_KEY_7 = 0x0601
+const SG_KEY_8 = 0x0801
+const SG_KEY_9 = 0x0901
+const SG_KEY_A = 0x0004
+const SG_KEY_B = 0x0408
+const SG_KEY_C = 0x0208
+const SG_KEY_D = 0x0204
+const SG_KEY_E = 0x0202
+const SG_KEY_F = 0x0304
+const SG_KEY_G = 0x0404
+const SG_KEY_H = 0x0504
+const SG_KEY_I = 0x0080
+const SG_KEY_J = 0x0604
+const SG_KEY_K = 0x0040
+const SG_KEY_L = 0x0140
+const SG_KEY_M = 0x0608
+const SG_KEY_N = 0x0508
+const SG_KEY_O = 0x0180
+const SG_KEY_P = 0x0280
+const SG_KEY_Q = 0x0002
+const SG_KEY_R = 0x0302
+const SG_KEY_S = 0x0104
+const SG_KEY_T = 0x0402
+const SG_KEY_U = 0x0602
+const SG_KEY_V = 0x0308
+const SG_KEY_W = 0x0102
+const SG_KEY_X = 0x0108
+const SG_KEY_Y = 0x0502
+const SG_KEY_Z = 0x0008
+const SG_KEY_ENG = 0x0010
+const SG_KEY_COMMA = 0x0020
+const SG_KEY_SPACE = 0x0110
+const SG_KEY_DOT = 0x0120
+const SG_KEY_HOME = 0x0210
+const SG_KEY_SLASH = 0x0220
+const SG_KEY_SEMICOLON = 0x0240
+const SG_KEY_INS = 0x0310
+const SG_KEY_PI = 0x0320
+const SG_KEY_COLON = 0x0340
+const SG_KEY_AT = 0x0380
+const SG_KEY_MINUS = 0x0B01
+const SG_KEY_DOWN = 0x0420
+const SG_KEY_RIGHT_BRACKET = 0x0440
+const SG_KEY_LEFT_BRACKET = 0x0480
+const SG_KEY_CARET = 0x0C01
+const SG_KEY_LEFT = 0x0520
+const SG_KEY_ENTER = 0x0540
+const SG_KEY_YEN = 0x0D01
+const SG_KEY_FUNC = 0x0D08
+const SG_KEY_RIGHT = 0x0620
+const SG_KEY_UP = 0x0640
+const SG_KEY_BREAK = 0x0E01
+const SG_KEY_GRAPH = 0x0E02
+const SG_KEY_CTRL = 0x0E04
+const SG_KEY_SHIFT = 0x0E08
+
+/// the rows of keys
+const _ROWS = 7
+
+/// the keys down in row r (0-6: port A's; 8-14: port B's 4) as 1s
+asm fn _row(r: byte in A): byte in A {
+    ld c,0xDC           ; port A
+    bit 3,a
+    jr z,a_port
+    inc c               ; port B
+a_port:
+    and 7
+    out (0xDE),a
+    in a,(c)
+    cpl
+    bit 0,c
+    ret z
+    and 0x0F            ; port B's 4 keys (its bit 7 the tape's)
+    ret
+}
+
+/// a key down now
+fn sg_is_key_down(k: word): bool {
+    return _row(hi(k)) & lo(k) != 0
+}
+
+/// the keys down in row r, both ports (A's in bits 0-7, B's in 8-11)
+fn _row_both(r: byte): word {
+    return (word)_row(r) | (word)_row(r + 8) << 8
+}
+
+/// any key down now
+fn sg_is_any_key_down(): bool {
+    for row in 0..<_ROWS {
+        if _row_both(row) != 0 { return true }
+    }
+    return false
+}
+
+/// a key down now, 0 with none: the first found, from row 0 (for a program's "press a key for
+/// left")
+fn sg_get_key_down(): word {
+    for row in 0..<_ROWS {
+        var down: byte = _row(row)
+        if down != 0 { return ((word)row << 8) | (word)(down & (~down + 1)) }
+        down = _row(row + 8)
+        if down != 0 { return ((word)(row + 8) << 8) | (word)(down & (~down + 1)) }
+    }
+    return 0
+}
+
+/// waits for every key up, then for one down
+fn sg_wait_key() {
+    while sg_is_any_key_down() { }
+    while !sg_is_any_key_down() { }
+}

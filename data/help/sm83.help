@@ -1,0 +1,490 @@
+# The SM83's instructions: what each does. Their forms, bytes, cycles and the flags they change
+# come from sm83isa (forms sm83: IDEHelpSm83). The format: ide/help/IDEHelpBook.h.
+book SM83 instructions
+shelf SM83 assembly
+place 45
+languages sm83asm
+ignorecase
+forms sm83
+text
+    The SM83's instructions: Game Boy's CPU (the Pocket's and the Color's too), written as
+    RGBDS writes them. The SM83 is akin to the Z80 and the 8080, but it is neither: see
+    [[Differences from the Z80]].
+
+    Each topic lists the instruction's forms. What stands for something:
+
+        r8       A, B, C, D, E, H or L (r8' a second one)
+        n8       a byte
+        n16      a word (two bytes, the low one first); [n16] the byte at that address
+        e8       a signed byte, -128 to 127: JR's jump, SP's offset
+        u3       a bit's number, 0 to 7
+        cc       a condition: NZ, Z, NC, C ([[Conditions]])
+        vec      RST's address: $00, $08, $10 ... $38
+
+    The cycles are machine cycles (four clocks each: 1.048576 a microsecond on Game Boy,
+    twice that in the Color's double speed). Two values are not taken and taken: a
+    conditional jump, call or return.
+
+    The flags, a letter for each flag the instruction changes ([[F]]):
+
+        Z  zero     N  subtraction     H  half carry     C  carry
+
+# ---------------------------------------------------------------------------------------
+section The processor
+
+topic Registers
+also A, B, C, D, E, H, L, BC, DE, HL, SP, PC, AF
+text
+    Eight registers of 8 bits, in pairs of 16 bits:
+
+        A  F      AF   the accumulator and the flags ([[F]])
+        B  C      BC
+        D  E      DE
+        H  L      HL   the pointer most instructions read memory through ([HL])
+
+    - A: arithmetic and logic work on it, and only it reads and writes memory at an address
+      or through BC and DE.
+    - HL: [HL] is the only memory most instructions take; [HL+] and [HL-] move it after.
+    - SP, the stack pointer, and PC, the program counter: 16 bits each.
+
+    Arithmetic of 16 bits is only INC, DEC and ADD HL (and ADD SP, e8).
+see F, Stack, Differences from the Z80
+
+topic F
+also flags
+text
+    The flags: the high four bits of F (the low four are always 0).
+
+        bit 7  Z  the result was zero
+        bit 6  N  the last arithmetic was a subtraction (for [[daa]])
+        bit 5  H  a carry out of bit 3 (bit 11 for ADD HL): for [[daa]]
+        bit 4  C  a carry out of the top bit, a borrow, or the bit shifted out
+
+    Loads (but [[pop|POP AF]] and LD HL, SP+e8) and INC and DEC of 16 bits leave them.
+    The jumps, calls and returns test Z and C only ([[Conditions]]).
+see Registers, Conditions
+
+topic Conditions
+also cc, NZ, NC
+text
+    A jump, call or return with a condition goes only when it holds:
+
+        NZ  Z is 0 (not zero)      Z   Z is 1 (zero)
+        NC  C is 0 (no carry)      C   C is 1 (carry)
+
+    The SM83 has no sign or parity conditions: test bit 7 with [[bit]] or [[cp]].
+example
+    cp 10
+    jr c, less          ; A < 10
+    jr z, equal         ; A = 10
+see F, jp, jr, call, ret
+
+topic Stack
+text
+    The stack grows down: a push takes SP down by 2, then writes the word; a pop reads it,
+    then takes SP up by 2. On Game Boy SP starts at FFFEh (in HRAM); a program usually
+    moves it to the end of its work RAM (LD SP, $E000).
+
+    CALL and RST push the return address, RET pulls it; an interrupt pushes PC.
+example
+    push af
+    push hl
+    call work
+    pop hl
+    pop af
+see push, pop, call, ret, Interrupts
+
+topic Interrupts
+also IME
+text
+    IME, the master switch, lets interrupts in: [[ei]] sets it (after the next instruction),
+    [[di]] clears it, [[reti]] returns and sets it. Which interrupts there are, and which are
+    wanted and waiting, are the hardware's registers IE (FFFFh) and IF (FF0Fh).
+
+    When IME is 1 and an interrupt is both wanted and waiting, the CPU clears IME and the
+    interrupt's bit in IF, pushes PC and jumps to its address (5 cycles):
+
+        $40  VBlank     $48  STAT (LCD)     $50  Timer     $58  Serial     $60  Joypad
+
+    Of several, the lowest bit (VBlank) goes first. Each address has 8 bytes: a handler
+    usually jumps elsewhere. [[halt]] waits for one.
+example
+    SECTION "VBlank", ROM0[$40]
+        jp VBlankHandler
+see ei, di, reti, halt
+
+topic Differences from the Z80
+also Z80, gbz80
+text
+    The SM83 runs the 8080's instructions with some of the Z80's (its bit operations, JR), but:
+
+    - No IX, IY, I or R, no second set of registers (EX, EXX), no ports (IN, OUT): the
+      hardware is memory at FF00h-FF7Fh, reached by [[ldh]].
+    - No sign, overflow or parity flags: [[F]] has Z, N, H and C only.
+    - No DJNZ, no block instructions (LDIR, CPIR), no NEG (CPL then INC), no RLD or RRD.
+    - New: [[swap]], [[stop]], [[ldh]], LD [HL+] and LD [HL-], LD [n16], SP, ADD SP, e8 and
+      LD HL, SP+e8; [[reti]] also turns interrupts on.
+    - RLCA, RLA, RRCA and RRA clear Z; [[daa]] works after additions and subtractions alike.
+    - Machine cycles, not T-states: a NOP is 1 (4 clocks).
+see Registers, F
+
+# ---------------------------------------------------------------------------------------
+section Loads
+
+topic ld
+also ldi, ldd
+text
+    Copies a byte or a word: from a register, a number or memory to a register or memory.
+
+    - A alone loads from and stores to [BC], [DE] and [n16].
+    - [HL+] and [HL-] (also written [HLI] and [HLD], or LDI and LDD) move HL on after: a
+      loop through memory a byte an instruction.
+    - LD [n16], SP stores SP (its low byte first); LD SP, HL sets it from HL.
+    - LD HL, SP+e8 sets HL to SP plus a signed byte: Z and N cleared, H and C from the
+      addition of the low bytes.
+
+    Loads change no flags but the last.
+example
+        ld hl, Tiles
+        ld de, $8000
+        ld b, 16
+    .copy:
+        ld a, [hl+]
+        ld [de], a
+        inc de
+        dec b
+        jr nz, .copy
+see ldh, push, pop
+
+topic ldh
+text
+    Loads A from or stores A to the hardware's page, FF00h-FFFFh: the registers (FF00h-
+    FF7Fh), HRAM (FF80h-FFFEh) and IE (FFFFh). Shorter and faster than LD with [n16]: one byte
+    of address. LDH [C] and LDH A, [C] take the address from C (FF00h + C).
+
+    RGBDS takes the whole address ("ldh [$FF40], a", or its name: "ldh [rLCDC], a").
+example
+    ldh a, [rLY]
+    cp 144
+    jr c, .wait
+see ld
+
+topic push
+text
+    Pushes a pair (BC, DE, HL or AF) on the stack: SP goes down by 2.
+see pop, Stack
+
+topic pop
+text
+    Pulls a pair from the stack: SP goes up by 2. POP AF sets the flags from the byte (its low
+    four bits stay 0).
+see push, Stack
+
+# ---------------------------------------------------------------------------------------
+section Arithmetic
+
+topic add
+text
+    Adds to A a register, [HL] or a number: A = A + n. C is the carry out, H the carry out
+    of bit 3, N cleared.
+
+    ADD HL, r16 adds a pair to HL: Z left, N cleared, H and C from bits 11 and 15. ADD SP, e8
+    adds a signed byte to SP: Z and N cleared, H and C from the low bytes' addition.
+example
+    ld a, [score]
+    add 10
+    ld [score], a
+see adc, sub, inc
+
+topic adc
+text
+    Adds a register, [HL] or a number and the carry to A: A = A + n + C. For numbers of more
+    than one byte: add the low bytes, then the next ones with the carry.
+example
+    ld a, [score]
+    add 10
+    ld [score], a
+    ld a, [score + 1]
+    adc 0
+    ld [score + 1], a
+see add, sbc
+
+topic sub
+text
+    Subtracts a register, [HL] or a number from A: A = A - n. C is the borrow (A was less
+    than n), H the borrow from bit 4, N set.
+example
+    ld a, [lives]
+    sub 1
+    ld [lives], a
+see sbc, cp, dec
+
+topic sbc
+text
+    Subtracts a register, [HL] or a number and the carry from A: A = A - n - C. For numbers
+    of more than one byte: subtract the low bytes, then the next ones with the borrow.
+see sub, adc
+
+topic cp
+text
+    Compares A with a register, [HL] or a number: A - n without keeping it. Z when they are
+    equal, C when A is less (unsigned).
+example
+    cp 10
+    jr c, less          ; A < 10
+    jr z, equal         ; A = 10
+see sub, Conditions
+
+topic inc
+text
+    Adds 1 to a register, [HL] or a pair. Of 8 bits: Z, N cleared and H; C left. Of 16 bits
+    (BC, DE, HL, SP): no flags at all, so a loop over a pair tests it otherwise (LD A, B then
+    OR C).
+see dec, add
+
+topic dec
+text
+    Takes 1 from a register, [HL] or a pair. Of 8 bits: Z, N set and H; C left. Of 16 bits:
+    no flags at all.
+example
+        ld bc, 1024
+    .loop:
+        ; ...
+        dec bc
+        ld a, b
+        or c
+        jr nz, .loop
+see inc, sub
+
+topic daa
+text
+    Makes A two decimal digits (BCD) again after an addition or a subtraction of two of them,
+    by N, H and C. C is set when the sum passed 99.
+example
+    ld a, [bcd_score]
+    add $15             ; + 15, in decimal
+    daa
+    ld [bcd_score], a
+see add, sub, F
+
+topic cpl
+text
+    Inverts every bit of A (A = A xor FFh). N and H set. A negative number: CPL then INC A.
+see xor
+
+# ---------------------------------------------------------------------------------------
+section Logic
+
+topic and
+text
+    A and a register, [HL] or a number, bit by bit. Z from the result, H set, N and C
+    cleared.
+example
+    and %00001111       ; the low four bits
+see or, xor, bit
+
+topic or
+text
+    A or a register, [HL] or a number, bit by bit. Z from the result; N, H and C cleared.
+    OR A sets Z when A is zero.
+see and, xor
+
+topic xor
+text
+    A exclusive or a register, [HL] or a number, bit by bit. Z from the result; N, H and C
+    cleared. XOR A is the shortest way to make A zero.
+see and, or, cpl
+
+topic bit
+text
+    Tests bit u3 of a register or [HL]: Z is set when the bit is 0. N cleared, H set.
+example
+    bit 7, a
+    jr nz, negative
+see set, res
+
+topic set
+text
+    Sets bit u3 of a register or [HL] to 1. No flags.
+see res, bit
+
+topic res
+text
+    Clears bit u3 of a register or [HL] to 0. No flags.
+see set, bit
+
+topic swap
+text
+    Swaps the high and the low four bits of a register or [HL]. Z from the result; N, H and C
+    cleared.
+example
+    ld a, [packed]
+    swap a
+    and $0F             ; the high digit
+see and
+
+# ---------------------------------------------------------------------------------------
+section Shifts and rotations
+
+topic rlca
+text
+    Rotates A left: bit 7 to bit 0 and to C. Z cleared (RLC A sets Z from the result).
+see rlc, rla, rrca
+
+topic rla
+text
+    Rotates A left through the carry: C to bit 0, bit 7 to C. Z cleared (RL A sets Z from the
+    result).
+see rl, rlca, rra
+
+topic rrca
+text
+    Rotates A right: bit 0 to bit 7 and to C. Z cleared.
+see rrc, rra, rlca
+
+topic rra
+text
+    Rotates A right through the carry: C to bit 7, bit 0 to C. Z cleared.
+see rr, rrca, rla
+
+topic rlc
+text
+    Rotates a register or [HL] left: bit 7 to bit 0 and to C. Z from the result.
+see rl, rlca, rrc
+
+topic rl
+text
+    Rotates a register or [HL] left through the carry: C to bit 0, bit 7 to C. Z from the
+    result. With SLA, a number of more bytes doubled: SLA the low byte, RL the next ones.
+example
+    sla l
+    rl h                ; HL * 2
+see rlc, rla, sla
+
+topic rrc
+text
+    Rotates a register or [HL] right: bit 0 to bit 7 and to C. Z from the result.
+see rr, rrca, rlc
+
+topic rr
+text
+    Rotates a register or [HL] right through the carry: C to bit 7, bit 0 to C. Z from the
+    result.
+example
+    srl h
+    rr l                ; HL / 2
+see rrc, rra, srl
+
+topic sla
+text
+    Shifts a register or [HL] left: bit 7 to C, 0 into bit 0 (times 2). Z from the result.
+see sra, srl, rl
+
+topic sra
+text
+    Shifts a register or [HL] right keeping bit 7: bit 0 to C (a signed number halved). Z
+    from the result.
+see srl, sla
+
+topic srl
+text
+    Shifts a register or [HL] right: bit 0 to C, 0 into bit 7 (an unsigned number halved). Z
+    from the result.
+see sra, sla, rr
+
+# ---------------------------------------------------------------------------------------
+section Jumps and calls
+
+topic jp
+text
+    Jumps to n16, when the condition holds if it has one. JP HL jumps to HL (a table of
+    jumps: one cycle).
+example
+    ld hl, Handlers
+    ; HL + 2 * n, the word there into HL
+    jp hl
+see jr, call, Conditions
+
+topic jr
+text
+    Jumps to an address within -128 and 127 bytes of the next instruction, when the condition
+    holds if it has one: a byte shorter than JP. RGBDS takes the target (a label) and works out
+    the e8.
+example
+    .wait:
+        ldh a, [rLY]
+        cp 144
+        jr nz, .wait
+see jp, Conditions
+
+topic call
+text
+    Pushes the address of the next instruction and jumps to n16, when the condition holds if
+    it has one. [[ret]] comes back.
+see ret, rst, Stack
+
+topic rst
+text
+    A call of one byte to an address of page 0: $00, $08 ... $38. Each has 8 bytes for a
+    routine or a jump on to it.
+see call
+
+topic ret
+text
+    Pulls the return address and jumps there, when the condition holds if it has one.
+see call, reti
+
+topic reti
+text
+    Returns from an interrupt: RET, and IME set at once.
+see ret, ei, Interrupts
+
+# ---------------------------------------------------------------------------------------
+section Control
+
+topic nop
+text
+    Does nothing, for one cycle.
+
+topic halt
+text
+    Stops the CPU until an interrupt is waiting (in IE and IF), to save power or wait for the
+    next picture. With IME set the interrupt is taken, and the program goes on after HALT
+    when it returns; with IME clear the program just goes on.
+
+    With IME clear and an interrupt already waiting, HALT does not stop and the CPU reads the
+    next byte twice (the HALT bug): a NOP after HALT is safe.
+example
+    .main:
+        halt                ; until VBlank's interrupt
+        nop
+        call Update
+        jr .main
+see stop, Interrupts
+
+topic stop
+text
+    Stops the CPU and the screen until a button is pressed: the lowest power, the LCD off first.
+    On the Color, with KEY1's bit 0 set, it switches the speed (normal and double) instead.
+    RGBDS writes it as two bytes ($10 $00).
+see halt
+
+topic di
+text
+    Clears IME: no interrupt is taken until EI or RETI.
+see ei, Interrupts
+
+topic ei
+text
+    Sets IME after the next instruction: EI then RET returns before an interrupt comes in.
+see di, reti, Interrupts
+
+topic scf
+text
+    Sets C. N and H cleared.
+see ccf
+
+topic ccf
+text
+    Inverts C. N and H cleared.
+see scf

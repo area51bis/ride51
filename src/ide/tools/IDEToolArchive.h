@@ -42,6 +42,7 @@ public:
 
 private:
     static CoreStatus unpackTarXz(Unpacking &u, const char *archive, CoreError *err);
+    static CoreStatus unpackTarGz(Unpacking &u, const char *archive, CoreError *err);
     static CoreStatus unpackZip(Unpacking &u, const char *archive, CoreError *err);
 };
 

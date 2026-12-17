@@ -1,6 +1,6 @@
 /*
- * z51/z51_command.c - Files through external commands (D-102): `embed "f" | "cmd"`, `#include
- * "f" | "cmd"`. The commands' words made here; the runner the caller gives runs them.
+ * z51/z51_command.c - Files through external commands (D-102, D-133): `#include output "cmd"`,
+ * `embed output "cmd"`. The commands' words made here; the runner the caller gives runs them.
  */
 #include "z51/z51_internal.h"
 
@@ -22,33 +22,55 @@ bool z51_file_is_output(const Z51 *r, int i)
     return i >= 0 && i < r->nfiles && r->files[i].output;
 }
 
-bool z51_file_made_at(const Z51 *r, int i, int *file, int *line, int *col)
+const char *z51_file_input(const Z51 *r, int i)
 {
-    if (!z51_file_is_output(r, i)) {
-        return false;
-    }
-    *file = r->files[i].made_file;
-    *line = r->files[i].made_line;
-    *col = r->files[i].made_col;
-    return true;
+    return z51_file_is_output(r, i) ? r->files[i].input : NULL;
 }
 
-/* {name} in a command: the machine's name, a define's value ("1" for one without), {file} kept
- * for the runner; false (and an error) for a name that is none of these */
+int z51_file_on_disk(const Z51 *r, int i, int *line, int *col)
+{
+    const Z51Insert *in;
+    while (z51_file_is_output(r, i) && (in = z51_inserted_by(r, i)) != NULL) {
+        i = in->file, *line = in->line, *col = in->col;
+    }
+    return i;
+}
+
+
+int z51_command_list(const char *s, char cmd[][400], int cap)
+{
+    int n = 0;
+    for (;;) {
+        while (*s == ' ' || *s == '\t' || *s == '\r') {
+            s++;
+        }
+        const char *q = *s == '"' ? strchr(s + 1, '"') : NULL;
+        if (!q || n == cap) {
+            return -1;
+        }
+        snprintf(cmd[n++], 400, "%.*s", (int)(q - s - 1), s + 1);
+        for (s = q + 1; *s == ' ' || *s == '\t' || *s == '\r'; s++) {
+        }
+        if (!*s || *s == '\n' || (s[0] == '/' && s[1] == '/')) {
+            return n;
+        }
+        if (*s++ != '|') {
+            return -1;
+        }
+    }
+}
+
+/* {name} in a command: the machine's name, a define's value ("1" for one without); false (and
+ * an error) for a name that is neither */
 static bool put_name(Z51 *r, CoreStrBuf *w, const char *name, size_t n, int u, int line, int col)
 {
     if (n == 7 && !strncmp(name, "machine", 7)) {
         core_strbuf_append_cstr(w, r->profile->name);
         return true;
     }
-    if (n == 4 && !strncmp(name, "file", 4)) {
-        core_strbuf_append_cstr(w, "{file}");
-        return true;
-    }
     Z51Define *d = z51_find_define(r, name, n, u, line);
     if (!d) {
-        z51_err_at(r, line, col, "{%.*s} in a command: not {file}, {machine} or a define", (int)n,
-                   name);
+        z51_err_at(r, line, col, "{%.*s} in a command: not {machine} or a define", (int)n, name);
         return false;
     }
     core_strbuf_append_fmt(w, "%ld", d->has_value ? (long)d->value : 1L);
@@ -120,8 +142,8 @@ done:
 
 #define MAX_WORDS 32
 
-int z51_command_output(Z51 *r, int from, const char *input, const char *const *cmds, int ncmds,
-                       int u, int line, int col)
+int z51_command_output(Z51 *r, int from, const char *const *cmds, int ncmds, int u, int line,
+                       int col)
 {
     char *words[Z51_MAX_COMMANDS][MAX_WORDS];
     const char *const *argv[Z51_MAX_COMMANDS];
@@ -134,21 +156,21 @@ int z51_command_output(Z51 *r, int from, const char *input, const char *const *c
         goto done;
     }
     if (!r->runner) {
-        z51_err_at(r, line, col, "%s: external commands run only in a build", input);
+        z51_err_at(r, line, col, "%s: external commands run only in a build", cmds[0]);
         goto done;
     }
-    core_strbuf_append_cstr(&key, input);
+    core_strbuf_append_cstr(&key, "output");   /* its name: "output w w | w" */
     for (; made < ncmds; made++) {
         if (split_words(r, cmds[made], words[made], MAX_WORDS, u, line, col) < 0) {
             goto done;
         }
         argv[made] = (const char *const *)words[made];
-        core_strbuf_append_cstr(&key, " |");
+        core_strbuf_append_cstr(&key, made ? " |" : "");
         for (int k = 0; words[made][k]; k++) {
             core_strbuf_append_fmt(&key, " %s", words[made][k]);
         }
     }
-    for (int i = 0; i < r->nfiles; i++) {   /* the same commands on the same file: run once */
+    for (int i = 0; i < r->nfiles; i++) {   /* the same commands: run once */
         if (r->files[i].output && !strcmp(r->files[i].path, core_strbuf_cstr(&key))) {
             f = i;
             goto done;
@@ -160,28 +182,27 @@ int z51_command_output(Z51 *r, int from, const char *input, const char *const *c
         core_strbuf_append_str(
             &dir, core_path_parent(core_str_from_cstr(from >= 0 ? r->files[from].path : "")));
         dirs[ndirs++] = core_strbuf_cstr(&dir);
-        for (int i = 0; i < r->npaths && ndirs < 64; i++) {
+        for (int i = 0; i < r->npaths - r->nlibrary && ndirs < 64; i++) {   /* the project's */
             dirs[ndirs++] = r->paths[i];
         }
-        Z51Command c = { input, dirs, ndirs, argv, ncmds };
+        char *found = NULL;
+        Z51Command c = { dirs, ndirs, argv, ncmds, &found };
         size_t len = 0;
         char *error = NULL;
         char *out = r->runner(r->runner_user, &c, &len, &error);
         if (!out) {
             z51_err_at(r, line, col, "%s", error ? error : "the command failed");
             core_free(error);
+            core_free(found);
             goto done;
         }
         char *copy = core_alloc(len + 1);   /* (the source's text ends in a 0) */
         memcpy(copy, out, len);
         copy[len] = 0;
         core_free(out);
-        Z51SourcePos at = z51_unit_pos(r, u, line);
         f = z51_add_file(r, core_strbuf_cstr(&key), copy, len);
         r->files[f].output = true;
-        r->files[f].made_file = at.file;
-        r->files[f].made_line = at.line;
-        r->files[f].made_col = col;
+        r->files[f].input = found;
     }
 done:
     for (int i = 0; i < made; i++) {

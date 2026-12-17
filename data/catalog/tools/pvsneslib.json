@@ -1,0 +1,103 @@
+// PVSnesLib: a tool of RIDE51's catalog (D-054, D-097, D-138; the format: docs/05 §8).
+{
+    "format": 1,
+    "order": 95,
+    "id": "pvsneslib",
+    "name": "PVSnesLib",
+    "platforms": ["snes"],
+    "version": "4.8.0",
+    "description": "SNES C library and devkit: 816-tcc (a C compiler for the 65816), WLA-DX's assembler and linker, the library for LoROM and HiROM, the graphics and sound converters",
+    "license": "MIT (the library); LGPL (816-tcc); GPL 2 (WLA-DX)",
+    "licenseUrl": "https://github.com/alekmaul/pvsneslib/blob/master/LICENSE",
+    "homeUrl": "https://github.com/alekmaul/pvsneslib",
+    "program": "816-tcc",
+    // The release's tree: devkitsnes/ (bin/: 816-tcc, wla-65816, wlalink; tools/: 816-opt,
+    // constify, the converters) and pvsneslib/ (include/, lib/). Its authors' Linux and macOS
+    // programs need a recent glibc and macOS 26: those hosts have our builds of the release's
+    // source (scripts/ride51-tools/pvsneslib.sh); Windows has its authors' (what the IDE runs
+    // and their licenses).
+    "downloads": {
+        "linux": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/pvsneslib-4.8.0-linux-x64.tar.xz",
+            "sha256": "dbdd41dcc2ccc2d9def1d959cc154c9ffe9aa29cb0c492f7e39c03c6a38742b6",
+            "size": 799116,
+            "archive": "tar.xz"
+        },
+        "windows": {
+            "url": "https://github.com/alekmaul/pvsneslib/releases/download/4.8.0/pvsneslib_480_64b_windows_release.zip",
+            "sha256": "5fefc66470e28f22d59c84bd4a4dcef34f327f0c6c41b40c7f1d67b0007665ca",
+            "size": 10966016,
+            "archive": "zip",
+            "root": "pvsneslib",
+            "keep": ["devkitsnes/bin/", "devkitsnes/tools/", "devkitsnes/include/",
+                     "pvsneslib/include/", "pvsneslib/lib/", "pvsneslib/pvsneslib_license.txt",
+                     "pvsneslib/pvsneslib_snesmod.txt", "pvsneslib/pvsneslib_version.txt"]
+        },
+        "macos-x64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/pvsneslib-4.8.0-macos-x64.tar.xz",
+            "sha256": "e1b6c45d7b4be5b6d5d0792c269a33000e1dd2748fdf27cb15f596293a26bad4",
+            "size": 697760,
+            "archive": "tar.xz"
+        },
+        "macos-arm64": {
+            "url": "https://github.com/area51bis/ride51-tools/raw/main/pvsneslib-4.8.0-macos-arm64.tar.xz",
+            "sha256": "414da6a24744a74a894c6830483a58880d3a8ec4631f9064c3320925f35689b8",
+            "size": 608556,
+            "archive": "tar.xz"
+        }
+    },
+    "hosts": {
+        "linux-x64": { "bin": "devkitsnes/bin", "download": "linux" },
+        "windows-x64": { "bin": "devkitsnes/bin", "download": "windows" },
+        "macos-x64": { "bin": "devkitsnes/bin", "download": "macos-x64" },
+        "macos-arm64": { "bin": "devkitsnes/bin", "download": "macos-arm64" }
+    },
+    // 816-tcc names the file and line; WLA-DX's assembler says what, then where on a line of
+    // its own (and where it was included from); its linker names the object, the file and
+    // the line:
+    //   src/main.c:5: error: identifier expected
+    //   src/main.c:7: warning: implicit declaration of function 'f'
+    //   tcc: error: file 'x.c' not found
+    //   INPUT_NUMBER: Out of 8-bit range.
+    //   ERROR: Couldn't parse "lda.w".
+    //     at src/data.asm:12
+    //   .obj/src/main.obj: hdr.asm:62: FIX_REFERENCES: Reference to an unknown label "f".
+    "diagnostics": [
+        { "pattern": "^(.+?):(\\d+): (error|warning): (.*)$",
+          "file": 1, "line": 2, "severity": 3, "message": 4 },
+        { "pattern": "^tcc: (error|warning): (.*)$", "severity": 1, "message": 2 },
+        { "pattern": "^\\s+at (.+?):(\\d+)(?::.*)?$", "file": 1, "line": 2, "place": true },
+        { "pattern": "^(?:\\S+\\.obj: )?(.+?):(\\d+): ([A-Z_]+): (.*)$",
+          "file": 1, "line": 2, "code": 3, "message": 4, "level": "error" },
+        { "pattern": "^(DIRECTIVE_ERROR|UNFOLD_ALIASES|INPUT_NUMBER|INCLUDE_FILE|INCBIN_FILE|INPUT_ERROR|LOGIC_ERROR|STACK_CALCULATE|ERROR|FAIL): (.*)$",
+          "code": 1, "message": 2, "level": "error" },
+        { "pattern": "^WARNING: (.*)$", "message": 1, "level": "warning" }
+    ],
+    // C's #include; WLA-DX's .include (from where it runs, the project's directory: hdr.asm)
+    // and its binaries.
+    "includeDirectives": {
+        "words": [
+            { "word": "#include", "nested": true }, { "word": ".include", "nested": true },
+            { "word": ".incbin" }
+        ],
+        "labels": "none"
+    },
+    "settings": [
+        { "key": "tool.pvsneslib.map", "type": "choice", "default": "LoROM", "page": "toolOptions",
+          "label": "PVSnesLib: memory map",
+          "description": "How the cartridge's ROM is seen by the CPU: the library's build and hdr.asm's HIROM",
+          "values": [["LoROM", "LoROM"], ["HiROM", "HiROM"]] },
+        { "key": "tool.pvsneslib.speed", "type": "choice", "default": "SlowROM", "page": "toolOptions",
+          "label": "PVSnesLib: ROM speed",
+          "description": "The ROM's access time: the library's build and hdr.asm's FASTROM",
+          "values": [["SlowROM", "SlowROM"], ["FastROM", "FastROM"]] },
+        { "key": "tool.pvsneslib.cflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "PVSnesLib: compiler",
+          "description": "Options given to 816-tcc besides the settings' own (words between blanks; \"quotes\" keep blanks)" },
+        { "key": "tool.pvsneslib.asmflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "PVSnesLib: assembler",
+          "description": "Options given to wla-65816 besides the settings' own" },
+        { "key": "tool.pvsneslib.ldflags", "type": "string", "default": "", "page": "toolOptions",
+          "label": "PVSnesLib: linker", "description": "Options given to wlalink besides the settings' own" }
+    ]
+}

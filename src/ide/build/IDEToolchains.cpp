@@ -3,6 +3,7 @@
 #include "core/path.h"
 #include "fileformat/cpc/fmt_cpc_amsdos.h"
 #include "fileformat/zx/fmt_zx_tap_disk.h"
+#include "fileformat/zx/fmt_zx_tzx.h"
 #include "ide/build/IDELibraries.h"
 #include "ide/tools/IDECatalog.h"
 
@@ -13,7 +14,7 @@
 /* A TR-DOS disk needs TR-DOS: the Pentagon's Beta 128 (D-060); a +3DOS disk the +3 (D-080). */
 static const IDEToolchainRequirement SPECTRUM_REQUIREMENTS[] = {
     { "zx.output", "trd", "zx.machine", "pentagon",
-      "a TR-DOS disk runs on the Pentagon (its Beta 128 disk interface): choose the Pentagon" },
+      "a TR-DOS disk runs on Pentagon (its Beta 128 disk interface): choose Pentagon" },
     { "zx.output", "dsk", "zx.machine", "plus3",
       "a +3DOS disk runs on the +3 (its disk drive): choose the +3" },
     { NULL, NULL, NULL, NULL, NULL },
@@ -35,6 +36,12 @@ static CoreStatus tapToDsk(const IDEConversionInput &in, uint8_t **out, size_t *
     return fmt_zx_tap_to_dsk(in.data, in.size, out, size, error);
 }
 
+static CoreStatus tapToTzx(const IDEConversionInput &in, uint8_t **out, size_t *size,
+                           CoreError *error)
+{
+    return fmt_zx_tap_to_tzx(in.data, in.size, out, size, error);
+}
+
 /* A binary as AMSDOS's program on a disk, started where it loads (the conversion's address). */
 static CoreStatus binToAmsdos(const IDEConversionInput &in, uint8_t **out, size_t *size,
                               CoreError *error)
@@ -50,30 +57,43 @@ static const struct {
 } CONVERTERS[] = {
     { "tap-to-trd", tapToTrd },
     { "tap-to-dsk", tapToDsk },
+    { "tap-to-tzx", tapToTzx },
     { "amsdos-disk", binToAmsdos },
 };
 
 /* The programs the IDE makes of every toolchain's of a platform: the Spectrum's TR-DOS or
- * +3DOS disk of its tape. */
+ * +3DOS disk of its tape, and its tape as a TZX (D-117). */
 static const IDEProgramConversion CONVERSIONS[] = {
     { "zxspectrum", "zx.output", "trd", "tap", "Making a TR-DOS disk", tapToTrd, NULL, 0 },
     { "zxspectrum", "zx.output", "dsk", "tap", "Making a +3DOS disk", tapToDsk, NULL, 0 },
+    { "zxspectrum", "zx.output", "tzx", "tap", "Making a TZX tape", tapToTzx, NULL, 0 },
 };
 
 /* The platforms: each an emulator of the IDE's own, with its requirements and the editor's
  * language of its CPU's assembly (IDELanguages). */
 static const struct {
     const char                    *id;
+    const char                    *shortName;   /* its settings', libraries' and folders' */
     const char                    *name;
     const IDEToolchainRequirement *requirements;
     const char                    *assembly;
 } PLATFORMS[] = {
-    { "msdos", "MS-DOS", NO_REQUIREMENTS, "x86asm" },
-    { "zxspectrum", "ZX Spectrum", SPECTRUM_REQUIREMENTS, "z80asm" },
-    { "amstradcpc", "Amstrad CPC", NO_REQUIREMENTS, "z80asm" },
-    { "msx", "MSX", NO_REQUIREMENTS, "z80asm" },
-    { "sms", "Master System", NO_REQUIREMENTS, "z80asm" },
-    { "nes", "NES", NO_REQUIREMENTS, "6502asm" },
+    { "msdos", "dos", "MS-DOS", NO_REQUIREMENTS, "x86asm" },
+    { "zxspectrum", "zx", "ZX Spectrum", SPECTRUM_REQUIREMENTS, "z80asm" },
+    { "zx81", "zx81", "ZX81", NO_REQUIREMENTS, "z80asm" },
+    { "zx80", "zx80", "ZX80", NO_REQUIREMENTS, "z80asm" },
+    { "amstradcpc", "cpc", "Amstrad CPC", NO_REQUIREMENTS, "z80asm" },
+    { "msx", "msx", "MSX", NO_REQUIREMENTS, "z80asm" },
+    { "sms", "sms", "Master System", NO_REQUIREMENTS, "z80asm" },
+    { "gg", "gg", "Game Gear", NO_REQUIREMENTS, "z80asm" },
+    { "sg1000", "sg", "SG-1000", NO_REQUIREMENTS, "z80asm" },
+    { "coleco", "coleco", "ColecoVision", NO_REQUIREMENTS, "z80asm" },
+    { "nes", "nes", "NES", NO_REQUIREMENTS, "6502asm" },
+    { "c64", "c64", "Commodore 64", NO_REQUIREMENTS, "6502asm" },
+    { "atari", "atari", "Atari 8-bit", NO_REQUIREMENTS, "6502asm" },
+    { "snes", "snes", "SNES", NO_REQUIREMENTS, "65816asm" },
+    { "megadrive", "md", "Mega Drive", NO_REQUIREMENTS, "68kasm" },
+    { "gb", "gb", "Game Boy", NO_REQUIREMENTS, "sm83asm" },
 };
 
 /* ---- Platforms ------------------------------------------------------------------ */
@@ -108,6 +128,12 @@ const char *IDEToolchains::platformName(const char *id)
 {
     int i = findPlatform(id);
     return i >= 0 ? PLATFORMS[i].name : id;
+}
+
+const char *IDEToolchains::platformShortName(const char *id)
+{
+    int i = findPlatform(id);
+    return i >= 0 ? PLATFORMS[i].shortName : id;
 }
 
 const char *IDEToolchains::platformAssembly(const char *id)
