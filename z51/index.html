@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Z51 — RIDE51</title>
+<meta name="description" content="Z51, a language made for 8-bit machines, and its compiler.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="RIDE51">
+<meta property="og:title" content="Z51 — RIDE51">
+<meta property="og:description" content="Z51, a language made for 8-bit machines, and its compiler.">
+<meta property="og:url" content="https://area51bis.github.io/ride51/z51/">
+<meta property="og:image" content="https://area51bis.github.io/ride51/images/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../images/social.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body id="top">
+<nav class="menubar"><div class="wrap">
+  <a href="../" class="home">RIDE51</a><a href="../#machines">Machines</a><a href="../z51/">Z51</a>
+  <a href="../download/">Download</a><a href="../releases/">Releases</a>
+  <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
+</div></nav>
+<section id="z51"><div class="wrap split flip">
+  <div>
+    <h1>Z51</h1>
+    <p class="lead">A language designed for the Z80, rather than a general one carried to it. For Z80, 6502, 65816 and Game Boy machines: one source builds for many of them.</p>
+    <ul class="ticks">
+      <li><b>No hidden cost:</b> every construct has one good translation to Z80 code</li>
+      <li><b>The machine within reach:</b> parameters in registers, <code>mem[addr]</code>, interrupt functions, inline assembly</li>
+      <li><b>Costs in sight:</b> the editor shows each line's T-states as you type</li>
+      <li><b>A full toolchain:</b> its own assembler, optimizer and debug information; tapes, snapshots and disks</li>
+    </ul>
+  </div>
+<pre class="z51"><span class="c">// a hit test: x in B, y in C, the answer in the zero flag</span>
+<span class="k">fn</span> hit(x: byte <span class="k">in</span> B, y: byte <span class="k">in</span> C): bool <span class="k">in</span> zero { ... }
+
+<span class="c">// parameters that live in the instructions themselves</span>
+<span class="k">asm fn</span> fill(dst: *byte <span class="k">in</span> HL, count: byte <span class="k">imm</span>, value: byte <span class="k">imm</span>) {
+    ld b, count        <span class="c">; the call writes this operand</span>
+loop:
+    ld (hl), value     <span class="c">; and this one</span>
+    inc hl
+    djnz loop
+    ret
+}
+
+<span class="c">// a ball one step on, the same source for any machine</span>
+<span class="k">fn</span> move(b: *Ball) {
+    <span class="k">if</span> b-&gt;right {
+        <span class="k">if</span> b-&gt;x &gt;= RIGHT_EDGE - (ScreenX)b-&gt;speed_x {
+            b-&gt;right = <span class="n">false</span>
+        } <span class="k">else</span> {
+            b-&gt;x += (ScreenX)b-&gt;speed_x
+        }
+    }
+    ...
+}</pre>
+</div></section>
+
+<section class="alt"><div class="wrap">
+  <h2>Built for</h2>
+  <p class="lead">Spectrum, ZX81, Amstrad CPC, MSX, Master System, Game Gear, SG-1000 and SC-3000, ColecoVision, NES, SNES, Game Boy, Commodore 64 and Atari 8-bit. The <a href="https://github.com/area51bis/ride51/blob/main/manual/z51c/README.md">Z51 manual</a> describes the language and its library.</p>
+</div></section>
+
+<footer><div class="wrap">
+  <span>RIDE51 · MIT licence</span>
+  <span><a href="https://github.com/area51bis/ride51">GitHub</a> · <a href="https://github.com/area51bis/ride51/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/area51bis/ride51/tree/main/manual">Manuals</a></span>
+</div></footer>
+</body>
+</html>

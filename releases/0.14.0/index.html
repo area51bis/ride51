@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RIDE51 0.14.0</title>
+<meta name="description" content="What&#x27;s new in RIDE51 0.14.0: Mega Drive; SNES; Commodore 64.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="RIDE51">
+<meta property="og:title" content="RIDE51 0.14.0">
+<meta property="og:description" content="What&#x27;s new in RIDE51 0.14.0: Mega Drive; SNES; Commodore 64.">
+<meta property="og:url" content="https://area51bis.github.io/ride51/releases/0.14.0/">
+<meta property="og:image" content="https://area51bis.github.io/ride51/images/release-0.14.0.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../images/social.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body id="top">
+<nav class="menubar"><div class="wrap">
+  <a href="../../" class="home">RIDE51</a><a href="../../#machines">Machines</a><a href="../../z51/">Z51</a>
+  <a href="../../download/">Download</a><a href="../../releases/">Releases</a>
+  <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
+</div></nav>
+<article class="release">
+<h1>RIDE51 0.14.0</h1>
+<p class="date">2026-12-17</p>
+<p class="versions">ride51 0.14.0, z51c 0.10.0, imgconv 0.2.0, ride-zx 1.3.0, ride-dos 0.12.0, ride-cpc 0.12.0, ride-msx 0.2.0, ride-sms 0.2.0, ride-nes 0.2.0, ride-c64 0.1.0, ride-snes 0.1.0, ride-md 0.1.0, ride-atari 0.1.0, ride-gb 0.1.0.</p>
+<figure><img class="shot" src="../../images/release-0.14.0.png" alt="RIDE51 0.14.0"></figure>
+<p>The emulators are now named <code>ride-zx</code>, <code>ride-dos</code>, <code>ride-cpc</code>, <code>ride-msx</code>, <code>ride-sms</code> and <code>ride-nes</code>.</p>
+<h2>New machines</h2>
+<p>Each has its emulator, a platform in the IDE with source-level debugging, help on its hardware and examples.</p>
+<ul>
+<li>Mega Drive: <code>ride-md</code>; 68000 assembly, C with GCC, and SGDK.</li>
+<li>SNES: <code>ride-snes</code> with its coprocessors; ca65, C with PVSnesLib, and Z51.</li>
+<li>Commodore 64: <code>ride-c64</code> with tapes and a true 1541; cc65 and Z51.</li>
+<li>Atari 8-bit: <code>ride-atari</code>, AltirraOS included; cc65, MADS and Z51.</li>
+<li>Game Boy and Game Boy Color: <code>ride-gb</code>; RGBDS and GBDK-2020.</li>
+<li>Game Gear, SG-1000, SC-3000 and ColecoVision: in <code>ride-sms</code>.</li>
+<li>ZX81 and ZX80: in <code>ride-zx</code>.</li>
+<li>NES: Z51 projects.</li>
+</ul>
+<h2>ride51</h2>
+<h3>Added</h3>
+<ul>
+<li>Trusted projects: a project from elsewhere asks before running anything of its own.</li>
+<li>Code folding in the editor.</li>
+<li>Project resources, with variants by platform and target.</li>
+<li>Spectrum: programs as TZX tapes.</li>
+<li>MS-DOS: MDA and Hercules video cards.</li>
+<li>Z51: included files and doc comment images shown in the editor.</li>
+<li>Assembly: Go to symbol and Go to declaration across the project's sources.</li>
+<li>Help for the new machines' hardware and processors, and new examples.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Run settings offer every setting of each emulator.</li>
+<li>Better completion of compilers' own headers (z88dk, DJGPP, Open Watcom).</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>Z51 for Master System: T-states' tooltip in the margin.</li>
+<li>Z51: resources' names known to the editor before the first build.</li>
+</ul>
+<h2>Emulators</h2>
+<h3>Added</h3>
+<ul>
+<li>Window drawn by the GPU (OpenGL), and View ▸ Monitor...: monitor types, shaders, colors and persistence.</li>
+<li><code>--describe</code> prints an emulator's settings as JSON.</li>
+<li><code>ride-sms</code>: Game Gear, SG-1000, SC-3000 (with its keyboard and tape) and ColecoVision.</li>
+<li><code>ride-dos</code>: MDA, Hercules, CGA composite monitor, border color and snow.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li><code>ride-sms</code>: Master System II by default.</li>
+<li><code>ride-dos</code>: 16 MB by default; <code>--ram</code> and <code>--mhz</code> take listed values.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>An emulator that cannot start says why in its window.</li>
+</ul>
+<h2>z51c</h2>
+<h3>Added</h3>
+<ul>
+<li>New machines: <code>gg</code>, <code>sg1000</code>, <code>sc3000</code>, <code>coleco</code>, <code>nes</code>, <code>c64</code>, <code>snes</code>, <code>atari</code>, <code>gb</code> and <code>zx81</code>, each with its library and the common layer.</li>
+<li>Banked programs on Master System, Game Gear, MSX, NES, SNES and Game Boy.</li>
+<li>More hardware: SNES mode 7, HDMA and sound, raster interrupts, hardware scroll.</li>
+<li><code>copy(a, b)</code> for arrays and structs; <code>CODE_IN_ROM</code>.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>A line break ends a statement only where it could end.</li>
+<li><code>=</code> no longer copies arrays (<code>copy(a, b)</code>).</li>
+<li>Commands' outputs: <code>#include output &quot;cmd&quot;</code> and <code>embed output &quot;cmd&quot;</code>.</li>
+<li>MSX: screen, text, graphics and sprites named as TMS9918's (<code>tms_</code>).</li>
+<li>Start-ups set no colors: palettes are the program's.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>A runtime routine that only a bank's code calls is in the program.</li>
+<li>A global named <code>LOW</code> or <code>HIGH</code> read with an offset.</li>
+<li><code>#if</code> computes its operators as the language does.</li>
+<li>A function both the program and the interrupt call is no longer refused.</li>
+<li>SG-1000 and ColecoVision: common sprites, lines and circles; division and square root in ROM code.</li>
+</ul>
+<h2>imgconv</h2>
+<h3>Added</h3>
+<ul>
+<li>Game Gear, SG-1000, SC-3000, ColecoVision, NES, C64, SNES, Game Boy and Atari.</li>
+<li>Sprite sheets, background tiles, palette files, several files in one run, <code>--preview</code>.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>One image by its path, <code>imgconv MACHINE FILE.png</code>; no standard input.</li>
+</ul>
+<div class="buttons">
+  <a class="btn primary" href="https://github.com/area51bis/ride51/releases/tag/v0.14.0">Download 0.14.0</a>
+  <a class="btn secondary" href="../">All releases</a>
+</div>
+</article>
+<footer><div class="wrap">
+  <span>RIDE51 · MIT licence</span>
+  <span><a href="https://github.com/area51bis/ride51">GitHub</a> · <a href="https://github.com/area51bis/ride51/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/area51bis/ride51/tree/main/manual">Manuals</a></span>
+</div></footer>
+</body>
+</html>

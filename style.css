@@ -91,3 +91,11 @@ ul.releases { list-style: none; padding: 0; margin: 0; }
 ul.releases li { padding: 14px 0; border-bottom: 1px solid var(--line); display: flex; gap: 18px; align-items: baseline; }
 ul.releases .v { font: 700 20px var(--mono); }
 ul.releases .d { color: var(--dim); font: 14px var(--mono); }
+
+/* the machines */
+.machine { text-decoration: none; }
+.machine figcaption { font: 700 16px var(--mono); color: var(--cyan); }
+.machine:hover img { border-color: var(--gold); }
+.gallery figure img { object-fit: contain; }
+section .gallery + .buttons { margin-top: 32px; }
+.programs + .gallery { margin-top: 32px; }

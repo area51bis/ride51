@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RIDE51 — a retro IDE for MS-DOS, ZX Spectrum, Amstrad CPC, MSX, Master System and NES</title>
-<meta name="description" content="An IDE, six emulators and a compiler made to work together: write, build and debug at source level programs for MS-DOS, ZX Spectrum, Amstrad CPC, MSX, Master System and NES.">
-<meta property="og:type" content="website">
+<title>RIDE51 — a retro IDE for MS-DOS and classic 8 and 16-bit machines</title>
+<meta name="description" content="An IDE, its emulators and a compiler made to work together: write, build and debug programs for MS-DOS and the classic 8 and 16-bit machines.">
+<meta property="og:type" content="article">
 <meta property="og:site_name" content="RIDE51">
-<meta property="og:title" content="RIDE51 — a retro IDE for MS-DOS, ZX Spectrum, Amstrad CPC, MSX, Master System and NES">
-<meta property="og:description" content="An IDE, six emulators and a compiler made to work together: write, build and debug at source level, with the compilers of the time.">
+<meta property="og:title" content="RIDE51 — a retro IDE for MS-DOS and classic 8 and 16-bit machines">
+<meta property="og:description" content="An IDE, its emulators and a compiler made to work together: write, build and debug programs for MS-DOS and the classic 8 and 16-bit machines.">
 <meta property="og:url" content="https://area51bis.github.io/ride51/">
 <meta property="og:image" content="https://area51bis.github.io/ride51/images/social.png">
 <meta property="og:image:width" content="1200">
@@ -18,23 +18,21 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body id="top">
-
 <nav class="menubar"><div class="wrap">
-  <a href="#top" class="home">RIDE51</a><a href="#why">Why</a><a href="#debug" class="hide">Debug</a><a href="#emulators">Emulators</a>
-  <a href="#z51">Z51</a><a href="#gallery" class="hide">Gallery</a><a href="releases/">Releases</a>
+  <a href="" class="home">RIDE51</a><a href="#machines">Machines</a><a href="z51/">Z51</a>
+  <a href="download/">Download</a><a href="releases/">Releases</a>
   <a class="right" href="https://github.com/area51bis/ride51">GitHub</a>
 </div></nav>
-
 <header class="hero"><div class="wrap">
   <div>
     <h1>RIDE51</h1>
-    <p class="tagline">A retro development environment for <b>MS-DOS</b>, <b>ZX&nbsp;Spectrum</b>, <b>Amstrad&nbsp;CPC</b>, <b>MSX</b>, <b>Master&nbsp;System</b> and <b>NES</b>.</p>
-    <p class="sub">An IDE, six emulators and a compiler, made to work together: write your program, build it with the compilers of the time and debug it line by line inside the emulator.</p>
+    <p class="tagline">A retro development environment for <b>MS-DOS</b> and the classic <b>8 and 16-bit</b> computers and consoles.</p>
+    <p class="sub">An IDE, eleven emulators and a compiler, made to work together: write your program, build it with the compilers of the time and debug it line by line inside the emulator.</p>
     <div class="buttons">
-      <a class="btn primary" href="https://github.com/area51bis/ride51/releases/latest">Download</a>
+      <a class="btn primary" href="download/">Download</a>
       <a class="btn secondary" href="https://github.com/area51bis/ride51">Source on GitHub</a>
     </div>
-    <!-- latest --><p class="latest">Latest: <a href="releases/0.13.0/">RIDE51 0.13.0</a>, 2026-12-10</p><!-- /latest -->
+    <p class="latest">Latest: <a href="releases/0.14.0/">RIDE51 0.14.0</a>, 2026-12-17</p>
     <p class="platforms">Windows 10+, Linux and macOS 10.13+ · free and open source (MIT) · portable: one folder</p>
   </div>
   <figure>
@@ -43,14 +41,36 @@
   </figure>
 </div></header>
 
+<section id="machines"><div class="wrap">
+  <h2>Machines</h2>
+  <p class="lead">Each with its tools, its emulator and its debugger.</p>
+  <div class="gallery">
+<a class="machine" href="machines/dos/"><figure><img src="images/shots/djgpp-fire-dos.png" alt="MS-DOS"><figcaption>MS-DOS</figcaption></figure></a>
+<a class="machine" href="machines/zx/"><figure><img src="images/shots/sjasmplus-border-zx48.png" alt="ZX Spectrum"><figcaption>ZX Spectrum</figcaption></figure></a>
+<a class="machine" href="machines/zx81/"><figure><img src="images/shots/z88dk-lines-zx81.png" alt="ZX81 and ZX80"><figcaption>ZX81 and ZX80</figcaption></figure></a>
+<a class="machine" href="machines/cpc/"><figure><img src="images/shots/sjasmplus-rasters-cpc6128.png" alt="Amstrad CPC"><figcaption>Amstrad CPC</figcaption></figure></a>
+<a class="machine" href="machines/msx/"><figure><img src="images/shots/sprites-msx.png" alt="MSX"><figcaption>MSX</figcaption></figure></a>
+<a class="machine" href="machines/sms/"><figure><img src="images/shots/z51-tiles-sms.png" alt="Master System"><figcaption>Master System</figcaption></figure></a>
+<a class="machine" href="machines/gg/"><figure><img src="images/shots/colors-gg.png" alt="Game Gear"><figcaption>Game Gear</figcaption></figure></a>
+<a class="machine" href="machines/sg1000/"><figure><img src="images/shots/z51-tiles-sg1000.png" alt="SG-1000 and SC-3000"><figcaption>SG-1000 and SC-3000</figcaption></figure></a>
+<a class="machine" href="machines/coleco/"><figure><img src="images/shots/sprites-coleco.png" alt="ColecoVision"><figcaption>ColecoVision</figcaption></figure></a>
+<a class="machine" href="machines/nes/"><figure><img src="images/shots/sprites-nes.png" alt="NES"><figcaption>NES</figcaption></figure></a>
+<a class="machine" href="machines/snes/"><figure><img src="images/shots/z51-mode7-snes.png" alt="SNES"><figcaption>SNES</figcaption></figure></a>
+<a class="machine" href="machines/md/"><figure><img src="images/shots/gcc-bars-megadrive.png" alt="Mega Drive"><figcaption>Mega Drive</figcaption></figure></a>
+<a class="machine" href="machines/gb/"><figure><img src="images/shots/sprites-gb.png" alt="Game Boy"><figcaption>Game Boy</figcaption></figure></a>
+<a class="machine" href="machines/c64/"><figure><img src="images/shots/z51-raster-c64.png" alt="Commodore 64"><figcaption>Commodore 64</figcaption></figure></a>
+<a class="machine" href="machines/atari/"><figure><img src="images/shots/z51-pearls-atari.png" alt="Atari 8-bit"><figcaption>Atari 8-bit</figcaption></figure></a>
+  </div>
+</div></section>
+
 <section class="alt" id="why"><div class="wrap">
   <h2>Why</h2>
   <p class="lead">Writing a program for these machines today means putting together an editor, a cross compiler, an emulator and, with luck, a debugger, each from somewhere else and none aware of the others. When something goes wrong you are back to guessing. RIDE51 is that one tool, with the comfort of a modern IDE and the look of the ones of the time.</p>
   <div class="cards">
     <div class="card"><h3>One piece</h3><p>IDE, emulators and compiler written together, from scratch, with no third-party libraries and no external emulators.</p></div>
     <div class="card"><h3>Debug at source level</h3><p>Breakpoints, watches, the call stack, registers and memory, inside the emulator, on your C, assembly or Z51 lines.</p></div>
-    <div class="card"><h3>Exact emulators</h3><p>Spectrum and CPC exact to the T-state; a 386/486 PC with SVGA, Sound Blaster and a DOS of its own.</p></div>
-    <div class="card"><h3>The real compilers</h3><p>Open Watcom, DJGPP, NASM, SjASMPlus, z88dk, cc65, asm6f and Z51, downloaded and installed from the IDE itself.</p></div>
+    <div class="card"><h3>Exact emulators</h3><p>Spectrum and CPC exact to the T-state; a 386/486 PC with SVGA, Sound Blaster and a DOS of its own; eleven emulators in all.</p></div>
+    <div class="card"><h3>The real compilers</h3><p>Open Watcom, DJGPP, NASM, SjASMPlus, z88dk, cc65, PVSnesLib, GCC, GBDK-2020, RGBDS, MADS, asm6f and Z51, downloaded and installed from the IDE itself.</p></div>
     <div class="card"><h3>A modern editor</h3><p>Completion, parameter info, go to declaration, find in files, multiple carets, built-in help on F1.</p></div>
     <div class="card"><h3>Retro or modern</h3><p>A text-mode look like the IDEs of the early nineties, or a modern dark or light one.</p></div>
   </div>
@@ -74,85 +94,9 @@
   </div>
 </div></section>
 
-<section class="alt" id="emulators"><div class="wrap">
-  <h2>Six emulators</h2>
-  <p class="lead">Each one also works on its own, for any program or game.</p>
-  <table class="programs">
-    <tr><td>dos51</td><td>An MS-DOS PC: 386 or 486, CGA, EGA, VGA and VESA SVGA, Sound Blaster and AdLib, EMS, XMS and DPMI. Runs DOS/4GW, DJGPP and PMODE/W programs on its own DOS; no MS-DOS needed.</td></tr>
-    <tr><td>zx51</td><td>ZX Spectrum: 48K, 128K, +2, +2A, +3, Pentagon and Inves. Contended memory, the floating bus, the picture drawn line by line; tapes, disks and snapshots, with instant loading.</td></tr>
-    <tr><td>cpc51</td><td>Amstrad CPC 464 and 6128, with the five CRTC types as each behaves: rasters, splits and hardware scrolling as on the real machine.</td></tr>
-    <tr><td>msx51</td><td>MSX1 and MSX2 with C-BIOS included: cartridges with their mappers and the SCC, tapes and disks.</td></tr>
-    <tr><td>sms51</td><td>Sega Master System and Master System II: cartridges and cards, the pads, the FM sound unit.</td></tr>
-    <tr><td>nes51</td><td>NES and Famicom, NTSC and PAL: common mappers with their sound chips, Famicom Disk System.</td></tr>
-  </table>
-</div></section>
-
-<section id="z51"><div class="wrap split flip">
-  <div>
-    <h2>Z51</h2>
-    <p class="lead">A language designed for the Z80, rather than a general one carried to it. One source can build for Spectrum, CPC, MSX and Master System.</p>
-    <ul class="ticks">
-      <li><b>No hidden cost:</b> every construct has one good translation to Z80 code</li>
-      <li><b>The machine within reach:</b> parameters in registers, <code>mem[addr]</code>, interrupt functions, inline assembly</li>
-      <li><b>Costs in sight:</b> the editor shows each line's T-states as you type</li>
-      <li><b>A full toolchain:</b> its own assembler, optimizer and debug information; tapes, snapshots and disks</li>
-    </ul>
-  </div>
-<pre class="z51"><span class="c">// a hit test: x in B, y in C, the answer in the zero flag</span>
-<span class="k">fn</span> hit(x: byte <span class="k">in</span> B, y: byte <span class="k">in</span> C): bool <span class="k">in</span> zero { ... }
-
-<span class="c">// parameters that live in the instructions themselves</span>
-<span class="k">asm fn</span> fill(dst: *byte <span class="k">in</span> HL, count: byte <span class="k">imm</span>, value: byte <span class="k">imm</span>) {
-    ld b, count        <span class="c">; the call writes this operand</span>
-loop:
-    ld (hl), value     <span class="c">; and this one</span>
-    inc hl
-    djnz loop
-    ret
-}
-
-<span class="c">// a ball one step on, the same source for both machines</span>
-<span class="k">fn</span> move(b: *Ball) {
-    <span class="k">if</span> b-&gt;right {
-        <span class="k">if</span> b-&gt;x &gt;= RIGHT_EDGE - (ScreenX)b-&gt;speed_x {
-            b-&gt;right = <span class="n">false</span>
-        } <span class="k">else</span> {
-            b-&gt;x += (ScreenX)b-&gt;speed_x
-        }
-    }
-    ...
-}</pre>
-</div></section>
-
-<section class="alt" id="gallery"><div class="wrap">
-  <h2>Made with RIDE51</h2>
-  <p class="lead">Some of the examples that come with it, as their emulators show them.</p>
-  <div class="gallery">
-    <figure><img src="images/sjasmplus-rasters-cpc6128.png" alt=""><figcaption>CPC: a color a line behind the text (SjASMPlus)</figcaption></figure>
-    <figure><img src="images/sjasmplus-border-zx48.png" alt=""><figcaption>Spectrum: IM 2, a border color a line (SjASMPlus)</figcaption></figure>
-    <figure><img src="images/watcom32-plasma-dos.png" alt=""><figcaption>DOS: a plasma in mode 13h (Open Watcom, 32-bit)</figcaption></figure>
-    <figure><img src="images/watcom32-vesa-dos.png" alt=""><figcaption>DOS: VESA 640×480 in 16-bit color</figcaption></figure>
-    <figure><img src="images/sprite-cpc-mode0.png" alt=""><figcaption>CPC: a masked sprite in mode 0 (Z51)</figcaption></figure>
-    <figure><img src="images/djgpp-allegro-dos.png" alt=""><figcaption>DOS: a game's skeleton with Allegro (DJGPP)</figcaption></figure>
-    <figure><img src="images/colors-cpc-mode0.png" alt=""><figcaption>CPC: 16 pens in mode 0 (Z51)</figcaption></figure>
-    <figure><img src="images/watcom-textmodes-dos.png" alt=""><figcaption>DOS: text modes up to 132 × 60</figcaption></figure>
-    <figure><img src="images/text-zx48.png" alt=""><figcaption>Spectrum: Z51's text functions</figcaption></figure>
-  </div>
-</div></section>
-
-<section class="download" id="download"><div class="wrap">
-  <h2>Get it</h2>
-  <p class="lead" style="margin: 0 auto 16px">Download, unpack anywhere and run. The compilers install from <b>Tools ▸ Platforms and tools</b>; Spectrum and CPC ROMs come with it, by Amstrad's permission.</p>
-  <div class="buttons">
-    <a class="btn primary" href="https://github.com/area51bis/ride51/releases/latest">Download for Windows or Linux</a>
-    <a class="btn secondary" href="https://github.com/area51bis/ride51/blob/main/manual/ride51/01-getting-started.md">Getting started</a>
-  </div>
-</div></section>
-
 <footer><div class="wrap">
   <span>RIDE51 · MIT licence</span>
   <span><a href="https://github.com/area51bis/ride51">GitHub</a> · <a href="https://github.com/area51bis/ride51/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/area51bis/ride51/tree/main/manual">Manuals</a></span>
 </div></footer>
-
 </body>
 </html>
